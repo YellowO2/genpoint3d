@@ -201,6 +201,15 @@ class ClipDataset(Dataset):
         return d
 
 
+def answer_data(settings) -> dict:
+    """What a run taught to imagine (`--imagine`) is served beside its clips, in training and scoring alike:
+    each clip's objects, their models, and how many points a body imagines. Nothing for any other run."""
+    if not getattr(settings, "imagine", 0):
+        return {}
+    return dict(objects=Path(settings.objects).expanduser(), assets=Path(settings.assets).expanduser(),
+                slots=settings.imagine)
+
+
 def _answer(clip: CachedClip, objects: Path | None, assets: Path | None, slots: int, depth: torch.Tensor):
     """The clip's answer (`kubric_models.answer`) in metres, the floor first as a body of four corners (object
     0, the background's, around the clip's floor points), (T, V) which of its corners each frame sees: in

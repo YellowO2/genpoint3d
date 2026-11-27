@@ -13,6 +13,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from genpoint3d.train.score.Run import Run
+from genpoint3d.train.score.Tally import HEADLINE
 from genpoint3d.train.score.main import score
 from genpoint3d.train.score.track_scores import QUERY_SIDE_KEYS
 from genpoint3d.train.tools.batch import fine_inputs, to_device, to_metres, visual_mask
@@ -122,6 +123,12 @@ def main() -> int:
                           fill=args.fill)
     m = score(run.model, loader, judging, split="test")
     print(f"\nscored in {(time.time() - t0) / 60:.1f} min\n", flush=True)
+
+    print("  headline, each +- how far luck in the clips drawn moves it:")
+    for k in HEADLINE:
+        if k in m:
+            print(f"  {k:<26} {m[k]:.4f} +- {m[f'{k}_pm']:.4f}")
+    print()
 
     for k in ("average_pts_within_thresh", "apd_static", "apd_moving", "apd_moving_static", "val_loss",
               "moving_frac", "disp_ratio", "disp_cos"):

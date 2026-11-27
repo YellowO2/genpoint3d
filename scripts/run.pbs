@@ -2,7 +2,7 @@
 # One command in the project's environment, for short checks that should not
 # run on the login node. CPU only unless the job asks for a GPU.
 #
-#   qsub -v CMD="python scripts/check_appearance.py ~/scratch/cache/kubric_obj48" scripts/run.pbs
+#   qsub -v CMD="python scripts/check_model.py" scripts/run.pbs
 #
 #PBS -N run
 #PBS -l select=1:ncpus=4:mem=16gb

@@ -178,6 +178,20 @@ def clip_mean(values: list[torch.Tensor]) -> float:
     return torch.cat(values).nanmean().item()
 
 
+def clip_spread(values: list[torch.Tensor], draws: int = 1000) -> float:
+    """How far luck in which clips were drawn moves `clip_mean`: half the width
+    of the middle 95% of the means of the clips drawn again with replacement.
+    Two runs on the same clips that differ by less are not told apart."""
+    v = torch.cat(values).float()
+    v = v[~v.isnan()]
+    if len(v) < 2:
+        return float("nan")
+    g = torch.Generator().manual_seed(0)
+    means = v[torch.randint(len(v), (draws, len(v)), generator=g)].mean(1)
+    lo, hi = means.quantile(torch.tensor([0.025, 0.975]))
+    return ((hi - lo) / 2).item()
+
+
 def error_and_motion(pred: torch.Tensor, gt: torch.Tensor, visible: torch.Tensor,
                      intrinsics: torch.Tensor, extrinsics: torch.Tensor, query_t: torch.Tensor):
     """For every visible (point, frame) but its query frame, flat: the error

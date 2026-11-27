@@ -3,7 +3,7 @@
 # dense reference, on the old Kubric and our Kubric clips drawn alike (the
 # first cache's val split validates and picks best.pt: the old Kubric's, as
 # every run before). ARGS holds what the experiment changes.
-# The tests every checkpoint gets (scripts/after_training.pbs) run at the end,
+# The standard test (scripts/standard_test.pbs) runs at the end,
 # on the same GPU.
 #
 #   qsub -v OUT=fzP_name,ARGS="--steps 2000" scripts/train.pbs
@@ -46,4 +46,4 @@ $LAUNCH genpoint3d.train.main --cache $(printf "$ROOT/%s " $CACHE) --frames-cach
   --init $INIT --fine-init $ROOT/weights/tapip3d_finder.pt $ARGS
 
 echo "=== TRAIN DONE ==="
-PBS_JOBNAME=after_training CKPT=outputs/$OUT/best.pt bash scripts/after_training.pbs
+PBS_JOBNAME=$OUT.standard CKPT=outputs/$OUT/best.pt bash scripts/standard_test.pbs

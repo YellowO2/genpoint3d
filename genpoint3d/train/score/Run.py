@@ -8,7 +8,7 @@ from pathlib import Path
 import torch
 
 from genpoint3d.train.Settings import Settings
-from genpoint3d.train.data.ClipDataset import ClipDataset
+from genpoint3d.train.data.ClipDataset import ClipDataset, answer_data
 from genpoint3d.train.model.PointDiT import PointDiT
 from genpoint3d.train.model.build_model import build_model
 from genpoint3d.train.score.ScoreSettings import ScoreSettings
@@ -38,7 +38,7 @@ class Run:
         if not clips:
             raise SystemExit("no cached clips to score")
         return ClipDataset(clips, points or self.settings.points, resample=False, frames=Path(frames),
-                           query_before=query_before)
+                           query_before=query_before, **answer_data(self.settings))
 
     @property
     def spawn_gap(self) -> float:

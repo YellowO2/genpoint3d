@@ -1,10 +1,8 @@
 """Batches of a run's clips: an endless stream to train on, and val passes."""
 
-from pathlib import Path
-
 from torch.utils.data import DataLoader, WeightedRandomSampler
 
-from genpoint3d.train.data.ClipDataset import ClipDataset
+from genpoint3d.train.data.ClipDataset import ClipDataset, answer_data
 from genpoint3d.train.data.Clips import Clips
 
 
@@ -18,8 +16,7 @@ class Loaders:
         served = settings.points
         if getattr(settings, "imagine", 0):
             # Only the asked points are served: the model adds the rest as the clip goes.
-            how_data.update(objects=Path(settings.objects).expanduser(), assets=Path(settings.assets).expanduser(),
-                            slots=settings.imagine, asked=0)
+            how_data.update(answer_data(settings), asked=0)
             served = settings.asked
         drawn = (dict(sampler=WeightedRandomSampler(clips.weights, len(clips.train)))
                  if clips.weights else dict(shuffle=True))
