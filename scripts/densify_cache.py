@@ -3,7 +3,7 @@ A copy of a feature cache with every true track a clip has, not 256 of them.
 
 Kubric gives 2048 tracks a clip; the cache kept 256 visible in frame 0. A
 model that groups points into rigid pieces needs many on each piece
-(docs/tasks/rigid-motion-2026-10-30.md). Each clip here keeps everything of
+(the rigid-motion note, in git before 27 Nov). Each clip here keeps everything of
 the source clip that does not depend on which points there are -- the DINOv3
 patch tokens, the patch positions, the cameras, the scale -- and takes every
 track visible in frame 0 from the raw data, read and reframed exactly as the

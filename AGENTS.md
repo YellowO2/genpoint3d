@@ -2,7 +2,7 @@
 
 ## The goal
 
-One model that tracks points in 3D and forecasts them, by keeping the world stored as a game's and playing it with a physics engine. The design is docs/ideas.md, the steps docs/todo.md.
+One model that tracks points in 3D and forecasts them, by keeping the world stored as a game's and playing it with a physics engine. The design is docs/design.md, the steps docs/todo.md, what cost us time once docs/lessons.md.
 
 ## The loop
 
@@ -10,7 +10,7 @@ One model that tracks points in 3D and forecasts them, by keeping the world stor
 2. Make one change from the last kept run.
 3. Run it. Short checks by default; a long run or a new training setting only on the user's say.
 4. Score it with the standard test.
-5. Add one row to results.tsv, marked keep or discard. A longer story, if any, goes in docs/tasks/runs.md.
+5. Add one row to results.tsv, marked keep or discard. A check that trains nothing gets a row too, test "check", its answer in the verdict. docs/runs.md is the history before results.tsv; nothing new goes there.
 
 A new piece of the design is first trained on one clip, which it should fit almost perfectly, before any real run.
 
@@ -33,5 +33,5 @@ One row per run, tab-separated: date, commit, test, run, step, the five scores w
 - After queuing a job, check it early (about 30 min in), then every hour.
 - Measure the exact cause before fixing anything.
 - One definition per concept; replaced code is deleted, not kept behind a flag.
-- Commits are the user's alone: no co-author lines. Add files by name. Never commit genpoint3d/train/data/check_target_scale.py, docs/weekly_reports/ or docs/design.md.
+- Commits are the user's alone: no co-author lines. Add files by name. Never commit genpoint3d/train/data/check_target_scale.py or docs/weekly_reports/.
 - Answers short and plain, the main point first.

@@ -1,4 +1,4 @@
-# Gotchas
+# Lessons
 
 Things that cost real time. Written down so they only cost it once.
 

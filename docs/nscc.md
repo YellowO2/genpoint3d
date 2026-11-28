@@ -12,6 +12,12 @@
 - Compute nodes have internet and pip, but no git: clone or pull on the login node.
 - ~/scratch deletes files not read for a month.
 
+## Setting up from scratch
+
+- DINOv3 is gated: accept its terms on Hugging Face (facebook/dinov3-vits16-pretrain-lvd1689m), make a read token, then `hf auth login` on NSCC.
+- `git clone https://github.com/YellowO2/genpoint3d.git` into ~/scratch; make the venv at ~/scratch/venvs/fyp and `pip install -e .` from the repo.
+- $SCRATCH is unset there: write ~/scratch.
+
 ## Places
 
 - Repo: ~/scratch/genpoint3d

@@ -1,4 +1,4 @@
-# Run tracker
+# Run tracker (history to 27 Nov 2026; runs since are rows of results.tsv)
 
 Fast setup unless noted: 24-frame Kubric clips, 128 points, 2,500 steps,
 batch 8. Score: APD on visible moving points (val), higher is better.

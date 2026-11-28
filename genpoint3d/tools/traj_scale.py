@@ -38,5 +38,5 @@ TRAJ_SCALE = 0.8344  # 200 Kubric clips, 3.2M visible coords, --norm-mode median
 # 14% of an absolute trajectory's magnitude is motion -- the rest is static
 # scene layout. Reusing the absolute constant would leave the target at std
 # ~0.12 against unit-variance noise, which is the `-x0` failure recorded in
-# docs/misc.md.
+# docs/lessons.md.
 TRAJ_SCALE_DISP = 0.0992
