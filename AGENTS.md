@@ -25,6 +25,7 @@ One row per run, tab-separated: date, commit, test, run, step, the five scores w
 ## Where things are
 
 - Code: genpoint3d/. Live scripts: scripts/. One-off checks are deleted once their answer is written down; git keeps them.
+- Laptop (`ssh omen`, RTX 4060 8 GB, for one-clip checks): the code at ~/genpoint3d, copied from the Mac with rsync; venv ~/venvs/fyp; raw Kubric clips 0-99 at ~/data/kubric. Run python from ~/genpoint3d, not ~.
 - NSCC: the code at ~/scratch/genpoint3d; each run's checkpoints and scores in its outputs/<run>/, its log at ~/scratch/<run>.live.log. How to get in and submit jobs: docs/nscc.md.
 
 ## Rules
@@ -35,5 +36,5 @@ One row per run, tab-separated: date, commit, test, run, step, the five scores w
 - One definition per concept; replaced code is deleted, not kept behind a flag.
 - No comments or docstrings in code. Names and plain structure say what it does; code that seems to need a comment gets renamed or simplified instead. The one exception: a short line saying which box of the design diagram a file or function is.
 - Fail loudly: no try/except that hides an error, no quiet default when something is missing.
-- Commits are the user's alone: no co-author lines. Add files by name. Never commit genpoint3d/train/data/check_target_scale.py or docs/weekly_reports/.
+- Commits are the user's alone: no co-author lines. Add files by name. Never commit docs/weekly_reports/.
 - Answers short and plain, the main point first.

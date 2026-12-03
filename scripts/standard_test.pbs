@@ -8,6 +8,8 @@
 # row for results.tsv, also written to the run's folder as row.tsv.
 #
 #   qsub -v CKPT=outputs/RUN/best.pt scripts/standard_test.pbs
+# The number to report, once, at the end: the same test on the held-out test clips (sequences 3500+), which chose nothing:
+#   qsub -v CKPT=...,CLIPS=cache/kubric_test,FRAMES=cache/kubric_test_frames384 scripts/standard_test.pbs
 #
 #PBS -N standard_test
 #PBS -l select=1:ncpus=8:ngpus=1:mem=32gb
@@ -27,7 +29,7 @@ source $ROOT/venvs/fyp/bin/activate
 export PYTHONPATH=$PWD
 CKPT=${CKPT:?}
 OUT=$(dirname $CKPT)
-KUBRIC="--cache $ROOT/fit_check/std_fyP_0/val --frames-cache $ROOT/cache/kubric_frames384 --points 256"
+KUBRIC="--cache $ROOT/${CLIPS:-fit_check/std_fyP_0/val} --frames-cache $ROOT/${FRAMES:-cache/kubric_frames384} --points 256"
 REAL=$ROOT/tapvid3d/pstudio_cache
 quiet() { grep -v "Warn\|warn" || true; }
 headline() { sed -n '/headline/,/^$/p'; }
