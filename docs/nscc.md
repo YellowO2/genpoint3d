@@ -30,25 +30,7 @@
 - GPU: add `-l select=1:ncpus=16:ngpus=1:mem=64gb -l walltime=02:00:00`.
 - `qstat -u $USER` lists jobs, `qdel <id>` stops one, `qstat -Q` shows how busy each queue is.
 - A job's output: ~/scratch/<job name>.live.log, written as it runs.
-
-A job script, as scripts/run.pbs:
-
-```
-#!/bin/bash
-#PBS -N run
-#PBS -l select=1:ncpus=4:mem=16gb
-#PBS -l walltime=00:20:00
-#PBS -q normal
-#PBS -P personal-yhuang01
-#PBS -j oe
-#PBS -o /home/users/ntu/yhuang01/run.log
-
-set -euo pipefail
-ROOT=$HOME/scratch
-cd $ROOT/genpoint3d
-exec > >(tee -a $ROOT/${PBS_JOBNAME:-job}.live.log) 2>&1
-module load python/3.11.7-gcc11
-source $ROOT/venvs/fyp/bin/activate
-eval "${CMD:?set CMD, the command to run}"
-echo "=== RUN DONE ==="
-```
+- Every job script carries `-q normal -P personal-yhuang01`: `-q ai` rejects personal projects, and a job without `-P` is rejected. Inside normal, the resources asked pick the queue: 1 GPU and over 2 h goes to g1 (up to 24 h), up to 4 GPUs and 2 h to gdev, CPU only to q1 or qdev.
+- Walltime is a cap, not a reservation, but going past it kills the job.
+- `myprojects` shows the SU left.
+- A new job script starts from scripts/run.pbs, which every job's header copies.

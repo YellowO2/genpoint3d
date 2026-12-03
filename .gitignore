@@ -15,9 +15,6 @@ __pycache__/
 .vscode/
 
 
-# Copyrighted paper text — kept local, not redistributed
-/docs/refs/
-
 # Rerun recordings and track videos, rendered from checkpoints and re-creatable at will.
 *.rrd
 /renders/
@@ -35,4 +32,4 @@ __pycache__/
 /references/*/paper.txt
 
 # Weekly reports rendered from their Markdown (scripts/render_report.py).
-/docs/weekly_reports/*.html
+/docs/weekly_reports/

@@ -1,6 +1,6 @@
 #!/bin/bash
 # The published TAPIP3D checkpoint on the TAPVid-3D half-clips that
-# tapvid3d_score.pbs scores our model on: the same frames, queries, DA3 depth
+# standard_test.pbs scores our model on: the same frames, queries, DA3 depth
 # and intrinsics (scripts/ref_tapip3d.py --raw-kind tapvid3d), scored by
 # scripts/score_ref_preds.py with evaluate.py's own scorer (--points 500, as
 # our checkpoints were scored; every half-clip holds at most 8 queries).

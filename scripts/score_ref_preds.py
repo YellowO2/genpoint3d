@@ -66,7 +66,7 @@ def main() -> int:
                          f" ({' '.join(missing[:5])})")
     loader = DataLoader(ClipDataset(clips, args.points or 2**31, resample=False),
                         batch_size=1, shuffle=False, num_workers=4)
-    # evaluate.py's scoring rules at their defaults, as tapvid3d_score.pbs ran it.
+    # evaluate.py's scoring rules at their defaults, as standard_test.pbs ran it.
     device = torch.device("cpu")
     judging = ScoreSettings(device=device, scaling="median")
 
