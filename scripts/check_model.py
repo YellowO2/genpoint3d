@@ -225,13 +225,12 @@ print(f"imagine: six imagined points, four at the answer's corners shuffled: kep
       f"(want [0, 1, 2, 3] as [2, 0, 3, 1])")
 print(f"  a second body on the same object, a piece of it: {len(one.match(1, 0, corners + 0.01)[0])} true points (want 0); "
       f"corners joined, 1-0, 2-1, 0-2: {one.joined(torch.tensor([1, 2, 0]), torch.tensor([0, 1, 2])).tolist()} (want [True, True, False])")
-from genpoint3d.tools.kubric_models import FLIP, floor, turns
+from genpoint3d.tools.kubric_models import floor, from_first_camera, to_first_camera
 
 o = {"camera_quaternions": torch.tensor([[0.9, 0.3, -0.2, 0.25]]).numpy(), "camera_positions": torch.tensor([[1.0, -6.0, 3.0]]).numpy()}
 o["camera_quaternions"] /= (o["camera_quaternions"] ** 2).sum() ** 0.5
 on_floor = torch.cat([torch.rand(50, 2).double() * torch.tensor([4.0, 3.0]).double() - 1, torch.zeros(50, 1).double()], -1).numpy()
-turn0, at0 = turns(o["camera_quaternions"][0].astype("float64")), o["camera_positions"][0].astype("float64")
-back = (floor(o, ((on_floor - at0) @ turn0) @ FLIP) @ FLIP) @ turn0.T + at0
+back = from_first_camera(o, floor(o, to_first_camera(o, on_floor)))
 print(f"  the floor's corners from points on it: height {abs(back[:, 2]).max():.1e} (want 0), x from {back[:, 0].min():.2f} to "
       f"{back[:, 0].max():.2f} (want {on_floor[:, 0].min():.2f} to {on_floor[:, 0].max():.2f})")
 m = WorldModel(dim=32, depth=1, num_heads=2, mlp_mult=2, feat_dim=F, cross_window=4, fine_neigh=4, group_dim=4, patch=4, slots=6)

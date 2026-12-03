@@ -28,10 +28,7 @@ import cv2
 import numpy as np
 
 from genpoint3d.prepare.KubricSample import KubricSample
-
-
-# Kubric/Blender camera axes -> OpenCV camera axes (X right, Y down, Z forward).
-_AXIS_FLIP = np.diag(np.array([1.0, -1.0, -1.0, 1.0], dtype=np.float32))
+from genpoint3d.tools.kubric_models import FLIP
 
 
 # A clip is 48 small files, and on a network filesystem (NSCC's Lustre) each
@@ -129,7 +126,7 @@ class KubricSequenceDataset:
 
         The same numbers `KubricSequenceDataset.__getitem__` puts in `.depths`,
         through the same functions, for callers that need geometry only
-        (`scripts/recache_xyz.py`).
+        (`scripts/cache_frames.py`).
         """
         seq_dir = os.path.join(root_dir, seq_id)
         data = np.load(os.path.join(seq_dir, f"{seq_id}.npy"), allow_pickle=True).item()
@@ -181,7 +178,7 @@ class KubricSequenceDataset:
 
         # matrix_world (camera-to-world, Blender axes) -> extrinsics (world-to-camera, OpenCV axes)
         extrinsics = np.linalg.inv(data["matrix_world"]).astype(np.float32)
-        extrinsics = np.einsum("ij,tjk->tik", _AXIS_FLIP, extrinsics)
+        extrinsics[:, :3] = np.einsum("ij,tjk->tik", FLIP, extrinsics[:, :3])
 
         visibility = ~occluded  # True = visible
         visibility &= (coords[..., 0] >= 0) & (coords[..., 0] < W) & (coords[..., 1] >= 0) & (coords[..., 1] < H)
@@ -206,7 +203,6 @@ class KubricSequenceDataset:
         query_t = query_t[chosen]
         segment = data["segment"][chosen] if "segment" in data else None
         centre_3d = data["centre_3d"].transpose(1, 0, 2)[:, chosen] if "centre_3d" in data else None
-        query_points_3d = traj_3d[query_t, np.arange(len(chosen))]  # 3D position at each query
 
         return KubricSample(
             seq_id=seq_id,
@@ -217,24 +213,7 @@ class KubricSequenceDataset:
             visibility=visibility,
             intrinsics=intrinsics,
             extrinsics=extrinsics,
-            query_points_3d=query_points_3d,
             query_t=query_t.astype(np.int64),
             segment=segment,
             centre_3d=centre_3d,
         )
-
-
-if __name__ == "__main__":
-    import sys
-    root = sys.argv[1] if len(sys.argv) > 1 else "local/data/kubric_test"
-    ds = KubricSequenceDataset(root, num_query_points=256)
-    print(f"Found {len(ds)} sequences: {ds.seq_ids}")
-    sample = ds[0]
-    print("seq_id:", sample.seq_id)
-    print("frames:", sample.frames.shape, sample.frames.dtype)
-    print("depths:", sample.depths.shape, "range:", sample.depths.min(), sample.depths.max())
-    print("traj_3d:", sample.traj_3d.shape)
-    print("coords_2d:", sample.coords_2d.shape)
-    print("visibility:", sample.visibility.shape, "fraction visible:", sample.visibility.mean())
-    print("intrinsics[0]:\n", sample.intrinsics[0])
-    print("extrinsics[0]:\n", sample.extrinsics[0])

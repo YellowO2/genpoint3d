@@ -30,10 +30,9 @@ import torch.nn.functional as F
 sys.path.insert(0, str(Path(__file__).parent))
 from cache_frames import cell_depth  # noqa: E402
 from genpoint3d.CachedClip import CachedClip  # noqa: E402
-from genpoint3d.ScaleStats import ScaleStats  # noqa: E402
 from genpoint3d.prepare.VisualEncoder import VisualEncoder  # noqa: E402
 from genpoint3d.prepare.tools.geometry import batch_unproject  # noqa: E402
-from genpoint3d.tools.feature_lookup import id_cards, sample_at  # noqa: E402
+from genpoint3d.tools.feature_lookup import id_cards  # noqa: E402
 
 RES = 384
 
@@ -81,10 +80,10 @@ for src in sorted(Path(args.src).glob("*.npz")):
         clip = CachedClip(
             seq_id=seq, traj=tracks, anchor=anchor, visibility=vis, query_uv=uv.clone(), query_t=q_t, hw=(H, W),
             intrinsics=K.expand(T, 3, 3).clone(), extrinsics=torch.eye(4).expand(T, 4, 4).clone(),
-            stats=ScaleStats.measure(pointmap), context=VisualEncoder.tokens(feat).half(),
+            context=VisualEncoder.tokens(feat).half(),
             id_card=id_cards(VisualEncoder.tokens(feat), q_t, uv, (H, W)).half(),
             patch_xyz=VisualEncoder.patch_centre_xyz(pointmap, encoder.grid).float(),
-            points=len(q_t), feat_dim=encoder.dim, image_size=RES)
+            feat_dim=encoder.dim)
         torch.save(clip.to_dict(), dst / f"{seq}.pt")
         np.save(fdst / f"{seq}.npy", small)
         np.save(fdst / f"{seq}.depth.npy", cells)
@@ -106,11 +105,10 @@ for src in sorted(Path(args.src).glob("*.npz")):
                 seq_id=seq, traj=tracks[o][:, idx], anchor=anchor.clone(), visibility=vis[o][:, idx],
                 query_uv=uv.clone(), hw=(H, W), intrinsics=K.expand(len(order), 3, 3).clone(),
                 extrinsics=torch.eye(4).expand(len(order), 4, 4).clone(),
-                stats=ScaleStats.measure(pointmap[o]),
                 context=VisualEncoder.tokens(feat[o]).half(),
-                id_card=sample_at(feat[q:q + 1], uv[None], (H, W))[0].half(),
+                id_card=id_cards(VisualEncoder.tokens(feat), torch.full_like(idx, q), uv, (H, W)).half(),
                 patch_xyz=VisualEncoder.patch_centre_xyz(pointmap[o], encoder.grid).float(),
-                points=len(idx), feat_dim=encoder.dim, image_size=RES)
+                feat_dim=encoder.dim)
             torch.save(clip.to_dict(), dst / f"{seq}.pt")
             np.save(fdst / f"{seq}.npy", small[order])
             np.save(fdst / f"{seq}.depth.npy", cells[order])

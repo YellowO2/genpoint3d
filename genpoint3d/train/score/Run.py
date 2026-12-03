@@ -11,8 +11,6 @@ from genpoint3d.train.Settings import Settings
 from genpoint3d.train.data.ClipDataset import ClipDataset, answer_data
 from genpoint3d.train.model.PointDiT import PointDiT
 from genpoint3d.train.model.build_model import build_model
-from genpoint3d.train.score.ScoreSettings import ScoreSettings
-from genpoint3d.train.tools.farthest_first import GAP
 
 
 @dataclass
@@ -39,14 +37,3 @@ class Run:
             raise SystemExit("no cached clips to score")
         return ClipDataset(clips, points or self.settings.points, resample=False, frames=Path(frames),
                            query_before=query_before, **answer_data(self.settings))
-
-    @property
-    def spawn_gap(self) -> float:
-        return vars(self.settings).get("spawn_gap", GAP)
-
-    def judging(self, device: torch.device, cutoff: int = 0, **kw) -> ScoreSettings:
-        """Scoring with the run's own refinement and spawning, from `cutoff` (0: every frame has its image)."""
-        s = self.settings
-        return ScoreSettings(device=device, amp=device.type == "cuda", window=s.window, overlap=s.overlap, schedule=s.schedule,
-                             cutoff=cutoff, spawn_gap=self.spawn_gap,
-                             rounds=s.rounds if vars(s).get("world") else 0, **kw)

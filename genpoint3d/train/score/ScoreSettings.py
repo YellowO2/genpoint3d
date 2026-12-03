@@ -22,3 +22,10 @@ class ScoreSettings:
     cutoff: int = 0               # frames from here on get no image; 0 = none
     fill: int = 0                 # points are added up to this many; 0 = none added
     spawn_gap: float = GAP        # the run's
+
+    @classmethod
+    def of_run(cls, settings, device: torch.device, amp: bool, cutoff: int, **kw) -> "ScoreSettings":
+        world = getattr(settings, "world", 0)
+        return cls(device=device, amp=amp, window=settings.window, overlap=settings.overlap, schedule=settings.schedule,
+                   cutoff=cutoff, spawn_gap=getattr(settings, "spawn_gap", GAP),
+                   rounds=settings.rounds if world else 0, **kw)

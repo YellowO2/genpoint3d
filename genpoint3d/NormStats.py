@@ -22,15 +22,3 @@ class NormStats:
     def apply(self, pts: torch.Tensor) -> torch.Tensor:
         """(..., 3) metric -> (..., 3) scene-normalised. For geometry."""
         return (pts - self.mean) / self.scale
-
-    def invert(self, pts: torch.Tensor) -> torch.Tensor:
-        """(..., 3) scene-normalised -> (..., 3) metric."""
-        return pts * self.scale + self.mean
-
-    def apply_traj(self, pts: torch.Tensor) -> torch.Tensor:
-        """(..., 3) metric -> (..., 3) model units. For the denoising target."""
-        return self.apply(pts) / self.traj_scale
-
-    def invert_traj(self, pts: torch.Tensor) -> torch.Tensor:
-        """(..., 3) model units -> (..., 3) metric."""
-        return self.invert(pts * self.traj_scale)

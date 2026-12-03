@@ -105,25 +105,34 @@ def moves(o) -> np.ndarray:
     return (np.linalg.norm(p - p[:, :1], axis=-1).max(1) > MOVED) if len(p) else np.zeros(0, bool)
 
 
+def first_camera(o) -> tuple[np.ndarray, np.ndarray]:
+    return turns(o["camera_quaternions"][0].astype(np.float64)), o["camera_positions"][0].astype(np.float64)
+
+
+def to_first_camera(o, world: np.ndarray) -> np.ndarray:
+    turn0, at0 = first_camera(o)
+    return ((world - at0) @ turn0) @ FLIP
+
+
+def from_first_camera(o, seen: np.ndarray) -> np.ndarray:
+    turn0, at0 = first_camera(o)
+    return (seen @ FLIP) @ turn0.T + at0
+
+
 def poses(o) -> tuple[np.ndarray, np.ndarray]:
     """Each of a clip's objects `o` in every frame, seen from the first frame's camera, in metres: its turn
     (O, T, 3, 3) and the place of its origin (O, T, 3), so a point on it at `x` in frame s is at
     turn[t] @ turn[s].T @ (x - place[s]) + place[t] in frame t."""
-    turn0, at0 = turns(o["camera_quaternions"][0].astype(np.float64)), o["camera_positions"][0].astype(np.float64)
-    to_cam = FLIP @ turn0.T
-    turn = np.einsum("ij,otjk->otik", to_cam, turns(o["quaternions"].astype(np.float64)))
-    place = (o["positions"].astype(np.float64) - at0) @ to_cam.T
-    return turn, place
+    turn = np.einsum("ij,otjk->otik", FLIP @ first_camera(o)[0].T, turns(o["quaternions"].astype(np.float64)))
+    return turn, to_first_camera(o, o["positions"].astype(np.float64))
 
 
 def floor(o, ground: np.ndarray) -> np.ndarray:
     """(4, 3) the floor as a game's flat body: the corners of the rectangle on Kubric's floor (z = 0) that holds
     `ground` (P, 3), the clip's floor points in metres seen from its first frame's camera, in that camera."""
-    turn0, at0 = turns(o["camera_quaternions"][0].astype(np.float64)), o["camera_positions"][0].astype(np.float64)
-    world = (ground.astype(np.float64) @ FLIP) @ turn0.T + at0
+    world = from_first_camera(o, ground.astype(np.float64))
     (x0, y0), (x1, y1) = world[:, :2].min(0), world[:, :2].max(0)
-    corners = np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]])
-    return ((corners - at0) @ turn0) @ FLIP
+    return to_first_camera(o, np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]]))
 
 
 def answer(o, home: Path, cells: int, most: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -132,7 +141,6 @@ def answer(o, home: Path, cells: int, most: int) -> tuple[np.ndarray, np.ndarray
     clip's objects (scripts/movi_objects.py's). The corners (T, V, 3) of all its objects, each one's object
     (V,), 1 the first as in the clip's segments, and the bars (E, 2) between them. An object's corners are
     `thinned` to `cells` across; one with more than `most` keeps those farthest apart, and the bars among them."""
-    turn0, at0 = turns(o["camera_quaternions"][0].astype(np.float64)), o["camera_positions"][0].astype(np.float64)
     places, of, bars, count = [], [], [], 0
     for k, name in enumerate(o["asset"].tolist()):
         corners, walls = thinned(*shape(name, home, float(o["scale"][k])), cells)
@@ -142,7 +150,7 @@ def answer(o, home: Path, cells: int, most: int) -> tuple[np.ndarray, np.ndarray
         pairs = {tuple(sorted((int(new[a]), int(new[b])))) for f in walls for a, b in ((f[0], f[1]), (f[1], f[2]), (f[2], f[0]))
                  if new[a] >= 0 and new[b] >= 0}
         world = np.einsum("tij,vj->tvi", turns(o["quaternions"][k].astype(np.float64)), corners[keep]) + o["positions"][k][:, None]
-        places.append(((world - at0) @ turn0) @ FLIP)
+        places.append(to_first_camera(o, world))
         of.append(np.full(len(keep), k + 1))
         bars += [(a + count, b + count) for a, b in sorted(pairs)]
         count += len(keep)

@@ -9,16 +9,10 @@ One file per clip, written as it goes. A run that dies partway keeps
 everything finished so far and resumes on the next submission, and training
 can start on a partial set.
 
-Caveat: the cached normalisation uses statistics from the WHOLE clip, not just
-the observed frames. That is a small future-leak. It is acceptable right now
-because the first experiment is pure TRACKING -- every frame keeps its image,
-so T_C = T and there is no "future" being withheld. Revisit before training
-with random cutoffs.
-
-Visual features are cached in fp16 at 384px (the resolution the paper's own
-ablations use, §3.4), RAW at the backbone's 384-wide output. Re-encoding them
-every epoch would dominate training time; projecting them before caching would
-freeze a layer that has to learn. About 11 MB per clip, 37 GB for 3500.
+Visual features are cached in fp16 at 384px, RAW at the backbone's 384-wide
+output. Re-encoding them every epoch would dominate training time; projecting
+them before caching would freeze a layer that has to learn. About 11 MB per
+clip, 37 GB for 3500.
 
 Run:  python -m genpoint3d.prepare.main --root DATA --out local/cache/kubric --features
 """
@@ -39,9 +33,9 @@ def prepare(settings: Settings):
     encoder = open_encoder(settings, pending)
     progress = Progress(pending)
     for n, raw in pending.readable():
-        inputs = transform(raw, num_context_frames=len(raw.frames))
+        inputs = transform(raw)
         pointmap = unproject_depths(inputs)
-        clip = describe_clip(inputs, pointmap, settings)
+        clip = describe_clip(inputs)
         clip = encode_clip(clip, inputs, pointmap, encoder)
         save_clip(clip, settings)
         progress.tick(n)

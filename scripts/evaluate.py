@@ -13,6 +13,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from genpoint3d.train.score.Run import Run
+from genpoint3d.train.score.ScoreSettings import ScoreSettings
 from genpoint3d.train.score.Tally import HEADLINE
 from genpoint3d.train.score.main import score
 from genpoint3d.train.score.track_scores import QUERY_SIDE_KEYS
@@ -118,9 +119,9 @@ def main() -> int:
 
     t0 = time.time()
     per_frame = per_frame_apd(run, loader, device) if args.per_frame else None
-    judging = run.judging(device, cutoff=args.eval_cutoff, space=args.space, oracle_axis=args.oracle_axis,
-                          scaling=args.scaling, min_motion_px=args.min_motion_px,
-                          fill=args.fill)
+    judging = ScoreSettings.of_run(run.settings, device, device.type == "cuda", args.eval_cutoff, space=args.space,
+                                   oracle_axis=args.oracle_axis, scaling=args.scaling, min_motion_px=args.min_motion_px,
+                                   fill=args.fill)
     m = score(run.model, loader, judging, split="test")
     print(f"\nscored in {(time.time() - t0) / 60:.1f} min\n", flush=True)
 

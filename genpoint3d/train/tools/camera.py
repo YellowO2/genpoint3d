@@ -46,3 +46,15 @@ def unproject(uv: torch.Tensor, z: torch.Tensor, proj: torch.Tensor) -> torch.Te
     inv = torch.linalg.inv(proj[..., :3].double())                     # (B, T, 3, 3)
     pos = torch.einsum("btij,btnj->btni", inv, q - proj[:, :, None, :, 3].double())
     return pos.to(uv.dtype)
+
+
+def to_camera(pts: torch.Tensor, extrinsics: torch.Tensor) -> torch.Tensor:
+    return torch.einsum("...ij,...nj->...ni", extrinsics[..., :3, :3], pts) + extrinsics[..., None, :3, 3]
+
+
+def to_pixels(cam: torch.Tensor, intrinsics: torch.Tensor) -> torch.Tensor:
+    fx, fy = intrinsics[..., 0, 0], intrinsics[..., 1, 1]
+    cx, cy = intrinsics[..., 0, 2], intrinsics[..., 1, 2]
+    z = cam[..., 2].abs().clamp(min=1e-6)
+    return torch.stack([fx[..., None] * cam[..., 0] / z + cx[..., None],
+                        fy[..., None] * cam[..., 1] / z + cy[..., None]], dim=-1)

@@ -16,7 +16,7 @@ better.
 | 7 | `run7_30k` | `a13f19b` | 30000 | **0.3880** | — | same as run 6, 30k steps instead of 12k |
 | 8 | `run8_bidir` | `a13f19b` | 30000 | 0.3750 | — | `--causal 0`: a frame may attend to later frames |
 
-`compare.png` overlays every run: `python runs/plot.py runs/*.json`
+`compare.png` overlays every run: `python scripts/plot_log.py runs/*.json --out runs/compare.png`
 Legend labels are positional -- run 1 is the first file on the command line.
 
 † Scored before `81c5900`, which taught `evaluate.py` to read `target`,

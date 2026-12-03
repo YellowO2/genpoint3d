@@ -1,6 +1,6 @@
 # Design
 
-What the model is and why. None of it is final: where an idea here looks wrong or weaker than another, say so.
+This describes a general idea of the model design. None of it is final. Voice out if an idea here looks wrong or weaker.
 
 ## Goal
 

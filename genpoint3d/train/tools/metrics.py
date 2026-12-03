@@ -11,9 +11,10 @@ from typing import Optional
 
 import torch
 
-# Their pixel thresholds, and the fixed-metric alternative in metres.
+from genpoint3d.train.tools.camera import to_camera, to_pixels
+
+# Their pixel thresholds.
 THRESHOLDS = (1, 2, 4, 8, 16)
-PIXEL_TO_FIXED_METRIC_THRESH = {1: 0.01, 2: 0.04, 4: 0.16, 8: 0.64, 16: 2.56}
 
 # The hidden-point scores, beside their last-seen baseline.
 HIDDEN_KEYS = ("apd_hidden", "apd_hidden_lastseen", "apd_moving_hidden", "apd_moving_hidden_lastseen")
@@ -35,24 +36,6 @@ def resize_intrinsics(K: torch.Tensor, hw, short_side: int = 256) -> torch.Tenso
     K = K.clone()
     K[..., :2, :] *= short_side / min(hw)
     return K
-
-
-def _to_camera_t(pts: torch.Tensor, extrinsics: torch.Tensor) -> torch.Tensor:
-    """(B,T,N,3) points in the frame-0 camera -> in each frame's own camera,
-    where the threshold's depth is measured."""
-    R = extrinsics[..., :3, :3]                     # (B, T, 3, 3)
-    t = extrinsics[..., :3, 3]                      # (B, T, 3)
-    return torch.einsum("btij,btnj->btni", R, pts) + t[:, :, None]
-
-
-def _project(pts: torch.Tensor, intrinsics: torch.Tensor) -> torch.Tensor:
-    """(B,T,N,3) points in their own frame's camera -> (B,T,N,2) pixels,
-    blind to a global scale, so the 2D score leaves depth error out."""
-    fx, fy = intrinsics[..., 0, 0], intrinsics[..., 1, 1]
-    cx, cy = intrinsics[..., 0, 2], intrinsics[..., 1, 2]
-    z = pts[..., 2].abs().clamp(min=1e-6)
-    return torch.stack([fx[..., None] * pts[..., 0] / z + cx[..., None],
-                        fy[..., None] * pts[..., 1] / z + cy[..., None]], dim=-1)
 
 
 def _scale_factor(pred: torch.Tensor, gt: torch.Tensor, valid: torch.Tensor,
@@ -88,7 +71,7 @@ def motion_px(gt: torch.Tensor, visible: torch.Tensor, intrinsics: torch.Tensor,
               query_t: Optional[torch.Tensor] = None) -> torch.Tensor:
     """(B, N) how far each point ever gets from its query position (frame 0
     without `query_t`) while visible, in the metric's pixels."""
-    gt_cam = _to_camera_t(gt, extrinsics) if extrinsics is not None else gt
+    gt_cam = to_camera(gt, extrinsics) if extrinsics is not None else gt
     mult = metres_per_px(gt_cam, intrinsics)
     start = gt[:, :1] if query_t is None else at_query(gt, query_t)
     disp = (gt - start).norm(dim=-1) / mult                       # (B, T, N)
@@ -104,7 +87,6 @@ def tapvid3d_metrics(
     extrinsics: Optional[torch.Tensor] = None,
     pred_visible: Optional[torch.Tensor] = None,
     scaling: str = "median",
-    use_fixed_metric_threshold: bool = False,
     space: str = "3d",
     per_clip: bool = False,
 ) -> dict:
@@ -124,13 +106,13 @@ def tapvid3d_metrics(
     pred = pred * _scale_factor(pred, gt, visible, scaling)
 
     # Depth for the threshold: the z of each point in the camera that sees it.
-    gt_cam = _to_camera_t(gt, extrinsics) if extrinsics is not None else gt
+    gt_cam = to_camera(gt, extrinsics) if extrinsics is not None else gt
     multiplier = metres_per_px(gt_cam, intrinsics)                # (B, T, N)
 
     if space == "2d":
-        pred_cam = _to_camera_t(pred, extrinsics) if extrinsics is not None else pred
-        dist_sq = (_project(pred_cam, intrinsics)
-                   - _project(gt_cam, intrinsics)).pow(2).sum(-1)
+        pred_cam = to_camera(pred, extrinsics) if extrinsics is not None else pred
+        dist_sq = (to_pixels(pred_cam, intrinsics)
+                   - to_pixels(gt_cam, intrinsics)).pow(2).sum(-1)
         multiplier = torch.ones_like(multiplier)
     else:
         dist_sq = (pred - gt).pow(2).sum(-1)                      # (B, T, N)
@@ -138,10 +120,7 @@ def tapvid3d_metrics(
 
     out, fracs, jaccards = {}, [], []
     for thresh in THRESHOLDS:
-        pw = (torch.full_like(multiplier, PIXEL_TO_FIXED_METRIC_THRESH[thresh])
-              if use_fixed_metric_threshold and space == "3d"
-              else thresh * multiplier)
-        within = dist_sq < pw.pow(2)
+        within = dist_sq < (thresh * multiplier).pow(2)
         correct = within & visible
 
         frac = correct.flatten(1).sum(1) / n_visible
@@ -197,7 +176,7 @@ def error_and_motion(pred: torch.Tensor, gt: torch.Tensor, visible: torch.Tensor
     """For every visible (point, frame) but its query frame, flat: the error
     and how far the point has moved from its query position, in the metric's
     pixels."""
-    mult = metres_per_px(_to_camera_t(gt, extrinsics), intrinsics)
+    mult = metres_per_px(to_camera(gt, extrinsics), intrinsics)
     err = (pred - gt).norm(dim=-1) / mult
     disp = (gt - at_query(gt, query_t)).norm(dim=-1) / mult
     keep = visible.bool() & (torch.arange(gt.shape[1], device=gt.device)[None, :, None] != query_t[:, None])

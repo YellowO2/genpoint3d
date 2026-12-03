@@ -5,8 +5,8 @@ Its checkpoint pickles its config, so this runs in TAPIP3D's own environment:
   source ~/scratch/venvs/tapip3d/bin/activate
   python scripts/extract_tapip3d_finder.py --ckpt <tapip3d_final.pth> --out <tapip3d_finder.pt>
 
-The result loads with `--fine-init` into a finder built with `--fine-xyz 1
---fine-neigh 32` (`FineFinder` keeps TAPIP3D's names for exactly this).
+The result loads with `--fine-init` into a finder built with `--fine-neigh 32`
+(`FineFinder` keeps TAPIP3D's names for exactly this).
 """
 
 import argparse

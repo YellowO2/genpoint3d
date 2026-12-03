@@ -1,8 +1,7 @@
-"""Project 3D points to pixels, and depth maps back to 3D points.
+"""Depth maps back to 3D points.
 
-3D <-> 2D projection helpers, adapted from TAPIP3D's utils/common_utils.py
-(batch_unproject / batch_project), trimmed of their training-only decorators
-and third_party dependencies.
+Adapted from TAPIP3D's utils/common_utils.py (batch_unproject), trimmed of
+its training-only decorators and third_party dependencies.
 
 Convention (matches `KubricSample`): intrinsics in pixel units, extrinsics is
 world-to-camera (OpenCV axes: X right, Y down, Z forward).
@@ -28,12 +27,3 @@ def batch_unproject(depth: torch.Tensor, intrinsics: torch.Tensor, extrinsics: t
     inv_extrinsics = torch.linalg.inv(extrinsics)
     world_coords = torch.einsum("nij,nxyj->nxyi", inv_extrinsics, camera_coords)
     return world_coords[..., :3].permute(0, 3, 1, 2)
-
-
-def batch_project(pts3d: torch.Tensor, intrinsics: torch.Tensor, extrinsics: torch.Tensor) -> torch.Tensor:
-    """pts3d: (..., 3) world points -> (..., 2) pixel coords, using per-point intrinsics/extrinsics."""
-    pts3d_h = torch.cat((pts3d, torch.ones_like(pts3d[..., :1])), dim=-1)
-    pts_camera_h = torch.einsum("...ij,...j->...i", extrinsics, pts3d_h)
-    pts_camera = pts_camera_h[..., :3] / pts_camera_h[..., 3:]
-    pts_image_h = torch.einsum("...ij,...j->...i", intrinsics, pts_camera)
-    return pts_image_h[..., :2] / pts_image_h[..., 2:]

@@ -13,11 +13,12 @@ from genpoint3d.tools.kubric_models import CELLS, SHAPE_TOL, answer, floor, move
 from genpoint3d.NormStats import NormStats
 from genpoint3d.tools.traj_scale import (GRAVITY, GRAVITY_REF, KUBRIC_FPS, MATCH_SPREAD, RADIUS, REACH, SCENE_SCALE,
                                          TRAJ_SCALE_DISP)
-from genpoint3d.train.tools.batch import _cell_xyz, random_view, whole_frames
-from genpoint3d.train.tools.camera import image_projection
+from genpoint3d.train.tools.batch import cell_xyz, random_view, whole_frames
+from genpoint3d.train.tools.camera import image_projection, to_camera, to_pixels
 from genpoint3d.train.tools.farthest_first import GAP, add_points, spacing
 from genpoint3d.train.tools.frame_spread import frame_spread
 from genpoint3d.train.tools.metrics import resize_intrinsics
+from genpoint3d.train.tools.select import drawn_at
 
 # Each clip's depth beside its frames, as `scripts/cache_frames.py` writes it.
 DEPTH = ".depth.npy"
@@ -220,7 +221,6 @@ def _answer(clip: CachedClip, objects: Path | None, assets: Path | None, slots: 
     none = (torch.zeros(T, 0, 3), torch.zeros(0, dtype=torch.long), torch.zeros(0, 2, dtype=torch.long),
             torch.zeros(T, 0, dtype=torch.bool), torch.zeros(0, 7), torch.zeros(0, dtype=torch.bool),
             torch.zeros(0, T, 3, 3), torch.zeros(0, T, 3), torch.zeros(T, *depth.shape[1:], dtype=torch.long))
-    T = clip.traj.shape[0]
     o = objects / f"{clip.seq_id}.npz" if slots and objects is not None else None
     if o is None or not o.exists() or not depth.numel():
         return none
@@ -235,14 +235,10 @@ def _answer(clip: CachedClip, objects: Path | None, assets: Path | None, slots: 
         mesh = torch.cat([flat.expand(T, 4, 3), mesh], 1)
         body = torch.cat([torch.zeros(4, dtype=body.dtype), body])
         bars = torch.cat([torch.tensor([[0, 1], [1, 2], [2, 3], [3, 0], [0, 2]]), bars.reshape(-1, 2) + 4])
-    cam = torch.einsum("tij,tvj->tvi", clip.extrinsics.float()[:, :3], torch.cat([mesh, torch.ones(*mesh.shape[:2], 1)], -1))
-    pix = torch.einsum("tij,tvj->tvi", clip.intrinsics.float(), cam)
-    z = pix[..., 2]
+    cam = to_camera(mesh, clip.extrinsics.float())
+    z = cam[..., 2]
     h, w = depth.shape[1:]
-    u, v = pix[..., 0] / z.clamp_min(1e-6) / clip.hw[1], pix[..., 1] / z.clamp_min(1e-6) / clip.hw[0]
-    inside = (z > 0) & (u >= 0) & (u < 1) & (v >= 0) & (v < 1)
-    cell = (v * h).long().clamp(0, h - 1) * w + (u * w).long().clamp(0, w - 1)
-    shown = depth.flatten(1).float().gather(1, cell)
+    _, inside, shown = drawn_at(to_pixels(cam, clip.intrinsics.float()) / torch.tensor([clip.hw[1], clip.hw[0]]), z, depth.float())
     turn, place = (torch.from_numpy(x).float() for x in poses(o))
     turn = torch.cat([torch.eye(3).expand(1, T, 3, 3), turn])
     place = torch.cat([torch.zeros(1, T, 3), place])
@@ -259,7 +255,7 @@ def _clip_unit(depth: torch.Tensor, clip: CachedClip) -> torch.Tensor:
     unit is about SCENE_SCALE."""
     proj = image_projection(clip.intrinsics[None, :1], clip.extrinsics[None, :1], torch.tensor(clip.hw)[None],
                             torch.ones(1), torch.zeros(1, 3))                  # metres
-    first = _cell_xyz(depth[None, :1].float(), proj)[:, 0]                   # (1, 3, h, w)
+    first = cell_xyz(depth[None, :1].float(), proj)[:, 0]                   # (1, 3, h, w)
     return frame_spread(first)[1][0] / MATCH_SPREAD
 
 
@@ -279,10 +275,8 @@ def _spawned(clip: CachedClip, num_points: int, ask: int, gap: float, whole: tor
     order = order[whole[q][order]]
     asked = order[:ask]
     vis = clip.visibility.bool()
-    P = torch.cat([clip.traj.float(), torch.ones(T, N, 1)], -1)
-    pix = torch.einsum("tij,tnj->tni", clip.intrinsics.float(),
-                       torch.einsum("tij,tnj->tni", clip.extrinsics.float()[:, :3, :], P))
-    uv = pix[..., :2] / pix[..., 2:].clamp_min(1e-6)                                   # (T, N, 2) pixels
+    cam = to_camera(clip.traj.float(), clip.extrinsics.float())
+    uv = to_pixels(cam, clip.intrinsics.float())
     there = torch.zeros(T, N, dtype=torch.bool)                                         # (T, N) given by frame t
     there[:, asked] = q[asked][None] <= torch.arange(T)[:, None]
 
@@ -294,7 +288,7 @@ def _spawned(clip: CachedClip, num_points: int, ask: int, gap: float, whole: tor
 
     def candidates(t, born):
         c = torch.nonzero(vis[t] & ~taken(born))[:, 0]
-        return uv[t, c], c, spacing(pix[t, c, 2], float(clip.intrinsics[t, 0, 0]), clip.hw[1], gap)
+        return uv[t, c], c, spacing(cam[t, c, 2], float(clip.intrinsics[t, 0, 0]), clip.hw[1], gap)
 
     def covering(t, born):
         on = there[t] & vis[t]
@@ -340,8 +334,7 @@ def _near(clip: CachedClip) -> CachedClip:
     frame: not Kubric's sky, a dome 40 m out."""
     q = _query_frames(clip)
     n = torch.arange(len(q))
-    p = torch.cat([clip.traj[q, n].float(), torch.ones(len(q), 1)], -1)                 # (N, 4) frame-0 camera
-    keep = (clip.extrinsics[q].float() @ p[..., None])[:, :3, 0].norm(dim=-1) <= REACH
+    keep = to_camera(clip.traj[q, n].float()[:, None], clip.extrinsics[q].float())[:, 0].norm(dim=-1) <= REACH
     if keep.all():
         return clip
     return _points(clip, keep)

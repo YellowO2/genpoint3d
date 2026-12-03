@@ -7,6 +7,7 @@ from genpoint3d.tools.traj_scale import REACH
 from genpoint3d.train.tools.batch import whole_frames
 from genpoint3d.train.tools.camera import project
 from genpoint3d.train.tools.farthest_first import SURFACE_TOL, add_points, spacing
+from genpoint3d.train.tools.select import cell_centres, drawn_at
 
 
 def spawn_points(model, b: dict, fine: dict, view: torch.Tensor, points: int, gap: float, tracks_of) -> dict:
@@ -38,8 +39,7 @@ def _spawned(model, b: dict, fine: dict, tracks: torch.Tensor, logits: torch.Ten
                 else torch.ones(T, N, dtype=torch.bool, device=pos.device))
     xyz = fine["fine_xyz"][0].flatten(2).transpose(1, 2)                                # (T, h*w, 3)
     h, w = fine["fine_xyz"].shape[-2:]
-    v, u = torch.meshgrid(torch.arange(h, device=pos.device), torch.arange(w, device=pos.device), indexing="ij")
-    cell_px = torch.stack([(u.flatten() + 0.125) / w * W, (v.flatten() + 0.125) / h * H], -1).float()
+    cell_px = cell_centres(h, w, pos.device) * torch.tensor([W, H], device=pos.device)
     carrier = {}                                                    # an added point: the own point nearest it then
 
     def at(t0, cell):
@@ -60,11 +60,10 @@ def _spawned(model, b: dict, fine: dict, tracks: torch.Tensor, logits: torch.Ten
         carried = [(p + pos[t, i] - pos[t0, i], i) for t0, c in born for p, i in [at(t0, c)]]
         here = torch.cat([pos[t, own]] + [x[None] for x, _ in carried])
         shown = torch.cat([believed[t, own], believed[t, [i for _, i in carried]]])     # an added one as its carrier
-        depth = b["depth"][0, t].flatten().float()
         uv, z = project(here[None, None], proj[None, t:t + 1])
         uv, z = uv[0, 0], z[0, 0]
-        px = (uv[:, 1] * h).long().clamp(0, h - 1) * w + (uv[:, 0] * w).long().clamp(0, w - 1)
-        on = ((z - depth[px]).abs() < SURFACE_TOL * depth[px]) & shown
+        _, _, surface = drawn_at(uv, z, b["depth"][0, t].float())
+        on = ((z - surface).abs() < SURFACE_TOL * surface) & shown
         return uv[on] * uv.new_tensor([W, H])
 
     seen = torch.nonzero(whole)[:, 0].tolist()

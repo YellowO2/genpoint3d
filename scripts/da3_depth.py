@@ -1,7 +1,7 @@
 """Metric depth for every frame of the TAPVid-3D clips, from Depth Anything 3.
 
-Real video comes with no depth, and the model reads each cell's 3D position
-(`--fine-xyz`); TAPVid-3D's trackers all run on a depth model's output.
+Real video comes with no depth, and the model reads each cell's 3D position;
+TAPVid-3D's trackers all run on a depth model's output.
 DA3METRIC-LARGE, one frame at a time (it is a monocular model), turned into
 metres as its README says -- `focal * output / 300`, with `focal` the mean of
 fx and fy in pixels of the resolution it ran at -- and resized back to the

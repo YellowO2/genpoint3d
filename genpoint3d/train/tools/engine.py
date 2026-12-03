@@ -5,10 +5,14 @@ from typing import Optional
 
 import torch
 
-from genpoint3d.train.tools.kabsch import robust_kabsch, turn_matrix
+from genpoint3d.train.tools.kabsch import cross_matrix, robust_kabsch, turn_matrix
 
 # Refits of a body's pose, each point counting less the further it sat from the last fit.
 REFITS = 3
+
+
+def posed(turn: torch.Tensor, centre: torch.Tensor, shape: torch.Tensor) -> torch.Tensor:
+    return (turn @ shape[..., None])[..., 0] + centre
 
 
 @dataclass
@@ -22,7 +26,7 @@ class Body:
 
     def points(self, shape: torch.Tensor) -> torch.Tensor:
         """(..., N, 3) its points, `shape` (..., N, 3) being them about the centre, unturned."""
-        return (self.turn[..., None, :, :] @ shape[..., None])[..., 0] + self.centre[..., None, :]
+        return posed(self.turn[..., None, :, :], self.centre[..., None, :], shape)
 
 
 @dataclass
@@ -48,13 +52,6 @@ def mass_spread(shape: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
     return (weight[..., None, None] * each).sum(-3) / weight.sum(-1).clamp_min(1e-6)[..., None, None]
 
 
-def _cross_matrix(r: torch.Tensor) -> torch.Tensor:
-    """(..., 3, 3) the matrix X of `r` (..., 3) with X v = r x v."""
-    x, y, z = r.unbind(-1)
-    zero = torch.zeros_like(x)
-    return torch.stack([zero, -z, y, z, zero, -x, -y, x, zero], -1).view(*r.shape[:-1], 3, 3)
-
-
 def step(body: Body, gravity: torch.Tensor, free: torch.Tensor, heavy: Optional[torch.Tensor] = None,
          spread: Optional[torch.Tensor] = None, touch: Optional[Touch] = None) -> Body:
     """The bodies a frame on. Each goes as it went and gains gravity's speed,
@@ -73,7 +70,7 @@ def step(body: Body, gravity: torch.Tensor, free: torch.Tensor, heavy: Optional[
         for a, b, at, into, hold, grip, push in zip(touch.a.tolist(), touch.b.tolist(), touch.at, touch.into,
                                                     touch.hold, touch.grip, touch.push):
             ra, rb = at - body.centre[a], at - body.centre[b]
-            Xa, Xb = _cross_matrix(ra), _cross_matrix(rb)
+            Xa, Xb = cross_matrix(ra), cross_matrix(rb)
             # How a push changes the two's speed past each other at the place.
             yields = give[a] * (eye - Xa @ inertia[a] @ Xa) + give[b] * (eye - Xb @ inertia[b] @ Xb)
             slide = speed[a] + torch.linalg.cross(spin[a], ra) - speed[b] - torch.linalg.cross(spin[b], rb)

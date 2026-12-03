@@ -17,7 +17,7 @@ point at a fraction `u` of the way across is at the same fraction afterwards,
 which is the only thing the model's projection assumes.
 
 Beside it, `<clip>.depth.npy`: (T, res / 4, res / 4) float32, the z-depth in
-metres at each cell of the CNN's map, for `--fine-xyz 1` (0.9 MB a clip at
+metres at each cell of the CNN's map (0.9 MB a clip at
 384 px). Cell j is centred on pixel INDEX 4j of the small frame, which is
 `(4j + 0.5) / res` across, and the depth is the native pixel holding that spot
 -- one pixel read, nothing averaged, so a cell on an object's edge gets one of
@@ -31,6 +31,9 @@ Resumable: clips already in the destination are skipped, and a clip that has
 its frames but no depth (a cache from before the depth) only gets its depth.
 
 Run:  python scripts/cache_frames.py --src CACHE --raw DATA --dst FRAMES --res 384
+
+On NSCC (scripts/cache_kubric.pbs runs it after building a cache):
+  qsub -N cache_frames -l select=1:ncpus=16:mem=32gb -l walltime=01:00:00 -v CMD="KUBRIC_READ_WORKERS=4 python scripts/cache_frames.py --src ~/scratch/cache/kubric_test --raw ~/scratch/kubric_test --dst ~/scratch/cache/kubric_test_frames384 --res 384 --workers 16" scripts/run.pbs
 """
 
 import argparse
@@ -153,8 +156,8 @@ def main() -> int:
     n_dst = len(framed & depthed & set(clips))
     print(f"\n{n_dst} of {len(clips)} clips in {dst} with frames and depth")
     if n_dst != len(clips):
-        print("INCOMPLETE: training with --fine 1 refuses a frames cache that is missing"
-              " a clip, and --fine-xyz 1 one missing a clip's depth. Re-run to resume.")
+        print("INCOMPLETE: training refuses a frames cache that is missing"
+              " a clip or a clip's depth. Re-run to resume.")
         return 1
     return 0
 

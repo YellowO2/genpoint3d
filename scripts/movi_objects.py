@@ -8,6 +8,7 @@ Runs in the TensorFlow Datasets environment (~/scratch/venvs/movi):
 
 import argparse
 import os
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -16,6 +17,9 @@ os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
 import tensorflow as tf  # noqa: E402
 import tensorflow_datasets as tfds  # noqa: E402
 from PIL import Image  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from genpoint3d.tools.thumbnail import thumbnail  # noqa: E402
 
 p = argparse.ArgumentParser()
 p.add_argument("--root", required=True)
@@ -29,18 +33,12 @@ args = p.parse_args()
 root, old, out = Path(args.root).expanduser(), Path(args.old).expanduser(), Path(args.out).expanduser()
 out.mkdir(parents=True, exist_ok=True)
 
-
-def thumb(image: Image.Image) -> np.ndarray:
-    g = np.asarray(image.convert("L").resize((32, 32), Image.BILINEAR), np.float32).ravel()
-    return (g - g.mean()) / (g.std() + 1e-6)
-
-
 ids = sorted(d.name for d in old.iterdir() if (d / "frames" / "000.png").exists())
 saved = old.parent / "kubric_thumbs.npy"
 if saved.exists():
     olds = np.load(saved)
 else:
-    olds = np.stack([thumb(Image.open(old / i / "frames" / "000.png")) for i in ids])
+    olds = np.stack([thumbnail(Image.open(old / i / "frames" / "000.png")) for i in ids])
     np.save(saved, olds)
 assert len(olds) == len(ids)
 
@@ -50,7 +48,7 @@ files = [str(f) for f in files if args.shards[0] <= int(f.name.split("-")[-3]) <
 videos = twins = 0
 for ex in tfds.as_numpy(tf.data.TFRecordDataset(files).map(features.deserialize_example)):
     videos += 1
-    d = ((olds - thumb(Image.fromarray(ex["video"][0]))) ** 2).mean(1)
+    d = ((olds - thumbnail(Image.fromarray(ex["video"][0]))) ** 2).mean(1)
     for j in np.nonzero(d < args.threshold)[0]:
         twins += 1
         inst, cam = ex["instances"], ex["camera"]

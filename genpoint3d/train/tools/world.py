@@ -5,7 +5,7 @@ from typing import Optional
 
 import torch
 
-from genpoint3d.train.tools.engine import Body, Touch, fitted, mass_spread, step
+from genpoint3d.train.tools.engine import Body, Touch, fitted, mass_spread, posed, step
 from genpoint3d.train.tools.kabsch import MIN_POSE_POINTS, turn_matrix, turn_vector
 from genpoint3d.train.tools.likeness import SAME, likeness
 
@@ -73,7 +73,7 @@ class World:
         new = torch.arange(N, N + len(at), device=at.device)
         self.body[new], self.like[new], self.imagined[new] = k, 1.0, True
         self.place[new] = (self.turn[t, k].T @ (at.float() - self.centre[t, k])[..., None])[..., 0]
-        self.pos[:, new] = (self.turn[:, k, None] @ self.place[new][None, :, :, None])[..., 0] + self.centre[:, k, None]
+        self.pos[:, new] = posed(self.turn[:, k, None], self.centre[:, k, None], self.place[new][None])
         self.pos[t, new] = at.float()
 
     def alive(self, t: int) -> torch.Tensor:
@@ -103,7 +103,7 @@ class World:
             return pos, torch.zeros_like(seen)
         turn, centre, count = self.poses(t, pos, seen)
         on, k = self.body >= 0, self.body.clamp_min(0)
-        there = (turn[k] @ self.place[..., None])[..., 0] + centre[k]
+        there = posed(turn[k], centre[k], self.place)
         return torch.where(on[:, None], there, pos), count[k] * on
 
     @_exact
@@ -184,7 +184,7 @@ class World:
         joins = moved & (to >= 0)
         k = to[joins]
         self.place[joins] = (self.turn[t, k].transpose(-1, -2) @ (self.pos[t, joins] - self.centre[t, k])[..., None])[..., 0]
-        past = (self.turn[:, k] @ self.place[joins][None, :, :, None])[..., 0] + self.centre[:, k]            # (T, n, 3)
+        past = posed(self.turn[:, k], self.centre[:, k], self.place[joins][None])
         before = torch.arange(T, device=dev)[:, None] < self.query[joins][None]
         self.pos[:, joins] = torch.where(before[..., None], past, self.pos[:, joins])
 

@@ -10,8 +10,6 @@ from typing import Optional
 
 import torch
 
-from genpoint3d.ScaleStats import ScaleStats
-
 
 @dataclass
 class CachedClip:
@@ -35,19 +33,16 @@ class CachedClip:
     # --- cameras ---
     intrinsics: Optional[torch.Tensor] = None   # (T, 3, 3) pixel units
     extrinsics: Optional[torch.Tensor] = None   # (T, 4, 4) cam_0 -> cam_t
-    stats: Optional[ScaleStats] = None
 
     # --- DINOv3 ---
     context: Optional[torch.Tensor] = None      # (T, P, D) fp16 raw DINOv3 patch tokens
     id_card: Optional[torch.Tensor] = None      # (N, D) fp16, sampled at each query
     patch_xyz: Optional[torch.Tensor] = None    # (T, P, 3) fp32 metres, `context`'s order
 
-    points: Optional[int] = None
     feat_dim: Optional[int] = None
-    image_size: Optional[int] = None
 
     def to_dict(self) -> dict:
-        d = {
+        return {
             "seq_id": self.seq_id,
             "traj_metric": self.traj,
             "anchor_metric": self.anchor,
@@ -63,13 +58,8 @@ class CachedClip:
             "context": self.context,
             "id_card": self.id_card,
             "patch_xyz": self.patch_xyz,
-            "points": self.points,
             "feat_dim": self.feat_dim,
-            "image_size": self.image_size,
         }
-        if self.stats is not None:
-            d.update(self.stats.to_dict())
-        return d
 
     @classmethod
     def from_dict(cls, d: dict) -> "CachedClip":
@@ -91,11 +81,8 @@ class CachedClip:
             hw=d["hw"],
             intrinsics=d.get("intrinsics"),
             extrinsics=d.get("extrinsics"),
-            stats=ScaleStats.from_dict(d),
             context=d.get("context"),
             id_card=d.get("id_card"),
             patch_xyz=d.get("patch_xyz"),
-            points=d.get("points"),
             feat_dim=d.get("feat_dim"),
-            image_size=d.get("image_size"),
         )

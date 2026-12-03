@@ -15,7 +15,6 @@ def encode_clip(clip: CachedClip, inputs: ModelInputs, pointmap: torch.Tensor,
         return clip
     dev = encoder.mean.device
     clip.feat_dim = encoder.dim
-    clip.image_size = encoder.image_size
     with torch.no_grad():
         feat = encoder(inputs.frames.to(dev))                             # (T,D,g,g)
         # The ID card is sampled ONCE, at the query's own frame, per the

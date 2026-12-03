@@ -36,12 +36,16 @@ def turn_vector(R: torch.Tensor) -> torch.Tensor:
     return axis2 * scale[..., None]
 
 
+def cross_matrix(r: torch.Tensor) -> torch.Tensor:
+    x, y, z = r.unbind(-1)
+    zero = torch.zeros_like(x)
+    return torch.stack([zero, -z, y, z, zero, -x, -y, x, zero], -1).view(*r.shape[:-1], 3, 3)
+
+
 def turn_matrix(v: torch.Tensor) -> torch.Tensor:
     """(..., 3, 3) the turn about the axis of `v` (..., 3) by its length
     (radians): Rodrigues' formula, `turn_vector`'s inverse, smooth through no turn."""
-    x, y, z = v.unbind(-1)
-    zero = torch.zeros_like(x)
-    V = torch.stack([zero, -z, y, z, zero, -x, -y, x, zero], -1).view(*v.shape[:-1], 3, 3)
+    V = cross_matrix(v)
     angle = (v * v).sum(-1).add(1e-30).sqrt()[..., None, None]
     # sin(a) / a and (1 - cos(a)) / a^2, both finite at a = 0.
     s, c = torch.sinc(angle / torch.pi), 0.5 * torch.sinc(angle / (2 * torch.pi)).pow(2)

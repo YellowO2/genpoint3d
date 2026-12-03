@@ -6,7 +6,7 @@ import torch
 from scipy.optimize import linear_sum_assignment
 
 from genpoint3d.train.tools.camera import project
-from genpoint3d.train.tools.select import cell_of
+from genpoint3d.train.tools.select import cell_of, in_frame
 
 
 class Answer:
@@ -91,7 +91,7 @@ class Answer:
         shown = self.mesh[t, self.seen[t]]
         if len(shown):
             uv, z = (x[0, 0] for x in project(shown[None, None], proj.float()[None, None]))
-            inside = (uv >= 0).all(-1) & (uv < 1).all(-1) & (z > 0)
+            inside = in_frame(uv, z)
             out[cell_of(uv[inside], h, w)] = True
         return out
 

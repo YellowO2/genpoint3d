@@ -7,12 +7,13 @@ Run:  python scripts/check_fit.py
 
 import torch
 
+from genpoint3d.tools import traj_scale
 from genpoint3d.train.tools.kabsch import turn_matrix
 from genpoint3d.train.tools.regress import object_places
 
 T, N = 30, 60
 FRAMES = torch.arange(T).float()
-GRAVITY = torch.tensor([0.0, -9.81 / 144, 0.0])          # metres per frame squared
+GRAVITY = torch.tensor([0.0, -traj_scale.GRAVITY / traj_scale.KUBRIC_FPS ** 2, 0.0])
 failed = []
 
 

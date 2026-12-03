@@ -7,7 +7,7 @@ import torch
 from genpoint3d.tools.feature_lookup import id_cards
 from genpoint3d.tools.traj_scale import REACH
 from genpoint3d.train.tools.batch import whole_frames
-from genpoint3d.train.tools.select import apart
+from genpoint3d.train.tools.select import apart, cell_centres
 
 
 class Adder:
@@ -28,9 +28,7 @@ class Adder:
         self.H, self.W = b["hw"][0].tolist()
         self.whole = whole_frames(view[0])
         self.context = b["context"][0]
-        dev = self.depth.device
-        v, u = torch.meshgrid(torch.arange(self.h, device=dev), torch.arange(self.w, device=dev), indexing="ij")
-        self.cell_px = torch.stack([(u.flatten() + 0.125) / self.w * self.W, (v.flatten() + 0.125) / self.h * self.H], -1).float()
+        self.cell_px = cell_centres(self.h, self.w, self.depth.device) * torch.tensor([self.W, self.H], device=self.depth.device)
 
     @torch.no_grad()
     def __call__(self, t: int, logits: torch.Tensor, cover: torch.Tensor, given: int) -> Optional[tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:

@@ -24,7 +24,7 @@ from genpoint3d.train.merge_scores import merge_scores
 from genpoint3d.train.model.build_model import build_model
 from genpoint3d.train.model.set_up_model import set_up_model
 from genpoint3d.train.score.main import score
-from genpoint3d.train.validation_settings import validation_settings
+from genpoint3d.train.score.ScoreSettings import ScoreSettings
 
 
 def train(settings: Settings, gpus: Gpus):
@@ -45,7 +45,8 @@ def train(settings: Settings, gpus: Gpus):
         saver.resume(state)
         first = state["step"] + 1
         logging.getLogger(__name__).info(f"resumed from {settings.resume} at step {state['step']}")
-    judging = validation_settings(settings, hardware)
+    judging = ScoreSettings.of_run(settings, hardware.device, hardware.amp, settings.eval_cutoff,
+                                   fill=settings.points if settings.imagine else 0)
     running_loss = RunningLoss(settings)
     for step in range(first, settings.steps + 1):
         for batch in loaders.micro_batches(settings.accum):

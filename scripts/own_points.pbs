@@ -1,6 +1,6 @@
 #!/bin/bash
 # Each old Kubric clip's own points from its MOVi-F twin (scripts/movi_points.py), then a copy
-# of each cache holding them (scripts/own_points_cache.py). CPU only.
+# of each cache holding them (scripts/swap_points.py). CPU only.
 #
 #   qsub -v "CACHES=kubric_dense kubric_more_dense" scripts/own_points.pbs      (LIMIT=n: a trial on n videos a process)
 #
@@ -28,6 +28,6 @@ deactivate
 source $ROOT/venvs/fyp/bin/activate
 export PYTHONPATH=$ROOT/genpoint3d
 for c in ${CACHES:?}; do
-  python scripts/own_points_cache.py --src $ROOT/cache/$c --points $OUT --dst $ROOT/cache/${c}_own${LIMIT:+_trial}
+  python scripts/swap_points.py --src $ROOT/cache/$c --points $OUT --dst $ROOT/cache/${c}_own${LIMIT:+_trial}
 done
 echo "=== OWN POINTS DONE ==="

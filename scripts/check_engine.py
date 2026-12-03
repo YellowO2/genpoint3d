@@ -6,12 +6,13 @@ Run:  python scripts/check_engine.py
 
 import torch
 
+from genpoint3d.tools import traj_scale
 from genpoint3d.train.tools.engine import Body, Touch, fitted, mass_spread, pulled, step
 from genpoint3d.train.tools.kabsch import turn_matrix
 
 torch.manual_seed(0)
 torch.set_default_dtype(torch.float64)
-GRAVITY = torch.tensor([0.0, -9.81 / 144, 0.0])      # metres a frame squared, y up
+GRAVITY = torch.tensor([0.0, -traj_scale.GRAVITY / traj_scale.KUBRIC_FPS ** 2, 0.0])
 NONE = torch.zeros(3)
 failed = []
 

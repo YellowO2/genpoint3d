@@ -12,6 +12,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from genpoint3d.tools.thumbnail import thumbnail
+
 p = argparse.ArgumentParser()
 p.add_argument("--a", required=True, help="raw clips to protect, e.g. the old Kubric (<id>/frames/000.png)")
 p.add_argument("--a-ids", default=None, help="a file of ids within --a, one a line (default: all)")
@@ -22,12 +24,7 @@ args = p.parse_args()
 
 
 def thumbs(root: Path, ids: list[str]) -> np.ndarray:
-    out = []
-    for i in ids:
-        g = np.asarray(Image.open(root / i / "frames" / "000.png").convert("L").resize((32, 32), Image.BILINEAR),
-                       np.float32).ravel()
-        out.append((g - g.mean()) / (g.std() + 1e-6))
-    return np.stack(out)
+    return np.stack([thumbnail(Image.open(root / i / "frames" / "000.png")) for i in ids])
 
 
 a_root, b_root = Path(args.a).expanduser(), Path(args.b).expanduser()

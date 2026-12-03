@@ -8,18 +8,15 @@ import json
 import sys
 from pathlib import Path
 
-# (column, file, key): each headline score, then its spread.
-COLUMNS = (("all", "standard_c0", "average_pts_within_thresh"),
-           ("moving_hidden", "standard_c0", "apd_moving_hidden"),
-           ("forecast_moving", "standard_c12", "apd_moving_fut"),
-           ("shape_back", "standard_c0", "shape_back"),
-           ("real", "standard_real", "average_pts_within_thresh"))
+from genpoint3d.train.score.Tally import HEADLINE
+
+COLUMNS = [("standard_c12" if key == "apd_moving_fut" else "standard_c0", key) for key in HEADLINE] + [("standard_real", HEADLINE[0])]
 
 
 def row(run: Path) -> list[str]:
     scores = {f.stem: json.loads(f.read_text()) for f in run.glob("standard_*.json")}
     out = [run.name, str(next((s["step"] for s in scores.values()), ""))]
-    for _, file, key in COLUMNS:
+    for file, key in COLUMNS:
         s = scores.get(file, {})
         out += [f"{s[key]:.3f}" if key in s else "", f"{s[f'{key}_pm']:.3f}" if f"{key}_pm" in s else ""]
     return out

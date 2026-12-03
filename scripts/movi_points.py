@@ -23,7 +23,8 @@ import tensorflow_datasets as tfds  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from kubric_tracks import point_tracks, quat_to_rot  # noqa: E402
+from kubric_tracks import point_tracks  # noqa: E402
+from genpoint3d.tools.kubric_models import turns  # noqa: E402
 from genpoint3d.tools.traj_scale import REACH  # noqa: E402
 from genpoint3d.train.tools.farthest_first import GAP, add_points, spacing  # noqa: E402
 
@@ -61,7 +62,7 @@ for ex in tfds.as_numpy(tf.data.TFRecordDataset(files).map(features.deserialize_
     f = float(cam["focal_length"] / cam["sensor_width"])
     intrinsics = np.array([[f, 0, -0.5], [0, -f, -0.5], [0, 0, -1]], np.float32)
     matrix_world = np.tile(np.eye(4, dtype=np.float32), (T, 1, 1))
-    matrix_world[:, :3, :3] = quat_to_rot(cam["quaternions"].astype(np.float64))
+    matrix_world[:, :3, :3] = turns(cam["quaternions"].astype(np.float64))
     matrix_world[:, :3, 3] = cam["positions"]
     inst = ex["instances"]
     grid = np.stack(np.meshgrid(np.arange(T), np.arange(0, H, 4), np.arange(0, W, 4), indexing="ij"), -1).reshape(-1, 3)

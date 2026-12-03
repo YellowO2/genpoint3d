@@ -19,9 +19,11 @@ rescale on the moving ones (more than 4 px), thresholds on intrinsics resized
 to a 256 px short side, AJ and OA from `visibs`, hidden-point scores with
 their carry-forward baselines. So the numbers are evaluate.py's, key for key.
 
-Run (see scripts/score_ref_preds.pbs and scripts/tapvid3d_ref.pbs):
-  python scripts/score_ref_preds.py --preds ~/scratch/ref_preds/tapip3d \\
-      --clips ~/scratch/ref_eval/val100
+Run (scripts/tapvid3d_ref.pbs runs it on TAPVid-3D):
+  python scripts/score_ref_preds.py --preds ~/scratch/ref_preds/tapip3d --clips ~/scratch/ref_eval/val100
+
+On NSCC:
+  qsub -N score_ref_preds -v CMD="python scripts/score_ref_preds.py --preds ~/scratch/ref_preds/tapip3d --clips ~/scratch/ref_eval/val100" scripts/run.pbs
 """
 
 import argparse

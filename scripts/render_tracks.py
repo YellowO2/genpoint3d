@@ -23,9 +23,11 @@ forecasting with the frames from C blank, a line from each to its red twin.
 
 Writes `<out>/<clip>.mp4` and `<out>/<clip>.png`, a contact sheet of 6 frames.
 
-Run:  python scripts/render_tracks.py --ckpt outputs/run33/best.pt \\
-          --cache ~/scratch/cache/kubric_768_3493_ctr \\
-          --frames-cache ~/scratch/cache/kubric_frames384 --clips 6 --out renders
+Run:  python scripts/render_tracks.py --ckpt outputs/RUN/best.pt --cache ~/scratch/cache/kubric_dense \\
+          --frames-cache ~/scratch/cache/kubric_frames384 --clips 6 --out ~/scratch/renders/RUN
+
+On NSCC:
+  qsub -N render -l select=1:ncpus=16:ngpus=1:mem=110gb -v CMD="module load cuda/12.2.2; python scripts/render_tracks.py --ckpt outputs/RUN/best.pt --cache ~/scratch/cache/kubric_dense --frames-cache ~/scratch/cache/kubric_frames384 --clips 6 --out ~/scratch/renders/RUN" scripts/run.pbs
 """
 
 import argparse
@@ -41,8 +43,10 @@ from torch.utils.data import DataLoader
 from genpoint3d.train.data.split_clips import split_clips
 from genpoint3d.train.score.Predictor import Predictor
 from genpoint3d.train.score.Run import Run
+from genpoint3d.train.score.ScoreSettings import ScoreSettings
 from genpoint3d.train.tools.batch import to_metres
-from genpoint3d.train.tools.metrics import MOVING_PX, _project, _to_camera_t, motion_px, tapvid3d_metrics
+from genpoint3d.train.tools.camera import to_camera, to_pixels
+from genpoint3d.train.tools.metrics import MOVING_PX, motion_px, tapvid3d_metrics
 
 SIZE = 512          # drawn frame side, px
 TRAIL = 8           # predicted positions kept in the trail
@@ -57,8 +61,8 @@ def pixels(pts_m: torch.Tensor, b: dict) -> tuple[np.ndarray, np.ndarray]:
 
     The cached frames are the native frame squashed to a square, so a point a
     fraction u of the way across natively is that fraction across here too."""
-    cam = _to_camera_t(pts_m[None], b["extrinsics"])
-    uv = _project(cam, b["intrinsics"])[0]
+    cam = to_camera(pts_m[None], b["extrinsics"])
+    uv = to_pixels(cam, b["intrinsics"])[0]
     h, w = b["hw"][0].tolist()
     uv = uv / torch.tensor([w, h], device=uv.device) * SIZE
     return uv.cpu().numpy(), cam[0, ..., 2].cpu().numpy()
@@ -225,7 +229,7 @@ def main() -> int:
     # As many points as are drawn: a clip's first points are often all of one object.
     ds = run.dataset(clips, args.frames_cache, points=max(rs.points, args.points), query_before=args.eval_cutoff)
     loader = DataLoader(ds, batch_size=args.batch or rs.batch, shuffle=False, num_workers=2)
-    judging = run.judging(device, cutoff=args.eval_cutoff, fill=args.fill)
+    judging = ScoreSettings.of_run(run.settings, device, device.type == "cuda", args.eval_cutoff, fill=args.fill)
     predictor = Predictor(run.model, judging)
     # The same model, the frames from C on blank: what it forecasts there.
     forecaster = (Predictor(run.model, dataclasses.replace(judging, cutoff=args.forecast_from))

@@ -47,7 +47,7 @@ from genpoint3d.train.tools.world import World
 # A round's loss counts this much of the next one's (TAPIP3D's).
 ROUND_DECAY = 0.8
 # Two bodies may touch where their points are within this many point spacings.
-REACH = 1.5
+TOUCH_REACH = 1.5
 # The nearest of a body's imagined points each may be joined to by a bar (a game mesh's corner has about six).
 BAR_NEAR = 8
 
@@ -141,13 +141,13 @@ class Tracker:
 
     def _reach(self, t: int) -> torch.Tensor:
         """(N,) how near another body's point must be to each point in frame `t` for the two to touch maybe:
-        REACH times the points' spacing on the surface there (`farthest_first.spacing`), in the clip's unit."""
+        TOUCH_REACH times the points' spacing on the surface there (`farthest_first.spacing`), in the clip's unit."""
         P = self.cond["fine_proj"][0, t].float()
         unit = P[2, :3].norm()                                                   # metres a unit
         ahead = P[2, :3] / unit
         focal = (P[0, :3] - (P[0, :3] @ ahead) * ahead).norm() / unit            # in frame widths
         z = self.world.pos[t] @ P[2, :3] + P[2, 3]                               # metres
-        return REACH * (GAP * z / focal).clamp_min(UNIT) / unit
+        return TOUCH_REACH * (GAP * z / focal).clamp_min(UNIT) / unit
 
     def _described(self, said, idx: torch.Tensor) -> torch.Tensor:
         """(K, D) each body's description put right from the frame just stored, with its graph; kept, without."""

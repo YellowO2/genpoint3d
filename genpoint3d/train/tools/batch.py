@@ -3,8 +3,8 @@
 import torch
 
 from genpoint3d.tools.traj_scale import RADIUS
-from genpoint3d.train.tools.camera import image_projection, unproject
-from genpoint3d.train.tools.metrics import _to_camera_t
+from genpoint3d.train.tools.camera import image_projection, to_camera, unproject
+from genpoint3d.train.tools.select import cell_centres
 
 # The near points a loss pairs each point with (the group loss, the rigid loss).
 NEIGHBOURS = 20
@@ -89,7 +89,7 @@ def apd_weight(b: dict, traj: torch.Tensor) -> torch.Tensor:
     Not `metrics.metres_per_px` frame by frame: one weight a track, as TAPIP3D
     trains, so a point's loss does not swing as it nears the camera."""
     q = b["query_t"]
-    gt_cam = _to_camera_t(to_metres(traj, b), b["extrinsics"])         # (B, T, N, 3)
+    gt_cam = to_camera(to_metres(traj, b), b["extrinsics"])         # (B, T, N, 3)
     depth = gt_cam[..., 2].gather(1, q[:, None]).clamp_min(0.1)        # (B, 1, N) at each query
     fx, fy = b["intrinsics"][..., 0, 0], b["intrinsics"][..., 1, 1]   # (B, T)
     focal = (fx * fy).sqrt().gather(1, q)[:, None]                     # (B, 1, N)
@@ -184,18 +184,12 @@ def fine_inputs(model, b: dict, amp: bool = False, grad: bool = False) -> dict:
         fmap = model.fine.encode(b["frames"])
     proj = image_projection(b["intrinsics"], b["extrinsics"], b["hw"], b["norm_scale"], b["norm_mean"])
     return {"fine_map": fmap.requires_grad_(grad), "fine_proj": proj,
-            "fine_xyz": _cell_xyz(b["depth"].float(), proj), "query_t": b["query_t"],
+            "fine_xyz": cell_xyz(b["depth"].float(), proj), "query_t": b["query_t"],
             "gravity": b["gravity"], "down": b["down"], "down_known": b["down_known"]}
 
 
-def _cell_xyz(depth: torch.Tensor, proj: torch.Tensor) -> torch.Tensor:
-    """depth (B, T, h, w) metres at each CNN cell, proj (B, T, 3, 4) ->
-    (B, T, 3, h, w) each cell's 3D position in `anchor`'s space. Cell j is
-    centred at `(j + 1/8) / w` across, where `cache_frames.py` reads its depth;
-    depth beyond RADIUS held at it."""
+def cell_xyz(depth: torch.Tensor, proj: torch.Tensor) -> torch.Tensor:
     B, T, h, w = depth.shape
-    v = (torch.arange(h, device=depth.device, dtype=torch.float32) + 0.125) / h
-    u = (torch.arange(w, device=depth.device, dtype=torch.float32) + 0.125) / w
-    uv = torch.stack(torch.meshgrid(u, v, indexing="xy"), dim=-1).reshape(1, 1, -1, 2)
+    uv = cell_centres(h, w, depth.device).reshape(1, 1, -1, 2)
     xyz = unproject(uv.expand(B, T, -1, -1), depth.flatten(2).clamp(max=RADIUS), proj.float())
     return xyz.transpose(2, 3).reshape(B, T, 3, h, w)

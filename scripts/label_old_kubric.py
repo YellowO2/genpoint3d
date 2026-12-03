@@ -9,14 +9,12 @@ each cached clip's points.
 """
 
 import argparse
-import sys
 from pathlib import Path
 
 import numpy as np
 import torch
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from kubric_tracks import quat_to_rot  # noqa: E402
+from genpoint3d.tools.kubric_models import FLIP, turns
 
 p = argparse.ArgumentParser()
 p.add_argument("--old", required=True)
@@ -49,7 +47,7 @@ for f in sorted(objects.glob("*.npz"))[: args.limit]:
     # How far the point moves in each object's frame (0: the world, the background's).
     moved = np.empty((len(traj), K + 1))
     for k in range(K + 1):
-        local = traj if k == 0 else np.einsum("tji,ntj->nti", quat_to_rot(o["quaternions"][k - 1].astype(np.float64)),
+        local = traj if k == 0 else np.einsum("tji,ntj->nti", turns(o["quaternions"][k - 1].astype(np.float64)),
                                               traj - o["positions"][k - 1][None])
         moved[:, k] = np.linalg.norm(local - local.mean(1, keepdims=True), axis=-1).max(1)
     # Its object: one in whose frame it stays still; of several (things at rest), the one its pixel shows most.
@@ -75,8 +73,7 @@ for f in sorted(objects.glob("*.npz"))[: args.limit]:
                 continue
             clip = torch.load(pt, weights_only=False)                                    # CachedClip.to_dict
             e0 = np.linalg.inv(raw["matrix_world"][0])
-            flip = np.diag([1.0, -1.0, -1.0])                                              # Blender's axes to OpenCV's
-            to_cam0 = lambda x: torch.from_numpy((x @ e0[:3, :3].T + e0[:3, 3]) @ flip.T).transpose(0, 1)   # (T, N, 3)
+            to_cam0 = lambda x: torch.from_numpy((x @ e0[:3, :3].T + e0[:3, 3]) @ FLIP.T).transpose(0, 1)   # (T, N, 3)
             mine, raw0 = clip["traj_metric"].double(), to_cam0(traj)
             near, idx = torch.cdist(mine.transpose(0, 1).flatten(1), raw0.transpose(0, 1).flatten(1)).min(1)
             if float(near.max()) > 1e-2:
