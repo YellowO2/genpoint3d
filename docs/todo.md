@@ -13,5 +13,3 @@ The steps in order. The design is in docs/design.md, the runs in results.tsv.
 | 7 | One proper retrain | Waits for the user's say |
 | 8 | Delete the old tracker's code | After the retrain shows the new one works |
 | 9 | A real physics engine in place of the stand-in | After the whole shape exists |
-
-Later, the user's: a list of all the computing resources we have.

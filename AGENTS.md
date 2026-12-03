@@ -33,5 +33,7 @@ One row per run, tab-separated: date, commit, test, run, step, the five scores w
 - After queuing a job, check it early (about 30 min in), then every hour.
 - Measure the exact cause before fixing anything.
 - One definition per concept; replaced code is deleted, not kept behind a flag.
+- No comments or docstrings in code. Names and plain structure say what it does; code that seems to need a comment gets renamed or simplified instead. The one exception: a short line saying which box of the design diagram a file or function is.
+- Fail loudly: no try/except that hides an error, no quiet default when something is missing.
 - Commits are the user's alone: no co-author lines. Add files by name. Never commit genpoint3d/train/data/check_target_scale.py or docs/weekly_reports/.
 - Answers short and plain, the main point first.

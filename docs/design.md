@@ -50,3 +50,4 @@ The standard test in AGENTS.md: APD as TAPVid-3D defines it, on the points asked
 - Noisy depth and real frame rates in training.
 - More data: PointOdyssey, SynthVerse, soft bodies.
 - A long run once the design settles.
+- The code's folders and files laid out as the design diagram's boxes (the visual-code skill), once the new design is drawn and we see if it fits.
