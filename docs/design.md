@@ -33,7 +33,17 @@ The model is offered these to learn to use; nothing is enforced on its answer.
 
 Not built yet: the engine using the bars (they are said and kept, between imagined points), an asked point read off its body's walls (the same as its place on the body while bodies are rigid), the light. Until the engine uses the bars, the model says where two bodies touch and how far they hold and grip there. The loss is still separate parts (track.py), not yet the one state loss below. The model corrects points and each body's pose is fitted to them; speed and spin are not corrected, only taken as the change of pose between frames; there is no own push.
 
-Open: how the model gives its correction (new values, changes, or pushes), and how sure it is of what it sees against what the engine played.
+Open, to settle with the user at a high level first, then research part by part (research agents, cheap laptop tests), then discuss again:
+
+- The end goal's behaviour. A draft to correct: an ordinary one-camera video in, nothing else (no depth, no camera path); out, for every frame and for frames ahead as far as physics can tell, each object as a whole 3D shape with where it is and how it moves, any asked point in 3D seen or hidden, and the camera's path; frame by frame as the video comes in; rigid objects first, people and animals later.
+- How the model looks at a frame and compares it with the stored world.
+- How a new body is found and told apart from the rest.
+- How the model gives its correction (new values, changes, or pushes), and how sure it is of what it sees against what the engine played. Most current work: the engine's guess plus a trust times the gap (references/README.md).
+- The camera: an input, or worked out by the model.
+- Which engine.
+- The prior for what is at the back: a pretrained shape code as a layer inside the model; the shortlist is in references/README.md.
+- The training data. Kubric scenes are about 10 times real size (every object resized to 0.75-3 units, camera 6-12 units away, 12 fps), look synthetic and have nothing that moves by itself; the data should have real looks, real sizes and gravity, every point's true 3D place hidden ones included with full shapes, physics labels, things that move by themselves, thousands of clips with a usable licence.
+- The depth model: Depth Pro 2 in video mode, from a 50-clip check (results.tsv, compare_depth).
 
 ## How it learns
 

@@ -2,25 +2,18 @@
 
 ## The goal
 
-One model that tracks points in 3D and forecasts them, by keeping the world stored as a game's and playing it with a physics engine. The final-year project ends about May 2027; most of it should be done by Feb 2027, with a paper possible. The design is docs/design.md, the steps docs/todo.md, what cost us time once docs/lessons.md.
+The user is a researcher at NTU Singapore working on state-of-the-art 4D reconstruction and world models. The goal is to make a breakthrough model that tracks/reconstructs points in 3D and forecasts them, by keeping the world stored as a game's and playing it with a physics engine. Think of it as a real world to physics engine converter, which unifies the task of point tracking and forecasting. The research project ends about May 2027; most of it should be done by Jan 2027. The design is docs/design.md, what cost us time once docs/lessons.md.
 
 ## The loop
 
+We follow the following loop when implementing to make sure our work is clean.
 1. Write the question first: what result would change what we do next, and what we expect.
 2. Make one change from the last kept run.
 3. Run it. Short checks by default; a long run or a new training setting only on the user's say.
-4. Score it with the standard test.
+4. Score it with the standard test (scripts/standard_test.pbs, run by itself at the end of every training job). A gap smaller than a score's +- is not a result.
 5. Add one row to results.tsv, marked keep or discard. A check that trains nothing gets a row too, test "check", its answer in the verdict. docs/runs.md is the history before results.tsv; nothing new goes there.
 
-A new piece of the design is first trained on one clip, which it should fit almost perfectly, before any real run.
-
-## The standard test
-
-scripts/standard_test.pbs, run by itself at the end of every training job. On 100 val clips of the old Kubric (256 points asked, filled to 1,000) and 10 real TAPVid-3D clips, it gives five headline scores: all points, moving points while hidden, moving points forecast from frame 12, the never-seen side of each body, and all points on the real clips. Each comes with +-, how far luck in which clips were drawn moves it; a gap smaller than that is not a result. It also draws the spinning ball, to look at. The test changes only when we both agree; a change gets a new name in the test column of results.tsv, so rows are compared only under the same test.
-
-## results.tsv
-
-One row per run, tab-separated: date, commit, test, run, step, the five scores with their +-, keep or discard, the question, the verdict. The job prints the scores' part of the row (scripts/results_row.py) and leaves it in the run's folder as row.tsv.
+For a basic design check, the new piece of the design can be first trained on 1 clip, which it should fit almost perfectly, before any real run.
 
 ## Where things are
 
@@ -31,32 +24,33 @@ One row per run, tab-separated: date, commit, test, run, step, the five scores w
 - runs/: every run's training curve, copied by `scripts/nscc.sh logs`; it holds data found nowhere else.
 - Machines and outside GPU offers for all projects: ~/projects/compute.md.
 
-## Who decides
-
-- The user owns the project and decides its direction. The supervisors' comments are input to weigh, not decisions to wait for.
-- Ask the user about ideas and design. Pick parameter values yourself from measurements, and say the value and the reason in one line.
-- A newer idea of the user's replaces older written lines: follow it and fix the old line.
-- Earlier reasoning (design.md, runs.md verdicts, agent reports) is a hypothesis: check it against the code and data before building on it, and say where you disagree.
-
 ## Runs
-
-- Only what can change a decision or an insight: no repeats, sweeps or rescoring for their own sake, and the smallest input that answers (one clip when one clip does).
+- Speed is extremely important. Before running or iterating, think of how the runs/training can be optimised, or quicker ways to test the hypothesis so as to iterate fast.   
+- Highest value first. Do not waste time testing a hypothesis that likely does not improve the model. Only what can change a decision or an insight: no repeats, sweeps or rescoring for their own sake, and the smallest input that answers (one clip when one clip does).
 - The fewest runs: for two add-ons, A and A+B; reuse an earlier run as the reference when its settings match.
 - Stop a run that tests an idea once the answer is clear against its reference at the same steps.
-- Every check runs the design we are building toward, never with a part of it switched off for convenience.
-- Name runs like variables (new_design_reversed), never bare codes.
+- We want the the runs name to be direct and easy to tell what it is, hence, name a run as a short clear sentence of what changed, e.g. (engine_uses_bars, depth_from_depthpro2);
 - Never give "more training steps" as the cause of a gap; look for the design cause.
+As since, the intution for all the above points are all to allow faster testing and narrowing of solution space.
 
 ## Rules
 
-- Measure the exact cause before fixing anything.
-- One definition per concept; replaced code is deleted, not kept behind a flag. Before writing a script, find the existing one and how it was last run, and extend it. Cleaning up includes merging anything that does the same job; dead code is deleted without asking. Ask only when a deletion loses data found nowhere else.
-- Before adding a rule or threshold, check whether a core idea already covers it; a rule that stays gets a fake-clip test with a known answer.
+- Invest effort in trying to figure out the issue/the cause before trying to attempt random fixes and hope it works.
+- Cleanliness of work space is important. We do not want to keep redundent code/functions or scripts in code base. Code and concepts should be unified. Before writing a script, find if one already exists so no redundency is created. Cleaning up includes merging anything that does the same job; dead code is deleted without asking. Ask only when a deletion loses data found nowhere else.
 - No comments or docstrings in code. Names and plain structure say what it does; code that seems to need a comment gets renamed or simplified instead. The one exception: a short line saying which box of the design diagram a file or function is.
 - Fail loudly: no try/except that hides an error, no quiet default when something is missing.
-- Before recommending anything not ours (a model, dataset, prior, speed-up), search properly: the newest strong papers on the task and what they use, their citations, 2026 surveys, then each candidate's paper and code. Never from memory; 2025 work is probably outdated. Say how the search was done and how deeply each source was read. While designing, read papers for ideas to take, not for how they differ from ours.
-- Look at a page or picture yourself (serve it locally, open it in Chrome) before showing it.
+- Before recommending anything not ours (a model, dataset, prior, speed-up), search properly: the newest strong papers on the task and what they use, their citations, 2026 surveys, then each candidate's paper and code. Never from memory; 2025 work is probably outdated. Say how the search was done and how deeply each source was read.
 - Deferred ideas go in the Later list of docs/design.md, one line each, in the same turn.
 - Bug reviews run on agents with the model "fable".
-- Commits: add files by name; doc edits ride along with real work, not commits of their own. Never commit docs/weekly_reports/.
-- Answers short and plain, the main point first.
+- No memory files or other new notes files: what should be remembered goes in this file, or in a skill when it is a procedure. 
+
+## How we talk
+
+- No lecturing unless it impacts the success of creating a breakthrough model. 
+- Short and plain, in ASD-STE100 style: short sentences, one idea each, common words, no term the user hasn't seen explained. Talk like two researcher friends.
+- Lead with the one main point, then the logic, then at most one question. Never a bare list of points, never several new things at once.
+- When it's unclear what the user means, restate their point in one line before answering.
+- The user explains a concept in their own words; correct it one short line at a time. In their writing, tighten their text only; flag a wrong claim in one line outside it.
+- Never the AskUserQuestion pop-up (it blocks voice); ask in chat, numbered.
+- Put commands, cluster jobs and their polling in background agents, to stay free to talk.
+- When the user pushes back, re-check honestly.
