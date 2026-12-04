@@ -72,3 +72,34 @@ The camera is an input in all of them, as for us; only the 4D reconstruction mod
 - Learning to Simulate Complex Physics with Graph Networks (Sanchez-Gonzalez et al., ICML 2020, arXiv 2002.09405): the next state of particles from their neighbours. Needs the true particles, no video. The idea we take: a point's future follows its body's.
 
 The closest physics-from-video work is in the Later list of docs/design.md (VideoPhysEdit, OVOW, ReconPhys, MatPhys, PhysGM).
+
+## Guess, play, correct (checked 4 Dec 2026)
+
+No 2026 work found corrects both what a body is and what it does now, every frame, with one trained model and a real engine. Most correct by a change: the engine's guess plus a trust times the gap to what is seen.
+
+- WeatherDreamer (arXiv 2611.18393): a weather forecast played forward, corrected by new readings with a learned trust; with no readings it keeps the forecast. Its learned trusts came out too low for some inputs.
+- HLOBA (arXiv 2603.04395): the same change, its trust worked out from how unsure the forecast and the reading are.
+- Kandukuri et al. (3DV 2024, arXiv 2309.15703): a Kalman filter with a differentiable physics engine; corrects pose, speed, spin and friction each frame, fitted per video.
+- Physically Embodied Gaussian Splatting (CoRL 2024, arXiv 2406.10788): corrects by pushes from the image into the engine, tuned by hand per scene.
+
+## What is at the back
+
+None found imagines the never-seen back of objects through a whole video.
+
+- Complet4R (CVPR 2026, arXiv 2603.27300): from VGGT, the full geometry at every frame, parts hidden now but seen in other frames included, not parts never seen; scored by APD on 3D tracking, 64 frames under 3 s. The closest scored rival. Code promised.
+- SAM 3D Objects (arXiv 2511.16624): one image and a mask to an object's full shape and pose, built for cluttered, partly hidden objects; about 20 s and 20 GB an object. A TRELLIS-style inner code that could be a layer in ours.
+- ShapeR (CVPR 2026, arXiv 2601.11514): several posed frames, sparse 3D points and a mask to a metric shape; its inputs are what our model holds.
+- arXiv 2604.12309 (CVPR 2026): a 3D generator's inner code fed into a video model beats feeding its final shape.
+- RigidBench (arXiv 2608.15555, `swarnim-j/RigidBench`): photo-real Blender scenes with Bullet physics, 5,000 clips of 49 frames; per object pose, speed, contacts, mass, friction, bounciness. Its point tracks drop hidden points; the meshes would give them. The data to add after Kubric.
+
+### Shape priors to try as a layer (checked 4 Dec 2026)
+
+No one has measured any of these on objects as small as Kubric's (20-60 px), nor whether frozen image or video features hold an object's back at all; we test it ourselves, scoring only each object's never-seen side against its true mesh, against the seen points mirrored through the centre.
+
+- ShapeR (`facebookresearch/ShapeR`, CC BY-NC): posed frames, sparse 3D points and masks in, our model's own inputs; trained with low resolution and occlusion; about 1.5B. Its training meshes may include GSO.
+- TripoSG VAE (`VAST-AI-Research/TripoSG`, MIT): points in, a set of 2048 x 64 codes out, a distance-to-surface decoder; fits 8 GB. The cheapest points-in layer.
+- Hunyuan3D 2.1 VAE and Omni (`Tencent-Hunyuan/Hunyuan3D-2.1`, Tencent licence): points in, with training code; Omni also takes partial points.
+- SAM 3D Objects shape stage (gated, SAM Licence allows fine-tuning): crop, mask and image in, a 16^3 x 8 code, 1 or 4 steps distilled, about 3.4 GB in bf16; its encoder takes a 64^3 grid, not points. Flat backs reported when the back is unseen.
+- TRELLIS / Amodal3R (MIT / CC BY): the only results on hidden GSO objects; images in, not points.
+- Frozen backbones: WAN 2.1 video features held the most 3D in probes (visible surfaces only); VGGT-style geometry features beat DINOv2 for filling hidden surfaces (VolFill, arXiv 2605.31466). Hints say a small head on frozen features will not reach the back without tuning.
+- TripoSR: tested (runs.md, triposr_shape_prior); its inner triplane holds the same guess as its output, so not worth a second test.

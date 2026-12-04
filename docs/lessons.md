@@ -1,6 +1,6 @@
 # Lessons
 
-Things that cost real time, written down so they only cost it once. How NSCC works is in nscc.md.
+Things that cost real time, written down so they only cost it once. How NSCC works is in the nscc skill (.claude/skills/nscc).
 
 ## Downloading the Kubric dataset: huggingface_hub hangs on NSCC
 

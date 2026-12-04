@@ -2,7 +2,7 @@
 
 ## The goal
 
-One model that tracks points in 3D and forecasts them, by keeping the world stored as a game's and playing it with a physics engine. The design is docs/design.md, the steps docs/todo.md, what cost us time once docs/lessons.md.
+One model that tracks points in 3D and forecasts them, by keeping the world stored as a game's and playing it with a physics engine. The final-year project ends about May 2027; most of it should be done by Feb 2027, with a paper possible. The design is docs/design.md, the steps docs/todo.md, what cost us time once docs/lessons.md.
 
 ## The loop
 
@@ -25,16 +25,38 @@ One row per run, tab-separated: date, commit, test, run, step, the five scores w
 ## Where things are
 
 - Code: genpoint3d/. Live scripts: scripts/. One-off checks are deleted once their answer is written down; git keeps them.
+- The Mac: editing, git and tiny toy tests only; a real model on its CPU once crashed it.
 - Laptop (`ssh omen`, RTX 4060 8 GB, for one-clip checks): the code at ~/genpoint3d, copied from the Mac with rsync; venv ~/venvs/fyp; raw Kubric clips 0-99 at ~/data/kubric. Run python from ~/genpoint3d, not ~.
-- NSCC: the code at ~/scratch/genpoint3d; each run's checkpoints and scores in its outputs/<run>/, its log at ~/scratch/<run>.live.log. How to get in and submit jobs: docs/nscc.md.
+- NSCC (training): the code at ~/scratch/genpoint3d; each run's checkpoints and scores in its outputs/<run>/, its log at ~/scratch/<run>.live.log. How to get in, submit and check jobs: the nscc skill (.claude/skills/nscc).
+- runs/: every run's training curve, copied by `scripts/nscc.sh logs`; it holds data found nowhere else.
+- Machines and outside GPU offers for all projects: ~/projects/compute.md.
+
+## Who decides
+
+- The user owns the project and decides its direction. The supervisors' comments are input to weigh, not decisions to wait for.
+- Ask the user about ideas and design. Pick parameter values yourself from measurements, and say the value and the reason in one line.
+- A newer idea of the user's replaces older written lines: follow it and fix the old line.
+- Earlier reasoning (design.md, runs.md verdicts, agent reports) is a hypothesis: check it against the code and data before building on it, and say where you disagree.
+
+## Runs
+
+- Only what can change a decision or an insight: no repeats, sweeps or rescoring for their own sake, and the smallest input that answers (one clip when one clip does).
+- The fewest runs: for two add-ons, A and A+B; reuse an earlier run as the reference when its settings match.
+- Stop a run that tests an idea once the answer is clear against its reference at the same steps.
+- Every check runs the design we are building toward, never with a part of it switched off for convenience.
+- Name runs like variables (new_design_reversed), never bare codes.
+- Never give "more training steps" as the cause of a gap; look for the design cause.
 
 ## Rules
 
-- NSCC login node: files, git and qsub only, never python. Compute nodes have no git.
-- After queuing a job, check it early (about 30 min in), then every hour.
 - Measure the exact cause before fixing anything.
-- One definition per concept; replaced code is deleted, not kept behind a flag.
+- One definition per concept; replaced code is deleted, not kept behind a flag. Before writing a script, find the existing one and how it was last run, and extend it. Cleaning up includes merging anything that does the same job; dead code is deleted without asking. Ask only when a deletion loses data found nowhere else.
+- Before adding a rule or threshold, check whether a core idea already covers it; a rule that stays gets a fake-clip test with a known answer.
 - No comments or docstrings in code. Names and plain structure say what it does; code that seems to need a comment gets renamed or simplified instead. The one exception: a short line saying which box of the design diagram a file or function is.
 - Fail loudly: no try/except that hides an error, no quiet default when something is missing.
-- Commits are the user's alone: no co-author lines. Add files by name. Never commit docs/weekly_reports/.
+- Before recommending anything not ours (a model, dataset, prior, speed-up), search properly: the newest strong papers on the task and what they use, their citations, 2026 surveys, then each candidate's paper and code. Never from memory; 2025 work is probably outdated. Say how the search was done and how deeply each source was read. While designing, read papers for ideas to take, not for how they differ from ours.
+- Look at a page or picture yourself (serve it locally, open it in Chrome) before showing it.
+- Deferred ideas go in the Later list of docs/design.md, one line each, in the same turn.
+- Bug reviews run on agents with the model "fable".
+- Commits: add files by name; doc edits ride along with real work, not commits of their own. Never commit docs/weekly_reports/.
 - Answers short and plain, the main point first.
