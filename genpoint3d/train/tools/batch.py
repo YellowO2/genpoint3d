@@ -3,7 +3,8 @@
 import torch
 
 from genpoint3d.tools.traj_scale import RADIUS
-from genpoint3d.train.tools.camera import image_projection, to_camera, unproject
+from genpoint3d.harness.score import transform
+from genpoint3d.train.tools.camera import image_projection, unproject
 from genpoint3d.train.tools.select import cell_centres
 
 # The near points a loss pairs each point with (the group loss, the rigid loss).
@@ -89,7 +90,7 @@ def apd_weight(b: dict, traj: torch.Tensor) -> torch.Tensor:
     Not `metrics.metres_per_px` frame by frame: one weight a track, as TAPIP3D
     trains, so a point's loss does not swing as it nears the camera."""
     q = b["query_t"]
-    gt_cam = to_camera(to_metres(traj, b), b["extrinsics"])         # (B, T, N, 3)
+    gt_cam = transform(to_metres(traj, b), b["extrinsics"])         # (B, T, N, 3)
     depth = gt_cam[..., 2].gather(1, q[:, None]).clamp_min(0.1)        # (B, 1, N) at each query
     fx, fy = b["intrinsics"][..., 0, 0], b["intrinsics"][..., 1, 1]   # (B, T)
     focal = (fx * fy).sqrt().gather(1, q)[:, None]                     # (B, 1, N)

@@ -11,13 +11,13 @@ from genpoint3d.CachedClip import CachedClip
 from genpoint3d.tools.feature_lookup import id_cards
 from genpoint3d.tools.kubric_models import CELLS, SHAPE_TOL, answer, floor, moves, poses, things
 from genpoint3d.NormStats import NormStats
-from genpoint3d.tools.traj_scale import (GRAVITY, GRAVITY_REF, KUBRIC_FPS, MATCH_SPREAD, RADIUS, REACH, SCENE_SCALE,
+from genpoint3d.tools.traj_scale import (GRAVITY, GRAVITY_REF, MATCH_SPREAD, RADIUS, REACH, SCENE_SCALE,
                                          TRAJ_SCALE_DISP)
 from genpoint3d.train.tools.batch import cell_xyz, random_view, whole_frames
-from genpoint3d.train.tools.camera import image_projection, to_camera, to_pixels
+from genpoint3d.harness.score import resize_intrinsics, transform
+from genpoint3d.train.tools.camera import image_projection, to_pixels
 from genpoint3d.train.tools.farthest_first import GAP, add_points, spacing
 from genpoint3d.train.tools.frame_spread import frame_spread
-from genpoint3d.train.tools.metrics import resize_intrinsics
 from genpoint3d.train.tools.select import drawn_at
 
 # Each clip's depth beside its frames, as `scripts/cache_frames.py` writes it.
@@ -94,7 +94,7 @@ class ClipDataset(Dataset):
         n = NormStats(torch.zeros(3), unit, torch.tensor(1.0))
         # Gravity's strength in this clip's unit, a typical clip's 1: always
         # known. Which way is down only when the clip says which way is up.
-        gravity = GRAVITY / KUBRIC_FPS ** 2 / unit / GRAVITY_REF
+        gravity = GRAVITY / clip.fps ** 2 / unit / GRAVITY_REF
         known = clip.up is not None
         down = -clip.up.float() / clip.up.float().norm() if known else torch.zeros(3)
         traj, anchor = n.apply(clip.traj), n.apply(clip.anchor)
@@ -235,7 +235,7 @@ def _answer(clip: CachedClip, objects: Path | None, assets: Path | None, slots: 
         mesh = torch.cat([flat.expand(T, 4, 3), mesh], 1)
         body = torch.cat([torch.zeros(4, dtype=body.dtype), body])
         bars = torch.cat([torch.tensor([[0, 1], [1, 2], [2, 3], [3, 0], [0, 2]]), bars.reshape(-1, 2) + 4])
-    cam = to_camera(mesh, clip.extrinsics.float())
+    cam = transform(mesh, clip.extrinsics.float())
     z = cam[..., 2]
     h, w = depth.shape[1:]
     _, inside, shown = drawn_at(to_pixels(cam, clip.intrinsics.float()) / torch.tensor([clip.hw[1], clip.hw[0]]), z, depth.float())
@@ -275,7 +275,7 @@ def _spawned(clip: CachedClip, num_points: int, ask: int, gap: float, whole: tor
     order = order[whole[q][order]]
     asked = order[:ask]
     vis = clip.visibility.bool()
-    cam = to_camera(clip.traj.float(), clip.extrinsics.float())
+    cam = transform(clip.traj.float(), clip.extrinsics.float())
     uv = to_pixels(cam, clip.intrinsics.float())
     there = torch.zeros(T, N, dtype=torch.bool)                                         # (T, N) given by frame t
     there[:, asked] = q[asked][None] <= torch.arange(T)[:, None]
@@ -334,7 +334,7 @@ def _near(clip: CachedClip) -> CachedClip:
     frame: not Kubric's sky, a dome 40 m out."""
     q = _query_frames(clip)
     n = torch.arange(len(q))
-    keep = to_camera(clip.traj[q, n].float()[:, None], clip.extrinsics[q].float())[:, 0].norm(dim=-1) <= REACH
+    keep = transform(clip.traj[q, n].float()[:, None], clip.extrinsics[q].float())[:, 0].norm(dim=-1) <= REACH
     if keep.all():
         return clip
     return _points(clip, keep)

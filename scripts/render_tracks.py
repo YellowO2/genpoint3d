@@ -45,7 +45,8 @@ from genpoint3d.train.score.Predictor import Predictor
 from genpoint3d.train.score.Run import Run
 from genpoint3d.train.score.ScoreSettings import ScoreSettings
 from genpoint3d.train.tools.batch import to_metres
-from genpoint3d.train.tools.camera import to_camera, to_pixels
+from genpoint3d.harness.score import transform
+from genpoint3d.train.tools.camera import to_pixels
 from genpoint3d.train.tools.metrics import MOVING_PX, motion_px, tapvid3d_metrics
 
 SIZE = 512          # drawn frame side, px
@@ -61,7 +62,7 @@ def pixels(pts_m: torch.Tensor, b: dict) -> tuple[np.ndarray, np.ndarray]:
 
     The cached frames are the native frame squashed to a square, so a point a
     fraction u of the way across natively is that fraction across here too."""
-    cam = to_camera(pts_m[None], b["extrinsics"])
+    cam = transform(pts_m[None], b["extrinsics"])
     uv = to_pixels(cam, b["intrinsics"])[0]
     h, w = b["hw"][0].tolist()
     uv = uv / torch.tensor([w, h], device=uv.device) * SIZE

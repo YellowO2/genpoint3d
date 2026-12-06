@@ -7,7 +7,7 @@ import torch
 
 from genpoint3d.train.score.Prediction import Prediction
 from genpoint3d.train.score.ScoreSettings import ScoreSettings
-from genpoint3d.train.tools.metrics import clip_mean, clip_spread
+from genpoint3d.harness.score import mean, spread
 
 log = logging.getLogger(__name__)
 
@@ -54,8 +54,8 @@ class Tally:
 
     def mean(self, judging: ScoreSettings) -> dict:
         out = {"val_loss": self.loss_sum / max(self.loss_n, 1),
-               **{k: clip_mean(v) for k, v in self.vals.items()},
-               **{f"{k}_pm": clip_spread(self.vals[k]) for k in HEADLINE if k in self.vals}}
+               **{k: mean(torch.cat(v)) for k, v in self.vals.items()},
+               **{f"{k}_pm": spread(torch.cat(self.vals[k])) for k in HEADLINE if k in self.vals}}
         moving_key = "average_pts_within_thresh" if judging.min_motion_px else "apd_moving"
         if moving_key in self.vals:
             out["moving_clips"] = int((~torch.cat(self.vals[moving_key]).isnan()).sum())

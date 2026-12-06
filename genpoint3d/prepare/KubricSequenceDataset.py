@@ -29,6 +29,7 @@ import numpy as np
 
 from genpoint3d.prepare.KubricSample import KubricSample
 from genpoint3d.tools.kubric_models import FLIP
+from genpoint3d.tools.traj_scale import MOVI_FPS
 
 
 # A clip is 48 small files, and on a network filesystem (NSCC's Lustre) each
@@ -193,7 +194,7 @@ class KubricSequenceDataset:
             if len(candidates) < self.num_query_points:
                 raise ValueError(f"only {len(candidates)} of {N_total} points are visible in a "
                                  f"query frame, fewer than the {self.num_query_points} queries")
-            chosen = np.random.choice(candidates, size=self.num_query_points, replace=False)
+            chosen = np.random.default_rng(int(seq_id)).choice(candidates, size=self.num_query_points, replace=False)
         else:
             chosen = np.arange(N_total)
 
@@ -213,6 +214,7 @@ class KubricSequenceDataset:
             visibility=visibility,
             intrinsics=intrinsics,
             extrinsics=extrinsics,
+            fps=float(data["fps"]) if "fps" in data else MOVI_FPS,
             query_t=query_t.astype(np.int64),
             segment=segment,
             centre_3d=centre_3d,

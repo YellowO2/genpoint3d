@@ -20,7 +20,8 @@ import torch
 from genpoint3d.prepare.KubricSequenceDataset import KubricSequenceDataset
 from genpoint3d.prepare.tools.geometry import batch_unproject
 from genpoint3d.prepare.transform import transform
-from genpoint3d.train.tools.camera import image_projection, project, to_camera, to_pixels
+from genpoint3d.harness.score import transform
+from genpoint3d.train.tools.camera import image_projection, project, to_pixels
 
 PASS, FAIL = "  PASS", "  FAIL"
 
@@ -41,7 +42,7 @@ def check_static_scene(inputs) -> bool:
 
 
 def check_reprojection(inputs, sample) -> bool:
-    uv = to_pixels(to_camera(inputs.traj, inputs.extrinsics), inputs.intrinsics)
+    uv = to_pixels(transform(inputs.traj, inputs.extrinsics), inputs.intrinsics)
     err = (uv - torch.from_numpy(sample.coords_2d).float()).norm(dim=-1)[inputs.visibility]
     med = err.median().item()
     return report("reprojection", med < 1.0, f"median error {med:.3f} px over {inputs.visibility.sum()} visible samples")

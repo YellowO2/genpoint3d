@@ -17,6 +17,7 @@ def describe_clip(x: ModelInputs) -> CachedClip:
         segment=None if x.segment is None else x.segment.clone(),
         centre=None if x.centre is None else x.centre.clone(),
         up=x.up.clone(),
+        fps=x.fps,
         hw=tuple(x.frames.shape[1:3]),
         intrinsics=x.intrinsics.clone(),
         extrinsics=x.extrinsics.clone(),

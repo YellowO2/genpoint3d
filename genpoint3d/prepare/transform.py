@@ -43,6 +43,7 @@ def transform(sample: KubricSample) -> ModelInputs:
         query_uv=torch.from_numpy(sample.coords_2d).float()[query_t, torch.arange(N)],
         query_t=query_t,
         up=_up_in_frame0(extrinsics_world),
+        fps=sample.fps,
         segment=None if sample.segment is None else torch.from_numpy(sample.segment).long(),
         centre=None if sample.centre_3d is None else _to_frame0(torch.from_numpy(sample.centre_3d).float(),
                                                                 extrinsics_world),

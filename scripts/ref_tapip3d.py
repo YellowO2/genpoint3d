@@ -105,7 +105,8 @@ def main() -> int:
     from datasets.data_ops import _filter_one_depth
     from utils.inference_utils import inference, load_model, resize_depth_bilinear
 
-    from genpoint3d.train.tools.metrics import MOVING_PX, THRESHOLDS, motion_px, tapvid3d_metrics
+    from genpoint3d.harness.score import THRESHOLDS
+    from genpoint3d.train.tools.metrics import MOVING_PX, motion_px, tapvid3d_metrics
     if args.min_motion_px is None:
         args.min_motion_px = MOVING_PX
 

@@ -10,6 +10,8 @@ from typing import Optional
 
 import torch
 
+from genpoint3d.tools.traj_scale import MOVI_FPS
+
 
 @dataclass
 class CachedClip:
@@ -27,6 +29,7 @@ class CachedClip:
     hw: tuple[int, int]           # frame size, to map uv into the feature grid
     query_t: Optional[torch.Tensor] = None   # (N,) each point's query frame; None is frame 0
     up: Optional[torch.Tensor] = None        # (3,) which way is up, in the frame-0 camera
+    fps: float = MOVI_FPS                    # frames per second
     segment: Optional[torch.Tensor] = None   # (N,) each point's object, 0 the background; None if unknown
     centre: Optional[torch.Tensor] = None    # (T, N, 3) its object's centre of mass, NaN off objects; None if unknown
 
@@ -50,6 +53,7 @@ class CachedClip:
             "query_uv": self.query_uv,
             "query_t": self.query_t,
             "up": self.up,
+            "fps": self.fps,
             "segment": self.segment,
             "centre_metric": self.centre,
             "hw": self.hw,
@@ -76,6 +80,7 @@ class CachedClip:
             query_uv=d["query_uv"],
             query_t=d.get("query_t"),
             up=d.get("up"),
+            fps=d.get("fps", MOVI_FPS),
             segment=d.get("segment"),
             centre=d.get("centre_metric"),
             hw=d["hw"],

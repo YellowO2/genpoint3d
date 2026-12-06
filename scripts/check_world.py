@@ -12,7 +12,7 @@ from genpoint3d.train.tools.engine import Body, Touch, step
 from genpoint3d.train.tools.world import World
 
 torch.manual_seed(0)
-T, GRAVITY = 24, torch.tensor([0.0, -traj_scale.GRAVITY / traj_scale.KUBRIC_FPS ** 2, 0.0])
+T, GRAVITY = 24, torch.tensor([0.0, -traj_scale.GRAVITY / traj_scale.MOVI_FPS ** 2, 0.0])
 failed = []
 
 

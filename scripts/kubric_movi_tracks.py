@@ -1,11 +1,14 @@
 # Kubric's challenges/movi/movi_def_worker.py (Apache-2.0, The Kubric Authors),
-# unchanged up to its end, with additions marked "[genpoint3d]": a spin for
-# each thrown object, 0-2 rolling balls or cylinders, their flags, --tracks and
-# --samples_per_pixel,
+# unchanged up to its end, with additions marked "[genpoint3d]": real size, the
+# camera drawn from the seed's rng, a spin for each thrown object, 0-2 rolling
+# balls or cylinders, their flags, --tracks and --samples_per_pixel,
 # and before kb.done() the 3D point tracks written in the layout our
-# reader takes (genpoint3d/prepare/KubricSequenceDataset.py). The scene --
-# objects, throws, materials, camera, physics -- is MOVi's own; clip length,
-# object counts and camera mode are its existing flags.
+# reader takes (genpoint3d/prepare/KubricSequenceDataset.py). Real size: each
+# scanned object at its scanned size in metres (MOVi's are 0.75-3 m long, the
+# scans' median 0.24 m), MOVi's lengths (spawn regions, camera) x SHRINK, its
+# speeds x sqrt(SHRINK) and 30 fps, so under the same gravity the motion is
+# MOVi's frame by frame. Materials, camera lens and physics are MOVi's own;
+# clip length, object counts and camera mode are its existing flags.
 #
 #   apptainer exec --nv kubruntu.sif python3 scripts/kubric_movi_tracks.py \
 #       --job-dir OUT/000000 --seed 0 --frame_end 72 --camera linear_movement
@@ -48,9 +51,10 @@ from kubric_tracks import point_tracks  # [genpoint3d] beside this script
 
 # --- Some configuration values
 # the region in which to place objects [(min), (max)]
-STATIC_SPAWN_REGION = [(-7, -7, 0), (7, 7, 10)]
-DYNAMIC_SPAWN_REGION = [(-5, -5, 1), (5, 5, 5)]
-VELOCITY_RANGE = [(-4., -4., 0.), (4., 4., 0.)]
+SHRINK = 1 / 8  # [genpoint3d] real size
+STATIC_SPAWN_REGION = SHRINK * np.array([(-7, -7, 0), (7, 7, 10)])
+DYNAMIC_SPAWN_REGION = SHRINK * np.array([(-5, -5, 1), (5, 5, 5)])
+VELOCITY_RANGE = np.sqrt(SHRINK) * np.array([(-4., -4., 0.), (4., 4., 0.)])
 
 # --- CLI arguments
 parser = kb.ArgumentParser()
@@ -73,7 +77,7 @@ parser.add_argument("--backgrounds_split", choices=["train", "test"],
 
 parser.add_argument("--camera", choices=["fixed_random", "linear_movement", "linear_movement_linear_lookat"],
                     default="fixed_random")
-parser.add_argument("--max_camera_movement", type=float, default=4.0)
+parser.add_argument("--max_camera_movement", type=float, default=4.0 * SHRINK)
 parser.add_argument("--max_motion_blur", type=float, default=0.0)
 
 
@@ -85,16 +89,16 @@ parser.add_argument("--hdri_assets", type=str,
 parser.add_argument("--gso_assets", type=str,
                     default="gs://kubric-public/assets/GSO/GSO.json")
 parser.add_argument("--save_state", dest="save_state", action="store_true")
-parser.set_defaults(save_state=False, frame_end=24, frame_rate=12,
+parser.set_defaults(save_state=False, frame_end=24, frame_rate=30,
                     resolution=256)
 # [genpoint3d]
 parser.add_argument("--tracks", type=int, default=2048, help="point tracks to sample")
 parser.add_argument("--samples_per_pixel", type=int, default=64, help="MOVi's 64; 32 at 256 px")
-parser.add_argument("--max_spin", type=float, default=10.0, help="largest spin at a throw, rad/s")
+parser.add_argument("--max_spin", type=float, default=10.0 / np.sqrt(SHRINK), help="largest spin at a throw, rad/s")
 parser.add_argument("--min_num_rolling_objects", type=int, default=0)
 parser.add_argument("--max_num_rolling_objects", type=int, default=2)
 parser.add_argument("--drop_test", action="store_true",
-                    help="one object dropped from rest DROP_HEIGHT up, a camera 8 m off looking down, seeing "
+                    help="one object dropped from rest DROP_HEIGHT up, a camera 1 m off looking down, seeing "
                          "the whole fall; with no other objects (the object-count flags at 0)")
 FLAGS = parser.parse_args()
 
@@ -144,15 +148,15 @@ texture_node.image = bpy.data.images.load(background_hdri.filename)
 
 def get_linear_camera_motion_start_end(
     movement_speed: float,
-    inner_radius: float = 8.,
-    outer_radius: float = 12.,
+    inner_radius: float = 8. * SHRINK,
+    outer_radius: float = 12. * SHRINK,
     z_offset: float = 0.1,
 ):
   """Sample a linear path which starts and ends within a half-sphere shell."""
   while True:
     camera_start = np.array(kb.sample_point_in_half_sphere_shell(inner_radius,
                                                                  outer_radius,
-                                                                 z_offset))
+                                                                 z_offset, rng=rng))
     direction = rng.rand(3) - 0.5
     movement = direction / np.linalg.norm(direction) * movement_speed
     camera_end = camera_start + movement
@@ -161,19 +165,19 @@ def get_linear_camera_motion_start_end(
       return camera_start, camera_end
 
 def get_linear_lookat_motion_start_end(
-    inner_radius: float = 1.0,
-    outer_radius: float = 4.0,
+    inner_radius: float = 1.0 * SHRINK,
+    outer_radius: float = 4.0 * SHRINK,
 ):
   """Sample a linear path which goes through the workspace center."""
   while True:
     # Sample a point near the workspace center that the path travels through
     camera_through = np.array(
-        kb.sample_point_in_half_sphere_shell(0.0, inner_radius, 0.0)
+        kb.sample_point_in_half_sphere_shell(0.0, inner_radius, 0.0, rng=rng)
     )
     while True:
       # Sample one endpoint of the trajectory
       camera_start = np.array(
-          kb.sample_point_in_half_sphere_shell(0.0, outer_radius, 0.0)
+          kb.sample_point_in_half_sphere_shell(0.0, outer_radius, 0.0, rng=rng)
       )
       if camera_start[-1] < inner_radius:
         break
@@ -197,7 +201,7 @@ logging.info("Setting up the Camera...")
 scene.camera = kb.PerspectiveCamera(focal_length=35., sensor_width=32)
 if FLAGS.camera == "fixed_random":
   scene.camera.position = kb.sample_point_in_half_sphere_shell(
-      inner_radius=7., outer_radius=9., offset=0.1)
+      inner_radius=7. * SHRINK, outer_radius=9. * SHRINK, offset=0.1, rng=rng)
   scene.camera.look_at((0, 0, 0))
 elif (
     FLAGS.camera == "linear_movement"
@@ -250,9 +254,7 @@ logging.info("Randomly placing %d static objects:", num_static_objects)
 for i in range(num_static_objects):
   obj = gso.create(asset_id=rng.choice(active_split))
   assert isinstance(obj, kb.FileBasedObject)
-  scale = rng.uniform(0.75, 3.0)
-  obj.scale = scale / np.max(obj.bounds[1] - obj.bounds[0])
-  obj.metadata["scale"] = scale
+  obj.metadata["scale"] = float(np.max(np.subtract(obj.bounds[1], obj.bounds[0])))  # [genpoint3d] its scanned size
   scene += obj
   kb.move_until_no_overlap(obj, simulator, spawn_region=STATIC_SPAWN_REGION,
                            rng=rng)
@@ -281,15 +283,14 @@ dome.restitution = FLAGS.floor_restitution
 
 # [genpoint3d] The drop test: free fall under the simulator's gravity, in
 # full view, then the bounces.
-DROP_HEIGHT = 3.0
+DROP_HEIGHT = 3.0 * SHRINK
 if FLAGS.drop_test:
-  # As MOVi films its scenes: about 8 m off, looking down at the floor, the
+  # As MOVi films its scenes: about 1 m off, looking down at the floor, the
   # drop in view from its top to the floor.
-  scene.camera.position = (0., -6.5, 5.)
-  scene.camera.look_at((0., 0., 1.2))
-  # A scanned object, so its surface has texture to track, 1.5 m across.
+  scene.camera.position = SHRINK * np.array([0., -6.5, 5.])
+  scene.camera.look_at(SHRINK * np.array([0., 0., 1.2]))
+  # A scanned object, so its surface has texture to track.
   ball = gso.create(asset_id=rng.choice(active_split))
-  ball.scale = 1.5 / np.max(ball.bounds[1] - ball.bounds[0])
   ball.position = (0., 0., DROP_HEIGHT)
   ball.metadata["is_dynamic"] = True
   scene += ball
@@ -301,14 +302,12 @@ logging.info("Randomly placing %d dynamic objects:", num_dynamic_objects)
 for i in range(num_dynamic_objects):
   obj = gso.create(asset_id=rng.choice(active_split))
   assert isinstance(obj, kb.FileBasedObject)
-  scale = rng.uniform(0.75, 3.0)
-  obj.scale = scale / np.max(obj.bounds[1] - obj.bounds[0])
-  obj.metadata["scale"] = scale
+  obj.metadata["scale"] = float(np.max(np.subtract(obj.bounds[1], obj.bounds[0])))  # [genpoint3d] its scanned size
   scene += obj
   kb.move_until_no_overlap(obj, simulator, spawn_region=DYNAMIC_SPAWN_REGION,
                            rng=rng)
   obj.velocity = (rng.uniform(*VELOCITY_RANGE) -
-                  [obj.position[0], obj.position[1], 0])
+                  np.array([obj.position[0], obj.position[1], 0]) / np.sqrt(SHRINK))
   obj.metadata["is_dynamic"] = True
   logging.info("    Added %s at %s", obj.asset_id, obj.position)
   # [genpoint3d] a spin at the throw, about a random axis: thrown things turn,
@@ -322,17 +321,17 @@ for i in range(num_dynamic_objects):
 num_rolling = rng.randint(FLAGS.min_num_rolling_objects, FLAGS.max_num_rolling_objects + 1)
 for i in range(num_rolling):
   shape = rng.choice(["sphere", "cylinder"])
-  size = rng.uniform(0.6, 1.4)
-  obj = kubasic.create(asset_id=shape, scale=size / 2)
+  size = rng.uniform(0.6, 1.4) * SHRINK
+  obj = kubasic.create(asset_id=shape, scale=size)
   obj.material = kb.PrincipledBSDFMaterial(color=kb.random_hue_color(rng=rng), roughness=0.6)
   if shape == "cylinder":
     obj.quaternion = kb.Quaternion(axis=[1, 0, 0], degrees=90)      # on its side
   obj.metadata["is_dynamic"] = True
   scene += obj
-  kb.move_until_no_overlap(obj, simulator, spawn_region=[(-4, -4, size / 2), (4, 4, size / 2 + 0.05)],
+  kb.move_until_no_overlap(obj, simulator, spawn_region=[(-4 * SHRINK, -4 * SHRINK, size / 2), (4 * SHRINK, 4 * SHRINK, size / 2 + 0.05 * SHRINK)],
                            rng=rng)
-  speed = rng.uniform(1., 4.)
-  heading = -np.array(obj.position[:2]) + rng.uniform(-2., 2., size=2)
+  speed = rng.uniform(1., 4.) * np.sqrt(SHRINK)
+  heading = -np.array(obj.position[:2]) + rng.uniform(-2., 2., size=2) * SHRINK
   heading = heading / (np.linalg.norm(heading) + 1e-8)
   if shape == "cylinder":
     # Laid on its side its axis is along world y, so it can only roll along x.
@@ -459,6 +458,7 @@ np.save(output_dir / f"{name}.npy", {
     "matrix_world": matrix_world,     # (T, 4, 4) camera-to-world
     "depth_range": depth_range,
     "queries": queries,               # (N, 3) t, y, x of each point's query
+    "fps": scene.frame_rate,          # [genpoint3d]
     "segment": segment,               # (N,) [genpoint3d] its object: 0 the background, k the k-th visible one
     "centre_3d": tracks["centre_3d"],  # (N, T, 3) [genpoint3d] its object's centre of mass, world; NaN on the background
 })

@@ -29,7 +29,8 @@ from genpoint3d.prepare.KubricSequenceDataset import KubricSequenceDataset
 from genpoint3d.prepare.transform import transform
 from genpoint3d.tools.feature_lookup import id_cards
 from genpoint3d.tools.kubric_models import FLIP
-from genpoint3d.train.tools.camera import to_camera, to_pixels
+from genpoint3d.harness.score import transform
+from genpoint3d.train.tools.camera import to_pixels
 
 
 def own_points(clip: CachedClip, points: Path) -> tuple[dict, float]:
@@ -37,7 +38,7 @@ def own_points(clip: CachedClip, points: Path) -> tuple[dict, float]:
     e0 = np.linalg.inv(o["matrix_world"][0].astype(np.float64))
     to_cam0 = lambda x: torch.from_numpy((x.astype(np.float64) @ e0[:3, :3].T + e0[:3, 3]) @ FLIP.T).transpose(0, 1).float()
     traj, q = to_cam0(o["traj_3d"]), torch.from_numpy(o["queries"][:, 0]).long()
-    uv = to_pixels(to_camera(traj, clip.extrinsics.float()), clip.intrinsics.float())
+    uv = to_pixels(transform(traj, clip.extrinsics.float()), clip.intrinsics.float())
     theirs = torch.from_numpy(o["coords"]).transpose(0, 1) * (clip.hw[1] / 256)
     seen = torch.from_numpy(~o["occluded"]).T
     off = float((uv - theirs)[seen].norm(dim=-1).median())

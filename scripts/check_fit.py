@@ -13,7 +13,7 @@ from genpoint3d.train.tools.regress import object_places
 
 T, N = 30, 60
 FRAMES = torch.arange(T).float()
-GRAVITY = torch.tensor([0.0, -traj_scale.GRAVITY / traj_scale.KUBRIC_FPS ** 2, 0.0])
+GRAVITY = torch.tensor([0.0, -traj_scale.GRAVITY / traj_scale.MOVI_FPS ** 2, 0.0])
 failed = []
 
 

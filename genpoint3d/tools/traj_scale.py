@@ -15,8 +15,8 @@ MATCH_SPREAD = 0.35
 # model per clip, down, in the clip's unit per frame squared, over a typical
 # clip's, so a typical clip's is 1.
 GRAVITY = 9.81            # m / s^2
-KUBRIC_FPS = 12           # every Kubric clip we train on (MOVi's 24 frames in 2 s)
-GRAVITY_REF = GRAVITY / KUBRIC_FPS ** 2 / SCENE_SCALE
+MOVI_FPS = 12             # MOVi's 24 frames in 2 s: the reference clip's, and any clip's that does not store its own
+GRAVITY_REF = GRAVITY / MOVI_FPS ** 2 / SCENE_SCALE
 # Inputs further than this from the camera (metres) are held at it: beyond
 # Kubric's background (tracked points to 51 m), so it cuts only real video's sky.
 RADIUS = 60.0

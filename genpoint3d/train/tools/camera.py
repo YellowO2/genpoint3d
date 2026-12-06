@@ -48,10 +48,6 @@ def unproject(uv: torch.Tensor, z: torch.Tensor, proj: torch.Tensor) -> torch.Te
     return pos.to(uv.dtype)
 
 
-def to_camera(pts: torch.Tensor, extrinsics: torch.Tensor) -> torch.Tensor:
-    return torch.einsum("...ij,...nj->...ni", extrinsics[..., :3, :3], pts) + extrinsics[..., None, :3, 3]
-
-
 def to_pixels(cam: torch.Tensor, intrinsics: torch.Tensor) -> torch.Tensor:
     fx, fy = intrinsics[..., 0, 0], intrinsics[..., 1, 1]
     cx, cy = intrinsics[..., 0, 2], intrinsics[..., 1, 2]

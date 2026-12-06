@@ -12,7 +12,7 @@ from genpoint3d.train.tools.kabsch import turn_matrix
 
 torch.manual_seed(0)
 torch.set_default_dtype(torch.float64)
-GRAVITY = torch.tensor([0.0, -traj_scale.GRAVITY / traj_scale.KUBRIC_FPS ** 2, 0.0])
+GRAVITY = torch.tensor([0.0, -traj_scale.GRAVITY / traj_scale.MOVI_FPS ** 2, 0.0])
 NONE = torch.zeros(3)
 failed = []
 

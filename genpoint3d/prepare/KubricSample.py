@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 
 
+
 @dataclass
 class KubricSample:
     seq_id: str
@@ -15,6 +16,7 @@ class KubricSample:
     visibility: np.ndarray    # (N, T) bool -- True = visible (NOT occluded)
     intrinsics: np.ndarray    # (T, 3, 3) float32, in pixel units
     extrinsics: np.ndarray    # (T, 4, 4) float32, world-to-camera, OpenCV convention
+    fps: float                # frames per second
     query_t: np.ndarray = None   # (N,) int64 -- each point's query frame; None is frame 0
     segment: np.ndarray = None   # (N,) int -- each point's object, 0 the background; None if unknown
     centre_3d: np.ndarray = None  # like traj_3d -- each point's object's centre of mass, NaN off objects; None if unknown

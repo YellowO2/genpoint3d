@@ -17,5 +17,6 @@ class ModelInputs:
     query_uv: torch.Tensor
     query_t: torch.Tensor
     up: torch.Tensor
+    fps: float
     segment: torch.Tensor | None = None
     centre: torch.Tensor | None = None
