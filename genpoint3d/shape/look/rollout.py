@@ -72,6 +72,7 @@ def rollout(saved, looker):
             print(f"body {k}: found nothing at frame {first}", flush=True)
             continue
         pose, side = found
+        print(f"body {k}: found at frame {first}, side {side:.2f}", flush=True)
         poses = np.repeat(pose[None], T, 0)
         looked = np.zeros(T, bool)
         looked[first] = True
@@ -92,6 +93,7 @@ def rollout(saved, looker):
             feature[:8] = [1.0, *(R.T @ speed), *(R.T @ spin), (t - body["last_seen"]) / fps]
             bodies.append({"k": k, "t": t, "first": body["first"], "first_pose": body["first_pose"], "played": played, "side": body["side"],
                            "feature": feature})
+        print(f"frame {t}: {len(bodies)} bodies looked", flush=True)
         for asked, said in zip(bodies, looker.look(bodies) if bodies else []):
             body = rolled[asked["k"]]
             body["poses"][t] = asked["played"] @ placed(said["turn"], said["move"] / GRID * asked["side"])

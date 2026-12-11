@@ -20,7 +20,7 @@ from genpoint3d.shape.look.main import attach, look_conditions, look_loss, look_
 from genpoint3d.shape.ShapeLayers import ShapeLayers
 from genpoint3d.shape.tools.cubes import GRID
 
-SEED, VAL_SEED, CHECK_SEED, VAL_ITEMS = 42, 1234, 7, 64
+SEED, VAL_SEED, CHECK_SEED, VAL_ITEMS, CHECK_ITEMS = 42, 1234, 7, 64, 256
 WRONG_DEG = 30.0
 
 
@@ -36,7 +36,7 @@ def seen_only(items):
 def check(layers, folders, gso, error, first_sight, batch, workers):
     device = next(layers.decoder.parameters()).device
     examples = LookExamples(folders, gso, error, seed=CHECK_SEED)
-    examples.items = seen_only(examples.items)
+    examples.items = spread(seen_only(examples.items), CHECK_ITEMS)
     generator = torch.Generator(device).manual_seed(CHECK_SEED)
     rows = {"turn_before": [], "turn_after": [], "move_before": [], "move_after": [], "moving": []}
     for i, b in enumerate(DataLoader(examples, batch_size=batch, num_workers=workers)):
