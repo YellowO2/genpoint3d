@@ -4,7 +4,7 @@ import json
 import torch
 
 from genpoint3d.harness.clips import MODES, check_inputs, split, stream, test_folder
-from genpoint3d.harness.run import OUTPUTS, build, scored, seed_everything
+from genpoint3d.harness.run import OUTPUTS, scored, seed_everything
 from genpoint3d.harness.score import INPUTS, gaps, paired, summary, table, unscored_line
 
 TESTS = ("quick", "full")
@@ -39,8 +39,7 @@ def main():
     if log["evals"][-1]["step"] != log["steps"]:
         raise SystemExit(f"{args.run} stopped at step {log['evals'][-1]['step']} of {log['steps']}")
     seed_everything()
-    model = build(log["model"])
-    model.load_state_dict(torch.load(out / "model.pt"))
+    model = torch.load(out / "model.pt", weights_only=False)
     settings = f"trained on {log['train_input']} inputs, tested on {args.input} inputs, {args.mode} mode, {args.test} test"
     result = {"synthetic_folder": args.synthetic, "train_input": log["train_input"], "input": args.input, "mode": args.mode,
               "test": args.test}

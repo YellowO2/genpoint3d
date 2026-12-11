@@ -62,6 +62,9 @@ def main():
     p.add_argument("--ref", required=True)
     p.add_argument("--data", required=True)
     p.add_argument("--train-clips", type=int)
+    p.add_argument("--clips", default="kubric")
+    p.add_argument("--guard")
+    p.add_argument("--guard-clips", type=int)
     p.add_argument("--input", required=True, choices=INPUTS)
     p.add_argument("--mode", required=True, choices=MODES)
     args = p.parse_args()
@@ -73,11 +76,16 @@ def main():
     model = build(args.model)
     out.mkdir(parents=True)
     log = {"run": args.run, "model": args.model, "ref": args.ref, "steps": STEPS, "eval_every": EVAL_EVERY,
-           "train_clips": args.train_clips, "train_input": TRAIN_INPUT, "input": args.input, "mode": args.mode, "evals": []}
-    pool = split(args.data, "train")[: args.train_clips]
+           "train_clips": args.train_clips, "clips": args.clips, "guard": args.guard, "guard_clips": args.guard_clips,
+           "train_input": TRAIN_INPUT, "input": args.input, "mode": args.mode, "evals": []}
+    pool = split(args.data, "train", args.clips)[: args.train_clips]
+    val = split(args.data, "val", args.clips)
+    guard = split(args.data, "val", args.guard)[: args.guard_clips] if args.guard else []
+    if not pool or not val or (args.guard and not guard):
+        raise SystemExit(f"{len(pool)} train, {len(val)} val and {len(guard)} guard clips found in {args.data}")
+    print(f"{len(pool)} train and {len(val)} val clips of {args.clips}, {len(guard)} guard clips of {args.guard}", flush=True)
     order = [pool[i] for i in np.random.default_rng(SEED).integers(len(pool), size=STEPS)]
-    val = split(args.data, "val")
-    check_inputs(val, args.input, args.mode)
+    check_inputs(val + guard, args.input, args.mode)
     losses = []
     started = time.time()
     for step, (clip, truth) in enumerate(stream(order, TRAIN_INPUT, args.mode), 1):
@@ -86,15 +94,20 @@ def main():
             continue
         trained = time.time()
         per_clip = {clip.name: scored(model, clip, truth, args.input, False) for clip, truth in stream(val, args.input, args.mode)}
+        on_guard = {clip.name: scored(model, clip, truth, args.input, False) for clip, truth in stream(guard, args.input, args.mode)}
         entry = {"step": step, "loss": float(np.mean(losses)), "summary": summary(list(per_clip.values())), "clips": per_clip,
                  "train_s": trained - started, "val_s": time.time() - trained}
+        if guard:
+            entry["guard"] = {"summary": summary(list(on_guard.values())), "clips": on_guard}
         started = time.time()
         losses = []
         log["evals"].append(entry)
         (out / "log.json").write_text(json.dumps(log))
-        torch.save(model.state_dict(), out / "model.pt")
+        torch.save(model, out / "model.pt")
         print(f"step {step}  loss {entry['loss']:.4f}  train {entry['train_s']:.0f} s  val {entry['val_s']:.0f} s  "
               f"trained on {TRAIN_INPUT} inputs, val on {args.input} inputs, {args.mode} mode\n" + table({args.run: entry["summary"]}), flush=True)
+        if guard:
+            print(table({f"{args.run}, guard: {args.guard} val": entry["guard"]["summary"]}), flush=True)
         if step == EVAL_EVERY:
             print(unscored_line(per_clip.values()), flush=True)
         if args.ref != "none":

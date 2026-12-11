@@ -1,4 +1,5 @@
 import io
+import json
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
@@ -222,8 +223,11 @@ def settings_of(folder):
     return marked.read_text()
 
 
-def split(data, name):
+def split(data, name, clips="kubric"):
     data = Path(data)
+    if clips != "kubric":
+        return sorted(p for p in (data / clips).iterdir() if (p / f"{p.name}.npy").exists() and (p / "manifest.json").exists()
+                      and json.loads((p / "manifest.json").read_text())["split"] == name)
     listed = (SPLITS / f"{name}.txt").read_text().split()
     if name == "adt":
         return [data / "adt" / "clips" / f"{n}.npz" for n in listed]
