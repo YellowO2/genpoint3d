@@ -5,7 +5,6 @@ from pathlib import Path
 
 import numpy as np
 import torch
-import trimesh
 from scipy.ndimage import binary_erosion
 from scipy.spatial.transform import Rotation
 from threeDFixer.datasets.utils import voxelize_mesh
@@ -18,7 +17,7 @@ from genpoint3d.shape.EmptyCells import RESOLUTION
 from genpoint3d.shape.FrameEmpty import FrameEmpty
 from genpoint3d.shape.tools.cubes import GRID
 from genpoint3d.shape.tools.stage_input import image_inputs, stage_input
-from genpoint3d.tools.kubric_models import FINE
+from genpoint3d.shape.tools.true_mesh import true_mesh
 
 SMALL_MOVE_M, SMALL_TURN_DEG = 0.005, 3.0
 LARGE_SHARE, LARGE_TURN_DEG = 0.3, (30.0, 180.0)
@@ -31,12 +30,6 @@ ERRORS = ("mixed", "small", "large")
 def clip_arrays(folder):
     folder = Path(folder)
     return {name: np.load(folder / f"{name}.npy", mmap_mode="r") for name in ("frames", "depth", "seg")} | dict(np.load(folder / "bodies.npz"))
-
-
-@lru_cache(maxsize=None)
-def true_mesh(name, gso):
-    mesh = trimesh.load(Path(gso) / name / FINE, force="mesh")
-    return np.asarray(mesh.vertices, np.float64), np.asarray(mesh.faces, np.int32)
 
 
 def turn_about(rng, angle_deg):
@@ -86,7 +79,7 @@ class LookExamples(Dataset):
         to_body = np.linalg.inv(saved["world_to_cam"][t] @ pose)
         points = cam @ to_body[:3, :3].T + to_body[:3, 3]
 
-        corners, walls = true_mesh(str(saved["names"][k]), self.gso)
+        corners, walls = true_mesh(str(saved["names"][k]), float(saved["sizes"][k]), self.gso)
         canonical = Rotation.from_quat(rng.normal(size=4)).as_matrix()
         turned = corners @ canonical.T
         low, high = turned.min(0), turned.max(0)

@@ -1,4 +1,4 @@
-"""Step 3 look: teach the look on MuJoCo clips one step from the true state, and check its pose error on seen frames."""
+"""Step 3 look: teach the look on Kubric clips one step from the true state, and check its pose error on seen frames."""
 
 import argparse
 import json
@@ -16,8 +16,8 @@ from genpoint3d.shape.learn.main import learn
 from genpoint3d.shape.learn.StageExamples import StageExamples
 from genpoint3d.shape.load_stage import load_stage
 from genpoint3d.shape.look.LookExamples import LookExamples, clip_arrays
-from genpoint3d.shape.look.main import LOOK_T, attach, look_conditions, look_loss, looked, turn_distance
-from genpoint3d.shape.ShapeLayers import SIGMA_MIN, ShapeLayers
+from genpoint3d.shape.look.main import attach, look_conditions, look_loss, look_start, looked, turn_distance
+from genpoint3d.shape.ShapeLayers import ShapeLayers
 from genpoint3d.shape.tools.cubes import GRID
 
 SEED, VAL_SEED, CHECK_SEED, VAL_ITEMS = 42, 1234, 7, 64
@@ -40,9 +40,7 @@ def check(layers, folders, gso, error, first_sight, batch, workers):
     generator = torch.Generator(device).manual_seed(CHECK_SEED)
     rows = {"turn_before": [], "turn_after": [], "move_before": [], "move_after": [], "moving": []}
     for i, b in enumerate(DataLoader(examples, batch_size=batch, num_workers=workers)):
-        target = layers.encode(b["target"].to(device))
-        x_t = (1 - LOOK_T / 2) * target + (SIGMA_MIN + (1 - SIGMA_MIN) * LOOK_T / 2) * torch.randn(target.shape, generator=generator, device=device)
-        _, out = looked(layers, x_t, torch.full((len(target),), LOOK_T / 2, device=device), look_conditions(layers, b, device, first_sight))
+        _, out = looked(layers, *look_start(layers.encode(b["target"].to(device)), generator), look_conditions(layers, b, device, first_sight))
         turn, move, cm = b["turn"].to(device), b["move"].to(device), b["side"].to(device) / GRID * 100
         rows["turn_before"] += torch.rad2deg(turn_distance(torch.eye(3, device=device).expand_as(turn), turn)).tolist()
         rows["turn_after"] += torch.rad2deg(turn_distance(out["turn"], turn)).tolist()
@@ -71,6 +69,7 @@ def main():
     p.add_argument("--start", required=True, help="the taught fine stage the look begins from")
     p.add_argument("--look", help="a taught look to check; none: the look as it begins")
     p.add_argument("--first-sight", action="store_true", help="add the first sight's crop tokens beside the new crop tokens")
+    p.add_argument("--sees-latent", action="store_true", help="feed the noised shape into the trainable branch too")
     p.add_argument("--steps", type=int, default=2000)
     p.add_argument("--batch", type=int, default=4)
     p.add_argument("--rate", type=float, default=1e-5)
@@ -82,7 +81,7 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", stream=sys.stdout)
     layers = ShapeLayers(args.weights, image=True).cuda()
     load_stage(layers, args.start, False)
-    attach(layers, args.first_sight)
+    attach(layers, args.first_sight, args.sees_latent)
     val = [args.clips / name for name in args.val]
     if args.mode == "learn":
         layers.checkpointed()

@@ -23,27 +23,48 @@ DINO, MOGE, PATCH = "dinov2_vitl14_reg", "../moge-2-vitl/model.pt", 14
 IMAGE_TOKENS = ("instance_masked", "instance", "scene")
 
 
+def widened(layer):
+    wide = nn.Linear(2 * layer.in_features, layer.out_features).to(layer.weight.device)
+    with torch.no_grad():
+        wide.weight.zero_()
+        wide.weight[:, : layer.in_features] = layer.weight
+        wide.bias.copy_(layer.bias)
+    return wide
+
+
+class _PlusLatent(nn.Module):
+    def __init__(self, layer):
+        super().__init__()
+        self.points = layer
+        self.look = nn.Linear(layer.in_features, layer.out_features, bias=False).to(layer.weight.device)
+        nn.init.zeros_(self.look.weight)
+
+    def forward(self, h):
+        points, latent = h.chunk(2, -1)
+        return self.points(points) + self.look(latent)
+
+
 class _Stage(nn.Module):
     def __init__(self, control):
         super().__init__()
         control.convert_to_fp32()
         control.dtype = torch.float32
-        seen = control.input_layer_mask_partial
-        wide = nn.Linear(2 * seen.in_features, seen.out_features)
-        with torch.no_grad():
-            wide.weight.zero_()
-            wide.weight[:, : seen.in_features] = seen.weight
-            wide.bias.copy_(seen.bias)
-        control.input_layer_mask_partial = wide
+        control.input_layer_mask_partial = widened(control.input_layer_mask_partial)
         self.control = control
         self.feature = nn.Linear(FEATURE_SIZE, 3 * CHANNELS)
         nn.init.zeros_(self.feature.weight)
         nn.init.zeros_(self.feature.bias)
+        self.sees_latent = False
+
+    def see_latent(self):
+        self.control.input_layer_vox_partial = _PlusLatent(self.control.input_layer_vox_partial)
+        self.sees_latent = True
 
     def forward(self, x_t, t, cond, forzen_denoiser, est_depth_ratio):
         added = self.feature(cond["feature"]).view(-1, 3, CHANNELS)
         tokens = [cond[name] + added[:, i: i + 1] if name in cond else added[:, i: i + 1] for i, name in enumerate(IMAGE_TOKENS)]
-        fixer_cond = {"cond_partial_vox": cond["points"], "cond_partial_vox_mask": cond["mask"], "cond_instance_masked": tokens[0],
+        points = torch.cat([cond["points"], x_t], 1) if self.sees_latent else cond["points"]
+        fixer_cond = {"cond_partial_vox": points, "cond_partial_vox_mask": cond["mask"], "cond_instance_masked": tokens[0],
                       "cond_instance": tokens[1], "cond_scene": tokens[2]}
         return self.control(x_t, t, fixer_cond, forzen_denoiser=forzen_denoiser, est_depth_ratio=est_depth_ratio)
 
@@ -101,14 +122,17 @@ class ShapeLayers(nn.Module):
 
     def conditions(self, batch, device):
         cond = {"points": self.encode(batch["points"].to(device)), "mask": batch["mask"].to(device), "feature": batch["feature"].to(device)}
-        if self.image is not None:
+        if self.image is not None and "instance" in batch:
             cond.update(self.image(batch["instance"].to(device), batch["scene"].to(device)))
         return cond
 
-    @torch.no_grad()
     def sample(self, stage, stage_input, seed):
         device = next(self.decoder.parameters()).device
-        cond = self.conditions({k: v[None] for k, v in vars(stage_input).items() if v is not None}, device)
+        return self.sampled(stage, self.conditions({k: v[None] for k, v in vars(stage_input).items() if v is not None}, device), seed)
+
+    @torch.no_grad()
+    def sampled(self, stage, cond, seed):
+        device = next(self.decoder.parameters()).device
         noise = torch.randn(1, self.flow.in_channels, *(self.flow.resolution,) * 3, generator=torch.Generator(device).manual_seed(seed), device=device)
         ratio = torch.full((1,), self.depth_ratio * 1000, device=device)
         with torch.autocast("cuda", dtype=torch.float16):

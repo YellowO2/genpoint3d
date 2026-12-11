@@ -34,7 +34,7 @@ def bodies_of(path, gso, twins):
         pose = np.tile(np.eye(4), (T, n, 1, 1))
         pose[..., :3, :3], pose[..., :3, 3] = scene.turns[:, :T].swapaxes(0, 1), scene.places[:, :T].swapaxes(0, 1)
         bodies = SimpleNamespace(seg=scene.segments[:T].repeat(scale, 1).repeat(scale, 2), segment=np.arange(1, n + 1), drawn=np.arange(n),
-                                 pose=pose, gravity=np.array([0.0, 0.0, -GRAVITY]))
+                                 pose=pose, gravity=np.array([0.0, 0.0, -GRAVITY]), names=scene.assets, sizes=scene.sizes)
     moving = (np.linalg.norm(bodies.pose[:, :, :3, 3] - bodies.pose[:1, :, :3, 3], axis=-1).max(0) > STATIC_M) | \
              (turn_error_deg(bodies.pose[..., :3, :3], bodies.pose[:1, ..., :3, :3]).max(0) > MOVING_TURN_DEG)
     return clip, truth, bodies, np.flatnonzero(moving), seen_bodies(bodies, T)

@@ -4,15 +4,15 @@ import torch
 from threeDFixer.utils.grad_clip_utils import AdaptiveGradClipper
 
 EMA_RATE, MAX_NORM, CLIP_PERCENTILE = 0.9999, 1.0, 95
-NEW_PART, NEW_PART_GAIN = "look.", 100
+NEW_PART, NEW_PART_GAIN = "look", 100
 
 
 class Optimiser:
     def __init__(self, stage_layers, rate):
         named = [(n, p) for n, p in stage_layers.named_parameters() if p.requires_grad]
         self.params = [p for _, p in named]
-        new = [p for n, p in named if n.startswith(NEW_PART)]
-        groups = [{"params": [p for n, p in named if not n.startswith(NEW_PART)]}] + ([{"params": new, "lr": rate * NEW_PART_GAIN}] if new else [])
+        new = [p for n, p in named if NEW_PART in n.split(".")]
+        groups = [{"params": [p for n, p in named if NEW_PART not in n.split(".")]}] + ([{"params": new, "lr": rate * NEW_PART_GAIN}] if new else [])
         self.adam = torch.optim.AdamW(groups, lr=rate, weight_decay=0.0)
         self.scaler = torch.cuda.amp.GradScaler()
         self.clipper = AdaptiveGradClipper(max_norm=MAX_NORM, clip_percentile=CLIP_PERCENTILE)

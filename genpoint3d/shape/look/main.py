@@ -38,10 +38,17 @@ def turn_distance(R, true_R):
     return torch.acos(cos.clamp(-1 + 1e-6, 1 - 1e-6))
 
 
-def attach(layers, first_sight):
+def attach(layers, first_sight, sees_latent):
     head = LookHead().to(next(layers.decoder.parameters()).device)
     head.first_sight.requires_grad_(first_sight)
     layers.stages["fine"].look = head
+    if sees_latent:
+        layers.stages["fine"].see_latent()
+
+
+def look_start(latent, generator):
+    noise = torch.randn(latent.shape, generator=generator, device=latent.device)
+    return (1 - LOOK_T / 2) * latent + (SIGMA_MIN + (1 - SIGMA_MIN) * LOOK_T / 2) * noise, torch.full((len(latent),), LOOK_T / 2, device=latent.device)
 
 
 def look_conditions(layers, batch, device, first_sight):
