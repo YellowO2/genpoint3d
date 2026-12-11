@@ -590,3 +590,13 @@ How: the searches of 5, 9 and 11 Dec reused (references/README.md rows, 4DAnythi
 - VolFill: frozen MoGe-2 features beat VGGT and DINOv2 for filling hidden scene geometry. Verdict: which frozen features to add if DINOv3 is not enough. references/volfill/summary.md
 - Complet4R (2603.27300): still no code; it completes only parts seen in other frames.
 - Found nothing released that does whole scene, video, moving things and never-seen sides without object masks.
+
+## Search: knowing when a shape is sure enough to imagine (2026-12-12)
+
+Question: how others decide that enough of an object has been seen to complete its shape, e.g. by disagreement between samples of a generator.
+
+How: one web search, result snippets only, nothing read. Not checked: any of the papers below in full; active-reconstruction and next-best-view work beyond the first page.
+
+- Variance across about ten samples of a generator used as an uncertainty map (a 2026 posterior-sampling paper, arXiv 2605.10830) and in grasping (arXiv 2504.16183, shape completion uncertainty). Verdict: sample disagreement as "not sure yet" is a known measure, not a tested one for us.
+- 3D ShapeNets (arXiv 1406.5670): picks the next view by how much it would reduce uncertainty over completion samples. Pred-NBV (arXiv 2304.11465): prediction-guided next view.
+- Found no paper with a rule for when to complete, in a video model that tracks.
