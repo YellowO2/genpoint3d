@@ -1,17 +1,45 @@
 ---
 name: experiment
-description: The experimentation loop - define the question, find the fastest test, warm start and its reference, run with a monitor, val against the reference, the standard test once, the results.tsv row; the three agents (experiment, monitor, harness) and the fixed harness. Use before any training run or check.
+description: The experimentation loop - define the question, find the fastest test, warm start and its reference, run through the compute manager, val against the reference, the standard test once, the results.tsv row; who writes, checks, builds and runs it, and the fixed harness. Use before any training run or check.
 ---
 
 # Experiment
 
-These steps help keep the work clean, verifiable and fast, to ensure iterations are working to narrow the solution space. Three agents run it: the experiment agent does steps 1-6, the monitor agent watches the run (step 4), and the harness agent keeps the harness tuned (below).
+These steps help keep the work clean, verifiable and fast, to ensure iterations are working to narrow the solution space. For anything that has to be run to find something out:
 
-1. Define question clearly: The purpose of this experiment, the hypothesis, what we expect the result to be, what impact will the result, how it change what we do next. Name the run as a short clear sentence of what changed, e.g. engine_uses_bars, depth_from_depthpro2.
-2.  Speed is extremely important. Before running, think of how the runs/training can be optimised, or quicker ways to test the hypothesis without even training. If a faster solution exists, it should always be preferred. Use the smallest input that answers (one clip when one clip does), and the fewest runs: for two add-ons, A and A+B; reuse an earlier run as the reference when its settings match. Do not train from scratch when a trained model exists: warm-start from the latest kept model, with a new part's last layer at zero (inner layers random as usual) so the model begins as the trained one. The reference is the same trained model continued for the same extra steps without the change; the change counts only if it beats that. A win from a warm start counts. A loss does not settle it when the change cannot start as a no-op (a replaced layer, a changed input), changes how it learns (loss, data, learning rate), or its new weights barely moved; re-test that from scratch at small size. An optimisation can likely benefit future experiments as well and increase iteration speed greatly overall. After all, as said by a wise man, give me six hours to chop down a tree and I will spend the first four sharpening the axe.
-3. Next, decide if it is worth running. If the time cost of doing this experiment out weight its impact value, not a high value thing to do now, skip it. Only what can change a decision or an insight: no repeats, sweeps or rescoring for their own sake.
-4. Run it. The monitor agent (sonnet) checks it every 10 minutes for a crash, a stalled loss or anything that makes the result useless; a loss that will not go down means a bug (once, all-zero tokens through a scale-only norm, AdaRMSNorm, stayed zero through the whole network: no gradient, no error, 400 steps lost). It may ask to cancel the run when it see an issue; a fault in the harness goes to the harness agent, which fixes it before the run starts again. Stop as soon as the harness's val comparison with the reference answers the question: the order has settled once the gap is past its +- and has not shrunk over the last three vals.
-5. A kept design gets the standard test once. Val picks between changes, never the test. A gap smaller than a score's +- is not a result. Never give "more training steps" as the cause of a gap; look for the design cause.
-6. Add one row to results.tsv, marked keep or discard. A check that trains nothing gets a row too, test "check", its answer in the verdict. docs/runs.md is the history before results.tsv; nothing new goes there.
+1. The orchestrator writes the test; for a model design question the model expert writes it.
+   - The question: the purpose, the hypothesis, what we expect the result to be, and how it changes what we do next.
+   - The fastest test. Speed is extremely important. Before running, think of how the runs/training can be optimised, or quicker ways to test the hypothesis without even training. If a faster solution exists, it should always be preferred: the smallest input that can show the effect (one clip when one clip does), the fewest runs, an earlier result reused when its settings match. An optimisation can likely benefit future experiments as well. After all, as said by a wise man, give me six hours to chop down a tree and I will spend the first four sharpening the axe.
+   - Whether it is worth running: only what can change a decision or an insight. No repeats, sweeps or rescoring for their own sake.
+2. The rival gives it a quick check, under a minute, from the test and results.tsv: is it needed, do we already have the answer, can it be faster.
+3. The lane builds it.
+4. The compute manager runs and watches it. The request says the question and what its answer changes, which earlier result it reuses or "none, checked", the command, how long it should take, when its first log line is due and its stop rule, which names the answer and not only a broken run (e.g. "stop if sampling is under a third of the time per body"). The run also stops itself (e.g. when val has not improved over the last three vals), so it works with nobody watching. When the compute manager sees a run has already answered its question, it tells the orchestrator at once. A broken run it stops itself.
+5. The result goes back to whoever wrote the test, and one row goes in results.tsv, marked keep or discard (a check that trains nothing: test "check"). The row says three things, each short: why (what the run is for, and which model, by the user's name for it), result (the numbers that answer it), implies (what it means, and what we did because of it).
 
-Experiments change only the model's files. The harness (genpoint3d/harness) is fixed: the train/val/test splits (by whole clip), the seed, val scoring, the dumb baselines and the standard test. The harness is not tuned yet, as no real run has gone through it. So after every run, the harness agent reads the run's log and says what in the harness wastes time or is redundant (val too often, a score that never changes a decision). The harness changes between experiments, never during one.
+The verifier is not part of this; it is used only when a build is big enough that a mistake in it would be costly.
+
+## Training runs
+
+- A run that trains a model is named by the user: propose what it is and ask for its name; if the user is not here, do not wait, start under a plain placeholder and ask later. A check that trains nothing is named as a short clear sentence of what it asks, e.g. week14_static_low_cause.
+- Do not train from scratch when a trained model exists: warm-start from the latest kept model, with a new part's last layer at zero so the model begins as the trained one. The reference is the same trained model continued for the same extra steps without the change; the change counts only if it beats that. A loss from a warm start does not settle it when the change cannot start as a no-op, changes how it learns (loss, data, learning rate), or its new weights barely moved; re-test that from scratch at small size.
+- Val picks between changes, never the test. The order has settled once the gap is past its +- and has not shrunk over the last three vals; a gap smaller than a score's +- is not a result. A kept design gets the standard test once.
+- A loss that will not go down means a bug, not slow learning. Never give "more training steps" as the cause of a gap; look for the design cause.
+
+## The harness
+
+Experiments change only the model's files. The harness (genpoint3d/harness) is fixed: the train/val/test splits (by whole clip), the seed, val scoring, the dumb baselines and the standard test. It changes between experiments, never during one: a fault in it goes to the harness agent, which also reads each run's log for what in the harness wastes time. Every run says its input setting (`--input true` or `estimated`) and its mode (`--mode tracking` or `forecasting`), as the standard test in AGENTS.md defines them; a comparison is only valid between runs with the same two.
+
+## Lessons from earlier runs
+
+Each is in results.tsv with its evidence.
+
+- A network ignores an input unless that input beats its own guess in the training data: a learned trust needs clips where each side is the better one.
+- A memory or reference refreshed at the model's own estimate learns its own error. Weight by freshness, keep an anchor.
+- Frame-to-frame chaining drifts without an anchor: train on the model's own rollouts.
+- A pose fitted to few seen points (under about 16) is worse than a guess: give the network the fit's uncertainty.
+- A part that starts at zero can only grow about learning rate x steps: check that against the size it needs before launching.
+- To test whether a network reads the image, swap in another clip's video. Deleting layers is a bad control.
+- At every val, score some train clips with the same scorer: train low means it cannot fit, train high and val low means it does not carry over. The running train loss is not comparable.
+- A backward pass runs in video time, not on the clip played backwards.
+- A state that starts at zero must mean "unknown", not a value.
+- In free flight a body keeps its angular momentum, not its spin.

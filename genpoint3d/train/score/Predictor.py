@@ -50,10 +50,11 @@ class Predictor:
         loss, out = self._track(b, fine, vm, add)
         # The stored world's shapes, on every point it has: before the helpers are dropped.
         shape = shape_scores(b, out["world"], vm, model.known(out["what"])) if "world" in out and "mesh" in b else {}
+        asked, fit = b["asked"], out.get("fit")
         b, out = _asked_only(b, out)
         return Prediction(batch=b, visual_mask=vm, tracks=out["tracks"], loss=loss.item(),
                           visibility=out["logits"], groups=out["groups"], down=out["down"],
-                          down_scored=truly & hide, shape=shape)
+                          down_scored=truly & hide, shape=shape, fit=fit, asked=asked)
 
     def _track(self, b: dict, fine: dict, vm: torch.Tensor, add=None):
         j = self.judging

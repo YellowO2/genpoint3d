@@ -46,24 +46,8 @@ import cv2
 import numpy as np
 
 from genpoint3d.prepare.KubricSequenceDataset import KubricSequenceDataset
+from genpoint3d.tools.cell_depth import cell_depth
 from genpoint3d.train.data.ClipDataset import DEPTH
-
-# Pixels of the small frame per cell of the CNN's map (`BasicEncoder.STRIDE`).
-STRIDE = 4
-
-
-def cell_depth(depth: np.ndarray, res: int) -> np.ndarray:
-    """(T, H, W) native z-depth -> (T, res / 4, res / 4): the native pixel under
-    the centre of each CNN cell of a res x res frame.
-
-    Cell j is centred at `(4j + 0.5) / res` across, inside native pixel
-    `floor((8j + 1) W / (2 res))`. Integer arithmetic, so the pick cannot
-    flip with float rounding."""
-    H, W = depth.shape[1:3]
-    j = np.arange(res // STRIDE)
-    rows = ((2 * STRIDE * j + 1) * H) // (2 * res)
-    cols = ((2 * STRIDE * j + 1) * W) // (2 * res)
-    return depth[:, rows][:, :, cols].astype(np.float32)
 
 
 def _save(array: np.ndarray, dst: Path, name: str) -> None:

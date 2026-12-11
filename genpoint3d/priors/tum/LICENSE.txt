@@ -1,0 +1,6 @@
+Camera paths from the TUM RGB-D benchmark (motion-capture ground truth of
+freiburg1_desk, freiburg1_desk2, freiburg1_room, freiburg2_desk and
+freiburg3_long_office_household): J. Sturm, N. Engelhard, F. Endres,
+W. Burgard and D. Cremers, "A Benchmark for the Evaluation of RGB-D SLAM
+Systems", IROS 2012. https://cvg.cit.tum.de/data/datasets/rgbd-dataset
+Licence: Creative Commons Attribution 4.0 (CC BY 4.0). Used unchanged.

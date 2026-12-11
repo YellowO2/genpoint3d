@@ -1,12 +1,16 @@
 import numpy as np
 import torch
 
+from genpoint3d.harness.tapvid3d_metrics import compute_tapvid3d_metrics
+
 THRESHOLDS = (1, 2, 4, 8, 16)
 SHORT_SIDE = 256
 STATIC_M = 0.02
 SHORT_S = 1.0
 MASKS = ("static", "moving_seen", "moving_hidden_short", "moving_hidden_long", "hidden_pooled")
 OFFICIAL = ("hidden_pooled",)
+FULL = ("aj", "oa", "apd_official")
+INPUTS = ("true", "estimated")
 WIDTH = 26
 
 
@@ -72,22 +76,57 @@ def apd(pred, world, mask, depth, truth):
     return torch.stack([(h & m).sum() / m.sum().clamp(min=1) for h in hits]).mean().item()
 
 
-def score(pred, truth):
-    if pred.shape != truth.tracks.shape:
-        raise ValueError(f"prediction {pred.shape}, truth {truth.tracks.shape}")
+def in_cameras(pred, world_to_cam):
+    return transform(transform(pred, np.linalg.inv(world_to_cam[0])), world_to_cam)
+
+
+def checked(pred, pred_visible, truth):
+    if pred.shape != truth.tracks.shape or pred_visible.shape != truth.visible.shape or pred_visible.dtype != bool:
+        raise ValueError(f"prediction {pred.shape} with visibility {pred_visible.dtype} {pred_visible.shape}, "
+                         f"truth {truth.tracks.shape}")
     if not np.isfinite(pred).all():
         raise ValueError("the prediction has NaN or inf")
-    world = to_first_camera(truth.tracks, truth.world_to_cam)
-    scale = median_scale(pred, world, truth.visible & given_frames(truth))
+
+
+def scale_of(cam_pred, pred_visible, truth, setting):
+    if setting == "true":
+        return 1.0
+    g = truth.given
+    scale = median_scale(cam_pred, truth.tracks[:g], truth.visible[:g] & pred_visible[:g])
     if not np.isfinite(scale) or scale <= 0:
         raise ValueError(f"no median scale: {scale}")
+    return scale
+
+
+def official(cam_pred, pred_visible, truth):
+    if truth.given != len(truth.tracks):
+        raise ValueError("AJ, OA and apd_official are scored only with the whole video given")
+    K = truth.intrinsics
+    m = compute_tapvid3d_metrics(gt_occluded=~truth.visible, gt_tracks=truth.tracks, pred_occluded=~pred_visible,
+                                 pred_tracks=cam_pred,
+                                 intrinsics_params=np.array([K[0, 0], K[1, 1], K[0, 2], K[1, 2]]) * SHORT_SIDE / min(truth.size),
+                                 scaling="none", order="t n")
+    n = int(truth.visible.sum())
+    return {"aj": float(m["average_jaccard"][0]), "oa": float(m["occlusion_accuracy"][0]),
+            "apd_official": float(m["average_pts_within_thresh"][0]), "aj_n": n, "oa_n": truth.visible.size, "apd_official_n": n}
+
+
+def score(pred, pred_visible, cameras, truth, setting, with_official):
+    checked(pred, pred_visible, truth)
+    cam_pred = in_cameras(pred[:truth.given], cameras[:truth.given])
+    scale = scale_of(cam_pred, pred_visible, truth, setting)
+    world = to_first_camera(truth.tracks, truth.world_to_cam)
     z = np.abs(truth.tracks[..., 2])
     reach = np.where(truth.visible & given_frames(truth), z, np.linalg.norm(truth.tracks, axis=-1))
     out = {}
     for name, mask in masks(truth, world).items():
         out[name] = apd(pred * scale, world, mask, z if name in OFFICIAL else reach, truth)
         out[f"{name}_n"] = int(mask.sum())
-    return out
+    return {**out, **official(cam_pred * scale, pred_visible, truth)} if with_official else out
+
+
+def columns(scores):
+    return [n for n in MASKS + FULL if n in scores]
 
 
 def spread(values, draws=1000):
@@ -109,7 +148,7 @@ def paired(per_clip, ref_per_clip):
     if sorted(per_clip) != sorted(ref_per_clip):
         raise ValueError("the run and its reference are scored on different clips")
     out = {}
-    for name in MASKS:
+    for name in columns(set(next(iter(per_clip.values()))) & set(next(iter(ref_per_clip.values())))):
         diff = [per_clip[c][name] - ref_per_clip[c][name] for c in per_clip]
         gap, pm = mean(diff), spread(diff)
         out[name] = (gap, pm, "within +-" if not abs(gap) > pm else ("better" if gap > 0 else "worse"))
@@ -118,22 +157,26 @@ def paired(per_clip, ref_per_clip):
 
 def summary(per_clip):
     return {name: (mean([c[name] for c in per_clip]), spread([c[name] for c in per_clip]), sum(c[f"{name}_n"] for c in per_clip))
-            for name in MASKS}
+            for name in columns(per_clip[0])}
 
 
-def header():
-    return f"{'':36}" + "".join(f"{name:>{WIDTH}}" for name in MASKS)
+def header(names):
+    return f"{'':36}" + "".join(f"{name:>{WIDTH}}" for name in names)
 
 
 def table(rows):
-    lines = [header()]
+    names = columns({n for r in rows.values() for n in r})
+    lines = [header(names)]
     for label, s in rows.items():
-        lines.append(f"{label:36}" + "".join(f"{f'{s[n][0]:.3f}+-{s[n][1]:.3f} n={s[n][2]}':>{WIDTH}}" for n in MASKS))
+        lines.append(f"{label:36}" + "".join(f"{f'{s[n][0]:.3f}+-{s[n][1]:.3f} n={s[n][2]}':>{WIDTH}}" if n in s else f"{'-':>{WIDTH}}"
+                                             for n in names))
     return "\n".join(lines)
 
 
 def gaps(rows):
-    lines = [header()]
+    names = columns({n for r in rows.values() for n in r})
+    lines = [header(names)]
     for label, g in rows.items():
-        lines.append(f"{label:36}" + "".join(f"{f'{g[n][0]:+.3f}+-{g[n][1]:.3f} {g[n][2]}':>{WIDTH}}" for n in MASKS))
+        lines.append(f"{label:36}" + "".join(f"{f'{g[n][0]:+.3f}+-{g[n][1]:.3f} {g[n][2]}':>{WIDTH}}" if n in g else f"{'-':>{WIDTH}}"
+                                             for n in names))
     return "\n".join(lines)

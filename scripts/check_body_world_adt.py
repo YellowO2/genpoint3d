@@ -10,10 +10,9 @@ from scipy.optimize import least_squares
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial.transform import Rotation
 
-from genpoint3d.harness.clips import adt
+from genpoint3d.harness.clips import adt, depth_at, in_camera
 from genpoint3d.harness.score import median_scale, score, summary, table, to_first_camera, transform
 
-SIZE = 512
 MIN_SEEN = 10
 SIGMA_PX = 2.0
 DEPTH_ERROR = 0.03
@@ -39,10 +38,13 @@ def pixels(cam, fx, fy, cx, cy):
     return fx * cam[..., 0] / z + cx, fy * cam[..., 1] / z + cy
 
 
-def lift(u, v, depth, fx, fy, cx, cy):
-    ui, vi = np.clip(np.round(u).astype(int), 0, SIZE - 1), np.clip(np.round(v).astype(int), 0, SIZE - 1)
-    d = np.stack([depth[t][vi[t], ui[t]] for t in range(len(u))]).astype(np.float64)
-    return np.stack([(u - cx) / fx * d, (v - cy) / fy * d, d], -1)
+def lift_seen(clip, cam, vis):
+    u, v = pixels(cam, *clip.intrinsics[[0, 1, 0, 1], [0, 1, 2, 2]])
+    t, n = np.nonzero(vis)
+    xy = np.stack([u[t, n], v[t, n]], -1)
+    out = np.zeros_like(cam, dtype=np.float64)
+    out[t, n] = in_camera(xy, depth_at(clip.depth, t, xy), clip.intrinsics)
+    return out
 
 
 def needles(cam, seen, c2w, fx, fy, cx, cy, rounds=4):
@@ -256,7 +258,7 @@ def dosed(truth, vis, w2c, kind, size, rng):
 def score_clip(job, args):
     clip_no, path = job
     name = os.path.basename(path)[:-4]
-    clip, known = adt(path, os.path.join(args.queries, name + ".npz"))
+    clip, known = adt(path)
     truth, vis, w2c = known.tracks, known.visible, known.world_to_cam
     c2w = np.linalg.inv(w2c)
     intrinsics = tuple(clip.intrinsics[[0, 1, 0, 1], [0, 1, 2, 2]])
@@ -266,8 +268,7 @@ def score_clip(job, args):
         runs[f"{kind} {size:g}"] = body_world(np.nan_to_num(seen_cam), vis, np.linalg.inv(est), est, intrinsics, hold_unknown=True)[0]
         runs[f"{kind} {size:g} hold_in_world"] = hold_only(np.nan_to_num(seen_cam), vis, np.linalg.inv(est), est)
     if args.test == "tapip3d":
-        depth = np.load(os.path.join(args.depth, name + ".npy"), mmap_mode="r")
-        lifted = np.where(vis[..., None], lift(*pixels(truth, *intrinsics), depth, *intrinsics), 0)
+        lifted = lift_seen(clip, truth, vis)
         lifted = lifted * median_scale(lifted, truth, vis)
         runs["true_2d_dp2_hold_in_world"] = hold_only(lifted, vis, c2w, w2c)
         runs["true_2d_dp2_body_world"] = body_world(lifted, vis, c2w, w2c, intrinsics, hold_unknown=True)[0]
@@ -284,9 +285,7 @@ def score_clip(job, args):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--clips", default=os.path.expanduser("~/data/adt/clips"))
-    p.add_argument("--queries", default=os.path.expanduser("~/data/adt/queries"))
     p.add_argument("--pred", default=os.path.expanduser("~/data/adt_tapip3d/pred"))
-    p.add_argument("--depth", default=os.path.expanduser("~/data/adt_tapip3d/depth"))
     p.add_argument("--test", choices=["tapip3d", "doses"], default="tapip3d")
     p.add_argument("--workers", type=int, default=6)
     args = p.parse_args()

@@ -1,0 +1,49 @@
+#!/bin/bash
+#PBS -N mujoco_clips
+#PBS -l select=1:ncpus=64:mem=128gb
+#PBS -l walltime=03:00:00
+#PBS -q normal
+#PBS -P personal-yhuang01
+#PBS -j oe
+#PBS -o /home/users/ntu/yhuang01/mujoco_clips_pbs.log
+set -euo pipefail
+ROOT=${ROOT:-$HOME/scratch}
+CODE=${CODE:-$ROOT/gp3d_priors}
+OUT=${OUT:-$ROOT/data/mujoco_clips}
+PY=${PY:-$ROOT/venvs/fyp/bin/python}
+BLENDER_PY=${BLENDER_PY:-$ROOT/venvs/kubric/bin/python}
+GSO_HOME=${GSO_HOME:-$ROOT/data/gso}
+ROOMS_DIR=${ROOMS_DIR:?set ROOMS_DIR, the folder of the room .blend files}
+PROPS_DIR=${PROPS_DIR:?set PROPS_DIR, the folder of the furniture .blend files}
+SPLIT=${SPLIT:?set SPLIT: train, val or test}
+exec > >(tee -a $ROOT/mujoco_clips_${FIRST:?set FIRST}_${COUNT:?set COUNT}.live.log) 2>&1
+if [ -n "${PBS_JOBID:-}" ]; then
+  module load python/3.11.7-gcc11
+  export CURL_CA_BUNDLE=/etc/pki/tls/certs/ca-bundle.crt
+fi
+cd $CODE
+export PYTHONPATH=$CODE
+mkdir -p $OUT
+CLIPS=$(seq $FIRST $((FIRST + COUNT - 1)))
+echo "job ${PBS_JOBID:-} clips $FIRST to $((FIRST + COUNT - 1)) on $(hostname), $(date)"
+t0=$(date +%s)
+for c in $CLIPS; do n=$(printf mj%06d $c); [ -f $OUT/$n/scene.npz ] || [ -f $OUT/skipped/$n.json ] || echo $c; done | OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 xargs -r -P ${MAKERS:-16} -I{} $PY -m genpoint3d.priors.mujoco_clips --out $OUT --split $SPLIT --clips {} --home $GSO_HOME || echo "SCENE FAILURES: some scenes could not be made (tracebacks above)"
+echo "scenes made in $(( $(date +%s) - t0 )) s"
+todo() { for c in $CLIPS; do n=$(printf mj%06d $c); if [ -f $OUT/$n/scene.npz ] && [ ! -f $OUT/$n/$n.npy ]; then echo $OUT/$n; fi; done; }
+render() { $BLENDER_PY scripts/render_clip.py "$@" --rooms $ROOMS_DIR --props $PROPS_DIR --tracks 2048 --device ${DEVICE:-CPU} --assets $ROOT/data/kubric_assets 2>&1 | grep --line-buffered -v "Rendered frame\|Loaded image"; return ${PIPESTATUS[0]}; }
+if [ -n "$(todo)" ] && ! render $(todo); then
+  echo "RENDER FAILURE at $(todo | head -1); one process per clip from here"
+  for d in $(todo); do render $d || echo "RENDER FAILED $d"; done
+fi
+unfilmed() { for c in $CLIPS; do n=$(printf mj%06d $c); if [ -f $OUT/$n/$n.npy ] && [ ! -f $OUT/$n/film.done ]; then echo $OUT/$n; fi; done; }
+unfilmed | xargs -r -P ${MAKERS:-16} -n 1 $PY scripts/film.py || echo "FILM FAILURES (tracebacks above)"
+done_count=$(for c in $CLIPS; do n=$(printf mj%06d $c); if [ -f $OUT/$n/film.done ]; then echo $n; fi; done | wc -l)
+skipped=$(for c in $CLIPS; do n=$(printf mj%06d $c); if [ -f $OUT/skipped/$n.json ]; then echo $n; fi; done)
+skipped_count=$(echo -n "$skipped" | grep -c . || true)
+summary="clips $FIRST to $((FIRST + COUNT - 1)), split $SPLIT: $((done_count)) done, $skipped_count skipped (no scene in all tries, or the render failed the image check; reasons in $OUT/skipped: $(echo $skipped)), $(( $(date +%s) - t0 )) s, job ${PBS_JOBID:-}, $(date)"
+echo "$summary" | tee -a $OUT/runs.log
+if [ $((done_count + skipped_count)) -ne "$COUNT" ]; then
+  echo "=== RUN INCOMPLETE: $((COUNT - done_count - skipped_count)) clips neither done nor skipped ==="
+  exit 1
+fi
+echo "=== RUN DONE ==="

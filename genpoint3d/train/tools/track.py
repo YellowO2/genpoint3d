@@ -456,7 +456,10 @@ def track_loss(
                 loss = loss + known_weight * (every.known - true).abs()[ok].mean()
             free, ok = answer.free(every.seed)
             if ok.any():
-                loss = loss + known_weight * torch.nn.functional.binary_cross_entropy(every.free.clamp(1e-4, 1 - 1e-4)[ok], free[ok])
+                with torch.autocast(device_type=x1.device.type, enabled=False):
+                    free_loss = torch.nn.functional.binary_cross_entropy(
+                        every.free.float().clamp(1e-4, 1 - 1e-4)[ok], free[ok].float())
+                loss = loss + known_weight * free_loss
         loss = share * loss
         if backward is not None:
             with torch.autocast(device_type=x1.device.type, enabled=False):

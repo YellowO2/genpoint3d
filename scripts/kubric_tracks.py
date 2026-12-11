@@ -43,7 +43,7 @@ def num_to_sample(counts, total, max_frac=0.1):
 
 
 def point_tracks(depth, seg, obj_coords, normals, boxes, quats, intrinsics, matrix_world, n_tracks, rng,
-                 centre=0.5, centres=None, queries=None):
+                 centre=0.5, centres=None, queries=None, valid=None):
   """dict of coords (N, T, 2) pixels, occluded (N, T), traj_3d (N, T, 3)
   world, queries (N, 3) t, y, x, segment (N,) each point's object, and with
   `centres`, centre_3d (N, T, 3) its object's centre of mass in the world
@@ -95,6 +95,8 @@ def point_tracks(depth, seg, obj_coords, normals, boxes, quats, intrinsics, matr
     tt, yy, xx = np.meshgrid(np.arange(offset[0], T, stride), np.arange(offset[1], H, stride),
                              np.arange(offset[2], W, stride), indexing="ij")
     grid = np.stack([tt, yy, xx], -1).reshape(-1, 3)  # (t, y, x) query candidates
+    if valid is not None:
+      grid = grid[valid[grid[:, 0], grid[:, 1], grid[:, 2]]]
   else:
     grid = np.asarray(queries)
   grid_seg = seg[grid[:, 0], grid[:, 1], grid[:, 2]]

@@ -1,0 +1,41 @@
+#!/bin/bash
+#PBS -N fixer_own_test
+#PBS -l select=1:ncpus=16:ngpus=1:mem=64gb
+#PBS -l walltime=02:30:00
+#PBS -q normal
+#PBS -P personal-yhuang01
+#PBS -j oe
+#PBS -o /home/users/ntu/yhuang01/fixer_own_test.log
+set -uo pipefail
+module load python/3.11.7-gcc11 cuda/12.2.2
+source $HOME/scratch/venvs/fixer/bin/activate
+cd $HOME/scratch/3d_fixer
+export TORCH_HOME=$HOME/scratch/torch_hub
+export ATTN_BACKEND=xformers
+export PYTHONPATH=$HOME/scratch/3d_fixer
+EVAL=$HOME/scratch/fixer_eval
+TEST=$EVAL/ARSG-110K-testset
+ASSETS=$(dirname $(dirname $(find $EVAL/object_assets -name mesh.ply | head -1)))
+SCENES=$(find $TEST -maxdepth 2 -name transforms.json | wc -l)
+echo "test dir $TEST assets $ASSETS scenes $SCENES"
+WS=$(( SCENES / 8 > 0 ? SCENES / 8 : 1 ))
+rm -rf $EVAL/out $TEST/transforms_list.json
+python - <<PY
+s = open('inference_ours_testset.py').read()
+a = s.index("                video = render_utils")
+b = s.index("                ### generate 3D assets\n\n            except")
+s = s[:a] + """                vertices = transform_vertices(outputs['mesh'][0].vertices.cpu().numpy(), ops=['scale', 'translation', 'scale', 'translation'],
+                                              params=[fine_scale, fine_trans[None], coarse_scale, coarse_trans[None]])
+                trimesh.Trimesh(vertices, outputs['mesh'][0].faces.cpu().numpy()).export(os.path.join(save_mesh_root, f'{instance_name}.glb'))
+""" + s[b:]
+open('inference_ours_testset_nogs.py', 'w').write(s)
+PY
+python inference_ours_testset_nogs.py --output_dir $EVAL/out --testset_dir $TEST --model_dir weights/3D-Fixer --rank 0 --world_size $WS
+python - <<PY
+import json, os
+f = '$TEST/transforms_list.json'
+out = '$EVAL/out'
+json.dump([p for p in json.load(open(f)) if os.path.basename(os.path.dirname(p)) in os.listdir(out)], open(f, 'w'))
+PY
+python eval_metrics_ours_testset.py --output_dir $EVAL/out --testset_dir $TEST --assets_dir $ASSETS
+echo OWN TEST DONE

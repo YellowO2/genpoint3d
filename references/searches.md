@@ -1,0 +1,580 @@
+# Searches
+
+The log of every search and check, oldest first, moved here unchanged from README.md on 10 Dec 2026. README.md is the menu; each paper read has its own folder with summary.md. Undated early sections (Oct 2026) come first. The old Papers index of README.md is now the menu itself.
+
+## 3D point tracking
+
+| | paper | code | why it is on the list |
+| --- | --- | --- | --- |
+| TAPIP3D | arXiv 2504.14717 | `zbw001/TAPIP3D` | Our Kubric data and our metric both come from it. |
+| DELTA | arXiv 2410.24211, ICLR 2025 | `snap-research/DELTA_densetrack3d` | The baseline the newest papers compare against most. Source of the Kubric3D numbers. |
+| SpatialTrackerV2 | arXiv 2507.12462 | `henry123-boy/SpaTrackerV2` | Current best on TAPVid-3D. Tracks and estimates depth in one model. |
+| 4RC | arXiv 2602.10094 | `Luo-Yihang/4RC` | Yihang's. 4D reconstruction from RGB only, where this project wants to end up. |
+
+How these were chosen (9 Oct 2026): the two newest 3D tracking papers we found (arXiv 2609.34035 and 2605.12587) both compare against DELTA, TAPIP3D and SpatialTrackerV2. The 4D reconstruction papers (4RC, D4RT, SM4RT) compare against each other instead. Trackers are given depth and camera, reconstruction models estimate them; we are given both, so the trackers match our setup.
+
+Details of what we read in the code of each are in the summaries: tapip3d, delta, spatialtrackerv2, 4rc (cloned, not read yet).
+
+## What good looks like
+
+Kubric3D is the right comparison: same simulator, 24 frames, RGB-D with true depth (DELTA, Table 3). APD3D is our APD.
+
+| method | AJ | APD3D | OA |
+| --- | --- | --- | --- |
+| DELTA | 81.4 | 88.6 | 96.6 |
+| DOT-3D | 72.3 | 77.5 | 88.7 |
+| SpatialTracker | 42.7 | 51.6 | 96.5 |
+
+DELTA trains on 5,632 Kubric videos; we have 3,144 train clips.
+
+TAPVid-3D, real video with estimated depth (TAPIP3D, Table 1), far harder: TAPIP3D AJ3D 18.8 / APD3D 27.4, DELTA 17.8 / 26.3, CoTracker3 + M-SaM 17.3 / 25.9.
+
+4D reconstruction on Kubric (dense, Sim(3)-aligned, so it favours them): 4RC APD 85.44, V-DPM 71.12, TraceAnything 59.98, St4RTrack 50.65. Use it for the scale of the number, not the gap. sota2.com reports 4RC at 55.38; don't cite it.
+
+The metric (TAPIP3D `evaluation/tapvid3d_metrics.py`, ours in `genpoint3d/train/tools/metrics.py`): the share of points within 1, 2, 4, 8, 16 px thresholds back-projected into 3D by depth (a far point gets a larger tolerance), averaged: APD3D. AJ3D also needs visibility right, so APD is always at or above AJ. Scored after a global median rescale, as TAPIP3D does.
+
+## 3D forecasting
+
+None reports per-point 3D forecasts on physics scenes like Kubric (checked 24 Oct 2026).
+
+- MolmoMotion (arXiv 2606.18558): 3D trajectories in a metric world frame from text, 3 history frames and 8 points a call. PointMotionBench numbers, the autoregressive against flow matching comparison and the run that stopped are in references/molmo_motion/summary.md.
+- MotionForesight (arXiv 2607.16192): one RGB video plus estimated depth, 15 frames ahead, a LoRA on the Wan 2.1 video model. SSv2: ADE 4.47 cm. Code not out when checked.
+- Point4Cast (CVPR 2026, MERL): streaming video to 3D point maps and cameras for past, present and future; surfaces, no point identity. Trained on Kubric, PointOdyssey, Stereo4D. merl.com/publications/docs/TR2026-077.pdf
+- RigidFormer (arXiv 2605.09196): learned rigid dynamics from object point clouds on Kubric MOVi-A/B; starts from the full true state, not video. FIGNet and HopNet are its mesh-based predecessors.
+- Video-Point Model / VP-WorldBench (arXiv 2610.28594): posed cameras plus text, forecasts video and 3D tracks; APD 50.05 on simulated robot clips, 64 frames forecast.
+
+The camera is an input in all of them, as for us; only the 4D reconstruction models (D4RT, 4RC) estimate it.
+
+## 2D, for the idea only
+
+- Gen-points, Generative Point Tracking and Forecasting (Lu, Cao, Feng, Owens, CVPR 2026): tracking and forecasting as one generative task, in 2D pixels. Code still empty when checked (Charles-Lu/Generative-Point-Tracking-and-Forecasting). Text in `gen_points/source/paper.txt`.
+- genpt (arXiv 2510.20951, `tesfaldet/genpt`): the same idea with full code; its design is CoTracker3's.
+- What Happens Next? (Boduljak et al., ICLR 2026, arXiv 2509.21592): 2D trajectory forecasting.
+
+## Physics with networks
+
+- Learning to Simulate Complex Physics with Graph Networks (Sanchez-Gonzalez et al., ICML 2020, arXiv 2002.09405): the next state of particles from their neighbours. Needs the true particles, no video. The idea we take: a point's future follows its body's.
+
+## Video to a physics world (checked 4 Dec 2026)
+
+No one has one trained model that takes plain one-camera video, keeps a world of many bodies in an engine, corrects it every frame, and is scored on 3D points seen, hidden or ahead. The real-to-sim work fits each video or chains ready models, mostly with a fixed camera or one object, scored on masks, pixels, stability or questions. The trackers are scored on points and keep no world. No study compares an explicit world and a model with none on the same 3D point test. No 2026 survey of the field found; the nearest is the Awesome-Real2Sim list (Real2SimLab, arXiv 2611.34849). Read by a research agent: VideoPhysEdit and SparTrack3D in full, OVOW's code and page, the rest mostly abstracts.
+
+- VideoPhysEdit (arXiv 2609.35134): fixed-camera video to spheres and boxes with pose, speed, mass, friction, bounce in PyBullet; a search on mask IoU per video, about 8 min; 20 synthetic scenes. Code not out (the repo is a README and assets), only its benchmark.
+- OVOW (ECCV 2026, arXiv 2606.31388, `yisuanwang/OVOW`): one video to whole meshes, 6-DoF paths and URDF/GLB by chained ready models (Qwen3-VL, SAM3, FLUX.2, Hi3DGen, VGGT, FoundationPose), no training. Motion is tracked, not simulated; no mass; 17% of scenes unstable.
+- PersistGS (arXiv 2606.03479): multi-view video to per-object Gaussians carried through occlusion by the Newton engine, fitted per scene; 0.19 dB from the true-path bound.
+- Δynamics (CVPR 2026, arXiv 2605.20576): a 3B VLM writes the scene for an engine, test-time search; CLEVRER only.
+- ReconPhys, MatPhys, PhysVerse (arXiv 2604.07882, 2605.19386, 2612.04049): feed-forward, one soft object.
+- DeXplicit (arXiv 2610.30781): 3D object motion first, then rendering, 27-40% lower moved-point error than PointWorld. Physical Registry (arXiv 2610.16365): explicit state in a video model, +9.9 on Physics-IQ Verified.
+- Through the engine: per-scene differentiable engines (PersistGS, MonoPhysics, MOSIV), end to end only in a one-particle toy (PIT, arXiv 2604.16895), learned simulators taught by rendering (3DGSim, NGFF and its 640k-video GSCollision set), or search at test time with no gradient (VideoPhysEdit, Δynamics). No RL through an engine for this task found.
+- Against implicit models: WRBench (arXiv 2606.20545, 23 video models) finds a thing that comes back into view resumes its old state; Tracking Is Not Permanence (arXiv 2610.07355) finds Cosmos loses an object carried in a container. But V-JEPA 2 learned containment after 3,000 steps on synthetic containers, and the Physics-IQ Verified top is 66.1 with no simulator entry.
+
+## Judging the goal (checked 4 Dec 2026)
+
+From two research agents and a check of SparTrack3D's tables; numbers marked unverified passed only through a summariser.
+
+TAPVid-3D is still the standard: every 2026 tracker and 4D model found reports it (SparTrack3D, 4RROW, pi^4, ARROW, D4RT, TrackEverything). Full set 4,569 clips; minival 50 a subset. ADT has a moving camera and exact hidden positions from its digital twin; DriveTrack moves lidar points with the Waymo box (cars); PStudio has a still camera and positions from a multi-camera reconstruction. The files hold a 3D position in every frame; visibility is a separate flag, and the standard APD3D scores seen points only.
+
+SparTrack3D (arXiv 2612.01257, 1 Dec 2026) scores hidden points as the same APD on the point-frames the truth calls hidden. Its numbers (Tables 1, 2, 8) are in references/spartrack3d/summary.md.
+
+SparTrack3D hidden APD, code and depth handling (checked 6 Dec 2026): no code is out, and the paper does not say how it treats near-zero depth; the official TAPVid-3D code has no floor. The quotes and line numbers are in references/spartrack3d/summary.md.
+
+Without the true intrinsics (our input), minival AJ3D / APD3D, unverified: ARROW DriveTrack 24.1 / 35.0, ADT 36.0 / 47.3, PStudio 14.1 / 20.1.
+
+- Forecasting: Point4Cast's protocol, a clip cut at a frame and scored 1 and 10 frames on (it scores point maps; per point for us). PointMotionBench (MolmoMotion, 742 real test clips from HOT3D, WorldTrack, DAVIS; ADE, FDE, best of 5; licence not stated). VP-WorldBench has a simulated urban split of 500 clips.
+- The world: no benchmark scores a whole physics world. World-frame tracking (WorldTrack; TAPVid-3D world coordinates on ADT and DriveTrack), video depth (Sintel, Bonn, KITTI) and camera paths (Sintel, TUM, ScanNet) are the recognised 4D parts. Physical properties: IRIS (arXiv 2603.16432, 240 real lab videos), RigidBench's test set. Physics-IQ (396 real clips, still camera) needs video out, so a renderer first.
+- Streets: DriveTrack is the only street set 2026 trackers report; TAPVid-MV (arXiv 2609.01899) has a 50-scene Waymo subset. No real walking video with 3D truth for other things found.
+
+## Training data (checked 4 Dec 2026)
+
+No set has physics labels, things that move by themselves and a street walk together. Read by a research agent: training-mix tables of ARROW, pi^4, MoGe-4D; paper sections of the sets; data pages where named.
+
+- Syn4D (May 2026, CC BY 4.0): people, animals, robots as meshes moving vertex by vertex, so every hidden point is known; UE5, 30 fps, 3.75 TB, mostly orbiting cameras, no physics labels. ARROW's largest share; co-training 4RC on it lifted dense APD 58 to 74 on one test.
+- PointOdyssey (MIT, 185 GB) and Dynamic Replica (CC BY-NC): in every 2026 tracker mix read; tracks from mesh vertices.
+- SynthVerse (Feb 2026, CC BY-NC-SA, 48K sequences): fine-tuning TAPIP3D on it moved ADT AJ3D 21.6 to 22.9, DriveTrack 14.6 to 15.1. Large synthetic sets add about 1 AJ3D on real tests.
+- PhysInOne (Apr 2026, CC BY-NC-SA): UE5 Chaos, friction, density, restitution per material, about 107 TB, still and circling cameras, nothing moves by itself.
+- GameRealm, TrajRealm (Nov 2026): game footage with 3D tracks; hidden points and licence unclear. RigIDTrack (MoGe-4D): not released.
+- Real: Stereo4D (labels CC BY 4.0, videos from YouTube, seen points), DriveTrack (non-commercial), ADT (laser-scanned objects, non-commercial), MolmoMotion-1M (seen points).
+- To make our own: Kubric again at real size (true sizes, gravity, 24 fps, a walking camera at eye height), with animated people (BEDLAM2 or Mixamo) for the cheap way; UE5 streets (CARLA 0.10, SimWorld) with a per-vertex export, as Syn4D has, for the real-looking way. Nobody has released such an export for streets.
+
+## Guess, play, correct (checked 4 Dec 2026)
+
+No 2026 work found corrects both what a body is and what it does now, every frame, with one trained model and a real engine. Most correct by a change: the engine's guess plus a trust times the gap to what is seen.
+
+- WeatherDreamer (arXiv 2611.18393): a weather forecast played forward, corrected by new readings with a learned trust; with no readings it keeps the forecast. Its learned trusts came out too low for some inputs.
+- HLOBA (arXiv 2603.04395): the same change, its trust worked out from how unsure the forecast and the reading are.
+- Kandukuri et al. (3DV 2024, arXiv 2309.15703): a Kalman filter with a differentiable physics engine; corrects pose, speed, spin and friction each frame, fitted per video.
+- Physically Embodied Gaussian Splatting (CoRL 2024, arXiv 2406.10788): corrects by pushes from the image into the engine, tuned by hand per scene.
+
+## What is at the back
+
+None found imagines the never-seen back of objects through a whole video.
+
+- Complet4R (CVPR 2026, arXiv 2603.27300): from VGGT, the full geometry at every frame, parts hidden now but seen in other frames included, not parts never seen; scored by APD on 3D tracking, 64 frames under 3 s. The closest scored rival. Code promised.
+- SAM 3D Objects (arXiv 2511.16624): one image and a mask to an object's full shape and pose, built for cluttered, partly hidden objects; about 20 s and 20 GB an object. A TRELLIS-style inner code that could be a layer in ours.
+- ShapeR (CVPR 2026, arXiv 2601.11514): several posed frames, sparse 3D points and a mask to a metric shape; its inputs are what our model holds.
+- arXiv 2604.12309 (CVPR 2026): a 3D generator's inner code fed into a video model beats feeding its final shape.
+- RigidBench (arXiv 2608.15555, `swarnim-j/RigidBench`): photo-real Blender scenes with Bullet physics, 5,000 clips; hidden points would come from its meshes. Details: references/rigidbench/summary.md.
+
+### Shape priors to try as a layer (checked 4 Dec 2026)
+
+No one has measured any of these on objects as small as Kubric's (20-60 px), nor whether frozen image or video features hold an object's back at all; we test it ourselves, scoring only each object's never-seen side against its true mesh, against the seen points mirrored through the centre.
+
+- ShapeR (`facebookresearch/ShapeR`, CC BY-NC): posed frames, sparse 3D points and masks in, our model's own inputs; trained with low resolution and occlusion; about 1.5B. Its training meshes may include GSO.
+- TripoSG VAE (`VAST-AI-Research/TripoSG`, MIT): points in, a set of 2048 x 64 codes out, a distance-to-surface decoder; fits 8 GB. The cheapest points-in layer.
+- Hunyuan3D 2.1 VAE and Omni (`Tencent-Hunyuan/Hunyuan3D-2.1`, Tencent licence): points in, with training code; Omni also takes partial points.
+- SAM 3D Objects shape stage (gated, SAM Licence allows fine-tuning): crop, mask and image in, a 16^3 x 8 code, 1 or 4 steps distilled, about 3.4 GB in bf16; its encoder takes a 64^3 grid, not points. Flat backs reported when the back is unseen.
+- TRELLIS / Amodal3R (MIT / CC BY): the only results on hidden GSO objects; images in, not points.
+- Frozen backbones: WAN 2.1 video features held the most 3D in probes (visible surfaces only); VGGT-style geometry features beat DINOv2 for filling hidden surfaces (VolFill, arXiv 2605.31466). Hints say a small head on frozen features will not reach the back without tuning.
+- TripoSR: tested (runs.md, triposr_shape_prior); its inner triplane holds the same guess as its output, so not worth a second test.
+
+### Shape priors, update (checked 5 Dec 2026)
+
+How: about 12 web searches (amodal 3D from video, object-level SLAM with shape priors, SAM 3D follow-ups, partial-point completion, hand-held object video, surveys), then each candidate's arXiv page read through a page-reader tool. Read in the body: MV-SAM3D, Scene-SAM3D, RecGen (first 100k of 150k characters), Axolotl3D (first 100k of 150k), Points-to-3D, 2609.10531, ForeHOI, Lift4D. GenIA only through its alphaxiv summary page. Not read: AnchorComplete, SymmFusion, GenPC, DeOcc-1-to-3, the hand-object survey 2607.28394 (search snippets only). Code pages were not opened; licences are those the papers state, mostly none. No 2026 survey on amodal 3D completion turned up. Runtimes and memory are mostly unreported, so speed on an 8 GB card is unknown for all of them.
+
+Video, never-seen side, scored: none found. Every paper below scores the whole shape, or held-out views, never the unseen part apart. Closest proxy: Ground-truth Sided Distance (GT points to prediction) in 2609.10531.
+
+- Axolotl3D (arXiv 2607.20660, NVIDIA): fine-tunes Hunyuan3D 2.1 on posed images, masks and a partial cloud. Closest to our bodies' inputs. References/axolotl3d/summary.md.
+- Points-to-3D (arXiv 2603.18782): TRELLIS fine-tuned to inpaint from a visible point cloud. References/points_to_3d/summary.md.
+- MV-SAM3D (arXiv 2603.11633, `devinli123/MV-SAM3D`): training-free, fuses SAM 3D latents from posed views. References/mv_sam3d/summary.md.
+- Test-time partial observations (arXiv 2609.10531): guides SAM 3D with depth rays. References/partial_obs_sam3d/summary.md.
+- Scene-SAM3D (arXiv 2607.16805): posed views, masks and estimated depth in; real scenes. References/scene_sam3d/summary.md.
+- RecGen (arXiv 2604.27106): one or two RGB-D views and masks; real occluded sets. References/recgen/summary.md.
+- Over a video: ForeHOI (arXiv 2602.06226) gives a TRELLIS mesh and per-frame poses from a hand-object clip, 1.1 min a clip; HO3D CD 0.79 cm, F@5mm 69 (HOT3D 1.03 cm, 60.5); trained on synthetic only; it fits a one-object, hand-held clip. Lift4D (2606.23688) uses SAM 3D per frame, 30 min for 32 frames on H200, scored on novel views only. GenIA (2610.12388) refines SAM 3D per object by 100 test-time steps; offline. None updates a guess frame by frame.
+
+Quotes:
+- GenIA, results page: "not proof of a universal advantage on unseen surfaces" (via the alphaxiv summary, secondhand).
+- ForeHOI, abstract: "within one minute" (its table says 1.1 min).
+- DeOcc-1-to-3, search snippet: "first benchmark for occlusion-aware reconstruction" (paper not opened).
+
+Fit and first test: Axolotl3D and Points-to-3D take what our bodies hold (posed frames, masks, partial points); Axolotl3D also takes views, so it should be tried first, once its weights are out. Points-to-3D on a VGGT-style point set is the cheaper second. Until weights appear, MV-SAM3D (code exists) is the one to run. Test on our rule: score only the never-seen side, against the mirrored seen points. Re-run it each time more of the body is seen, since none of them updates by itself.
+
+### Shape networks, release check (5 Dec 2026)
+
+How: each candidate's GitHub README and Hugging Face card opened through a page reader (TripoSG, Hunyuan3D-2.1 incl. its hy3dshape folder and LICENSE file, Hunyuan3D-Omni, TRELLIS, TRELLIS.2, sam-3d-objects incl. setup.md, ShapeR, MV-SAM3D, Direct3D-S2, Step1X-3D); Axolotl3D and Points-to-3D through their arXiv and project pages plus a search for a repo. Not opened: Hugging Face file lists (the reader showed none), ShapeR and SAM 3D licence files. One 2026 search for partial-point or posed-view shape generators found nothing new beyond the papers above. Speeds and training memory are mostly unstated.
+
+Columns: weights / code / licence / input / latent and output / size and memory / partial-input results.
+
+- TripoSG (VAST-AI): VAE and 1.5B rectified-flow weights out / inference only; VAE encoder needs one line uncommented / MIT / image; the VAE also takes surface points / 2048 latent tokens, mesh out, normalised / 1.5B flow; at least 8 GB for inference; no speed / none.
+- Hunyuan3D 2.1: shape DiT (3.3B) and paint (2B) out; VAE weights not named on the page / DiT training code (8 GPU DeepSpeed, mini overfit set, a fine-tune config); no ShapeVAE training script, no LoRA / tencent-hunyuan-community: not valid in the EU, UK and South Korea; over 1M monthly users needs a Tencent licence; outputs may not be used to improve other models except Hunyuan3D 2.1 derivatives / one image / token set, mesh, normalised / 10 GB shape inference; training memory unstated / none.
+- Hunyuan3D-Omni: 3.3B weights out / inference only / same Tencent licence / image plus one control: point cloud, voxel, bbox or skeleton / as 2.1 / 10 GB / none shown; point control is the easiest one in its training.
+- TRELLIS: 342M to 2B; all VAEs inside the image-large repo / training code out / MIT / image or text / sparse voxel structure then structured latent; Gaussians, radiance field or mesh; normalised / 1.2B image model; at least 16 GB (fails our 8 GB card) / none.
+- TRELLIS.2: 4B out / training code out (SC-VAE and flow) / MIT / one image / sparse O-Voxel, 16x down, mesh with PBR / 4B; at least 24 GB; 3 s at 512, 17 s at 1024 on H100 / none.
+- SAM 3D Objects: checkpoints gated on Hugging Face, encoder weights added 1 Jun 2026 / no training or fine-tune code in the repo / SAM Licence ("other") / image plus mask / Gaussians, mesh, pose and layout; metric scale unstated / at least 32 GB stated for inference / paper claims clutter and occlusion, no number here.
+- Axolotl3D: no weights, code or licence link on the arXiv or project page / none / unknown / up to 6 posed images, visibility masks, cameras, partial points / Hunyuan3D latent, mesh, normalised / no size; trained on 8 A100 / occluded and clean on Toys4K and OmniObject3D.
+- Points-to-3D: project page says code coming soon, no weights / none / paper CC BY 4.0 only / visible points plus occupancy (VGGT points allowed) / TRELLIS structure inpainting, voxels to mesh or Gaussians / unstated / Pix3D qualitative.
+- ShapeR: weights out (facebook/ShapeR), not gated / inference and evaluation only / CC BY-NC 4.0, DINOv2 part Apache-2.0 / posed frames, sparse points, masks, captions; input comes from Aria MPS files / VecSet latent, rectified flow, VAE, mesh in metric scale / size not on the page (earlier note says about 1.5B); speed presets 4 to 16 views, 10 to 50 steps / trained with occlusion and low resolution per paper.
+- MV-SAM3D: no own weights; uses SAM 3D and Depth Anything 3 / inference only / licence not named in the README / several posed views, RGBA masks, a DA3 depth file / SAM 3D latents fused, Gaussians / not stated / 2 to 5 views beat single view on GSO-30.
+- Direct3D-S2: weights out / inference only / MIT / one image / sparse volume (SDF), mesh / at least 10 GB at 512, 24 GB at 1024; trained at 1024 on 8 GPUs per abstract / none.
+- Step1X-3D: geometry 1.3B and texture 3.5B out / geometry and texture training code out (train.py) / Apache 2.0 / one image / perceiver latent, watertight TSDF, mesh / 27 GB with texture, 152 s for 50 steps / none.
+
+Sweep, 5 Dec 2026 (new rows; same columns):
+
+- 3D-Fixer (HorizonRobotics, CVPR 2026, arXiv 2604.04406): weights, training code and data out, Apache-2.0; TRELLIS fine-tuned on a partly visible point cloud at 64^3 plus a mask; at least 24 GB. Noisy-input reading, results and limits: references/three_d_fixer/summary.md.
+- BLIP-3D (Salesforce, arXiv 2612.04855): text or 1 to 4 unposed images on the TRELLIS.2 structure stage; no partial points. References/blip_3d/summary.md.
+- Pixal3D (TencentARC, SIGGRAPH 2026, arXiv 2605.10922): MIT, image or posed views; no partial-input result. References/pixal3d/summary.md.
+- Direct3D-V3 (DreamTech, Nov 2026): inference out, training code not yet / MIT code (the image enhancer is Qwen research licence) / image or an aligned coarse mesh / raw SDF voxel grid, no VAE, mesh / no size given / none; a coarse-mesh input could carry a partial shape but there is no result.
+- TripoSplat (VAST, MIT): weights out / training code in a separate repo (the link 404s) / image / up to 262k Gaussians / not stated / none. Not a shape prior for us.
+- TripoSF / SparseFlex (VAST, MIT): the 1024^3 VAE weights only, inference only / points or a mesh in, SparseFlex mesh out / at least 12 GB at 1024 / no generative stage.
+- MIDI-3D (VAST, Apache-2.0, CVPR 2025): weights and code out / one scene image to several objects / not checked further.
+- PartCrafter (MIT): weights and training scripts out (fine-tunes TripoSG's DiT, VAE frozen) / one image, parts count set / 1024 tokens a part; 8 GB for inference / no occlusion result.
+- Mira-Scene (VAST, MIT code): stage 1 and 2 checkpoints and finetune configs out / one image to a scene of object meshes / not an object prior.
+- Idol (speridlabs, Apache-2.0, Oct 2026): weights out / inference only / one image to up to 1M Gaussians / about 1.8B in total, 7.2 GB peak / no paper, no training code.
+- Pixal3D and TRELLIS.2 quantised or converted copies (GGUF, ONNX, MLX), TRELLIS text models, Hunyuan3D-2 mini and multi-view (2mv, Tencent licence, image or views), Stable Fast 3D, SPAR3D, InstantMesh, TripoSR, LHM: seen in the lists; nothing new in design, not opened one by one.
+- Hi3DGen (MIT code, Trellis-derived, normal bridging), Sparc3D (repo has only the README), UniLat3D (code link on its page, weights not confirmed), Ultra3D, CUPID, OmniPart, Coarse3D (arXiv 2610.41231, TRELLIS.2 structure stage with a VGGT image tower, 2.0B; no code or weights mentioned), MM-TRELLIS (arXiv 2606.24301, point-cloud guided, vehicles only; release not read), SpaceControl (arXiv 2512.05343, MIT code, training-free voxel or mesh control on TRELLIS; weights not stated, and it took depth rendered from the true mesh): no released training code or no partial-points input found, so not rows of their own.
+
+How the sweep was done (5 Dec 2026): Hugging Face API lists for image-to-3d and text-to-3d by downloads (100 and 60), image-to-3d by newest (76), the VAST-AI organisation by newest, a TRELLIS name search by newest; the VAST-AI GitHub organisation page; the 3D Arena space (its page showed no scores, so no leaderboard standing was read; a search gave only an old TRELLIS second and Hunyuan3D first note); web searches for awesome lists (only 2024-era lists came up, none from 2026 were read) and for 2026 open shape models; two 2026 papers (surveys 2604.23629 first half only, and the Pixal3D paper related work) for names. Repo pages read for 3D-Fixer, BLIP-3D, Pixal3D, TripoSplat, TripoSF, Mira-Scene, PartCrafter, Hunyuan3D-Omni and 2.1, Hi3DGen, Sparc3D, SpaceControl; the 3D-Fixer paper through a page reader (first 100k of 103k characters). Hugging Face file lists and licence files were not opened, and the brief's other labs (Meta, ByteDance, Alibaba, NVIDIA, Stability, DeepSeek, Zhipu, Shanghai AI Lab) were covered only through these lists and searches, not through their own pages, so a release that is on none of them could be missing.
+
+Better start than TRELLIS: 3D-Fixer (see references/three_d_fixer/summary.md). It is TRELLIS itself, fine-tuned by its authors to take a partly visible point cloud, with weights, training code and Apache-2.0 out. Close: Points-to-3D, Hunyuan3D-Omni, Pixal3D.
+
+Reading: only three have released generative weights, training code and an open enough licence to take our points or views through our own conditioning: Hunyuan3D 2.1 (swap the image encoder for ours, as Axolotl3D did; Tencent licence), TRELLIS (MIT, but 16 GB and image-only, as Points-to-3D did) and Step1X-3D (Apache, image-only, 1.3B). TripoSG has the best licence and fit for 8 GB but no training code; its VAE is trainable by us.
+
+### Prior knowledge for our shape network (checked 5 Dec 2026)
+
+How: about 14 web searches and 12 page reads through a page reader, which answers from the first 100k characters (summaries, not full PDFs). Compute read from: Dora-VAE, TRELLIS, TripoSG, 3DShape2VecSet, Humt et al. 2511.11074, 64-vector VAE 2503.08737, POC-SLT 2411.05419, MGPC 2601.03660, DinoComplete 2605.26949, ShapeGen 2511.20624, LaS-Comp 2602.18735, AdaPoinTr. File sizes and licences from the Hugging Face API and GitHub pages. Not found: compute for Hunyuan3D 2.x ShapeVAE, CraftsMan VAE, SnowflakeNet, ODGNet; the WACV 2026 paper (Zakeri) gave a 403, snippets only; no paper that distils TRELLIS or Hunyuan3D into a small completion network; no completion test of Sonata, PTv3, Uni3D or OpenShape; no study of unseen-category quality against data and compute.
+
+Path 1, from scratch. Reported compute, A100 hours where stated:
+- Dora-VAE (Objaverse, about 400K meshes, whole shapes in): 32 A100 for 2 days, batch 2048, about 1,500 A100 hours. TripoSG VAE: 32 A100 for about 12 days, about 9,000 hours (flow stage 160 A100, 3 weeks more).
+- Partial input, small: Humt et al. (ShapeNet, single depth image to latent set, real Kinect test): VAE 4 A100-80GB under 1 day, generator under 2 days, under 300 hours. DinoComplete (ShapeNet, 26M parameters, unseen categories and ScanNet): about 20 A40 hours. 3DShape2VecSet: 8 A100 for 1,600 epochs on ShapeNet, days not given.
+- Objaverse scale, partial input: MGPC (1M pairs from 53K Objaverse and GSO models): 4 RTX 4090, 100 epochs, days not given; its metrics fall steadily from 250k to 1M pairs; POC-SLT (ShapeNet, 3 RTX 4090, VAE about 2 weeks) shows "clear deviations" on non-ShapeNet real objects; the Objaverse-trained WACV 2026 paper is the only latent completion model on all of Objaverse 1.0 (compute unread).
+- Our estimate: ShapeNet-level, 20 to 100 A100 hours, but it fails on unseen kinds. A small partial-in network on 300K to 800K Objaverse objects, cached partial renders, about 500 A100 hours (range 300 to 1,500), that is 5 jobs of 4 GPUs for 24 h: half the budget and room for one or two retries, not a sweep. Quality on unseen categories at that cost is unmeasured by anyone.
+
+Path 2 candidates (weights / licence / size / partial input / evidence):
+
+| Candidate | Weights, licence | Size | Partial input and evidence |
+|---|---|---|---|
+| TRELLIS sparse-structure VAE | in TRELLIS-image-large, MIT, training code out | encoder 119 MB, decoder 148 MB (fp16) | 64^3 occupancy grid in; 3D-Fixer and Points-to-3D fine-tune it for partial clouds (see above) |
+| TripoSG VAE | MIT, VAE has no training code | 0.97 GB file, 2048 tokens | surface points in, any-place decoder; no partial test |
+| Dora-VAE 1.1 | Seed3D/Dora-VAE-1.1, Apache-2.0, training code listed | 2.2 GB file | 65k points in, whole shapes; no partial or unseen-category test |
+| MGPC completion | MIT code, weights on Google Drive, test set only | not stated | partial points plus image; trained on Objaverse and GSO; real objects shown by pictures only |
+| AdaPoinTr, PoinTr | MIT, ShapeNet-55 and 34, PCN | not stated | ShapeNet-34 unseen kinds CD 1.23 vs 0.73 seen; KITTI cars only |
+| Sonata, PTv3 | Hugging Face facebook/sonata, 434 MB (small 155 MB), licence not on the card | about 108M | trained on scenes; no completion evidence |
+| Hunyuan3D 2.1 VAE, Michelangelo | Tencent licence; GPL-3.0 | 656 MB; unstated | whole shapes in; no partial test |
+| Uni3D, OpenShape, Point-MAE | weights out | 6M to 1B | meaning, not completion; no evidence found |
+
+Quotes (read through the page reader, so secondhand):
+- Dora-VAE, Sec 4.1: "32 A100 GPUs for two days using a batch size of 2048"
+- Humt et al., Appendix A: "four NVIDIA A100 80GB GPUs in less than a day"
+- TRELLIS, training: "64 A100 GPUs (40G) for 400K steps with a batchsize of 256"
+- MGPC, results: "existing methods generally fail to recover complete object geometries in unseen real-world scenarios"
+- POC-SLT, results: "clear deviations from the ground truth"
+- Dora-VAE, Appendix A: "approximately 400,000 3D meshes carefully filtered from Objaverse"
+
+Recommendation: do not start from scratch at 500 A100 hours before a cheaper start has failed. Test path 2 first: the TRELLIS sparse-structure VAE (small, MIT, trainable, queried by trilinear lookup), our encoder trained on partial points plus carved empty cells to predict its latent (the decoder frozen, a latent distillation we propose; no paper found does exactly this), then fine-tune both on GSO-held-out Objaverse views. Dora-VAE 1.1 or TripoSG VAE is the fallback if a point-queried decoder matters. Keep path 1 as a small model on ShapeNet first (under 100 hours) as the control.
+
+## What is new, as far as found (5 Dec 2026)
+
+Not new alone: a world frame with object-level rigid bodies fitted to the pixels (multi-body bundle adjustment: DynoSAM, VDO-SLAM), rigid grouping from motion (SpatialTracker), a still and moving split (SpatialTrackerV2, SparTrack3D), physics for a hidden body (PersistGS), engine versions picked by a later frame (a particle smoother: Duff 2011, ADEPT 2019, PBPF 2023). New as far as found: a point tracker whose answers are read off a world of bodies; hidden points placed by their cause; on ordinary video with no known object models; scored on hidden points by cause.
+
+## Bodies and hidden points (checked 5 Dec 2026)
+
+For the body world in docs/design.md. From a Sonnet search; SparTrack3D and PersistGS read in HTML, the rest from abstracts and summaries, so absence claims are soft.
+
+- Object-level dynamic SLAM keeps a camera, a still map and rigid bodies with poses, fitted per video: DynoSAM (arXiv 2501.11893), VDO-SLAM (arXiv 2005.11052, a constant-motion prior through missed masks), DynaGSLAM (WACV 2026, kinematic prediction), SegFusion (long hiding hurts). None answers asked points, reports TAPVid-3D, or uses physics for unseen bodies. Co-Fusion, MaskFusion, ClusterVO, DynaSLAM II not read.
+- Trackers with bodies: SpatialTracker (arXiv 2404.04319) learns a rigidity embedding, clusters rigid parts and uses an as-rigid-as-possible loss, the closest to our grouping; SpatialTrackerV2 splits camera, geometry and object motion and drops moving points before bundle adjustment; Shape of Motion and MoSca move points by a few shared rigid motions, fitted per video; OmniMotion tracks through hiding from one canonical volume. None places hidden points by cause.
+- SparTrack3D (arXiv 2612.01257): VGGT-Omega depth and cameras for every method, world coordinates, a per-point dynamic probability, no bodies, no physics. Numbers in references/spartrack3d/summary.md.
+- Physics for a hidden body: PersistGS (arXiv 2606.03479) fits friction and starting speed per scene with the Newton engine, 5 seeds, the best by fit on seen frames, one trajectory through the hiding; PBPF (2025) weights physics particles by what is seen for pose tracking under heavy occlusion; Kandukuri et al. use an EKF, not particles. A targeted search (5 Dec, about 10 queries, abstracts only, no cited-by lists) found that picking by the frame where the body comes back is the particle update of a physics particle filter, old since Duff et al. (ICRA 2011, a rigid-body engine as the motion model, through occlusion, real video of pushes) and ADEPT (Smith et al. 2019, beliefs kept while hidden); blending the leftover back over the hidden span is a smoother. Not a claim of ours. Their outputs are object poses of known models, never asked points on ordinary video.
+- Engines (Sonnet search, docs and PyPI read): MuJoCo Warp 4.1.0 (1 Dec 2026, Apache-2.0) batches worlds on the GPU, has a bitwise-deterministic flag and mesh contacts, no gradients; Newton 1.8.0 builds on it; Genesis has weak determinism evidence; Isaac Lab is heavy. PyBullet stays for laptop checks.
+- Ready cameras (Sonnet search): VGGT-Omega (gated weights, likely non-commercial; about 26 GB for 300 frames on an A100) is what SparTrack3D uses; on 8 GB, VGGT-Long in chunks (Pi3X) or ViPE in long mode with Depth Pro 2. MegaSaM is what TAPIP3D used, about 5 times slower. No camera model reports on ADT; a straight-line baseline can game ATE (arXiv 2611.00482), so check RPE too.
+
+### Depth Pro 2 (read 5 Dec 2026)
+
+ArXiv 2611.26603 (Apple), 19 Nov 2026. Windowed metric video depth (N frames, overlap K). Window study, metric accuracy, jitter, baselines, quotes and what it means for our 1% bar: references/depth_pro_2/summary.md.
+
+## Depth and camera from video (checked 5 Dec 2026)
+
+For a depth within 1% at one scale over 300 frames and a camera within 0.5 degree. From a Sonnet search, about 14 web searches and 14 page reads through a summariser, so numbers are not checked against the PDFs. Read as HTML, mostly the tables: VGGT-Omega (Tables 1, 2, appendices A to C), SpatialArena (arXiv 2611.32816, Sections 3 to 5), SparTrack3D (Tables 1, 2, 6, 13), DyFN (arXiv 2605.25308), WildPose (arXiv 2605.12774), SpatialTrackerV2 (Tables 2, 3). Only the abstract or a project page of MetricTrail, LoGeR, Jojo4D, VGGT-Long, ViPE (README). Not read: MapAnything, Pi3X, Depth Anything 3 papers (their numbers come from the VGGT-Omega table). The surveys found (arXiv 2604.14025, 2609.39960) cover feed-forward scene modelling and 4D reconstruction, not video depth; SpatialArena is the nearest 2026 benchmark study (52 models). No paper tests ADT or Aria for camera or depth, nor scale held over 300 frames at a 1% bar.
+
+- VGGT-Omega (arXiv 2605.15195, CVPR 2026 oral): best up to scale on video depth and camera; per-sequence scale, not metric. Numbers and memory: references/vggt_omega/summary.md.
+- SpatialArena (arXiv 2611.32816): VGGT-Omega first overall; single networks hold scale badly over long walks. References/spatial_arena/summary.md.
+- SparTrack3D Table 6: MegaSaM to VGGT-Omega as the geometry raises TAPVid-3D AJ-P. Numbers in references/spartrack3d/summary.md.
+- ViPE (arXiv 2508.10934): dense bundle adjustment on DROID flow with a metric depth prior; ViPE-Long keeps memory flat. Apache-2.0 code. Tables and quotes: references/vipe/summary.md.
+- WildPose (arXiv 2605.12774): DROID-style bundle adjustment with a MoGe-2 prior. References/wildpose/summary.md.
+- SpatialTrackerV2 (Tables 2, 3, aligned by scale and shift, so not metric): numbers in references/spatialtrackerv2/summary.md.
+- DyFN (2605.25308, CC BY 4.0): a small module on MoGe that holds scale and shift frame to frame. References/dyfn/summary.md.
+- Not usable: Jojo4D (2611.37946) needs two or more cameras; MetricTrail and LoGeR are on car or walk data at metre-scale drift.
+
+Quotes from VGGT-Omega and DyFN (secondhand): in references/vggt_omega/summary.md and references/dyfn/summary.md. Aria glasses move fast and blur, so the motion blur one matters.
+
+Answer: the best accuracy comes from a network and a fit, not a network alone. Up to scale, VGGT-Omega is best by a wide margin on depth and camera; no single network keeps one metric scale over a long walk, and our 1% bar is far under any reported number (the best indoor AbsRel is 3 to 5%). First test on the 12 ADT clips: VGGT-Omega in one pass for camera and relative depth, then one scale per clip fitted to Depth Pro 2 on all frames (the median over frames and pixels), scored on the bars (scale spread over the clip, ATE, RPE). Next, ViPE with Depth Pro 2 as the same comparison, and WildPose if its code is out. VGGT-Omega at 300 frames needs about 26 GB, so on the 8 GB laptop use chunks or NSCC.
+- Recheck 6 Dec (Sonnet, about 5 searches and 8 page reads through a summariser, numbers unchecked): nothing found clearly better than ViPE as a package (pose, focal, dense metric depth, flat memory in ViPE-Long). ViPE v1.2.0 (Jun 2026) is 2.7 times faster. WildPose code and weights are out (GradientSpaces/WildPose, Apache-2.0), poses only, no sign of dense depth. No candidate is tested on ADT or Aria. Rival (fable): on dynamic TUM, ViPE, MegaSaM and WildPose tie, so the papers do not decide our case; ViPE masks movers by class, so hands and carried things may corrupt its pose; its metric scale is only the prior's. The deciding test is all three (ViPE with Depth Pro 2, VGGT-Omega scaled by Depth Pro 2, WildPose) on the 12 ADT clips, scored by static APD from tool depth and pose alone, plus focal and scale error per clip.
+- Changes to the Ready cameras line: ViPE-Long with Depth Pro 2 is now a released pipeline (Nov 2026), and VGGT-Omega's memory is measured above; VGGT-Omega output is up to scale, so SparTrack3D's world needs a scale from elsewhere.
+
+## Whole video or frame by frame (checked 5 Dec 2026)
+
+For the loop question in docs/design.md (Open: streaming or the whole video). From a Sonnet search, about 20 searches and 16 page reads through a summariser. Read: Strasdat 2012 (PDF text, abstract, Sections 6 to 8 by search), HIST3R (PDF text, Table 7, appendix), CoTracker3 and Track-On (HTML tables), Metz, Heiden, PhysTwin, PAC-NeRF, SlotFormer, ContactGaussian-WM (HTML through a summariser). Abstract or search snippet only: Duff 2011, ADEPT, PBPF, Galileo, GIC, Suh, TTT3R tables, BAT3R, VGGT-Long, iSAM2, Huai. Numbers from summarisers are not checked in the PDFs.
+
+- Strasdat, Montiel, Davison, "Visual SLAM: why filter?" (2012): keyframe bundle adjustment gives more accuracy per unit of computing than filtering. Quotes and sections: references/strasdat_why_filter/summary.md.
+- Fixed-lag and iSAM2 (search snippets only): Forster et al. (arXiv 1512.02363) say filters are fast but lose accuracy to linearisation error, full smoothing is accurate but costly, and "it is not clear how to set the length of the estimation window". A VIO survey (arXiv 1906.03289): fixed-lag smoothers beat filters on accuracy but still suffer inconsistency from marginalisation. Huai et al. (arXiv 2102.08596), simulation NEES for pose, ideal 6: incremental fixed-lag 657, batch fixed-lag 800, iSAM2 9.3, their right-invariant fixed-lag 6.6.
+- CoTracker3 (arXiv 2410.11831, Tables 1, 2): online window against offline full video, under 1 point apart in most columns. References/cotracker3/summary.md.
+- Track-On (arXiv 2501.18487, Table 1): frame by frame with memory matches or beats offline CoTracker3 on DAVIS. References/track_on/summary.md.
+- HIST3R (arXiv 2611.12011, appendix Table 7): online methods trail offline VGGT on camera ATE. References/hist3r/summary.md.
+- TTT3R (arXiv 2509.26645), BAT3R (arXiv 2610.16330), VGGT-Long (arXiv 2507.16443): long-sequence reconstruction; a 2026 trend is a feed-forward front end plus a classical back end. References/ttt3r/summary.md.
+- Suh, Simchowitz, Zhang, Tedrake (ICML 2022, arXiv 2202.00817, abstract): stiffness and discontinuities make first-order simulator gradients biased; an alpha-order mix with zeroth-order is proposed.
+- Metz et al., "Gradients are not all you need" (arXiv 2111.05803): gradients through long unrolls and contacts fail. References/metz_gradients/summary.md.
+- Heiden et al., multiple shooting (arXiv 2109.08815): window-wise likelihood is smoother. References/heiden_multiple_shooting/summary.md.
+- PhysTwin (arXiv 2503.17973, Tables 1, 3): whole-sequence physics fit, zero-order then first-order. References/phystwin/summary.md.
+- PAC-NeRF (arXiv 2303.05512): gradient fit with a warm start after the first contacts. References/pac_nerf/summary.md.
+- ContactGaussian-WM (arXiv 2602.11021) and MOSIV (arXiv 2603.06022): physics-world fits through contact. References/contactgaussian_wm/summary.md.
+- Duff, Moerwald, Stolkin, Wyatt, "Physical simulation for monocular 3D model based tracking" (ICRA 2011, abstract only; PDF refused): physics simulation inside a particle filter with pose noise or force noise; four videos of a robot pushing a block; "considerably better than a plain particle filter tracker", force noise best. Forward filter only as far as the abstract shows.
+- ADEPT (Smith et al., NeurIPS 2019, project page and search only): perception to coarse ellipsoids, a particle filter with a stochastic physics engine that tracks through occlusion, resampling for non-standard events; beats network baselines at flagging impossible scenes. No numbers read. PBPF (Xu, Papallas, Dogar, arXiv 2211.13572, abstract only): physics-predicted particles, weighted by the camera, real time, better than DOPE and a constant-velocity filter under occlusion. Galileo (NeurIPS 2015) and GIC (arXiv 2406.14927): fit on the whole observed clip by short MCMC (Galileo) or a differentiable continuum (GIC); abstracts only. No found work uses a physics engine as the motion model of a particle smoother with a backward pass.
+- SlotFormer (arXiv 2210.05861): burn-in then autoregressive rollout; error accumulates. References/slotformer/summary.md.
+
+## Aria Digital Twin, ADT (checked 7 Dec 2026)
+
+Read as web pages through a summariser on 7 Dec 2026; the data was not downloaded. What ADT has (size, object poses, meshes, camera, depth and masks, human), what it lacks (no mass, friction, bounciness, contacts or hand pose), how to get it (sign-up email, 3.5 TB, 14-day links) and how TAPVid-3D clips map to ADT sequences: references/adt/summary.md.
+
+## Datasets for testing (checked Dec 2026)
+
+Search for a test set that feeds true data to each step of the design: realistic moving-camera video, true camera and depth, true meshes and poses, true physics values, people with hands, point tracks, downloadable. Criteria 1 to 7 in that order. Searched with web search (arXiv, project pages, Hugging Face, GitHub), then project pages and dataset cards read through a summariser (second-hand, 7 Dec 2026); only Syn4D's paper text and the PhysInOne paper HTML were read in part (first 100K characters). Nothing downloaded. No dataset has all of 1 to 7; none has mass, friction and bounciness together with real-looking people moving objects.
+
+One line each: name (year, link), what it has, size, licence, verdict.
+
+An exact check (APD 1) needs the motion made by the engine we replay in: a dataset from Unreal, PhysX or PyBullet never replays exactly in MuJoCo. So the test scenes are our own: simulated in MuJoCo, rendered realistically with a public generator (PointOdyssey's Blender code, Kubric).
+
+- ADT (2023, arxiv.org/abs/2306.06362): real, moving Aria camera, true camera, depth, meshes, mocap object poses; no physics, no hand pose, body skeleton only in some. 3.5 TB, non-commercial; our standard test. Verdict: pick (already in use); see its section above.
+- Kubric / MOVi (2022, github.com/google-research/kubric): true everything for 1 to 4 and 6, our own scene files so physics replayable; looks fake, no people. Own renders. Apache 2.0. Verdict: pick for the physics part of the loop, because it has the simulator scene.
+- PointOdyssey (2023, pointodyssey.com): Blender, moving camera, true camera, depth, tracks from vertices, people; no physics values. 185 GB; sample and val already on NSCC at ~/scratch/pointodyssey. MIT. Verdict: maybe, for people and tracks; no physics.
+- Dynamic Replica (2023, github.com/facebookresearch/dynamic_stereo): synthetic scanned rooms with people and animals, moving stereo camera, true depth and tracks; no physics, objects do not move by themselves. CC BY-NC. Verdict: no, adds nothing over PointOdyssey.
+- Syn4D (May 2026, arXiv 2605.05207, huggingface.co/datasets/Syn4D/Syn4D): UE5, moving cameras, true camera, depth, per-vertex tracks, SMPL-X people with animals and robots; no physics; a Kubric-style sim subset (details not on the card). 3.75 TB, CC BY 4.0 (BEDLAM2 part must be fetched by us). Verdict: pick for the realistic people and all-hidden-point truth; no physics.
+- Schlepp (2026, facebookresearch.github.io/schlepp, HF facebook/schlepp): people picking up, carrying, placing objects in furnished rooms; six cameras (orbit, body-follow, Aria ego), true camera, metric depth, about 20K point tracks per clip, object poses and boxes, MHR body; no meshes listed, no physics, no hand pose, motion distilled from video models so not physical. 15,614 clips, 4.7 s, size not stated, CC BY-NC 4.0, repo says work in progress. Verdict: maybe, the only one with carrying and tracks; the motion may break physics.
+- Physion++ (2023, arXiv 2306.15668, dingmyu.github.io/physion_v2): ThreeDWorld, per-object mass, dynamic and static friction, elasticity, mesh, initial pose, per-frame camera matrices, collisions; cameras fixed as far as found, no people, short clips, TDW looks game-like. MIT (TDW has its own licence). Verdict: maybe, for criterion 4 on thrown and colliding objects; check camera motion.
+- NVIDIA PhysicalAI-WorldModel-Synthetic-Physical-Interaction-Scenes (2026, huggingface.co/datasets/nvidia/...): Isaac Sim, USDA scene files replayable, mass and materials in the USD, depth, per-object velocities, camera json, 5 s at 1080p, ten scene types (dominoes, bowling, towers); fixed cameras, no people, no meshes listed, no tracks. 16.4 TB, OpenMDW 1.1 (commercial ok). Verdict: maybe, the only one with a replayable physics scene file; fixed camera is the risk (we could re-render in Isaac Sim with a moving camera).
+- PhysInOne (Apr 2026, arXiv 2604.09415, vlar-group.github.io/PhysInOne.html): UE5 Chaos, 153,810 scenes, 13 views each with one moving camera that circles, depth, meshes, 3D object trajectories, material friction, density, restitution; no people, nothing moves by itself, camera intrinsics not described, licence for data not stated (assets mixed, non-commercial). About 107 TB. Verdict: maybe, best for physics values; too big, take one shard (P01 to P16).
+- HOT3D (2024, arXiv 2411.19167): real, Aria head camera moving, mocap hand (MANO, UmeTrack) and object poses, scanned meshes with PBR, 833 min, 33 objects; no depth, no physics, no stated grasp periods (contacts can come from hand and object poses). Own HOT3D licence (commercial use not stated), sign-up link lasts 14 days. Verdict: maybe, the one with hand poses in real video, next to ADT.
+- SynthVerse (Feb 2026, arXiv 2602.04441): Blender and Isaac, humans, articulated and deformable, ego and other views, tracks; no physics values found. 48K sequences, 5.8M frames, CC BY-NC-SA 4.0. Verdict: no, a training set.
+- TrajRealm (Nov 2026, arXiv 2611.27136, purplehihi.github.io/TrajRealm): game footage and robot sims, depth, camera, 2D and 3D tracks, 10M frames; no physics, no meshes, hidden points unclear, release status unclear. CC BY-NC-ND (paper). Verdict: no.
+- GameRealm (2026): not read beyond the earlier note. Verdict: no.
+- PRC4D OmniGibson-Occlusion (Nov 2026, arXiv 2611.32396): simulated, metric truth, rigid couplings; benchmark release not found. Verdict: no, unverified.
+- Moving6DPoSe (Sep 2026, arXiv 2609.26161): objects only, Blender throws and free falls with real subset; no people, not read beyond the abstract. Verdict: no, unless we need thrown-object 6D poses.
+- SHOW3D (CVPR 2026, arXiv 2603.28760): real, mobile multi-camera rig, MANO hands and 6DoF objects with models; no physics, not read beyond the summary, release not checked. Verdict: no, HOT3D is the same kind and older.
+- FORCE (2024, virtualhumans.mpi-inf.mpg.de/force): mocap of people carrying, pushing, pulling objects; no video look, no physics values per scene. Verdict: no.
+
+Not yet checked: BEDLAM2 sim, OakInk2, ARCTIC, GRAB, H2TC throw and catch (real mocap, multi-view RGB-D), HOI4D, CARLA 0.10 and SimWorld street exports.
+
+## Search: motion source for a synthetic person who picks up, carries and puts down a small object (2026-12-08)
+
+How: about 20 web searches and page reads (arXiv abstract or html pages, project pages, GitHub READMEs). Mostly page-reader summaries, no paper read in full; BEDLAM2 html read to 100k of 104k characters. Not checked: licence texts themselves, CIRCLE, CORE4D, HOI4D, Text2HOI code, 2602.10659, Dex2HOI, GIRAF, the appendix of 2610.12299, EgoInteract release page.
+
+- BEDLAM2 (2511.14394): body motion from AMASS (4643 motions, SMPL-X), MOYO, BEAT2; random hand poses from ARCTIC; no held objects ("only interacting with the ground"). Verdict: shows the field's body source is AMASS; no object answer.
+- EgoInteract (2605.18214): Unity, SMPL-X agent, procedural grasp and Bezier reach with IK, object "attached to the hand" after grasp, camera rigidly on the head, simulator and data said to be released. Verdict: same style as our hand-written motion; not realistic mocap.
+- GRAB (grab.is.tue.mpg.de, otaheri/GRAB): SMPL-X body, MANO hands, object pose per frame, 51 ContactDB objects, 10 subjects, 120 fps npz; register and accept a non-commercial licence. Standing at a table; no carry. Verdict: best for the grasp and lift part.
+- OMOMO (2309.16237, lijiaman/omomo_release): about 10 h, 15 large objects, MIT code, Google Drive. Large objects only. Verdict: no for a cup.
+- CHOIS (2312.03913, chois_release): text and object waypoints in, human and object motion out, OMOMO objects, MIT, SMPL-X models needed. Hand quality not stated. Verdict: fallback idea only.
+- InterAct (2509.09555, wzyabcas/InterAct): 21.8 h unified from OMOMO, GRAB, BEHAVE, ARCTIC, ParaHome and others, human.npz and object.npz (angles, trans); unified to SMPL-H; access by form, non-commercial. Verdict: maybe, a common format for many sources.
+- ParaHome (canoneod/ParaHome): SMPL-X (released 2025-01), object transformations pkl, 22 objects, per-interval text, CC BY-NC-SA 4.0, no registration. Home activities with a cup involved; no pick-up and carry label seen. Verdict: maybe.
+- HUMOTO (2504.10414): Mixamo skeleton, not SMPL-X; contact the author for the full set. Verdict: no.
+- TRUMANS (2403.08629, jnnan/trumans_utils): SMPL-X, 100 scenes, Google form; labels do not list pick up or carry. Verdict: no.
+- PA-HOI (2508.06205): 562 sequences, 35 objects, SMPL-X fit, pick up and place on a table among examples; object pose and hands not stated. Verdict: maybe, check.
+- ARCTIC: SMPL-X and MANO, articulated objects; login. Verdict: no (tabletop).
+- AMASS: registration, non-commercial; walking only, no objects. Verdict: body locomotion source.
+- PointOdyssey (arXiv 2307.15055): Blender generator, AMASS/EgoBody/GIMO SMPL-X motion retargeted to artist characters; no carrying. references/pointodyssey/summary.md
+
+## Search: ready-made training data and generators for physics truth, joints, people (2026-12-08)
+
+Question: which of our truth (meshes, poses, mass, friction, bounciness, static, joints, SMPL-X people, dense 3D tracks, moving camera, depth) a ready-made set gives, and how to generate the rest. Extends "Datasets for testing" and "Training data" above; those entries are not repeated.
+
+How: about 11 web searches (arXiv, GitHub, Hugging Face, docs) plus page reads through a summariser (second-hand). Read: Infinigen-Articulated html (2505.10755 v3), PhyParam abstract page, Kubric GitHub README. Search snippets only: Cosmos 3 SDG-PhyxSim, PartNet-Mobility, BEHAVIOR-1K, Genesis, MuJoCo Warp, Madrona, PA-HOI, FORCE, Half-Physics, Arti4D, sim2art, PokeNet. Nothing downloaded. Not checked: licence texts, IntPhys 2, PhysBench, CLEVRER, Physion (these are question-answer sets; none seen with tracks or joints), BEDLAM2 sim code, CARLA export, clips per GPU-hour (no source states it).
+
+Ready-made sets, new ones:
+- Cosmos 3 SDG-PhyxSim (2606.02800): same set as the NVIDIA Isaac Sim card above; 76,489 runs, per-body mass, inertia, friction, restitution, density; PhysX, Replicator. Fixed cameras, no people, no joints. Verdict: physics values only.
+- PhyParam-Dataset (2607.18924): 130K simulated videos with force, material, gravity, friction, restitution labels; release promised, camera and simulator not stated. Verdict: wait.
+- PhyCo (2604.28169): PyBullet and Blender, friction and restitution sampled, depth, masks; camera not seen. Verdict: no, a video generation set.
+- PartNet-Mobility (SAPIEN, 2003.08515): 2,346 articulated models, 46 categories, URDF with axes and limits, friction, damping, density randomised or set by hand; no video; gated access, ShapeNet terms. Verdict: the joint source for doors, drawers, hinges.
+- Infinigen-Articulated (2505.10755 v3, formerly Infinigen-Sim): 18 procedural categories, revolute and prismatic joints, stiffness and damping, export to URDF, USD, MJCF; no mass, no speed numbers, no tracks; software licence not read. Verdict: generator for joints with true axes.
+- BEHAVIOR-1K / OmniGibson (2403.09227): Omniverse and PhysX 5, 9,000+ annotated objects with articulation, physical properties; a simulator, no released video with tracks. Verdict: generator, heavy.
+- Arti4D (2509.01708): real egocentric RGB-D, articulation labels, true camera; no mass or tracks. PokeNet (2602.02741): real, 5,500 samples, four categories, joint parameters. sim2art (2512.07698): synthetic video with moving camera, joints; test set small. Verdict: only for checking joints on real video.
+- People with objects and physics: FORCE (mass and friction by weights, mocap), PA-HOI (562 sequences, weight, SMPL-X fit), Half-Physics (SMPL-X plus simulated object response, 2507.23778). No video and no tracks in any. Verdict: motion sources, not video sets.
+
+Generators:
+- Kubric (Apache 2.0): PyBullet plus Blender; masks, depth, flow, per-object truth; MOVi-E has a moving camera. No joints stated; no speed stated (the optical flow set cost about 3 CPU-years).
+- Infinigen-Articulated: adds joints with true axes to Blender scenes; exports to MuJoCo, Isaac, URDF.
+- ManiSkill3 / SAPIEN (2410.00425): GPU physics and rasterised rendering, up to 30,000+ FPS in benchmarked tasks, 2 to 4 times less GPU memory than others; rasterised, so game-like.
+- Genesis: README claims 43 million FPS (physics only, a robot arm); one critic measures 0.29 million; no rendering benchmark found. Verdict: unproven.
+- MuJoCo Warp renderer: README says millions of FPS, lower fidelity by design; Madrona gives 25K frames per second at 128x128 and 1024 views on an H100. Verdict: fast, not realistic at our size.
+- Isaac Sim and Replicator (SDG-PhyxSim) and UE5 (PhysInOne, Syn4D): realistic, large, heavy.
+
+## Search: tools to build the person-carries-a-cup clips with full truth (2026-12-08)
+
+Question: what exists to build indoor, moving-camera clips of a person who picks up a small object, carries it and puts it down, with truth (meshes, poses, mass, friction, hold link, skeleton, camera, depth), later thousands of clips. Extends the motion-source search above; those entries are not repeated.
+
+How: 8 web searches plus 8 page reads through a summariser (GitHub READMEs, arXiv abstract and html pages). Read: GameFactory-3A README; InterMimic and PhysHOI and SkillMimic READMEs; InterMimic html first 100k of 150k characters (appendix B, the simulation setup, not read); InterMimicGen abstract page. Search snippets only: PhysHSI, TokenHSI, MP-HOI, Uni-HOI, Dex2HOI, Hoi3DGen, EJIM, omni.anim.people and Replicator Agent docs. Not checked: OmniGrasp, HOI-PAGE, PHC-based HOI, Infinigen-Indoors humans, UnrealZoo, MetaHuman, PeopleSansPeople (2021 only, from a snippet), Genesis or ManiSkill humanoids with carrying, licence texts, object mass inside InterMimic, the Blender SMPL-X add-on.
+
+- GameFactory-3A (OpenDCAI, Apache 2.0): a coding agent (Codex, Claude Code, Gemini CLI) turns a game brief into assets and engine code (UE5, Blender, Unity, Godot, three.js); avatars, rigs, generated motion (Puppeteer, MoMask), CG video as MP4. No physics simulator, no mass or friction, no pose truth stated. Verdict: no, a game-asset tool, not a truth generator.
+- InterMimic (2502.20390, Sirui-Xu/InterMimic, MIT): one policy imitates mocap human-object motion in Isaac Gym at 30 Hz, 52-joint body with 30 hand joints; OMOMO 15 large objects plus BEHAVE, HODome, IMHD, HIMO; 98.1% success on held-out OMOMO, 56.8% with 10x object weight. Repo has Isaac Gym and Isaac Lab code, MIT, one of 17 OMOMO teachers and a student checkpoint released, rest on a TODO list; replay can record video. No cups seen; carry and put down not described; hands simplified; object mass not stated in the text read. Verdict: best physics-valid carry candidate, but only large OMOMO-type objects.
+- InterMimicGen (2610.06850): humanoid robot references plus tracker, a data flywheel; simulator and code not stated. Verdict: no.
+- PhysHOI (wyhuai/PhysHOI): Isaac Gym, basketball only, partly released. SkillMimic (Apache 2.0): Isaac Gym, basketball skills, pick up of a ball, data partly released. Verdict: no, ball skills.
+- PhysHSI (2510.11072, InternRobotics/PhysHSI): Unitree G1 robot carries a box in Isaac Gym, code on GitHub; robot body, not SMPL-X. Verdict: no for a natural person.
+- EgoInteract (2605.18214): Unity, procedural grasp, object attached to the hand, head camera, masks and action times; no mass or friction. Verdict: closest ready generator, not natural motion.
+- Isaac Sim Replicator Agent (docs 5.1): YAML-set scenes, animated people, cameras; omni.anim.people is being replaced by it. Skeleton and object-pose outputs not confirmed in what was read. Verdict: possible for scaling people, hold link would be our code.
+- Text-to-HOI generators 2026 (MP-HOI 2602.10659, Uni-HOI 2604.27491, Dex2HOI 2605.30444): code status not found in snippets; Dex2HOI "after acceptance". Verdict: not usable yet; CHOIS (above) is the one with released code.
+
+## Search: recorded person plus handled objects, ready to load as a scene (2026-12-08)
+
+Question: which datasets give a whole-body person (SMPL-X or SMPL-H, ideally hands), every handled object with mesh and per-frame pose, recorded together, so a scene is loaded and not invented. Physics values are ours. Extends the motion-source search above; its entries are not repeated except to change a verdict.
+
+How: about 20 web searches and page fetches through a summariser (GitHub READMEs, project pages, arXiv abstract pages and one html paper), so everything is second-hand. Read in some depth: GRAB README, InterAct README, HiPHI README, InterCap html, HIMO html (dataset section), OakInk2 README, ParaHome project page, OMOMO README. Abstract page or search snippet only: ARCTIC, BEHAVE, TACO, HOI4D, TRUMANS, CHOICE, NymeriaPlus, RoboMoCap, HODome, CORE4D, HOT3D licence. Not checked: GIMO, EgoBody (from memory, no objects), licence texts, ADT body fits beyond the earlier ADT summary, 2026 sets not surfaced by the awesome-animation-datasets list (read to 100K of 130K characters).
+
+- GRAB: SMPL-X plus MANO, per-frame object pose, ContactDB meshes (mug, banana, phone), 10 subjects, 120 fps npz, a table mesh, no room, non-commercial, register. Verdict: yes for the lift and hold part, no walking.
+- InterCap (intercap.is.tue.mpg.de): SMPL-X with hands, 10 objects incl. cup and bottle, 223 RGB-D sequences, 10 subjects, objects fitted by rendering (not mocap), floor only; research use, register. Verdict: partly (small cup, but fitted not recorded, jitter noted).
+- OakInk2: SMPL-X plus MANO per frame, obj_transf 4x4 per frame, scanned meshes, bimanual multi-step tasks (627 sequences), Hugging Face kelvin34501/OakInk-v2; licence not found. Verdict: partly, tabletop tasks with real object sequences; scene not described.
+- ParaHome: SMPL-X (IMU suit) plus glove hands, 22 scanned objects with parts, a cup in a pour task, 207 sequences, 486 min, 38 subjects, home setting from 70 cameras, no room mesh seen. Dataset licence not found (site CC BY-SA). Verdict: yes-ish, the best small-object plus walking-around-a-home match; check the room mesh.
+- HIMO: SMPL-X with fingers (gloves), 53 small household objects, 3.3K sequences, per-frame object pose, table at 74 cm, no carry or walk, no RGB; research use. Verdict: partly, small objects but tabletop only.
+- OMOMO and CHOIS: SMPL-X body, no hand pose, 15 large objects (chairs, boxes, vacuum), 10 h, per-frame pose and mesh, MIT code. Verdict: yes for carrying large things, no for cups.
+- HiPHI (2608.16222, HF noitomrobotics/HiPHI): 132 performers, 617.5 h with mirrors (245.7 h HOI), 40 object meshes (OBJ) with CSV pose per frame, BVH 55-joint body at 90 Hz, no SMPL and no fingers in the main set (HiPHI-Hand separate), gated, ModalityNet Open Research License. Verdict: partly, the largest, but body is BVH not SMPL-X and no hands.
+- CHOICE (2412.06702): Vicon body with fingers (SMPL fit via SOMA), furniture, 12 movable objects, doors, drawers, pick and place at 20 to 200 cm, 150 sequences, 6.8 h. Release terms not found. Verdict: partly, pick and place in a furnished layout is what we want; release unchecked.
+- ARCTIC: SMPL-X plus MANO, articulated objects (laptop, scissors), 2.1M frames, login. Verdict: partly, tabletop.
+- BEHAVE: SMPL (no hands), 20 objects with scans, 321 sequences, 5 rooms, Kinect fits, gated. Verdict: partly, large objects, no hands.
+- HODome / NeuralDome: SMPL-X (one survey says SMPL), 23 objects, 274 sequences, 10 subjects, dome. Verdict: partly, not checked further.
+- TRUMANS: SMPL-X, 100 scenes (replicas of real rooms), 15 h, 20 object categories incl. bottles and laptops, Vicon; part-level object motion. Google form. Verdict: partly, the one with a whole room plus a body; small-object carry not confirmed.
+- InterAct (2509.09555): one npz format (SMPL-H) over OMOMO, GRAB, BEHAVE, ARCTIC, ParaHome, InterCap, NeuralDome, IMHD, CHAIRS; ready data only for NeuralDome, IMHD, CHAIRS, OMOMO, the rest by scripts from the raw sets; 21.8 h, form, non-commercial. Verdict: yes as the loader, not as new data.
+- HOI4D: egocentric, 2.4M RGB-D frames, 800 instances of 16 categories, 610 rooms, hand pose (model not named), no body. Verdict: no (no body).
+- HOT3D: Aria head camera, MANO hands, 33 objects, no body. Verdict: no for body; hands and objects yes. TACO: hands and 206 objects, tool actions, CC BY 4.0, no body. Verdict: no for body.
+- HUMOTO: Mixamo skeleton, 63 objects, 2.2 h. Verdict: no (not SMPL-X). CORE4D: two people carry large objects, 1K real sequences, release terms not seen. Verdict: partly, large objects.
+- ADT: real rooms as digital twins, scanned meshes, mocap poses for 74 dynamic objects; wearer body skeleton only in bodysuit sequences, no hands, no SMPL. Verdict: partly, best room truth, body weak (see ADT section).
+- Nymeria / NymeriaPlus (2603.18496): Xsens full body (SMPL and MHR in the plus release), plus object boxes and reconstructions in the plus release; the objects are not tracked per frame as far as read. Verdict: no for handled objects. GIMO, EgoBody: body and scene, no handled objects (from memory). Verdict: no.
+- RoboMoCap (2611.10994): 200+ h, 14 people, object transport during locomotion; body model, objects and release not stated on the abstract page. Verdict: check.
+
+## Search: trackers that use physics or forecasting to track (2026-12-09)
+
+Question: how others make a tracker that understands physics, so forecasting helps tracking of hidden points; and how a network holds rigid physics inside it. For the redesign of docs/design.md.
+
+How: 7 web searches (forecasting improves tracking, physics-aware 3D tracking, learned Kalman filters through occlusion, unified tracking and forecasting, learned rigid dynamics from partial points, object permanence), one abstract page. TeX read for RigidFormer, PointZero, 3DPWM (parts, see summaries); Gen-points Table 6 from the local text. Not checked: MotionForesight and WorldFlow in full, Loci-Looped, Point Dynamics as Proxy (2611.25946), PointCast (2609.28393), cited-by lists, 2026 surveys.
+
+- Gen-points (CVPR 2026) Table 6: training the tracker to also forecast raises hidden tracking by 2.5 to 14 points in domain, under 1 point cost on seen; an out-of-domain motion prior costs a little. Verdict: the direct evidence for forecasting helping tracking. references/gen_points/summary.md
+- RigidFormer (2605.09196): physics inside a network: learned accelerations, Verlet, a differentiable rigid fit, distance between bodies as input; seen-side points work, completed shapes better. Verdict: the pattern for our physics part. references/rigidformer/summary.md
+- PointZero (2609.19142): whole future path at once beats step-by-step particle models; mean of samples beats regression, best of samples far better. Verdict: input to the whole-path or step-by-step question. references/pointzero/summary.md
+- 3DPWM (2607.00148): complete shape first, then dynamics; longer training rollouts help. Verdict: supports feeding the shape back into the physics part. references/pcdyn/summary.md
+- TrackCast (2611.37954): forecasts full-surface 3D tracks of animals, seen and unseen side; no physics, no gain to tracking shown. Verdict: no, abstract only.
+- SparTrack3D (2612.01257): a Kalman-inspired spatial prior for hidden points. Verdict: already read; a law, not learned physics.
+- Tracking the Unseen (2609.17427): under long occlusion a plain Kalman filter beat learned LSTM and transformer predictors on distance error. Verdict: a warning that simple laws are hard to beat on short hidden spans, as our hidden_span_fill_ladder found in free flight. Search snippet only.
+- Loci-Looped (2310.10372, 2023): slot model with an inner loop that imagines dynamics while hidden. Verdict: the predict-then-correct idea in a network, old. Search snippet only.
+- PersistGS (2606.03479): already listed; per-scene engine fit, not learned.
+
+## Search: shape completion inside a tracking or 4D model (2026-12-09)
+
+Question: should the 4D representation be a grid per frame, or one shape per body plus its motion; how a completion prior lives inside the model; how a model goes from points to objects.
+
+How: 3 web searches (feed-forward amodal 4D with canonical shape, 4D occupancy grids against object-level, learning rigid groups from tracks), the TeX of 4DAnything (method, main table, ablations). The shape prior sections above (5 Dec) were reused. Not checked: AGT (2612.12136), RICOLA (2611.37520), SIRE (2503.07739) and the occupancy world models beyond snippets.
+
+- 4DAnything (2612.02443): one canonical 64^3 shape plus pose and deformation per frame; SAM 3D's prior adapted with cross-frame attention. Verdict: the pattern for us. references/four_anything/summary.md
+- Occupancy world models (driving: SparseWorld 2510.17482, DIO, UNO): a grid per frame is heavy, low resolution, drifts over frame-by-frame rollouts, and has no point identity. Verdict: no for point tracking. Snippets only.
+- SpatialTracker (2404.04319), SIRE (2503.07739), RICOLA (2611.37520): a learned rigidity embedding groups points that move as one rigid body. Verdict: how points become bodies; SpatialTracker already read, the other two snippets only.
+- AGT (2612.12136): amodal 4D for driving scenes behind occluders on the camera. Verdict: not our case, snippet only.
+
+## Search: closest projects (2026-12-10)
+
+Question: which projects do a large part of what we want (video to a whole scene of complete bodies plus motion, physics or forecasting inside the model, a shape prior inside a video or tracking model, real to sim from video), with code and weights. For the Closest projects list at the top.
+
+How: 11 web searches (video to simulation-ready scenes, real to sim with rigid properties, feed-forward amodal 4D, object-centric 4D world models, Point4Cast, multi-object video to 4D, SAM 3D on video, 4DAnything release, physics-grounded 4D with occlusion, Kubric physics benchmarks), arXiv abstract pages of 4Director, COM4D, MoGe-4D, PRC4D; GitHub API and READMEs for 4DAnything, OVOW, 4RC, PhysTwin, COM4D, MoGe; Hugging Face card of 4DAnything. TeX read: COM4D method start. Not checked: PersistGS code, AGT, FIRE3D, PhysVerse, Articulat3D, 4DGS-WAM, WorldBench, Lift4D in full.
+
+- 4DAnything (2612.02443): released: inference code (MIT) and weights (SAM Licence, needs SAM 3D Objects), 24 GB for 32 frames. Verdict: top of the list; try its shape stage on our bodies.
+- COM4D (2512.05272): multi-object video to 4D on TripoSG, per-frame latents for moving objects, still camera; weights out. Verdict: close, a point-set prior inside a multi-frame model. references/com4d/summary.md
+- MoGe-4D (2611.32198): dense 4D reconstruction and tracking in one model; RigIDTrack data of rigid affine bodies. Verdict: watch; a tracking rival and a data idea; code coming.
+- PRC4D (2611.32396): carries occluded parts by verified physical couplings. Verdict: idea for joints with a "when". Abstract only.
+- 4Director (2610.02160): complete meshes moved by one rigid pose per frame, but the poses are given to steer a video generator. Verdict: no, not reconstruction.
+- FIRE3D (2609.08848), TriSplat (2605.26115): images to simulation-ready scenes, not video. Verdict: no. Snippets only.
+- PhysVerse, ReconPhys, MatPhys, EgoPhys: video to physical parameters for deformable objects. Verdict: no for rigid scenes. Snippets only.
+- WorldBench (2601.21282): Kubric clips testing world models on physics, from video. Verdict: maybe a test later. Snippet only.
+
+## Search: MuJoCo-made video sets and generators (2026-12-10)
+
+Question: has anyone released video clips, or a generator, made with MuJoCo (or MJX, MuJoCo Warp, Newton) with rendered video plus 3D tracks or per-body physics truth; and MuJoCo scenes of thrown, falling, colliding objects to check ours against (throws, masses, frictions). Extends "ready-made training data and generators for physics truth" (8 Dec).
+
+How: 5 web searches (MuJoCo video sets with tracks, MuJoCo Warp / MJX / Newton generators with Blender, Kubric with a MuJoCo backend, measured friction and restitution of household objects), arXiv abstract pages of IPE, Delta-dynamics and Neural Voxel Dynamics, IPE's arXiv html (first 100k of 120k characters), IPE's GitHub README and project page. Not checked: Delta-dynamics and Neural Voxel Dynamics full text, MuBlE, TrajRealm's sources list, the dynamic friction set of 2510.02311.
+
+- IPE (2612.06280, Apache-2.0 code, weights on Hugging Face nnuochen/IPE): IPE-Sim, 22,795 MuJoCo clips in RoboCasa kitchens (collision, sliding, squeeze, some with a handheld camera), 81 frames at 16 fps, per-pixel density, friction and stiffness; density 5 to 11,000 kg/m3, friction 0.08 to 0.61 in training. IPE-Real: 364 real clips with measured density, friction, stiffness. Release of either set not stated. Verdict: the closest MuJoCo-made video set, but no 3D tracks or per-body motion stated; IPE-Real and Physics 101 (weighed masses) are where to check a properties head on real video; IPE itself is a ready property prior.
+- Delta-dynamics (2605.20576, CVPR 2026): about 400K MuJoCo scenes rendered with scene labels as text, up to four simple objects (search snippet); release not found. Verdict: no tracks, CLEVRER-like.
+- Neural Voxel Dynamics (2606.26410): its own set of bouncing primitives in a room, five fixed cameras (snippet; the abstract does not name MuJoCo). Verdict: no.
+- MuBlE: MuJoCo plus Blender for robot manipulation. physgen (GitHub): PyBullet plus Blender, physics-violation clips. Kubric forks: none swaps in MuJoCo. Verdict: no ready MuJoCo Kubric.
+- TrajRealm (2611.27136): 3D tracks from game and embodied simulators; its MuJoCo parts are robot sets. Verdict: no for thrown objects.
+- Measured ranges: dynamic friction of household objects on household surfaces 0.105 to 0.544 (2510.02311, spring scale); no database of restitution exists, it is a property of a pair of materials (Bounce and Learn, 1904.06827). Verdict: a check for our sampled ranges.
+
+Answer: no one has released MuJoCo-made video with 3D tracks and per-body physics truth under a moving camera; our generator stays needed.
+
+## Search: how synthetic tracking and 4D sets look and move like real video (2026-12-10)
+
+Question: where the best synthetic 3D-tracking and 4D sets get their camera paths and their floors and backgrounds, and what we should use instead of Kubric's dome and our scripted cameras; it must render in Blender and load as static collision in MuJoCo, with a licence we can use.
+
+How: looked at our previews first (mj002001, mj002002; the floor is the HDRI panorama smeared over the dome's flat bottom, the camera re-aims at one point or whips round). Then 9 web searches (Syn4D, SynthVerse, Dynamic Replica, real handheld paths replayed in synthetic scenes, RealEstate10K as a path source, Infinigen Indoors export, RoboCasa licence) and the GitHub API for RoboCasa and Infinigen licences. Search snippets and page summaries only; no paper read in full. PointOdyssey from its summary here. Not checked: Infinigen Indoors generation time, HSSD and Replica licences in their own files, Nymeria and Aria Everyday licences, InternScenes.
+
+What they do:
+- Syn4D (2605.05207, CC BY 4.0, Hugging Face): UE5 environments, Lumen lighting; designed camera paths: dolly, orbit, static. Verdict: real scenes, simple designed paths.
+- SynthVerse (2602.04441, CC BY-NC-SA): indoor layouts from InternScenes, camera paths from a navigation planner (NavDP), random lighting and materials. Verdict: real rooms, robot-like paths.
+- Dynamic Replica (2305.02296): Replica scans of real rooms; a path per scene "imitating a person filming with a mobile phone or AR glasses", smooth, about 1.25 m above the ground. Verdict: the closest to our target camera.
+- PointOdyssey (2307.15055): outdoor paths from real videos by structure from motion (MannequinChallenge), indoor by hand, ego views from a camera on a character's head. Verdict: real paths where it can.
+- Kubric MOVi-E: HDRI dome, a straight camera line looking at the centre. Verdict: what we copied, and what looks wrong once shrunk 8 times.
+- RigidBench (2608.15555): photo-real BlenderKit scenes, still camera. IPE-Sim (2612.06280): MuJoCo in RoboCasa kitchens, some handheld camera.
+- Older SLAM sets: InteriorNet styled random paths to look handheld; TartanAir adds vibration to imitate a handheld carrier. Verdict: synthetic shake is the fallback when no real paths exist.
+
+Scenes that render in Blender and load in MuJoCo:
+- Infinigen Indoors (BSD-3-Clause, Blender-native, photo-real procedural rooms, unlimited): full scenes export to obj and USD; MJCF only for single articulated assets, so floor and walls go in as planes and boxes and furniture as convex pieces. Generation time per room not checked. Verdict: the best fit.
+- RoboCasa / RoboCasa365 (code MIT, assets CC BY 4.0, 2,500 kitchens): already MJCF with collision; rendering in Blender needs its meshes and materials exported. Verdict: the cheapest MuJoCo side, look unproven in Cycles.
+- Poly Haven (CC0): HDRIs, PBR floor textures and models. Verdict: a quick fix: a real floor at real scale, the HDRI only far away.
+- HSSD, Replica, 3D-FRONT: non-commercial licences (from earlier notes, not rechecked). Verdict: fallback.
+- Real head paths: Aria datasets (ADT non-test sequences, Nymeria) give metric head paths at eye height; RealEstate10K paths have no scale. Our own phone walks run through step 1 (ViPE) also give metric paths. Verdict: replay real paths instead of scripting them.
+
+## Search: training clip length and frame rate (2026-12-10)
+
+Question: how long, and at what frame rate, trackers and 4D models train their clips, and whether they train on windows of long clips. For the length of our MuJoCo clips.
+
+How: 2 web searches (training lengths of CoTracker3, Track-On2, TAPNext; training clip lengths and strides of 2025-2026 3D trackers and 4D models), TAPIP3D's local text (Sec. 4, appendix), our ADT summary and harness. Snippets for the rest; Track-On2's length not found.
+
+- TAPIP3D: window 16, trained on 24-frame Kubric videos (two windows a sample) (local text, Sec. 4).
+- CoTracker3: online model trained on 64-frame Kubric videos, window 16; 48 frames on smaller GPUs (supplement, repo). TAPNext notes most methods use 24-frame videos, CoTracker3 64.
+- TAPNext++ (2604.10582): Kubric-1024, Kubric extended to 1024 frames, for long-sequence training (snippet).
+- St4RTrack (ICCV 2025): 24 frames, stride 1 to 6, from PointOdyssey, Dynamic Replica and Kubric.
+- TrackCraft3R (2605.12587): a random stride per clip (Kubric 3 to 7, Dynamic Replica 5 to 9, PointOdyssey 2 to 6).
+- Point4D (2609.09145): trains on 16 to 64 frames; tests on 200 and 500 frames in 48-frame chunks.
+- Sources are long: PointOdyssey clips run thousands of frames, Dynamic Replica 300 frames at 30 fps; models train on windows with a random stride.
+- Our tests: ADT clips are 300 frames at 30 fps (10 s); Kubric test 24 frames at 12 fps.
+
+Answer: 24 frames is the Kubric habit; 2026 models train on 16 to 64-frame windows cut with a random stride from long clips.
+
+## Search: how well physics engines recreate real object motion (2026-12-10)
+
+Question: has anyone tested how well MuJoCo and other engines replay real recorded object motion (tosses, drops, sliding, collisions), how far they drift, and which real datasets with measured 3D object motion could test our engine. Kept brief, as the user asked.
+
+How: 7 web searches (the cube toss study, real toss and drop datasets with simulator comparisons, learned residuals on engines, DAIR datasets, Vysics, Physics 101, planar impact studies) and the DAIR datasets page. TeX read for Acosta et al. (setup, results, discussion). The rest from snippets. Not checked: Collins et al. in full, Fazeli et al. tables, the Yu et al. push data, licences of the datasets.
+
+Studies:
+- Acosta, Yang, Posa (2110.00541, RA-L 2022): real cube tosses replayed from the true start with fitted contact parameters: mean position error Drake 13.5, Bullet 14.9, MuJoCo 25.1 percent of the cube's width; inelastic impacts fine, elastic ones fail; fitted friction far from the measured one. Verdict: the memory was right; MuJoCo was the worst of three on this. references/acosta_sim_impacts/summary.md
+- Collins et al. (1811.01484, 2019; 2003.01369): motion capture against MuJoCo, PyBullet, V-Rep on robot tasks; rolling objects had the largest gap; tuning the simulator narrows it. Snippets only.
+- Fazeli et al. (ICRA 2017; 1710.04979; 1710.05947): six common contact models fitted to real planar impacts all fall short of a bound; learned models beat analytical ones with little data. Snippets only.
+- ContactNets (2009.11193), residual point contact learners (2009.03994), SAIN (1904.06580), TossingBot (1903.11239), Simultaneous Learning of Contact and Continuous Dynamics (2310.12054): a learned model, or a learned residual on an engine, fits real tosses and throws better than the engine alone. Snippets only; nothing from 2025-2026 found on rigid tosses.
+- 2026 real-to-sim work is on deformable objects (PhysTwin, MoSA 2605.22597, What a Drop Reveals 2611.34894) and fits per scene. Snippets only.
+
+Real datasets we could replay:
+- ContactNets cube tosses: 570 tosses, 10 cm cube, AprilTags at 148 Hz, on GitHub (DAIRLab/contact-nets); licence not stated; no video stated. Verdict: the standard first test for an engine against real motion.
+- DAIR articulated tosses (2310.12054): over 500 real toss trajectories of an articulated object. Snippet only.
+- Physics 101 (BMVC 2016): 17,408 real clips of 101 objects with measured mass and volume (ramp, spring, fall, float, bounce); video, no 3D poses. Verdict: a test of mass from video, not of 3D replay.
+- Push data ("More than a million ways to be pushed", IROS 2016): planar pushes with measured poses. Not checked.
+- YCB-MultiTrack (2604.10415): real RGB-D with motion-capture poses, objects leaving and re-entering view, hand-moved. Verdict: real hidden-object tracking test, no free flight.
+- ADT, our own test set: real objects with motion-capture poses, mostly carried by hand.
+
+Answer: no engine replays real tosses exactly even with fitted parameters (1.3 to 2.5 cm mean error for a 10 cm cube in the best study), and real impacts vary from toss to toss. The work that closes the gap learns from real motion, as a model or a residual on an engine.
+
+
+## Search: film look baked in or added in training (2026-12-10)
+
+Kubric MOVi-F renders a random amount of motion blur in Blender, nothing else (movi README, movi_def_worker.py --max_motion_blur); PointOdyssey's generator offers fog and random textures (README); CoTracker3's Kubric loader adds colour jitter, Gaussian blur (p 0.25), patch erase and replace at training time (kubric_movif_dataset.py), and TAPIP3D adopts the same PIPs / CoTracker3 augmentations plus cropping (paper appendix). No sensor noise, vignette or JPEG baked into these frames. Not checked: Dynamic Replica, Syn4D, SynthVerse code. Verdict: render clean with physical motion blur; noise, JPEG and colour changes as random training-time augmentation.
+
+## Search: which pretrained weights to build the model on (2026-12-11)
+
+Question: which pretrained weights give the model its understanding of 3D so it is not trained from scratch, and how they plug in: an image-to-3D prior per body (also split into parts with joints), or a feed-forward 3D/4D scene backbone.
+
+How: two search agents and the model expert, about 22 web searches and 32 page reads, all through a summarising page reader (so quotes are secondhand and no TeX was read; nothing here is a summary.md yet). Parts and joints: abstracts or HTML of ArtReveal, PAct, URDF-Anything+, TENON, PhysX-Anything, PhyVGGT; READMEs of ArtReveal, PAct, PhysX-Anything; Hugging Face cards of Particulate, PhysX-Anything. Backbones: HTML of Aion, StreamTAP3D, Point4D, TrackCraft3R, the video-model 3D probe 2512.19949; READMEs or cards of VGGT-Omega, Depth Anything 3, Pi3, Pi4. Object priors: release checks by search for SAM 3D Objects training code (none found), Points-to-3D code (none found), Axolotl3D (nothing found); abstracts of OCH3R, DynaTok, Fix4D, 2604.12309. The shape-prior searches of 4, 5 and 9 Dec were reused, not repeated. Not checked: licence texts (S-Lab, FAIR Noncommercial), PAct's weight licence, VRAM of PAct and Particulate, the backbones of D4RT, SpatialTrackerV2, 4RC, Any4D, TraceAnything, MoGe-4D, Complet4R, Point4Cast, whether Aion or StreamTAP3D release code, MapAnything, the survey 2604.26509.
+
+Parts and joints from one image:
+- PAct (2602.14965, SIGGRAPH Asia 2026): one image plus a part mask to part meshes and joints (type, origin, axis, range, parent), URDF, at most 8 parts; TRELLIS stage 1 plus OmniPart stage 2 with LoRA; weights, MIT code and training code out; about 15 s an object. Verdict: the articulation head to borrow.
+- ArtReveal (2611.36394): as PAct on TRELLIS and OmniPart, and corrects parts and joints when a later image shows a part opened; rest-state weights and training code out (MIT), the update step not yet. Verdict: closest to "refined by watching", watch for the update step.
+- PhysX-Anything (2511.13648, CVPR 2026): one image to URDF and MJCF with scale and material, a 7B VLM plus a TRELLIS flow; weights out; minutes an object. Verdict: too slow inside a model; the only one with physics attributes.
+- Particulate (2512.11798): a mesh in, parts and a kinematic tree out, about 10 s; weights CC BY 4.0. Verdict: could articulate our own completed shape.
+- TENON (2612.00147): TRELLIS.2 with a part embedding per voxel, takes a one-view partial cloud, no joints, no release stated.
+- URDF-Anything+ (2603.14010), PhyVGGT (2611.22244, video to parts and a hinge, feed-forward): no code found. ArtCrafter, FAMOS, sim2art, Articulat3D, FreeArtGS, ArtKit, KaiNinja, X-Part: snippets only.
+- All are trained on furniture and appliances (PartNet-Mobility style); none shows a nunchuck or a held cup; none gives friction. Every released one sits on the TRELLIS structure latent. PartCrafter, OmniPart, PartPacker, PartField, P3-SAM are now baselines.
+
+Scene backbones and the newest trackers:
+- Aion (2612.15409, 9 Dec 2026): reconstruction, tracking and forecasting in one model by a full fine-tune of VGGT-Omega with a query decoder; 100K steps on 128 H100; whole clip, not streaming. TAPVid-3D ADT aligned APD 52.8 against CoTracker3 + VGGT-Omega depth 38.9, CoTracker3 + DA3 depth 31.5, SpatialTrackerV2 34.9. Release not checked. Verdict: the closest new rival; no bodies, no hidden-side shape, no physics.
+- StreamTAP3D (2611.41415): strictly causal 3D tracker, frozen image encoder, 17 FPS, 9.4 GB; ADT 56.4 on its own protocol (SpatialTrackerV2 67.2 there).
+- Point4D (2609.09145): Depth Anything 3 encoder fine-tuned at 0.1 of the rate, 8 H100. TrackCraft3R (2605.12587): Wan 2.1 with a LoRA; ADT 0.951 with DA3 point maps against 0.769 with ViPE. Pi4 (2611.23144): Pi3 geometry frozen plus a motion decoder, CC BY-NC.
+- Numbers do not line up across papers (SpatialTrackerV2 on ADT is 67.2 in one table and 34.9 in another).
+- VGGT-Omega: gated, FAIR non-commercial, fine-tune code out, 6 GB for a frame to 43 GB for 500 on an A100. Depth Anything 3: open, small ones Apache, a streaming variant. Pi3: BSD code, CC BY-NC weights.
+- Probe (2512.19949): frozen Wan 2.1 features hold more global 3D than DINOv2 (point error 1.05 against 2.81); dynamic scenes and occlusion not tested.
+
+Object priors, release check: no training code for SAM 3D Objects, no code for Points-to-3D or Axolotl3D. OCH3R (2605.13018): one image to per-object pose and Gaussians, no code. DynaTok (2606.12189): partial point-cloud sequences to complete 4D tokens, release not stated. Fix4D (2611.41273): a video autoencoder's latent refines 4D tracks. 2604.12309: a 3D generator's latents fed to a video model by cross-attention.
+
+## Search: who is best at 3D point tracking on real video, and what papers report on (2026-12-11)
+
+Question: who is best today at 3D point tracking on real video with estimated depth, with what numbers; and which benchmarks, metrics and protocol the 2026 papers use.
+
+How: two web searches for TAPVid-3D papers of 2026 (a third for December 2026 found nothing new), then the TeX source of 9 papers from arxiv.org/src, tables read directly: SparTrack3D 2612.01257, WASO 2612.12897, Aion 2612.15409, StreamTAP3D 2611.41415, ReLift 2610.42136, ARROW 2610.01314, TrackEverything 2609.30222, the state-space tracker 2609.34035, SpatialTrackerV2 2507.12462. Tables and protocol paragraphs only, no full reads. Not checked: any code release (only what the papers say), D4RT's own paper (its numbers are as copied by ARROW and Aion), Track4World, TrackCraft3R, CoWTracker, FST, L4P, V-DPM, Any4D, whether SparTrack3D and TrackEverything use true intrinsics, which split Aion uses.
+
+All numbers below: official depth-scaled thresholds, one median scale per clip, visible points, AJ / APD.
+
+| method | date | geometry | split, length | ADT | average | hidden scored | code |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| SparTrack3D | 2026-12 | VGGT-Omega | full, full length | 41.6 / 51.9 | 28.2 / 38.1 | yes, APD 23.2 | no |
+| TAPIP3D | 2025-04 | VGGT-Omega (SparTrack3D's run) | full, full length | 37.2 / 48.5 | 25.8 / 36.1 | 18.4 in SparTrack3D's run | yes |
+| TrackEverything | 2026-09 | VGGT-Omega (SparTrack3D's run) | full, full length | 38.2 / 48.3 | 25.4 / 34.9 | 21.1 in SparTrack3D's run | promised |
+| WASO | 2026-12 | MoGe-3, scale fixed per frame | full, full length | 29.9 / 40.0 | 23.2 / 33.0 | no | not checked |
+| SpatialTrackerV2 | 2025-07 | its own | full, full length | 24.6 / 34.7 | 21.2 / 31.0 | no | yes |
+| TAPIP3D | 2025-04 | MegaSaM | full, full length | 23.5 / 32.8 | 18.8 / 27.4 | no | yes |
+| ARROW | 2026-10 | its own (DA3-Giant), no true intrinsics | minival | 36.0 / 47.3 | 24.8 / 34.1 | no | paper says yes |
+| WASO | 2026-12 | MoGe-3 | minival | 29.5 / 39.4 | 22.3 / 31.8 | no | not checked |
+| TrackEverything | 2026-09 | VGGT-Omega | minival, full length, APD only | 40.0 | 31.2 | no | promised |
+| D4RT | 2026 | its own | 48 frames | 24.0 / 31.9 | 21.2 / 28.3 | no | no |
+| Aion | 2026-12 | its own (VGGT-Omega fine-tuned), RGB only, no true intrinsics | full length, split not found | 42.3 / 52.8 | not given (DriveTrack 20.9 / 28.8, PStudio 15.7 / 22.5) | no | no link |
+
+What compares with what:
+- Rows 1 to 3 are one table (SparTrack3D's) and compare. Rows 4 to 6 are the papers' own numbers on the full split and compare with each other, and with rows 1 to 3 only as "another geometry".
+- Minival rows compare loosely with each other (ARROW has no true intrinsics; TrackEverything scores only from the query frame on in WASO's copy).
+- Aion's table is its own world: its TrackEverything + VGGT-Omega is 35.8 APD on ADT and 3.4 on PStudio, against 48.3 and 29.1 in SparTrack3D's table. So Aion 52.8 and SparTrack3D 51.9 on ADT cannot be ranked against each other.
+- WorldTrack numbers (StreamTAP3D 58.2, ReLift 94.1 on ADT under Sim(3)) are another benchmark and scale.
+- The state-space paper's re-runs (SpatialTrackerV2 AJ 1.8) are not usable.
+
+Findings:
+- No single best. On the full split it is SparTrack3D (no code). On minival ARROW. On ADT alone Aion and SparTrack3D are both near 52 APD under protocols that do not match. SpatialTrackerV2 is no longer best.
+- The geometry moves the number more than the tracker: TAPIP3D on ADT is 32.8 APD with MegaSaM and 48.5 with VGGT-Omega; SparTrack3D's average is 28.7 with MegaSaM and 38.1 with VGGT-Omega; on Dynamic Replica TAPIP3D is 72.3 with true geometry and 30.3 with VGGT-Omega. With the same VGGT-Omega geometry, five trackers sit within about 4 APD.
+- What the 8 papers of 2026 report: TAPVid-3D in 6 (SparTrack3D, WASO, Aion, ARROW, TrackEverything, state-space); WorldTrack in 3 (ReLift, StreamTAP3D, ARROW); Dynamic Replica or PointOdyssey on their own in 3. APD in 8, AJ in 8 (two only in the supplement), OA in 6. One median scale per clip in at least 5; Sim(3) as the main number only in ReLift. VGGT-Omega as the geometry handed to trackers in 4 (SparTrack3D, TrackEverything, ReLift, Aion's baselines). Hidden points scored in 2 (SparTrack3D, ReLift). Split and length are not settled: full split at full length in 2, minival in 4, 48 frames as a second column in 2.
+
+The rival on what we should report: ADT alone does not match any paper's average row, so run all three minival subsets; add the 48-frame column; a second geometry (MegaSaM) so a gain is not read as a geometry gain; say true or estimated intrinsics on every row; first reproduce TAPIP3D's own published number before trusting our re-run, and add one 2026 leader; hidden APD compares with SparTrack3D only on its split, length and geometry; skip WorldTrack for now.

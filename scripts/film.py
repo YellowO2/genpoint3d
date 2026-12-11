@@ -1,0 +1,87 @@
+import json
+import sys
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+from scipy.spatial.transform import Rotation, Slerp
+
+
+def pose_at(poses, t):
+    low = int(np.clip(np.floor(t), 0, len(poses) - 2))
+    share = float(np.clip(t - low, 0, 1))
+    turn = Slerp([0, 1], Rotation.from_matrix(poses[low:low + 2, :3, :3]))(share).as_matrix()
+    return turn, (1 - share) * poses[low, :3, 3] + share * poses[low + 1, :3, 3]
+
+
+def flows(scene, depth, seg, t):
+    H, W = depth.shape
+    focal = W / 2 / np.tan(np.radians(float(scene["fov"])) / 2)
+    v, u = np.mgrid[:H, :W] + 0.5
+    rays = np.stack([(u - W / 2) / focal, (v - H / 2) / focal, np.ones_like(u)], -1)
+    rays /= np.linalg.norm(rays, axis=-1, keepdims=True)
+    world = scene["eye"][t] + (rays * depth[..., None]) @ scene["rot"][t]
+    out = []
+    for k, offset in enumerate(scene["sub_offsets"]):
+        moved = world.copy()
+        for s in np.unique(seg):
+            if s == 0 or s > scene["poses"].shape[1]:
+                continue
+            mask = seg == s
+            r0, p0 = scene["poses"][t, s - 1, :3, :3], scene["poses"][t, s - 1, :3, 3]
+            r1, p1 = pose_at(scene["poses"][:, s - 1], t + offset)
+            moved[mask] = (world[mask] - p0) @ r0 @ r1.T + p1
+        cam = (moved - scene["eye_sub"][t, k]) @ scene["rot_sub"][t, k].T
+        z = np.maximum(cam[..., 2], 1e-6)
+        out.append(np.stack([focal * cam[..., 0] / z + W / 2 - u, focal * cam[..., 1] / z + H / 2 - v], -1))
+    return out
+
+
+def filmed(folder):
+    started = time.time()
+    scene = np.load(folder / "scene.npz")
+    render = np.load(folder / "render.npz")
+    clean = folder / "frames_clean"
+    T, H, W = render["depth"].shape
+    v, u = np.mgrid[:H, :W].astype(np.float32)
+    for t in range(T):
+        image = (cv2.imread(str(clean / f"{t:03d}.png"))[..., ::-1].astype(np.float32) / 255) ** 2.2
+        blurred = np.mean([cv2.remap(image, u - flow[..., 0].astype(np.float32), v - flow[..., 1].astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+                           for flow in flows(scene, render["depth"][t], render["seg"][t], t)], 0)
+        shown = np.round(np.clip(blurred, 0, 1) ** (1 / 2.2) * 255).astype(np.uint8)[..., ::-1]
+        cv2.imwrite(str(folder / "frames" / f"{t:03d}.png"), shown)
+    manifest_path = folder / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["film"] = dict(motion_blur_shutter_frames=float(scene["shutter"]), seconds=time.time() - started)
+    manifest_path.write_text(json.dumps(manifest, indent=1))
+    (folder / "film.done").touch()
+    print(f"{folder.name}: motion blur, shutter {float(scene['shutter']):.2f} frame, in {time.time() - started:.1f} s", flush=True)
+
+
+def reprojection_check(folder):
+    scene = np.load(folder / "scene.npz")
+    render = np.load(folder / "render.npz")
+    clean = folder / "frames_clean"
+    T, H, W = render["depth"].shape
+    v, u = np.mgrid[:H, :W].astype(np.float32)
+    k = len(scene["sub_offsets"]) // 2
+    gaps = []
+    for t in range(T - 1):
+        moved = dict(scene)
+        moved["sub_offsets"] = np.array([1.0])
+        moved["eye_sub"], moved["rot_sub"] = scene["eye_sub"][:, k:k + 1].copy(), scene["rot_sub"][:, k:k + 1].copy()
+        moved["eye_sub"][t, 0], moved["rot_sub"][t, 0] = scene["eye"][t + 1], scene["rot"][t + 1]
+        flow = flows(moved, render["depth"][t], render["seg"][t], t)[0]
+        now = cv2.imread(str(clean / f"{t:03d}.png")).astype(np.float32)
+        nxt = cv2.imread(str(clean / f"{t + 1:03d}.png")).astype(np.float32)
+        warped = cv2.remap(nxt, u + flow[..., 0].astype(np.float32), v + flow[..., 1].astype(np.float32), cv2.INTER_LINEAR)
+        gaps.append((np.median(np.abs(warped - now)), np.median(np.abs(nxt - now)), np.median(np.linalg.norm(flow, axis=-1))))
+    gaps = np.array(gaps)
+    print(f"{folder.name}: next frame warped by our flow differs {gaps[:, 0].mean():.2f} grey levels, unwarped {gaps[:, 1].mean():.2f}; median flow {gaps[:, 2].mean():.1f} px")
+
+
+for clip_folder in sys.argv[1:]:
+    if clip_folder == "--check":
+        continue
+    (reprojection_check if "--check" in sys.argv else filmed)(Path(clip_folder))

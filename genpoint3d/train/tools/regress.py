@@ -224,9 +224,22 @@ def _carried(R: torch.Tensor, shift: torch.Tensor, good: torch.Tensor, centre: t
     return Rt, Ct - (Rt @ centre[:, None, :, :, None])[..., 0], fwd | bwd
 
 
+@dataclass
+class Bodies:
+    which: torch.Tensor
+    joined: torch.Tensor
+    shape: torch.Tensor
+    centre: torch.Tensor
+    turn: torch.Tensor
+    shift: torch.Tensor
+    fitted: torch.Tensor
+    placed: torch.Tensor
+
+
 def object_places(pos: torch.Tensor, q: torch.Tensor, groups: torch.Tensor, member: torch.Tensor,
                   seen: torch.Tensor, robust: int = 0, fresh: float = 0.0, tips: Optional[torch.Tensor] = None,
-                  fall: Optional[torch.Tensor] = None, passes: int = 12) -> tuple[torch.Tensor, torch.Tensor]:
+                  fall: Optional[torch.Tensor] = None, passes: int = 12,
+                  play: Optional[Callable] = None) -> tuple[torch.Tensor, torch.Tensor, Bodies]:
     """(B, T, N, 3) each point where its object's pose puts it, and (B, T, N)
     how many of its object's points are seen behind that pose, each counted
     by the belief it is seen (`seen`): 2 points surely seen and 2 half seen
@@ -328,10 +341,11 @@ def object_places(pos: torch.Tensor, q: torch.Tensor, groups: torch.Tensor, memb
         noise = ((wk * off * off).sum(-1) / wk.sum(-1).clamp_min(1e-6)).sqrt() / backing.clamp_min(1).sqrt()
         spread = (shape[:, None] - middle[:, :, None]).pow(2).sum(-1)                      # (B, K, N)
         radius = ((body * spread).sum(-1) / body.sum(-1).clamp_min(1e-6)).sqrt()
-        Rc, shiftc, has = _carried(Rk, shift, ok, centre, fall, noise, radius)
+        carry = play or (lambda *fit: _carried(*fit[:7]))
+        Rc, shiftc, has = carry(Rk, shift, ok, centre, fall, noise, radius, shape, body)
         placed = joined[:, None] & per_point(has)
         out = torch.where(placed[..., None], (per_point(Rc) @ shape[:, None, :, :, None])[..., 0] + per_point(shiftc), pos)
-        return out, per_point(count) * placed
+        return out, per_point(count) * placed, Bodies(which, joined, shape, centre, Rc, shiftc, ok, has)
 
 
 def object_proposal(pos: torch.Tensor, q: torch.Tensor, groups: torch.Tensor, member: torch.Tensor,
@@ -344,7 +358,7 @@ def object_proposal(pos: torch.Tensor, q: torch.Tensor, groups: torch.Tensor, me
     offset from its guess there (0 for a point in no object), and how much backs
     it, s / (s + 1) for s seen points of its object (under MIN_POSE_POINTS: the
     pose carried on)."""
-    places, support = object_places(pos, q, groups, member, seen, robust, fresh, tips, fall)
+    places, support, _ = object_places(pos, q, groups, member, seen, robust, fresh, tips, fall)
     off = (places - pos.float())[:, start:end]
     s = support[:, start:end, :, None]
     return torch.cat([off, s / (s + 1)], -1)
@@ -434,11 +448,14 @@ class Sweeps:
         current guess `g` (B, L, N, 3) in the clip's guess, and the group
         vectors `groups`: the offsets are from `g` itself, so a window's later
         rounds are handed the fit of the guess they correct."""
-        m = self.model
         guess = torch.cat([self.whole[:, :start], g, self.whole[:, end:]], 1)
-        return object_proposal(m.lookup_pos(guess, self.anchor), self.cond["query_t"], groups, self.seen & self.known,
-                               self.belief(), start, end, robust=m.fit_robust, fresh=m.fit_fresh,
-                               tips=self.tips(guess), fall=self.fall())
+        return object_proposal(**self.fit_inputs(guess, groups), start=start, end=end)
+
+    def fit_inputs(self, guess: torch.Tensor, groups: torch.Tensor) -> dict:
+        m = self.model
+        return dict(pos=m.lookup_pos(guess, self.anchor), q=self.cond["query_t"], groups=groups,
+                    member=self.seen & self.known, seen=self.belief(), robust=m.fit_robust, fresh=m.fit_fresh,
+                    tips=self.tips(guess), fall=self.fall())
 
     def __iter__(self):
         model, anchor = self.model, self.anchor
@@ -622,7 +639,8 @@ def regress_loss(
         total = total + vis_weight * vis_total
     return total, {"loss": total.detach(), "visibility": vis_total.detach(), "tracks": run.whole,
                    "logits": run.vis if model.visibility else None, "groups": run.groups, "down": run.down,
-                   "arrows": run.arrow, "centre": centre_total}
+                   "arrows": run.arrow, "centre": centre_total,
+                   "fit": None if run.groups is None else run.fit_inputs(run.whole, run.groups)}
 
 
 @torch.no_grad()

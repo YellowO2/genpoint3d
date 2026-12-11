@@ -132,12 +132,12 @@ class KubricSequenceDataset:
         seq_dir = os.path.join(root_dir, seq_id)
         data = np.load(os.path.join(seq_dir, f"{seq_id}.npy"), allow_pickle=True).item()
         frames_dir = os.path.join(seq_dir, "frames")
-        num_frames = data["intrinsics"].shape[0]
+        num_frames = data["coords"].shape[1]
         with ThreadPoolExecutor(min(_READ_WORKERS, num_frames)) as ex:
             distances = np.stack(list(ex.map(
                 lambda t: _read_distance(frames_dir, t, data["depth_range"]), range(num_frames))))
         H, W = distances.shape[1:3]
-        return _distance_to_depth(distances, _pixel_intrinsics(data, H, W))
+        return _distance_to_depth(distances, _pixel_intrinsics(data, H, W)[:num_frames])
 
     @staticmethod
     def load_frames(root_dir: str, seq_id: str) -> np.ndarray:

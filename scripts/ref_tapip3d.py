@@ -15,27 +15,20 @@ cache format, raw loader and metric are imported from this repo.
 Their model works in a world frame. Our tracks are stored in the frame-0
 camera, so that camera IS the world here: the cached extrinsics (cam_0 -> cam_t)
 are passed as world -> camera, and each query starts where our model's does,
-at the clip's `anchor`: the true 3D start on Kubric, the query pixel at Depth
-Anything 3's depth on TAPVid-3D.
+at the clip's `anchor`, the true 3D start.
 
 The frames and depth are read at full size from the raw clips, as their own
-demo does. A TAPVid-3D half-clip (`scripts/tapvid3d_cache.py`) is
-`<clip>_q<q>_<f|b>`: frames q, q+1, ... of `<clip>.npz`, or q, q-1, ... for
-the backward half, with the depth `<clip>.da3.npy` in the same order.
+demo does.
 
-Run (see scripts/ref_tapip3d.pbs and scripts/tapvid3d_ref.pbs):
+Run (see scripts/ref_tapip3d.pbs):
   python scripts/ref_tapip3d.py --ref-repo ~/scratch/refs/tapip3d \\
       --clips ~/scratch/ref_eval/val100 --raw ~/scratch/kubric
-  python scripts/ref_tapip3d.py --ref-repo ~/scratch/refs/tapip3d \\
-      --clips ~/scratch/tapvid3d/pstudio_cache/clips --raw ~/scratch/tapvid3d/pstudio \\
-      --raw-kind tapvid3d
 """
 
 import argparse
 import os
 import sys
 import types
-from functools import lru_cache
 from pathlib import Path
 
 import cv2
@@ -53,32 +46,12 @@ def kubric_video(raw: Path, seq: str) -> tuple[str, list[int], np.ndarray, np.nd
     return seq, list(range(len(r.frames))), r.frames, r.depths
 
 
-@lru_cache(maxsize=1)
-def _tapvid3d_clip(path: Path) -> tuple[np.ndarray, np.ndarray]:
-    """A whole TAPVid-3D clip's frames and DA3 depth; its halves come in a row."""
-    return (np.load(path.with_suffix(".npz"))["images"],
-            np.load(path.with_suffix(".da3.npy")).astype(np.float32))
-
-
-def tapvid3d_video(raw: Path, seq: str) -> tuple[str, list[int], np.ndarray, np.ndarray]:
-    """One half-clip: the whole clip it is cut from, and its frames in the
-    order tapvid3d_cache.py put them, from its query frame forward to the
-    end or back to frame 0."""
-    name, q, way = seq.rsplit("_", 2)
-    frames, depth = _tapvid3d_clip(raw / name)
-    q = int(q[1:])
-    order = list(range(q, len(frames))) if way == "f" else list(range(q, -1, -1))
-    return name, order, frames, depth
-
-
 def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--ref-repo", required=True, help="clone of zbw001/TAPIP3D")
     p.add_argument("--ckpt", default="checkpoints/tapip3d_final.pth")
     p.add_argument("--clips", required=True, help="directory of cached clips to score")
-    p.add_argument("--raw", required=True,
-                   help="the raw clips: Kubric root, or the TAPVid-3D .npz with their .da3.npy")
-    p.add_argument("--raw-kind", default="kubric", choices=["kubric", "tapvid3d"])
+    p.add_argument("--raw", required=True, help="the raw Kubric root")
     p.add_argument("--out", default=None, help="save predictions here, one .pt per clip")
     p.add_argument("--resolution-factor", type=float, default=1.0,
                    help="1 runs at the 384x512 the model was trained at")
@@ -117,7 +90,6 @@ def main() -> int:
     print(f"TAPIP3D {sum(p.numel() for p in model.parameters()) / 1e6:.1f}M params"
           f" | inference at {res[0]}x{res[1]} | {args.num_iters} iters", flush=True)
 
-    read_video = kubric_video if args.raw_kind == "kubric" else tapvid3d_video
     clips = sorted(Path(args.clips).expanduser().glob("*.pt"))
     out = Path(args.out).expanduser() if args.out else None
     if out:
@@ -125,15 +97,12 @@ def main() -> int:
 
     keys = [f"pts_within_{t}" for t in THRESHOLDS] + ["average_pts_within_thresh"]
     sums, moving_frac, oa = {}, 0.0, 0.0
-    # Each raw frame resized and its depth edges filtered once, though the
-    # half-clips of a TAPVid-3D clip share most of their frames: the filter
-    # is the slow part, and gives the same frame the same answer every time.
     ready, ready_for = {}, None
 
     for i, path in enumerate(clips, 1):
         c = torch.load(path, weights_only=False)
         seq = c["seq_id"]
-        name, order, frames, raw_depths = read_video(Path(args.raw).expanduser(), seq)
+        name, order, frames, raw_depths = kubric_video(Path(args.raw).expanduser(), seq)
         H0, W0 = frames.shape[1:3]
         if (H0, W0) != tuple(c["hw"]) or len(order) != c["traj_metric"].shape[0]:
             raise SystemExit(f"{seq}: raw video {frames.shape[:3]} does not match the clip")

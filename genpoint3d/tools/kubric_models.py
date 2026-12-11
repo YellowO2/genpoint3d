@@ -12,6 +12,7 @@ import numpy as np
 from PIL import Image
 
 STORE = "https://storage.googleapis.com/kubric-public/assets/GSO/{}.tar.gz"
+KUBASIC = "https://storage.googleapis.com/kubric-public/assets/KuBasic/{}.tar.gz"
 WHOLE = ".whole"                  # written once every file of a model is there
 SHAPE = "collision_geometry.obj"  # the low-poly shape Kubric's physics engine used
 FINE = "visual_geometry.obj"      # the fine one, the surface the video shows
@@ -19,12 +20,12 @@ CELLS = 8                         # the answer's detail: an object's corners in 
 SHAPE_TOL = 0.03                  # metres the low-poly shape may sit off the surface the video shows (90% within, world_shapes_against_tracks)
 
 
-def fetch(name: str, home: Path) -> Path:
+def fetch(name: str, home: Path, store: str = STORE) -> Path:
     """The model's directory under `home`, fetched whole from Kubric's public store if not there."""
     at = home / name
     if not (at / WHOLE).exists():
         at.mkdir(parents=True, exist_ok=True)
-        with urllib.request.urlopen(STORE.format(urllib.parse.quote(name))) as r, tarfile.open(fileobj=io.BytesIO(r.read())) as tar:
+        with urllib.request.urlopen(store.format(urllib.parse.quote(name))) as r, tarfile.open(fileobj=io.BytesIO(r.read())) as tar:
             for m in tar.getmembers():
                 if m.isfile():
                     (at / Path(m.name).name).write_bytes(tar.extractfile(m).read())

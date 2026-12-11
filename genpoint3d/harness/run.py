@@ -8,13 +8,14 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from genpoint3d.harness.clips import split, stream
-from genpoint3d.harness.score import gaps, paired, score, summary, table
+from genpoint3d.harness.clips import MODES, check_inputs, split, stream
+from genpoint3d.harness.score import INPUTS, gaps, paired, score, summary, table
 
 SEED = 0
 STEPS = 2000
 EVAL_EVERY = 200
 OUTPUTS = Path("outputs")
+TRAIN_INPUT = "true"
 
 
 def seed_everything():
@@ -28,20 +29,28 @@ def build(module):
 
 
 def predicted(model, clip):
-    pred = model.predict(clip)
-    if pred.shape[0] != clip.length:
-        raise ValueError(f"{clip.name}: {pred.shape[0]} frames answered, {clip.length} asked")
-    return pred
+    pred, visible = model.predict(clip)
+    if pred.shape[0] != clip.length or visible.shape != pred.shape[:2]:
+        raise ValueError(f"{clip.name}: {pred.shape} tracks and {visible.shape} visibility answered, {clip.length} frames asked")
+    return pred, visible
 
 
-def reference_log(ref, train_clips):
+def scored(model, clip, truth, setting, with_official):
+    return score(*predicted(model, clip), clip.world_to_cam, truth, setting, with_official)
+
+
+def reference_log(ref, train_clips, setting, mode):
     if ref == "none":
         return {}
     for path in (OUTPUTS / ref / "log.json", Path("runs") / f"{ref}.json"):
         if path.exists():
             log = json.loads(path.read_text())
-            if (log["steps"], log["eval_every"], log["train_clips"]) != (STEPS, EVAL_EVERY, train_clips):
-                raise SystemExit(f"{ref} ran {log['steps']} steps, val every {log['eval_every']}, on {log['train_clips']} train clips")
+            if "mode" not in log:
+                raise SystemExit(f"{ref} was run before the input setting and the mode were settings, so its log does not say them")
+            if (log["steps"], log["eval_every"], log["train_clips"], log["input"], log["mode"]) != (
+                    STEPS, EVAL_EVERY, train_clips, setting, mode):
+                raise SystemExit(f"{ref} ran {log['steps']} steps, val every {log['eval_every']}, on {log['train_clips']} "
+                                 f"train clips, val on {log['input']} inputs in {log['mode']} mode")
             return {e["step"]: e for e in log["evals"]}
     raise SystemExit(f"no log for the reference run {ref}")
 
@@ -53,26 +62,30 @@ def main():
     p.add_argument("--ref", required=True)
     p.add_argument("--data", required=True)
     p.add_argument("--train-clips", type=int)
+    p.add_argument("--input", required=True, choices=INPUTS)
+    p.add_argument("--mode", required=True, choices=MODES)
     args = p.parse_args()
     out = OUTPUTS / args.run
     if out.exists():
         raise SystemExit(f"{out} exists: name the run anew")
-    refs = reference_log(args.ref, args.train_clips)
+    refs = reference_log(args.ref, args.train_clips, args.input, args.mode)
     seed_everything()
     model = build(args.model)
     out.mkdir(parents=True)
     log = {"run": args.run, "model": args.model, "ref": args.ref, "steps": STEPS, "eval_every": EVAL_EVERY,
-           "train_clips": args.train_clips, "evals": []}
+           "train_clips": args.train_clips, "train_input": TRAIN_INPUT, "input": args.input, "mode": args.mode, "evals": []}
     pool = split(args.data, "train")[: args.train_clips]
     order = [pool[i] for i in np.random.default_rng(SEED).integers(len(pool), size=STEPS)]
+    val = split(args.data, "val")
+    check_inputs(val, args.input, args.mode)
     losses = []
     started = time.time()
-    for step, (clip, truth) in enumerate(stream(order), 1):
+    for step, (clip, truth) in enumerate(stream(order, TRAIN_INPUT, args.mode), 1):
         losses.append(float(model.train_step(clip, truth)))
         if step % EVAL_EVERY:
             continue
         trained = time.time()
-        per_clip = {clip.name: score(predicted(model, clip), truth) for clip, truth in stream(split(args.data, "val"))}
+        per_clip = {clip.name: scored(model, clip, truth, args.input, False) for clip, truth in stream(val, args.input, args.mode)}
         entry = {"step": step, "loss": float(np.mean(losses)), "summary": summary(list(per_clip.values())), "clips": per_clip,
                  "train_s": trained - started, "val_s": time.time() - trained}
         started = time.time()
@@ -80,11 +93,13 @@ def main():
         log["evals"].append(entry)
         (out / "log.json").write_text(json.dumps(log))
         torch.save(model.state_dict(), out / "model.pt")
-        print(f"step {step}  loss {entry['loss']:.4f}  train {entry['train_s']:.0f} s  val {entry['val_s']:.0f} s\n" + table({args.run: entry["summary"]}), flush=True)
+        print(f"step {step}  loss {entry['loss']:.4f}  train {entry['train_s']:.0f} s  val {entry['val_s']:.0f} s  "
+              f"trained on {TRAIN_INPUT} inputs, val on {args.input} inputs, {args.mode} mode\n" + table({args.run: entry["summary"]}), flush=True)
         if args.ref != "none":
             if step not in refs:
                 raise SystemExit(f"{args.ref} has no val score at step {step}")
-            print(gaps({f"minus {args.ref}, paired": paired(per_clip, refs[step]["clips"])}), flush=True)
+            print(gaps({f"minus {args.ref}, paired, {args.input} inputs, {args.mode} mode": paired(per_clip, refs[step]["clips"])}),
+                  flush=True)
 
 
 if __name__ == "__main__":
