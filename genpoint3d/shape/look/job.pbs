@@ -3,7 +3,7 @@
 # qsub -N look_first -v "OUT=$HOME/scratch/genpoint3d/outputs/look_first,FIRST=--first-sight" genpoint3d/shape/look/job.pbs
 # qsub -N look_new_only -v "OUT=$HOME/scratch/genpoint3d/outputs/look_new_only" genpoint3d/shape/look/job.pbs
 # qsub -N look_sees_latent -v "OUT=$HOME/scratch/genpoint3d/outputs/look_sees_latent,SEES=--sees-latent" genpoint3d/shape/look/job.pbs
-# smoke: STEPS=10,SCORE=000000. A try whose checkpoint exists skips learning: the rollout, score and checks alone.
+# smoke: STEPS=10,SCORE=000000. A try whose last step is saved skips learning: the rollout, score and checks alone, from the best val's checkpoint.
 #PBS -N look
 #PBS -l select=1:ncpus=16:ngpus=1:mem=110gb
 #PBS -l walltime=08:00:00
@@ -26,9 +26,9 @@ HELD="000010 000011 000012 000013 000014 000015 000016 000017 000018 000019"
 TRAIN=$(for f in $R/look_kubric/*/bodies.npz; do basename $(dirname $f); done | awk '$1 >= "000700"')
 FIXER="--weights $R/3d_fixer/weights/3D-Fixer --gso $R/data/gso"
 SET="$FIXER --clips $R/look_kubric --start $R/genpoint3d/outputs/shape_fixer_full/fine_step005000.pt $FIRST $SEES"
-LOOK=$OUT/fine_step$(printf %06d $STEPS).pt
+LOOK=$OUT/fine_best.pt
 source $R/venvs/fixer/bin/activate
-[ -f $LOOK ] || python -m genpoint3d.shape.look.learn learn $SET --train $TRAIN --val $HELD --find $R/shape_data/train_view $R/shape_data/train_more_view \
+[ -f $OUT/fine_step$(printf %06d $STEPS).pt ] || python -m genpoint3d.shape.look.learn learn $SET --train $TRAIN --val $HELD --find $R/shape_data/train_view $R/shape_data/train_more_view \
   --steps $STEPS --every $(( STEPS < 100 ? STEPS : 100 )) --save-every $STEPS --out $OUT
 python -m genpoint3d.shape.look.rollout $(printf "$R/look_kubric/%s " $SCORE) $FIXER --coarse $R/genpoint3d/outputs/shape_fixer_full/coarse_step005000.pt \
   --look $LOOK $FIRST $SEES --out $OUT

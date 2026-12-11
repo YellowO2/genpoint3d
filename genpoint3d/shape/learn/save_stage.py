@@ -39,6 +39,13 @@ def write_stage(state, settings, final):
     (folder / f"{settings.stage}_resume.tmp").replace(folder / f"{settings.stage}_resume.pt")
 
 
+def write_best(state, settings):
+    folder = Path(settings.out_folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    torch.save({k: state[k] for k in ("stage", "step", "weights", "ema")}, folder / f"{settings.stage}_best.tmp")
+    (folder / f"{settings.stage}_best.tmp").replace(folder / f"{settings.stage}_best.pt")
+
+
 def load_resume(layers, optimiser, settings):
     file = Path(settings.out_folder) / f"{settings.stage}_resume.pt"
     if not file.exists():
