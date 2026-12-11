@@ -25,8 +25,10 @@ WEEK14 = SCRATCH / "genpoint3d" / "outputs" / "points_1000_follow_fit" / "best.p
 ADT_CACHE, ADT_FRAMES = SCRATCH / "cache" / "adt_dp2", SCRATCH / "cache" / "adt_dp2_frames384"
 CACHES = {SCRATCH / "cache" / "kubric_dense_own": SCRATCH / "cache" / "kubric_frames384",
           SCRATCH / "cache" / "kubric_more_dense_own": SCRATCH / "cache" / "kubric_more_frames384",
+          SCRATCH / "cache" / "mujoco": SCRATCH / "cache" / "mujoco_frames384",
+          SCRATCH / "cache" / "mujoco_check1": SCRATCH / "cache" / "mujoco_check1_frames384",
           ADT_CACHE: ADT_FRAMES}
-POINTS = 1000
+POINTS, ASKED = 1000, 900
 CHUNK, FILL, SEED = 256, 1000, 0
 START_TOL_PX = 0.5
 
@@ -88,7 +90,7 @@ class Model(torch.nn.Module):
         super().__init__()
         ckpt = torch.load(WEEK14, map_location="cpu", weights_only=False)
         s = Settings.saved(ckpt["args"])
-        s.points, s.steps = POINTS, STEPS
+        s.points, s.asked, s.steps = POINTS, ASKED, STEPS
         probe = CachedClip.from_dict(torch.load(next(iter(CACHES)) / "000000.pt", weights_only=False))
         self.settings, self.hardware = s, Hardware.pick(s)
         self.net = build_model(s, probe.feat_dim).to(self.hardware.device)
@@ -100,7 +102,7 @@ class Model(torch.nn.Module):
     def train_step(self, clip, truth):
         s = self.settings
         cache, frames = source(clip.name)
-        data = ClipDataset([cache / f"{clip.name}.pt"], s.asked, frames=frames, asked=0, spawn_gap=s.spawn_gap,
+        data = ClipDataset([cache / f"{clip.name}.pt"], s.points, frames=frames, asked=s.asked, spawn_gap=s.spawn_gap,
                            view=(s.min_context, s.max_gap))
         losses = learn(self.net, default_collate([data[0]]), s, self.hardware)
         self.optimiser.step(self.net)
