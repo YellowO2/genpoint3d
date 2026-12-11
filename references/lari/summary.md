@@ -1,0 +1,27 @@
+# LaRI
+
+Source: arXiv 2504.18424 (ICML 2026), KAUST, Google, TUM. Code, weights (object and scene models), training code and processed training data out at GitHub ruili3/lari and Hugging Face ruili3/LaRI; no licence file (checked 12 Dec 2026).
+
+What it does
+
+One image, whole frame, one feed-forward pass, plain regression: for every pixel, the ordered crossings of its camera ray with surfaces, as layered point maps. Layer 1 is the seen surface, deeper layers the hidden ones. A second network says how many layers are valid per pixel (the ray stopping index). No object masks, no cut-outs: the same recipe for objects and scenes.
+
+Key numbers
+
+- Network: ViT-Large backbone started from MoGe weights, a CNN regression head per layer; a separate ViT-Large for the stopping index (method, Networks).
+- Training: object model on 16K Objaverse objects, 192K images; scene model on 3D-FRONT (108K images) and ScanNet++ (about 48K); batch 96 on 4 A100 80G, 512 x 512 (Experiments, Datasets; Table lari_data).
+- All of GSO, canonical truth: LaRI chamfer 0.029, F 0.948 / 0.840 / 0.60; TRELLIS 0.027, 0.960 / 0.856 / 0.611. Scored in the camera's view, LaRI beats TRELLIS (F at 0.02 by 6%) (Sec. object-level comparison).
+- Pretraining ablation (Table pretrain): no pretrained weights is much worse; DINOv2 or DINOv3 weights are similar or better than MoGe's on objects, MoGe's better on scenes.
+
+Quotes
+
+- "reformulate unseen geometry estimation as a multi-layer regression problem" (intro)
+- "pre-training is crucial to our method" (ablation)
+
+For our design
+
+A way to hold the whole shape with no per-object pass: the back of a thing is the next crossings along each pixel's ray. Regression of this form is not a blob: within a little of TRELLIS on GSO from 16K objects, because the answer is pinned to the ray. For us: a head on each tracked point giving the crossings behind it at its query frame; in the body's frame they ride the pose. Its Objaverse layers are released and could pre-train such a head. World Tracing (layered_geometry/) says regression loses where the back is ambiguous and LaRI's deep layers collapse.
+
+How much was read
+
+TeX: abstract, intro, method (networks, stopping index), datasets and training details, object-level comparison text, pretraining ablation; README of the repo. Not read: scene-level tables in full, appendix.

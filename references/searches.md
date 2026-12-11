@@ -578,3 +578,15 @@ Findings:
 - What the 8 papers of 2026 report: TAPVid-3D in 6 (SparTrack3D, WASO, Aion, ARROW, TrackEverything, state-space); WorldTrack in 3 (ReLift, StreamTAP3D, ARROW); Dynamic Replica or PointOdyssey on their own in 3. APD in 8, AJ in 8 (two only in the supplement), OA in 6. One median scale per clip in at least 5; Sim(3) as the main number only in ReLift. VGGT-Omega as the geometry handed to trackers in 4 (SparTrack3D, TrackEverything, ReLift, Aion's baselines). Hidden points scored in 2 (SparTrack3D, ReLift). Split and length are not settled: full split at full length in 2, minival in 4, 48 frames as a second column in 2.
 
 The rival on what we should report: ADT alone does not match any paper's average row, so run all three minival subsets; add the 48-frame column; a second geometry (MegaSaM) so a gain is not read as a geometry gain; say true or estimated intrinsics on every row; first reproduce TAPIP3D's own published number before trusting our re-run, and add one 2026 leader; hidden APD compares with SparTrack3D only on its split, length and geometry; skip WorldTrack for now.
+
+## Search: 3D knowledge inside the one video model, whole scene, no per-object pass (2026-12-12)
+
+Question: how the knowledge of whole shapes can live in the model that watches the video, with no cut-out per object and no pass before it: scene-level or video completion priors whose backbone could be the start, or a form our own network can output.
+
+How: the searches of 5, 9 and 11 Dec reused (references/README.md rows, 4DAnything and COM4D summaries); 3 web searches (feed-forward amodal scene reconstruction from video without masks; layered ray or layered depth point maps and a video extension; Complet4R code release); TeX read for LaRI (2504.18424), World Tracing (2606.13652), VolFill (2605.31466); GitHub READMEs of haoz19/world-tracing and ruili3/lari through the GitHub API. Not checked: DualPM, LaDi, NOVA3R, LucidLyra, VG3R, AGT, DynaTok; LaRI's scene tables in full; any licence text beyond the badge or the missing file.
+
+- LaRI: whole frame, one pass, regression of every pixel's ray crossings; ViT-L from MoGe, 16K objects, 4 A100; near TRELLIS on GSO; all released. Verdict: the form for a shape head inside our network. references/lari/summary.md
+- World Tracing: the same form by diffusion, with a video model; 1.7B, 64 H100, inference only, no-derivatives, the video model needs a mask. Verdict: not a start; a teacher at most. references/layered_geometry/summary.md
+- VolFill: frozen MoGe-2 features beat VGGT and DINOv2 for filling hidden scene geometry. Verdict: which frozen features to add if DINOv3 is not enough. references/volfill/summary.md
+- Complet4R (2603.27300): still no code; it completes only parts seen in other frames.
+- Found nothing released that does whole scene, video, moving things and never-seen sides without object masks.
