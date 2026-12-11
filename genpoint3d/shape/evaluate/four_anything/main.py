@@ -7,9 +7,9 @@ from types import SimpleNamespace
 import numpy as np
 import torch
 
-from genpoint3d.harness.clips import in_camera
+from genpoint3d.harness.clips import in_camera, load
 from genpoint3d.harness.score import STATIC_M, summary, table, transform
-from genpoint3d.network.ladder import MOVING_TURN_DEG, at_scale_one, depth_started, seen_bodies, tracks, turn_error_deg
+from genpoint3d.network.ladder import MOVING_TURN_DEG, at_scale_one, seen_bodies, tracks, turn_error_deg
 from genpoint3d.shape.make.load_scene import load_scene
 from genpoint3d.tools.traj_scale import GRAVITY
 from genpoint3d.train.data import mujoco_clip
@@ -22,7 +22,7 @@ ARMS = ("true shape, true poses", "its shape, true poses", "true shape, true see
 
 
 def bodies_of(path, gso, twins):
-    clip, truth = depth_started(path, "tracking")
+    clip, truth = load(path, "true", "tracking")
     T = clip.length
     if (path / "manifest.json").exists():
         mj = mujoco_clip.load(path, gso)
