@@ -1,0 +1,28 @@
+#!/bin/bash
+# qsub -N look_first -v "OUT=$HOME/scratch/genpoint3d/outputs/look_first,FIRST=--first-sight" genpoint3d/shape/look/job.pbs
+# qsub -N look_new_only -v "OUT=$HOME/scratch/genpoint3d/outputs/look_new_only,FIRST=" genpoint3d/shape/look/job.pbs
+#PBS -N look
+#PBS -l select=1:ncpus=16:ngpus=1:mem=110gb
+#PBS -l walltime=06:00:00
+#PBS -q normal
+#PBS -P personal-yhuang01
+#PBS -j oe
+#PBS -o /home/users/ntu/yhuang01/look.log
+
+set -euo pipefail
+R=$HOME/scratch
+CODE=${CODE:-$R/genpoint3d}
+exec > >(tee -a $R/${PBS_JOBNAME:-look}.live.log) 2>&1
+module load python/3.11.7-gcc11 cuda/12.2.2
+source $R/venvs/fixer/bin/activate
+export TORCH_HOME=$R/torch_hub ATTN_BACKEND=xformers PYTHONPATH=$CODE:$R/3d_fixer PYTHONUNBUFFERED=1
+cd $CODE
+TRAIN="mj053001 mj053002 mj053003 mj053004 mj053005 mj053006 mj053007 mj053008 mj053009 mj053010 mj053011 mj051000 mj051001 mj051002 mj051003 mj051004 mj051005 mj051006 mj051007 mj051008 mj051009 mj051010"
+HELD="mj054000 mj054001 mj054003 mj054004 mj050000 mj050001 mj050002 mj050003 mj050004 mj050005 mj050006 mj050007 mj050008 mj050009"
+STEPS=${STEPS:-2000}
+SET="--weights $R/3d_fixer/weights/3D-Fixer --gso $R/data/gso --clips $R/look_clips --start $R/genpoint3d/outputs/shape_fixer_full/fine_step005000.pt $FIRST"
+python -m genpoint3d.shape.look.learn learn $SET --train $TRAIN --val $HELD --find $R/shape_data/train_view $R/shape_data/train_more_view --steps $STEPS --out $OUT
+LOOK=$OUT/fine_step$(printf %06d $STEPS).pt
+python -m genpoint3d.shape.look.learn check $SET --val $HELD --look $LOOK --out $OUT/check_held.json
+python -m genpoint3d.shape.look.learn check $SET --val mj053001 mj053005 mj051002 mj051007 --look $LOOK --out $OUT/check_train.json
+echo "=== LOOK DONE ==="

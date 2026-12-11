@@ -2,13 +2,11 @@
 
 import torch
 
-from genpoint3d.shape.learn.tools.flow_loss import flow_loss
-
 VAL_SEED = 1234
 
 
 @torch.no_grad()
-def val_loss(layers, stage, val_batches, device):
+def val_loss(layers, stage, val_batches, device, loss_of):
     generator = torch.Generator(device).manual_seed(VAL_SEED)
-    losses = [float(flow_loss(layers, stage, batch, generator, 0.0)) for batch in val_batches]
+    losses = [float(loss_of(layers, stage, batch, generator, 0.0)) for batch in val_batches]
     return sum(losses) / len(losses)
