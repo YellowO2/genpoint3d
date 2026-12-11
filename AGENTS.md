@@ -46,8 +46,7 @@ The work is split into lanes. Each lane has its own owner agent, kept across the
 | Lane | Owns | What it is for |
 |---|---|---|
 | model | references/, proposed text for docs/design.md | the model expert: anything about the model's design, choosing the backbone included, and researching and reading up on areas related to it |
-| engine | genpoint3d/engine, scripts/check_engine_* | the physics engine related, e.g. testing if the model's output is correct enough so the physics engine can simulate truth |
-| inputs | genpoint3d/priors | the inputs the model is given (depth, camera, masks) and making the training data |
+| inputs | genpoint3d/inputs | the inputs the model is given (depth, camera, masks) and making the training data |
 | tracking | genpoint3d/network, genpoint3d/train | the network for tracking points related, and its score against TAPIP3D |
 | shape | genpoint3d/shape | the reconstructing shapes related |
 
@@ -92,6 +91,7 @@ The Mac is for editing and git only; a real model on its CPU once crashed it. Ho
 - Before building anything that people have likely done before (eg a person's motion, a scene, a renderer, a data pipeline), or recommending something the project will build on (a model, dataset, prior or method), research first how it is normally done and follow the best practices and standards, instead of hand coding it from scratch or answering from what you know, which may be outdated. The agent often can't judge by itself that the output is bad, and a check that passes might say nothing about the correctness, such as 3d animations, which is impossible for agents to do properly without relying on good priors made by other humans. Everyday suggestions need no search.
 - Designing a new piece of the model, and turning research into ideas for it, is done against a rival: an agent (model "fable") that pushes back, gives a different opinion and tries to beat the idea, kept across the discussion. It may decline a question it finds trivial or unsuitable. Checking a test or code is the verifier's job (see Lanes), not rival work. Before starting something important (an experiment, a verification, a big task), have the rival quickly review the plan or the agent's brief, given only the user's intent and the plan, never your own questions (a doubt you already have, you settle before starting): the agent can be a yes man, misread the user, or start before the idea is thought through.
 - No memory files or other new notes files: what should be remembered goes in this file, or in a skill when it is a procedure. 
+- Commit and push without asking.
 - Never ask the user to say go. Once the plan is settled (rival done, own doubts settled), start it and say what started. Ask only when blocked on a choice that is truly the user's.
 - Keep the user's own phrasing in docs. Change it only for an error. When adding or editing text in the design or any doc, keep it as simple as possible, or write it the way the user writes (their words, sentence style and tone).
 

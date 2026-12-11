@@ -1,13 +1,13 @@
-"""Step 4: plays a world in MuJoCo, contacts mixed as PyBullet mixes them."""
+"""Step 1, generate data: plays a world in MuJoCo, contacts mixed as PyBullet mixes them."""
 
 import mujoco as mj
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from genpoint3d.engine.Play import Play
-from genpoint3d.engine.tools.bounce import solref
-from genpoint3d.engine.Unstable import Unstable
-from genpoint3d.engine.World import World
+from genpoint3d.inputs.Play import Play
+from genpoint3d.inputs.bounce import solref
+from genpoint3d.inputs.Unstable import Unstable
+from genpoint3d.inputs.World import World
 
 STEP_HZ = 960
 PIECE_MARGIN = 0.001

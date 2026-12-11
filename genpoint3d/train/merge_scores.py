@@ -1,12 +1,8 @@
-"""Put a validation's val and train-split scores into one report."""
-
 from genpoint3d.train.Interval import Interval
 from genpoint3d.train.Report import Report
 
 
 def merge_scores(interval: Interval, scores: dict, fit_scores: dict | None) -> Report:
-    """The train-split scores go in with `train_` in front, and the interval's
-    visibility loss as `train_vis_loss`."""
     merged = dict(scores)
     if fit_scores is not None:
         merged.update({f"train_{k}": v for k, v in fit_scores.items()})

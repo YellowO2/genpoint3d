@@ -1,12 +1,3 @@
-"""Score predicted tracks the way the TAPVid-3D benchmark does.
-
-A torch port of `google-deepmind/tapnet`'s `tapvid3d/evaluation/metrics.py`,
-its thresholds and formulas: APD (`average_pts_within_thresh`, the share of
-visible points within the threshold), and with a visibility prediction AJ
-(`average_jaccard`) and OA (`occlusion_accuracy`). The thresholds are the
-pixel thresholds {1, 2, 4, 8, 16} back-projected at each point's depth.
-"""
-
 from typing import Optional
 
 import torch
@@ -14,23 +5,17 @@ import torch
 from genpoint3d.harness.score import THRESHOLDS, median_scale, metres_per_px, transform, within
 from genpoint3d.train.tools.camera import to_pixels
 
-# The hidden-point scores, beside their last-seen baseline.
 HIDDEN_KEYS = ("apd_hidden", "apd_hidden_lastseen", "apd_moving_hidden", "apd_moving_hidden_lastseen")
 
 
-# A point that gets more than this many of the metric's pixels from its query
-# position while seen counts as moving (`motion_px`): the moving-point scores.
 MOVING_PX = 4.0
 
 def at_query(pts: torch.Tensor, query_t: torch.Tensor) -> torch.Tensor:
-    """(B, T, N, 3) -> (B, 1, N, 3): each point at its query frame `query_t` (B, N)."""
     return pts.gather(1, query_t[:, None, :, None].expand(-1, 1, -1, pts.shape[-1]))
 
 
 def _scale_factor(pred: torch.Tensor, gt: torch.Tensor, valid: torch.Tensor,
                   scaling: str) -> torch.Tensor:
-    """The benchmark's one rescale of the prediction per video ("median" of
-    the norms), which monocular depth's unknown scale calls for; "none" off."""
     if scaling == "none":
         return torch.ones(pred.shape[0], 1, 1, 1, device=pred.device)
 
@@ -51,12 +36,10 @@ def _scale_factor(pred: torch.Tensor, gt: torch.Tensor, valid: torch.Tensor,
 def motion_px(gt: torch.Tensor, visible: torch.Tensor, intrinsics: torch.Tensor,
               extrinsics: Optional[torch.Tensor] = None,
               query_t: Optional[torch.Tensor] = None) -> torch.Tensor:
-    """(B, N) how far each point ever gets from its query position (frame 0
-    without `query_t`) while visible, in the metric's pixels."""
     gt_cam = transform(gt, extrinsics) if extrinsics is not None else gt
     mult = metres_per_px(gt_cam[..., 2], intrinsics)
     start = gt[:, :1] if query_t is None else at_query(gt, query_t)
-    disp = (gt - start).norm(dim=-1) / mult                       # (B, T, N)
+    disp = (gt - start).norm(dim=-1) / mult
     return disp.masked_fill(~visible, 0).amax(dim=1)
 
 
@@ -72,24 +55,13 @@ def tapvid3d_metrics(
     space: str = "3d",
     per_clip: bool = False,
 ) -> dict:
-    """
-    pred, gt      (B, T, N, 3) metres in the frame-0 camera
-    visible       (B, T, N) the true visibility: which entries are scored
-    intrinsics    (B, T, 3, 3) pixels; extrinsics (B, T, 4, 4) cam_0 -> cam_t
-    pred_visible  (B, T, N) the predicted visibility, for AJ and OA
-    space         "3d", or "2d": both projected, scored in pixels
-    per_clip      (B,) values per metric (NaN for a clip with nothing to
-                  score), to average over clips with the harness's `mean`; otherwise
-                  the batch means as floats
-    """
     B = pred.shape[0]
     if space not in ("2d", "3d"):
         raise ValueError(f"unknown space {space!r}")
     pred = pred * _scale_factor(pred, gt, visible, scaling)
 
-    # Depth for the threshold: the z of each point in the camera that sees it.
     gt_cam = transform(gt, extrinsics) if extrinsics is not None else gt
-    multiplier = metres_per_px(gt_cam[..., 2], intrinsics)                # (B, T, N)
+    multiplier = metres_per_px(gt_cam[..., 2], intrinsics)
 
     if space == "2d":
         pred_cam = transform(pred, extrinsics) if extrinsics is not None else pred
@@ -97,7 +69,7 @@ def tapvid3d_metrics(
                    - to_pixels(gt_cam, intrinsics)).pow(2).sum(-1)
         multiplier = torch.ones_like(multiplier)
     else:
-        dist_sq = (pred - gt).pow(2).sum(-1)                      # (B, T, N)
+        dist_sq = (pred - gt).pow(2).sum(-1)
     n_visible = visible.flatten(1).sum(1).clamp(min=1)
 
     out, fracs, jaccards = {}, [], []
@@ -110,7 +82,6 @@ def tapvid3d_metrics(
 
         if pred_visible is not None:
             tp = (correct & pred_visible).flatten(1).sum(1)
-            # tp + fn is the number of visible truths.
             fp = (((~visible) | (~inside)) & pred_visible).flatten(1).sum(1)
             jac = tp / (n_visible + fp).clamp(min=1)
             out[f"jaccard_{thresh}"] = jac
@@ -125,36 +96,7 @@ def tapvid3d_metrics(
 
     assert all(v.shape == (B,) for v in out.values())
     if per_clip:
-        # Occlusion accuracy counts every point, so it exists without the mask.
         empty = ~visible.flatten(1).any(1)
         return {k: v if k == "occlusion_accuracy" else v.masked_fill(empty, float("nan"))
                 for k, v in out.items()}
     return {k: v.mean().item() for k, v in out.items()}
-
-
-def error_and_motion(pred: torch.Tensor, gt: torch.Tensor, visible: torch.Tensor,
-                     intrinsics: torch.Tensor, extrinsics: torch.Tensor, query_t: torch.Tensor):
-    """For every visible (point, frame) but its query frame, flat: the error
-    and how far the point has moved from its query position, in the metric's
-    pixels."""
-    mult = metres_per_px(transform(gt, extrinsics)[..., 2], intrinsics)
-    err = (pred - gt).norm(dim=-1) / mult
-    disp = (gt - at_query(gt, query_t)).norm(dim=-1) / mult
-    keep = visible.bool() & (torch.arange(gt.shape[1], device=gt.device)[None, :, None] != query_t[:, None])
-    return err[keep].float().cpu(), disp[keep].float().cpu()
-
-
-def motion_table(err: torch.Tensor, disp: torch.Tensor) -> str:
-    """Error against distance moved, binned: does the error grow in
-    proportion to the motion (a steady error/moved), or level off?"""
-    edges = (0, 1, 4, 8, 16, 32, 64, 128, float("inf"))
-    rows = [f"    {'moved (px)':>12} {'n':>8} {'median err':>11} {'err/moved':>10} {'<1px':>6} {'<4px':>6}"]
-    for lo, hi in zip(edges[:-1], edges[1:]):
-        m = (disp >= lo) & (disp < hi)
-        if m.sum() < 20:
-            continue
-        e, d = err[m], disp[m]
-        ratio = (e / d.clamp_min(1e-6)).median() if lo > 0 else float("nan")
-        rows.append(f"    {f'{lo:g}-{hi:g}':>12} {int(m.sum()):>8} {e.median():>11.2f} {ratio:>10.3f}"
-                    f" {(e < 1).float().mean():>6.3f} {(e < 4).float().mean():>6.3f}")
-    return "\n".join(rows)

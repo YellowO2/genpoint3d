@@ -1,5 +1,3 @@
-"""Apply this run's settings to the train/val split, and log the run line."""
-
 import logging
 from dataclasses import replace
 from pathlib import Path
@@ -12,8 +10,6 @@ log = logging.getLogger(__name__)
 
 
 def apply_run_settings(clips: Clips, settings, hardware: Hardware) -> Clips:
-    """`--overfit` (train and val the same first N clips, drawn alike), and
-    each cache's frames checked."""
     if len(settings.frames_cache) != len(settings.cache):
         raise SystemExit("--frames-cache gives one directory per --cache")
     train, val, weights = clips.train, clips.val, clips.weights

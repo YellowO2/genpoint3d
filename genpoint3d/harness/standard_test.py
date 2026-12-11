@@ -5,7 +5,7 @@ import torch
 
 from genpoint3d.harness.clips import MODES, check_inputs, split, stream, test_folder
 from genpoint3d.harness.run import OUTPUTS, build, scored, seed_everything
-from genpoint3d.harness.score import INPUTS, gaps, paired, summary, table
+from genpoint3d.harness.score import INPUTS, gaps, paired, summary, table, unscored_line
 
 TESTS = ("quick", "full")
 REAL = {"quick": ("adt",), "full": ("minival_adt", "minival_pstudio", "minival_drivetrack")}
@@ -51,6 +51,7 @@ def main():
         print(f"{name}, {len(per_clip)} clips, {settings}\n" + table({args.run: result[name]["summary"]}))
         if ref:
             print(gaps({f"minus {args.ref}, paired": paired(per_clip, ref[name]["clips"])}), flush=True)
+    print(unscored_line([c for name in sets for c in result[name]["clips"].values()]))
     if not real:
         print("no real clips: TAPVid-3D has no true depth, so the true setting is synthetic only")
     done.write_text(json.dumps(result))

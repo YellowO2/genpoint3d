@@ -11,8 +11,8 @@ from genpoint3d.harness.baselines import guess
 from genpoint3d.harness.clips import load, split
 from genpoint3d.harness.score import MASKS, given_frames, score, to_first_camera
 from genpoint3d.prepare.KubricSequenceDataset import KubricSequenceDataset
-from genpoint3d.priors.main import priors
-from genpoint3d.priors.Vipe import Vipe
+from genpoint3d.inputs.main import priors
+from genpoint3d.inputs.Vipe import Vipe
 
 KUBRIC_CLIPS = 3
 ADT_CLIPS = ("Apartment_release_clean_seq140_3", "Lite_release_recognition_BirdHouseToy_seq030_6")

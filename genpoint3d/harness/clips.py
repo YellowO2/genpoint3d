@@ -9,7 +9,7 @@ from PIL import Image
 
 from genpoint3d.harness.score import INPUTS, to_first_camera, transform
 from genpoint3d.prepare.KubricSequenceDataset import KubricSequenceDataset
-from genpoint3d.priors.Priors import Priors
+from genpoint3d.inputs.Priors import Priors
 from genpoint3d.tools.kubric_models import FLIP
 from genpoint3d.tools.traj_scale import MOVI_FPS
 
@@ -45,6 +45,7 @@ class Truth:
     fps: float
     given: int
     points: np.ndarray
+    segment: np.ndarray | None
 
 
 def true_starts(clip, truth):
@@ -106,7 +107,7 @@ def kubric(folder):
     query_xy = uv[query_t, np.nonzero(asked)[0]].astype(np.float64)
     fps = float(d["fps"]) if "fps" in d else MOVI_FPS
     clip = Clip(folder.name, frames, T, fps, K, w2c, query_xy, query_t, None, None)
-    return clip, Truth(cam[:, asked], visible[:, asked], w2c, K, (H, W), fps, T, np.nonzero(asked)[0])
+    return clip, Truth(cam[:, asked], visible[:, asked], w2c, K, (H, W), fps, T, np.nonzero(asked)[0], d["segment"])
 
 
 def subset_of(clip_file):
@@ -136,7 +137,7 @@ def tapvid3d(clip_file):
     fps = TAPVID3D_FPS[subset]
     clip = Clip(Path(clip_file).stem, frames, len(frames), fps, K, w2c, xyt[:, :2].astype(np.float64),
                 xyt[:, 2].astype(int), None, None)
-    return clip, Truth(c["tracks_XYZ"], visible, w2c, K, frames.shape[1:3], fps, len(frames), np.arange(visible.shape[1]))
+    return clip, Truth(c["tracks_XYZ"], visible, w2c, K, frames.shape[1:3], fps, len(frames), np.arange(visible.shape[1]), None)
 
 
 def given_count(clip, mode):

@@ -1,5 +1,3 @@
-"""Step 2, play: coded physics moves each body a frame on, by gravity, its inertia and the floor."""
-
 from dataclasses import dataclass, replace
 
 import torch

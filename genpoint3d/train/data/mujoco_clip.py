@@ -1,5 +1,3 @@
-"""Step 2 data: a MuJoCo clip's bodies, masks and shapes, beyond the tracks the harness reads."""
-
 import json
 from dataclasses import dataclass
 from functools import lru_cache
@@ -54,14 +52,6 @@ def hull_corners(folder: Path) -> np.ndarray:
     corners = np.array([[float(x) for x in line.split()[1:4]] for line in (folder / SHAPE).read_text().splitlines()
                         if line.startswith("v ")])
     return corners[ConvexHull(corners).vertices]
-
-
-def true_meshes(folder, gso, drawn):
-    names = np.load(Path(folder) / "bodies.npz")["names"]
-    meshes = [trimesh.load(Path(gso) / str(names[b]) / SHAPE, force="mesh") for b in drawn]
-    starts = np.cumsum([0] + [len(m.vertices) for m in meshes])
-    return (np.concatenate([m.vertices for m in meshes]), np.concatenate([m.faces + s for m, s in zip(meshes, starts)]),
-            np.repeat(np.arange(len(meshes)), np.diff(starts)))
 
 
 def load(folder, gso) -> MujocoClip:

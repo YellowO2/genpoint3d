@@ -226,7 +226,7 @@ def render(folder, scratch):
     started = time.time()
     clip = np.load(folder / "scene.npz")
     if "tables" in clip.files or "room" not in clip.files:
-        raise SystemExit(f"{folder}: scenes without a room, or with tables or a person (scripts/check_true_world.py's clips) are no longer rendered here")
+        raise SystemExit(f"{folder}: scenes without a room, or with tables or a person are no longer rendered here")
     frames = int(clip["rendered_frames"])
     scene = kb.Scene(resolution=(args.resolution, args.resolution), frame_start=1, frame_end=frames, frame_rate=int(clip["fps"]))
     renderer = Blender(scene, scratch, use_denoising=True, samples_per_pixel=args.spp, custom_scene=str(Path(args.rooms) / str(clip["room_blend"])))

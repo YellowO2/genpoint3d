@@ -8,7 +8,7 @@ from vipe import make_pipeline
 from vipe.config import parse_typed_config
 from vipe.streams.base import ProcessedVideoStream, VideoFrame, VideoStream
 
-from genpoint3d.priors.Priors import Priors
+from genpoint3d.inputs.Priors import Priors
 
 DEPTH_MODEL = "depthpro2-h"
 DEPTH_ALIGN = f"adaptive_unidepth-l_{DEPTH_MODEL}"

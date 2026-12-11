@@ -1,4 +1,4 @@
-"""Step 4: the world the engine plays, rigid bodies on a floor."""
+"""Step 1, generate data: the world the engine plays, rigid bodies on a floor."""
 
 from dataclasses import dataclass
 

@@ -1,4 +1,4 @@
-"""Step 4: one rigid body of the world, its shape, matter and motion."""
+"""Step 1, generate data: one rigid body of the world, its shape, matter and motion."""
 
 from dataclasses import dataclass
 

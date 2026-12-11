@@ -10,7 +10,7 @@ import coacd
 import numpy as np
 from scipy.ndimage import binary_closing, distance_transform_edt
 
-from genpoint3d.priors.catalogue import FURNITURE, ROOMS
+from genpoint3d.inputs.catalogue import FURNITURE, ROOMS
 
 HERE = Path(__file__).parent
 PROPS_FILE, ROOMS_DIR = HERE / "props.npz", HERE / "rooms"

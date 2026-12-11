@@ -53,7 +53,7 @@ def create_local_tracks(gt_occluded: np.ndarray, gt_tracks: np.ndarray, pred_occ
     weighting = np.sum(1.0 - gt_occluded, axis=1, keepdims=True) / np.maximum(1.0, np.sum((1.0 - out_gt_occ) * valid, axis=1, keepdims=True))
     return (out_gt_occ, out_gt_tr, out_pr_occ, out_pr_tr, valid * weighting)
 
-def compute_tapvid3d_metrics(gt_occluded: np.ndarray, gt_tracks: np.ndarray, pred_occluded: np.ndarray, pred_tracks: np.ndarray, intrinsics_params: np.ndarray, get_trackwise_metrics: bool=False, scaling: str='median', query_points: Optional[np.ndarray]=None, use_fixed_metric_threshold: bool=False, local_neighborhood_thresh: Optional[float]=0.05, order: str='n t') -> Mapping[str, np.ndarray]:
+def compute_tapvid3d_metrics(gt_occluded: np.ndarray, gt_tracks: np.ndarray, pred_occluded: np.ndarray, pred_tracks: np.ndarray, intrinsics_params: np.ndarray, get_trackwise_metrics: bool=False, scaling: str='median', query_points: Optional[np.ndarray]=None, use_fixed_metric_threshold: bool=False, local_neighborhood_thresh: Optional[float]=0.05, order: str='n t', evaluation_weights: Optional[np.ndarray]=None) -> Mapping[str, np.ndarray]:
     batched_input = len(order.split(' ')) == 3
     if scaling == 'local_neighborhood':
         assert not batched_input, "Local neighborhood doesn't support batched inputs."
@@ -67,7 +67,7 @@ def compute_tapvid3d_metrics(gt_occluded: np.ndarray, gt_tracks: np.ndarray, pre
     gt_tracks = einops.rearrange(gt_tracks, f'{order} d -> {output_order} d')
     pred_tracks = einops.rearrange(pred_tracks, f'{order} d -> {output_order} d')
     summing_axis = (-1,) if get_trackwise_metrics else (-2, -1)
-    evaluation_weights = np.ones(gt_occluded.shape)
+    evaluation_weights = np.ones(gt_occluded.shape) if evaluation_weights is None else einops.rearrange(evaluation_weights, f'{order} -> {output_order}')
     metrics = {}
     pred_norms = np.sqrt(np.maximum(1e-12, np.sum(np.square(pred_tracks), axis=-1)))
     gt_norms = np.sqrt(np.maximum(1e-12, np.sum(np.square(gt_tracks), axis=-1)))

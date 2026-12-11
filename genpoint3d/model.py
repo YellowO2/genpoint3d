@@ -12,41 +12,23 @@ from genpoint3d.tools.traj_scale import REACH
 from genpoint3d.train.Hardware import Hardware
 from genpoint3d.train.Optimiser import Optimiser
 from genpoint3d.train.Settings import Settings
-from genpoint3d.train.data.ClipDataset import DEPTH, ClipDataset, answer_data
+from genpoint3d.train.data.ClipDataset import DEPTH, ClipDataset
 from genpoint3d.train.learn import learn
 from genpoint3d.train.model.build_model import build_model
 from genpoint3d.train.score.Predictor import Predictor
 from genpoint3d.train.score.ScoreSettings import ScoreSettings
-from genpoint3d.train.tools.batch import black_out, fine_inputs, to_device, to_metres, visual_mask
+from genpoint3d.train.tools.batch import black_out, to_metres, visual_mask
 from genpoint3d.train.tools.regress import object_places
-from genpoint3d.train.tools.track import track_loss
 
 SCRATCH = Path.home() / "scratch"
 WEEK14 = SCRATCH / "genpoint3d" / "outputs" / "points_1000_follow_fit" / "best.pt"
-START = SCRATCH / "genpoint3d" / "outputs" / "look_back" / "best.pt"
 ADT_CACHE, ADT_FRAMES = SCRATCH / "cache" / "adt_dp2", SCRATCH / "cache" / "adt_dp2_frames384"
 CACHES = {SCRATCH / "cache" / "kubric_dense_own": SCRATCH / "cache" / "kubric_frames384",
           SCRATCH / "cache" / "kubric_more_dense_own": SCRATCH / "cache" / "kubric_more_frames384",
           ADT_CACHE: ADT_FRAMES}
 POINTS = 1000
 CHUNK, FILL, SEED = 256, 1000, 0
-RENAMED = {"slot_out.0.": "slot_mid.0.", "slot_out.2.": "slot_mid.2.", "slot_out.4.": "slot_out."}
-NEW = ("select_out.", "bar_out.")
 START_TOL_PX = 0.5
-
-
-def renamed(key):
-    for old, new in RENAMED.items():
-        if key.startswith(old):
-            return new + key[len(old):]
-    return key
-
-
-def load_week14(net, weights):
-    missing, unexpected = net.load_state_dict({renamed(k): v for k, v in weights.items()}, strict=False)
-    untaught = [k for k in missing if not k.startswith(NEW)]
-    if unexpected or untaught:
-        raise ValueError(f"{START} does not fit the model: missing {untaught}, unexpected {unexpected}")
 
 
 def source(name):
@@ -155,63 +137,3 @@ class Model(torch.nn.Module):
         self.clips_seen += 1
         return pred[: clip.length].double().numpy(), visible[: clip.length].numpy()
 
-
-class LookBack(torch.nn.Module):
-    def __init__(self):
-        super().__init__()
-        ckpt = torch.load(START, map_location="cpu", weights_only=False)
-        s = Settings.saved(ckpt["args"])
-        s.points, s.steps = POINTS, STEPS
-        s.objects, s.assets = str(SCRATCH / "movi_objects"), str(SCRATCH / "gso")
-        probe = CachedClip.from_dict(torch.load(next(iter(CACHES)) / "000000.pt", weights_only=False))
-        self.settings, self.hardware = s, Hardware.pick(s)
-        self.net = build_model(s, probe.feat_dim).to(self.hardware.device)
-        load_week14(self.net, ckpt["model"])
-        self.optimiser = Optimiser(self.net, s, self.hardware)
-
-    def train_step(self, clip, truth):
-        s = self.settings
-        cache, frames = source(clip.name)
-        data = ClipDataset([cache / f"{clip.name}.pt"], s.asked, frames=frames, asked=0, spawn_gap=s.spawn_gap,
-                           view=(s.min_context, s.max_gap), **answer_data(s))
-        losses = learn(self.net, default_collate([data[0]]), s, self.hardware)
-        self.optimiser.step(self.net)
-        return losses.method
-
-    def queries(self, clip):
-        cache, frames = source(clip.name)
-        cached = CachedClip.from_dict(torch.load(cache / f"{clip.name}.pt", weights_only=False))
-        T = cached.traj.shape[0]
-        if T != clip.length or tuple(cached.hw) != clip.frames.shape[1:3]:
-            raise ValueError(f"clip {clip.name}: cache {T} frames at {cached.hw}, harness {clip.length} at "
-                             f"{clip.frames.shape[1:3]}")
-        same_depth(clip, frames)
-        uv, t = torch.from_numpy(clip.query_xy).float(), torch.from_numpy(clip.query_t).long()
-        anchor, seen_from = starts(clip, cached.intrinsics.float(), cached.extrinsics.float())
-        near = seen_from.norm(dim=-1) <= REACH
-        n = int(near.sum())
-        asked = replace(cached, traj=anchor[near][None].expand(T, n, 3).clone(), anchor=anchor[near],
-                        visibility=torch.zeros(T, n, dtype=torch.bool), query_uv=uv[near], query_t=t[near],
-                        segment=None, centre=None, id_card=cached.id_card.new_zeros(n, cached.id_card.shape[1]))
-        return asked, frames, anchor, near
-
-    def predict(self, clip):
-        s, dev = self.settings, self.hardware.device
-        asked, frames, anchor, near = self.queries(clip)
-        item = ClipDataset([asked], asked.traj.shape[1], resample=False, frames=frames)[0]
-        b = to_device(default_collate([item]), dev)
-        view = visual_mask(b, torch.tensor([len(clip.frames)], device=dev))
-        b["frames"] = black_out(b["frames"], view)
-        self.optimiser.swap_in_average(self.net)
-        self.net.eval()
-        with torch.no_grad():
-            fine = fine_inputs(self.net, b, self.hardware.amp)
-            with torch.autocast("cuda", dtype=torch.bfloat16, enabled=self.hardware.amp):
-                _, out = track_loss(self.net, b["traj"], b["anchor"], mask=b["visibility"], rounds=s.rounds,
-                                    context=b["context"], visual_mask=view, id_card=b["id_card"],
-                                    patch_xyz=b["patch_xyz"], **fine)
-        self.net.train()
-        self.optimiser.swap_out_average(self.net)
-        pred = anchor[None].expand(clip.length, -1, -1).clone()
-        pred[:, near] = to_metres(out["tracks"].float(), b)[0].cpu()
-        return pred.double().numpy()

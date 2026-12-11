@@ -1,11 +1,3 @@
-"""Fit the tracker to cached clips, scoring and saving it as it goes.
-
-Each training clip loses the images of some frames; validation loses those
-from `--eval-cutoff` on, and reports TAPVid-3D's APD.
-
-Run:  python -m genpoint3d.train.main --cache CACHE --frames-cache FRAMES --init CKPT
-"""
-
 import logging
 
 import torch
@@ -39,14 +31,12 @@ def train(settings: Settings, gpus: Gpus):
     optimiser = Optimiser(model, settings, hardware)
     first = 1
     if settings.resume:
-        # Where an earlier job stopped: its weights, optimiser, schedule and log.
         state = torch.load(settings.resume, map_location=hardware.device, weights_only=False)
         optimiser.restore(model, state["optimiser"])
         saver.resume(state)
         first = state["step"] + 1
         logging.getLogger(__name__).info(f"resumed from {settings.resume} at step {state['step']}")
-    judging = ScoreSettings.of_run(settings, hardware.device, hardware.amp, settings.eval_cutoff,
-                                   fill=settings.points if settings.imagine else 0)
+    judging = ScoreSettings.of_run(settings, hardware.device, hardware.amp, settings.eval_cutoff, fill=0)
     running_loss = RunningLoss(settings)
     for step in range(first, settings.steps + 1):
         for batch in loaders.micro_batches(settings.accum):
@@ -58,7 +48,6 @@ def train(settings: Settings, gpus: Gpus):
         if step % settings.save_every == 0:
             gpus.check_same(model)
         if step % settings.val_every == 0 or step == settings.steps:
-            # Every process scores its share; rank 0 logs and saves.
             optimiser.swap_in_average(model)
             interval = running_loss.interval(step)
             scores = score(model, loaders.val, judging, "val", gpus)
@@ -80,14 +69,12 @@ if __name__ == "__main__":
     import sys
     import time
 
-    # The package's progress lines, message only, on stdout.
     logging.basicConfig(format="%(message)s", stream=sys.stdout)
     logging.getLogger("genpoint3d").setLevel(logging.INFO)
     settings = Settings.from_command_line()
     gpus = Gpus()
     if not gpus.lead:
         logging.getLogger("genpoint3d").setLevel(logging.WARNING)
-    # Each process draws its own clips; the weights start alike (`Gpus.same_start`).
     torch.manual_seed(settings.seed + gpus.rank)
     start = time.time()
     train(settings, gpus)

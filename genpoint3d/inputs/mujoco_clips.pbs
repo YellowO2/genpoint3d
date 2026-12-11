@@ -27,7 +27,7 @@ mkdir -p $OUT
 CLIPS=$(seq $FIRST $((FIRST + COUNT - 1)))
 echo "job ${PBS_JOBID:-} clips $FIRST to $((FIRST + COUNT - 1)) on $(hostname), $(date)"
 t0=$(date +%s)
-for c in $CLIPS; do n=$(printf mj%06d $c); [ -f $OUT/$n/scene.npz ] || [ -f $OUT/skipped/$n.json ] || echo $c; done | OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 xargs -r -P ${MAKERS:-16} -I{} $PY -m genpoint3d.priors.mujoco_clips --out $OUT --split $SPLIT --clips {} --home $GSO_HOME || echo "SCENE FAILURES: some scenes could not be made (tracebacks above)"
+for c in $CLIPS; do n=$(printf mj%06d $c); [ -f $OUT/$n/scene.npz ] || [ -f $OUT/skipped/$n.json ] || echo $c; done | OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 xargs -r -P ${MAKERS:-16} -I{} $PY -m genpoint3d.inputs.mujoco_clips --out $OUT --split $SPLIT --clips {} --home $GSO_HOME || echo "SCENE FAILURES: some scenes could not be made (tracebacks above)"
 echo "scenes made in $(( $(date +%s) - t0 )) s"
 todo() { for c in $CLIPS; do n=$(printf mj%06d $c); if [ -f $OUT/$n/scene.npz ] && [ ! -f $OUT/$n/$n.npy ]; then echo $OUT/$n; fi; done; }
 render() { $BLENDER_PY scripts/render_clip.py "$@" --rooms $ROOMS_DIR --props $PROPS_DIR --tracks 2048 --device ${DEVICE:-CPU} --assets $ROOT/data/kubric_assets 2>&1 | grep --line-buffered -v "Rendered frame\|Loaded image"; return ${PIPESTATUS[0]}; }

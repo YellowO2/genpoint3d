@@ -1,5 +1,3 @@
-"""Split a run's caches into train and val clips, by whole clip."""
-
 from pathlib import Path
 
 import torch
@@ -11,9 +9,6 @@ VAL_FRAC, SEED = 0.1, 0
 
 
 def _split_one(path: Path, clips: list) -> tuple[list, list]:
-    """`clips` (one cache's, sorted) apart into train and val: the val clips
-    are those named in the cache's val.txt, drawn once, so clips added or
-    taken away later never move one from val into training."""
     names = path / "val.txt"
     if not names.exists():
         perm = torch.randperm(len(clips), generator=torch.Generator().manual_seed(SEED)).tolist()
@@ -23,9 +18,6 @@ def _split_one(path: Path, clips: list) -> tuple[list, list]:
 
 
 def split_clips(caches: list[str], mix: list[float] | None = None) -> Clips:
-    """Each cache's clips split apart, as paths (`ClipDataset` loads them): the
-    train clips of every cache, each cache drawn its share of `mix` (alike
-    by default), and the val clips of the first, which picks best.pt."""
     train, weights, val, feat_dim = [], [], None, None
     for cache, share in zip(caches, mix or [1.0] * len(caches)):
         path = Path(cache)

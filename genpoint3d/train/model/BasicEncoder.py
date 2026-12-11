@@ -1,10 +1,7 @@
-"""Turn RGB frames into a 128-wide feature map, one cell per 4 pixels."""
-
 import torch
 import torch.nn.functional as F
 from torch import nn
 
-# Pixels per cell of the CNN's output, fixed by its two stride-2 stages.
 STRIDE = 4
 
 
@@ -30,15 +27,6 @@ class _ResidualBlock(nn.Module):
 
 
 class BasicEncoder(nn.Module):
-    """(M, 3, H, W) in [-1, 1] -> (M, 128, H / 4, W / 4).
-
-    Four stages at strides 2, 4, 8, 16, all resampled to stride 4 and mixed by
-    two convolutions. Module names and shapes are CoTracker3's `fnet`, so its
-    weights load as they are. Instance norm has no weights and no running
-    statistics: a frame's features do not depend on what else is in the batch,
-    which is what lets `FineFinder` run it a clip at a time.
-    """
-
     def __init__(self, output_dim: int = 128) -> None:
         super().__init__()
         self.in_planes = output_dim // 2

@@ -1,4 +1,4 @@
-"""Step 4: a bounce as MuJoCo's contact stiffness and damping."""
+"""Step 1, generate data: a bounce as MuJoCo's contact stiffness and damping."""
 
 import numpy as np
 

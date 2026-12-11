@@ -57,6 +57,19 @@ def given_frames(truth):
     return (np.arange(len(truth.tracks)) < truth.given)[:, None]
 
 
+def before_body_seen(truth):
+    if truth.segment is None:
+        return np.zeros(truth.visible.shape, bool)
+    body = truth.segment[truth.points]
+    if (body < 0).any():
+        raise ValueError(f"a point's body id is {body.min()}")
+    seen = truth.visible & given_frames(truth)
+    T = len(seen)
+    first = np.full(body.max() + 1, T)
+    np.minimum.at(first, body, np.where(seen.any(0), seen.argmax(0), T))
+    return (body > 0) & (np.arange(T)[:, None] < first[body])
+
+
 def masks(truth, world):
     static = np.broadcast_to(np.linalg.norm(world - np.median(world, 0), axis=-1).max(0) < STATIC_M, truth.visible.shape)
     seen = truth.visible & given_frames(truth)
@@ -98,17 +111,17 @@ def scale_of(cam_pred, pred_visible, truth, setting):
     return scale
 
 
-def official(cam_pred, pred_visible, truth):
+def official(cam_pred, pred_visible, truth, scored):
     if truth.given != len(truth.tracks):
         raise ValueError("AJ, OA and apd_official are scored only with the whole video given")
     K = truth.intrinsics
     m = compute_tapvid3d_metrics(gt_occluded=~truth.visible, gt_tracks=truth.tracks, pred_occluded=~pred_visible,
                                  pred_tracks=cam_pred,
                                  intrinsics_params=np.array([K[0, 0], K[1, 1], K[0, 2], K[1, 2]]) * SHORT_SIDE / min(truth.size),
-                                 scaling="none", order="t n")
-    n = int(truth.visible.sum())
+                                 scaling="none", order="t n", evaluation_weights=scored.astype(float))
+    n = int((truth.visible & scored).sum())
     return {"aj": float(m["average_jaccard"][0]), "oa": float(m["occlusion_accuracy"][0]),
-            "apd_official": float(m["average_pts_within_thresh"][0]), "aj_n": n, "oa_n": truth.visible.size, "apd_official_n": n}
+            "apd_official": float(m["average_pts_within_thresh"][0]), "aj_n": n, "oa_n": int(scored.sum()), "apd_official_n": n}
 
 
 def score(pred, pred_visible, cameras, truth, setting, with_official):
@@ -118,11 +131,12 @@ def score(pred, pred_visible, cameras, truth, setting, with_official):
     world = to_first_camera(truth.tracks, truth.world_to_cam)
     z = np.abs(truth.tracks[..., 2])
     reach = np.where(truth.visible & given_frames(truth), z, np.linalg.norm(truth.tracks, axis=-1))
-    out = {}
+    unscored = before_body_seen(truth)
+    out = {"unscored_n": None if truth.segment is None else int(unscored.sum())}
     for name, mask in masks(truth, world).items():
-        out[name] = apd(pred * scale, world, mask, z if name in OFFICIAL else reach, truth)
-        out[f"{name}_n"] = int(mask.sum())
-    return {**out, **official(cam_pred * scale, pred_visible, truth)} if with_official else out
+        out[name] = apd(pred * scale, world, mask & ~unscored, z if name in OFFICIAL else reach, truth)
+        out[f"{name}_n"] = int((mask & ~unscored).sum())
+    return {**out, **official(cam_pred * scale, pred_visible, truth, ~unscored)} if with_official else out
 
 
 def columns(scores):
@@ -149,10 +163,20 @@ def paired(per_clip, ref_per_clip):
         raise ValueError("the run and its reference are scored on different clips")
     out = {}
     for name in columns(set(next(iter(per_clip.values()))) & set(next(iter(ref_per_clip.values())))):
+        changed = [c for c in per_clip if per_clip[c][f"{name}_n"] != ref_per_clip[c][f"{name}_n"]]
+        if changed:
+            raise ValueError(f"{name} is scored on {per_clip[changed[0]][f'{name}_n']} point-frames in {changed[0]}, "
+                             f"its reference on {ref_per_clip[changed[0]][f'{name}_n']}: rescore the reference")
         diff = [per_clip[c][name] - ref_per_clip[c][name] for c in per_clip]
         gap, pm = mean(diff), spread(diff)
         out[name] = (gap, pm, "within +-" if not abs(gap) > pm else ("better" if gap > 0 else "worse"))
     return out
+
+
+def unscored_line(per_clip):
+    counts = [c["unscored_n"] for c in per_clip if c["unscored_n"] is not None]
+    return (f"{sum(counts)} point-frames not scored, before their body is first seen; "
+            f"{len(per_clip) - len(counts)} of {len(per_clip)} clips carry no body per point, so nothing left out there")
 
 
 def summary(per_clip):

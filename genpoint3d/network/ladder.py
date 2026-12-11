@@ -1,6 +1,5 @@
-"""Step 2, look and play: a tracker's points through the object fit, hidden frames played by the law or by physics."""
-
 import argparse
+from dataclasses import replace
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 from pathlib import Path
@@ -10,11 +9,8 @@ import torch
 from scipy.ndimage import binary_erosion
 from scipy.spatial import ConvexHull
 
-from genpoint3d.harness.clips import MODES, load, split, stream
-from genpoint3d.harness.score import MASKS, gaps, masks, paired, summary, table, to_first_camera, transform
-from genpoint3d.network.body_tracks import anchored_poses, pose_errors, pose_report
-from genpoint3d.network.check_fit_and_play import at_scale_one, loaded
-from genpoint3d.network.fit_and_play import MIN_POINTS, tracks
+from genpoint3d.harness.clips import MODES, lifted, load, split, stream, with_inputs, with_mode
+from genpoint3d.harness.score import STATIC_M, before_body_seen, gaps, masks, paired, score, summary, table, to_first_camera, transform
 from genpoint3d.model import Model
 from genpoint3d.network.physics import Matter, played
 from genpoint3d.train.data import mujoco_clip
@@ -22,6 +18,55 @@ from genpoint3d.train.tools.regress import _carried, object_places
 
 ROBUST, FRESH = 3, 30.0
 HIDDEN = ("moving_hidden_short", "moving_hidden_long")
+MIN_POINTS = 30
+MOVING_TURN_DEG, WRONG_DEG = 5.0, 30.0
+
+
+def depth_started(path, mode):
+    clip, truth = with_inputs(path, "true")
+    return with_mode(replace(clip, query_xyz=lifted(clip)), truth, mode)
+
+
+def at_scale_one(pred, truth):
+    return score(pred, truth.visible, truth.world_to_cam, truth, "true", False)
+
+
+def turn_error_deg(R, true_R):
+    relative = np.einsum("...ij,...kj->...ik", R, true_R)
+    return np.degrees(np.arccos(np.clip((np.trace(relative, axis1=-2, axis2=-1) - 1) / 2, -1, 1)))
+
+
+def pose_errors(poses, true, seen):
+    moving = (np.linalg.norm(true[:, :, :3, 3] - true[:1, :, :3, 3], axis=-1).max(0) > STATIC_M) | \
+             (turn_error_deg(true[..., :3, :3], true[:1, :, :3, :3]).max(0) > MOVING_TURN_DEG)
+    turn = turn_error_deg(poses[..., :3, :3], true[..., :3, :3])[:, moving]
+    move = 100 * np.linalg.norm(poses[..., :3, 3] - true[..., :3, 3], axis=-1)[:, moving]
+    return turn.ravel(), move.ravel(), seen[:, moving].ravel()
+
+
+def pose_report(errors):
+    print(f"pose error of moving bodies against the true pose (body-frames; over {WRONG_DEG:.0f} deg is a wrong turn)")
+    for name, parts in errors.items():
+        turn, move, seen = (np.concatenate(x) for x in zip(*parts))
+        for where, mask in (("seen", seen), ("hidden", ~seen)):
+            print(f"  {name:30s} {where:6s} {len(parts):2d} clips {int(mask.sum()):6d} body-frames: turn median {np.median(turn[mask]):5.1f} deg, "
+                  f"over {WRONG_DEG:.0f} deg {np.mean(turn[mask] > WRONG_DEG):4.0%}; move median {np.median(move[mask]):5.1f} cm, "
+                  f"over 5 cm {np.mean(move[mask] > 5):4.0%}", flush=True)
+
+
+def tracks(clip, truth, mj, poses):
+    world = transform(clip.query_xyz, np.linalg.inv(truth.world_to_cam[0]))
+    px = np.floor(clip.query_xy).astype(int)
+    label = mj.seg[clip.query_t, px[:, 1], px[:, 0]]
+    out = np.repeat(world[None], clip.length, 0)
+    for k, b in enumerate(mj.drawn):
+        rows = np.flatnonzero(label == mj.segment[b])
+        if not len(rows):
+            continue
+        at = poses[clip.query_t[rows], k]
+        local = np.einsum("nji,nj->ni", at[:, :3, :3], world[rows] - at[:, :3, 3])
+        out[:, rows] = np.einsum("tij,nj->tni", poses[:, k, :3, :3], local) + poses[:, None, k, :3, 3]
+    return transform(out, truth.world_to_cam[0])
 
 
 def seen_bodies(mj, T):
@@ -156,22 +201,18 @@ def scored(args, path):
     torch.set_num_threads(1)
     saved = np.load(args.tracks / f"{path.name}.npz")
     tracker = "harness" in saved
-    clip, truth = loaded(path, "true", "depth", True, args.mode) if tracker else load(path, "true", args.mode)
+    clip, truth = depth_started(path, args.mode) if tracker else load(path, "true", args.mode)
     mj = mujoco_clip.load(path, args.gso) if (path / "manifest.json").exists() else None
     guess, chunks = (tracker_chunks if tracker else net_chunks)(saved, clip, truth, mj)
     T = clip.length
     truth_world = to_first_camera(truth.tracks, truth.world_to_cam)
-    hidden = np.logical_or.reduce([masks(truth, truth_world)[m] for m in HIDDEN])
+    hidden = np.logical_or.reduce([masks(truth, truth_world)[m] for m in HIDDEN]) & ~before_body_seen(truth)
     near = lambda p: np.linalg.norm(p - truth_world, axis=-1)
     name = "tapip3d" if tracker else "net"
     rows, errors, nearer = {name: at_scale_one(guess, truth)}, {}, {}
     arms = ARMS if tracker else NET_ARMS if mj else ("law",)
     if mj:
         true_pose, seen_b = mj.pose[:T, mj.drawn], seen_bodies(mj, T)
-    if tracker:
-        anchored, _ = anchored_poses(clip, truth, mj, saved)
-        rows["anchored rigid fit"] = at_scale_one(tracks(clip, truth, mj, anchored), truth)
-        errors["anchored rigid fit"] = [pose_errors(anchored, true_pose, seen_b)]
     for how in arms:
         pred, errors[how] = guess.copy(), []
         for chunk in chunks:
@@ -225,14 +266,14 @@ def main():
     guess, arms = rows[0], [r for r in rows[1:] if r in NET_ARMS]
     print(f"{len(done)} clips, true inputs, mode {args.mode}, scale 1, {guess}'s points\n"
           + table({a: summary([d[1][a] for d in done]) for a in rows}))
-    for base in [r for r in (guess, "anchored rigid fit") if r in rows]:
+    for base in [guess]:
         print(gaps({f"{a} minus {base}, paired": paired({d[0]: d[1][a] for d in done}, {d[0]: d[1][base] for d in done})
                     for a in arms}))
     print(f"hidden moving point-frames: share where the body's place is nearer the truth than {guess}'s guess / farther")
     for a in arms:
         win, lose, total = (sum(d[3][a][i] for d in done) for i in range(3))
         print(f"  {a:20s} {win / total:.0%} / {lose / total:.0%} of {total}")
-    named = [a for a in ("anchored rigid fit", *arms) if done[0][2].get(a)]
+    named = [a for a in arms if done[0][2].get(a)]
     if named:
         pose_report({a: [e for d in done for e in d[2][a]] for a in named})
 

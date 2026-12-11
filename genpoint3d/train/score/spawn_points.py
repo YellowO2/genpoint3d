@@ -1,5 +1,3 @@
-"""Points added at test time as training adds them (`add_points`), without the truth."""
-
 import torch
 
 from genpoint3d.tools.feature_lookup import id_cards
@@ -11,9 +9,6 @@ from genpoint3d.train.tools.select import cell_centres, drawn_at
 
 
 def spawn_points(model, b: dict, fine: dict, view: torch.Tensor, points: int, gap: float, tracks_of) -> dict:
-    """`b` with points added up to `points`: the first frame's, which need no
-    tracking, then with those tracked (`tracks_of(clip)` gives tracks and
-    visibility logits) the later frames'."""
     b = _spawned(model, b, fine, torch.zeros_like(b["traj"]), None, view, gap, points, True)
     return _spawned(model, b, fine, *tracks_of(b), view, gap, points, False)
 
@@ -21,29 +16,23 @@ def spawn_points(model, b: dict, fine: dict, view: torch.Tensor, points: int, ga
 @torch.no_grad()
 def _spawned(model, b: dict, fine: dict, tracks: torch.Tensor, logits: torch.Tensor | None, view: torch.Tensor, gap: float,
              points: int, first: bool) -> dict:
-    """`b` (one clip) with points added on the CNN cells of its first frame
-    seen whole (`first`) or of every one. A point covers its pixel if it is
-    believed seen and sits at the depth shown there. A point added in this
-    call moves as the own point nearest it in 3D. The added points have no
-    truth: never visible, never scored."""
     if b["traj"].shape[0] != 1:
         raise ValueError("spawning scores one clip at a time (--batch 1)")
     T, N = tracks.shape[1:3]
-    pos = model.lookup_pos(tracks.float(), b["anchor"].float())[0]                     # (T, N, 3)
-    proj = fine["fine_proj"][0].float()                                                 # (T, 3, 4)
+    pos = model.lookup_pos(tracks.float(), b["anchor"].float())[0]
+    proj = fine["fine_proj"][0].float()
     H, W = b["hw"][0].tolist()
-    whole = whole_frames(view[0])                                                       # (T,)
+    whole = whole_frames(view[0])
     q = b["query_t"][0]
-    exists = (q[None] <= torch.arange(T, device=q.device)[:, None]) & whole[q][None]   # (T, N) given by then
-    believed = (torch.sigmoid(logits[0].float()) > 0.5 if logits is not None           # (T, N)
+    exists = (q[None] <= torch.arange(T, device=q.device)[:, None]) & whole[q][None]
+    believed = (torch.sigmoid(logits[0].float()) > 0.5 if logits is not None
                 else torch.ones(T, N, dtype=torch.bool, device=pos.device))
-    xyz = fine["fine_xyz"][0].flatten(2).transpose(1, 2)                                # (T, h*w, 3)
+    xyz = fine["fine_xyz"][0].flatten(2).transpose(1, 2)
     h, w = fine["fine_xyz"].shape[-2:]
     cell_px = cell_centres(h, w, pos.device) * torch.tensor([W, H], device=pos.device)
-    carrier = {}                                                    # an added point: the own point nearest it then
+    carrier = {}
 
     def at(t0, cell):
-        """An added point's place in its first frame and its carrier."""
         if (t0, cell) not in carrier:
             own = torch.nonzero(exists[t0])[:, 0]
             p = xyz[t0, cell]
@@ -59,7 +48,7 @@ def _spawned(model, b: dict, fine: dict, tracks: torch.Tensor, logits: torch.Ten
         own = torch.nonzero(exists[t])[:, 0]
         carried = [(p + pos[t, i] - pos[t0, i], i) for t0, c in born for p, i in [at(t0, c)]]
         here = torch.cat([pos[t, own]] + [x[None] for x, _ in carried])
-        shown = torch.cat([believed[t, own], believed[t, [i for _, i in carried]]])     # an added one as its carrier
+        shown = torch.cat([believed[t, own], believed[t, [i for _, i in carried]]])
         uv, z = project(here[None, None], proj[None, t:t + 1])
         uv, z = uv[0, 0], z[0, 0]
         _, _, surface = drawn_at(uv, z, b["depth"][0, t].float())
@@ -73,7 +62,7 @@ def _spawned(model, b: dict, fine: dict, tracks: torch.Tensor, logits: torch.Ten
     M = len(born)
     start = torch.tensor([t for t, *_ in born], device=pos.device)
     cell = torch.tensor([c for _, c, *_ in born], device=pos.device)
-    anchor = torch.stack([p for *_, p, _ in born])[None]                                # (1, M, 3)
+    anchor = torch.stack([p for *_, p, _ in born])[None]
     card = id_cards(b["context"][0], start, cell_px[cell], (H, W))
     out = dict(b)
     add = lambda k, x, dim: torch.cat([b[k], x.to(b[k].dtype)], dim)

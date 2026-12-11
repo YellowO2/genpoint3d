@@ -1,4 +1,4 @@
-"""Step 4: a played world, the full state of every body at every frame."""
+"""Step 1, generate data: a played world, the full state of every body at every frame."""
 
 from dataclasses import dataclass
 

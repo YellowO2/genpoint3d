@@ -15,9 +15,11 @@ from scipy.ndimage import gaussian_filter1d
 from scipy.spatial import Delaunay
 from scipy.spatial.transform import Rotation
 
-from genpoint3d.engine import Body, Simulator, World
+from genpoint3d.inputs.Body import Body
+from genpoint3d.inputs.Simulator import Simulator
+from genpoint3d.inputs.World import World
 from genpoint3d.harness.score import STATIC_M
-from genpoint3d.priors.catalogue import CATEGORY_MASS, FURNITURE, ROOMS
+from genpoint3d.inputs.catalogue import CATEGORY_MASS, FURNITURE, ROOMS
 from genpoint3d.tools.kubric_models import fetch
 
 HERE = Path(__file__).parent

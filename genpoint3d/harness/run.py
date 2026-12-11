@@ -9,7 +9,7 @@ import numpy as np
 import torch
 
 from genpoint3d.harness.clips import MODES, check_inputs, split, stream
-from genpoint3d.harness.score import INPUTS, gaps, paired, score, summary, table
+from genpoint3d.harness.score import INPUTS, gaps, paired, score, summary, table, unscored_line
 
 SEED = 0
 STEPS = 2000
@@ -95,6 +95,8 @@ def main():
         torch.save(model.state_dict(), out / "model.pt")
         print(f"step {step}  loss {entry['loss']:.4f}  train {entry['train_s']:.0f} s  val {entry['val_s']:.0f} s  "
               f"trained on {TRAIN_INPUT} inputs, val on {args.input} inputs, {args.mode} mode\n" + table({args.run: entry["summary"]}), flush=True)
+        if step == EVAL_EVERY:
+            print(unscored_line(per_clip.values()), flush=True)
         if args.ref != "none":
             if step not in refs:
                 raise SystemExit(f"{args.ref} has no val score at step {step}")
