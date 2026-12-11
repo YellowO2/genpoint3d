@@ -226,7 +226,7 @@ def settings_of(folder):
 def split(data, name, clips="kubric"):
     data = Path(data)
     if clips != "kubric":
-        return sorted(p for p in (data / clips).iterdir() if (p / f"{p.name}.npy").exists() and (p / "manifest.json").exists()
+        return sorted(p for p in (data / clips).iterdir() if (p / "film.done").exists() and (p / "manifest.json").exists()
                       and json.loads((p / "manifest.json").read_text())["split"] == name)
     listed = (SPLITS / f"{name}.txt").read_text().split()
     if name == "adt":
