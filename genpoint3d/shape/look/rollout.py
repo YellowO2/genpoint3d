@@ -62,6 +62,14 @@ class TrueLook:
         return out
 
 
+class ZeroLook:
+    def __init__(self, looker):
+        self.find = looker.find
+
+    def look(self, bodies):
+        return [{"turn": np.eye(3), "move": np.zeros(3), "speed": np.zeros(3), "spin": np.zeros(3)} for _ in bodies]
+
+
 def rollout(saved, looker):
     T, fps = len(saved["seen"]), float(saved["fps"])
     rolled = {}
@@ -122,6 +130,7 @@ def main():
     p.add_argument("--look", help="the taught look")
     p.add_argument("--first-sight", action="store_true")
     p.add_argument("--sees-latent", action="store_true")
+    p.add_argument("--zero-look", action="store_true", help="keep the find, but correct nothing: the floor a look must beat")
     args = p.parse_args()
     (args.out / "rolled").mkdir(parents=True, exist_ok=True)
     if not args.true:
@@ -130,6 +139,7 @@ def main():
     for folder in args.clips:
         saved = clip_arrays(str(folder))
         looker = TrueLook(saved, args.gso) if args.true else net.on(saved)
+        looker = ZeroLook(looker) if args.zero_look else looker
         rolled = rollout(saved, looker)
         save_rolled(rolled, args.out / "rolled" / f"{folder.name}.npz")
         print(f"{folder.name}: {len(rolled)} bodies found, looked frames {[int(b['looked'].sum()) for b in rolled.values()]}", flush=True)
