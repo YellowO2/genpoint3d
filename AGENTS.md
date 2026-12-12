@@ -50,6 +50,8 @@ The user and the orchestrator design the model. The work is split into lanes. Ea
 | tracking | genpoint3d/network, genpoint3d/train | the network for tracking points related, and its score against TAPIP3D |
 | shape | genpoint3d/shape | the reconstructing shapes related |
 
+A kept agent is named by its role (compute, shape, papers), not by its first task.
+
 The compute manager (agent "compute") runs, watches and stops every job on NSCC and every laptop job over about 10 minutes. A lane hands its run request to the orchestrator, who passes it on, and never watches a job itself; the compute manager reports back when a job ends, is stopped or breaks. Everything running is in ~/projects/compute/jobs.tsv.
 
 A one-off agent with no file of its own is "opus" when it does real work (reading papers, searching code) and "sonnet" for trivial manual work.
