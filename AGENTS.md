@@ -47,14 +47,13 @@ The user and the orchestrator design the model. The orchestrator writes the mode
 | papers | references/ | finds and reads papers and code, and answers questions about them; it does not design |
 | inputs | genpoint3d/inputs | the inputs the model is given (depth, camera, masks) and making the training data |
 | compute | ~/projects/compute/jobs.tsv | runs, watches and stops every job on NSCC and every laptop job over about 10 minutes, and reports when a job ends, is stopped or breaks |
-| rival | | pushes back on a design or a plan (see Rules) |
-| verifier | | checks a change that matters (below) |
+| verifier | | checks a design, a plan or a change against the user's intent (below) |
 
 A kept agent is named by its role, kept across the session (continued with SendMessage, not started fresh). When the user gives an instruction or a question for an agent, the orchestrator passes it on with the user's words attached verbatim. A one-off agent with no file of its own is "opus" when it does real work (reading papers, searching code) and "sonnet" for trivial manual work.
 
 An agent compacts itself at about 300k tokens. So that a compaction never breaks a task midway, the brief says what done looks like, and state is kept where it survives: jobs in ~/projects/compute/jobs.tsv, results in results.tsv.
 
-For a change that matters, the verifier (model "fable") in a fresh thread, read-only, checks whether the result does what the user asked for: it gets the user's ask and the diff, never the builder's reasoning. Self-review is fine for small changes, or when tests give feedback.
+The verifier (model "fable"), read-only, gets only the user's intent, in their words, and what the orchestrator did or plans (the design, the plan, the diff, the result), never the orchestrator's reasoning or doubts. It checks whether it makes sense and does what the user meant, code included, and pushes back where it would do better. Use it before starting something important (a design, an experiment, a big task) and on a change that matters; settle your own doubts before asking it, as it can be a yes man or misread the user. Self-review is fine for small changes, or when tests give feedback.
 
 ## Project layout
 
@@ -87,10 +86,10 @@ What we will keep using (a venv, weights, data), not a one-off test, is set up o
 - Cleanliness of the work space is important: code and concepts are unified, so before writing a script, find if one already exists; anything that does the same job is merged, and dead code is deleted without asking. Ask only when a deletion loses data found nowhere else. One-off checks are deleted once their answer is written down; git keeps them.
 - Code: No comments or docstrings in code. Names and plain structure say what it does; code that seems to need a comment gets renamed or simplified instead. The one exception: a short line saying which box of the design diagram a file or function is. Fail loudly: no try/except that hides an error, no quiet default when something is missing.
 - Before building anything that people have likely done before (eg a person's motion, a scene, a renderer, a data pipeline), or recommending something the project will build on (a model, dataset, prior or method), research first how it is normally done and follow the best practices and standards, instead of hand coding it from scratch or answering from what you know, which may be outdated. The agent often can't judge by itself that the output is bad, and a check that passes might say nothing about the correctness, such as 3d animations, which is impossible for agents to do properly without relying on good priors made by other humans. Everyday suggestions need no search.
-- Designing a new piece of the model, and turning research into ideas for it, is done against a rival: an agent (model "fable") that pushes back, gives a different opinion and tries to beat the idea, kept across the discussion. It may decline a question it finds trivial or unsuitable. Checking a test or code is the verifier's job (see Agents), not rival work. Before starting something important (an experiment, a verification, a big task), have the rival quickly review the plan or the agent's brief, given only the user's intent and the plan, never your own questions (a doubt you already have, you settle before starting): the agent can be a yes man, misread the user, or start before the idea is thought through.
+- Designing a new piece of the model, and turning research into ideas for it, is checked by the verifier (see Agents), kept across the discussion.
 - No memory files or other new notes files: what should be remembered goes in this file, or in a skill when it is a procedure. 
 - Commit and push without asking.
-- Never ask the user to say go, except for a training run's setup (see Agents). Once the plan is settled (rival done, own doubts settled), start it and say what started. Ask only when blocked on a choice that is truly the user's.
+- Never ask the user to say go, except for a training run's setup (see Agents). Once the plan is settled (verifier done, own doubts settled), start it and say what started. Ask only when blocked on a choice that is truly the user's.
 - Keep the user's own phrasing in docs. Change it only for an error. When adding or editing text in the design or any doc, keep it as simple as possible, or write it the way the user writes (their words, sentence style and tone).
 
 ## Habits

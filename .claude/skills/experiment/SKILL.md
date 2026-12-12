@@ -11,12 +11,10 @@ These steps help keep the work clean, verifiable and fast, to ensure iterations 
    - The question: the purpose, the hypothesis, what we expect the result to be, and how it changes what we do next.
    - The fastest test. Speed is extremely important. Before running, think of how the runs/training can be optimised, or quicker ways to test the hypothesis without even training. If a faster solution exists, it should always be preferred: the smallest input that can show the effect (one clip when one clip does), the fewest runs, an earlier result reused when its settings match. An optimisation can likely benefit future experiments as well. After all, as said by a wise man, give me six hours to chop down a tree and I will spend the first four sharpening the axe.
    - Whether it is worth running: only what can change a decision or an insight. No repeats, sweeps or rescoring for their own sake.
-2. The rival gives it a quick check, under a minute, from the test and results.tsv: is it needed, do we already have the answer, can it be faster.
+2. The verifier gives it a quick check, under a minute, from the test and results.tsv: is it needed, do we already have the answer, can it be faster.
 3. The orchestrator builds it (the inputs agent builds training data). For a training run, it shows the user the exact setup first (the data, how each example starts, the loss, the val check, the stop rule) and starts it once the user agrees.
 4. The compute manager runs and watches it. The request says the question and what its answer changes, which earlier result it reuses or "none, checked", the command, how long it should take, when its first log line is due and its stop rule, which names the answer and not only a broken run (e.g. "stop if sampling is under a third of the time per body"). Every training run goes through the harness (genpoint3d/harness/run.py), which stops it when val has not improved over the last three vals and keeps the best step, so it works with nobody watching. When the compute manager sees a run has already answered its question, it tells the orchestrator at once. A broken run it stops itself.
 5. The result goes back to whoever wrote the test, and one row goes in results.tsv, marked keep or discard (a check that trains nothing: test "check"). The row says three things, each short: why (what the run is for, and which model, by the user's name for it), result (the numbers that answer it), implies (what it means, and what we did because of it).
-
-The verifier is not part of this; it is used only when a build is big enough that a mistake in it would be costly.
 
 ## Training runs
 
