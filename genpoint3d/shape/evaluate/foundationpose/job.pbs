@@ -1,7 +1,7 @@
 #!/bin/bash
 # Step 3 check: FoundationPose in place of the look on Kubric val clips (true inputs, tracking), read into our tracks and scored by the harness (OUT/scores.json).
 # qsub -v "OUT=$HOME/scratch/genpoint3d/outputs/foundationpose_kubric1,SCORE=000000" genpoint3d/shape/evaluate/foundationpose/job.pbs
-# Install first: qsub -N fpose_install -l select=1:ncpus=16:mem=64gb -l walltime=01:30:00 -v CMD="deactivate; module load cuda/12.2.2; bash genpoint3d/shape/evaluate/foundationpose/install.sh" scripts/run.pbs
+# Install first: qsub -N fpose_install -l select=1:ncpus=16:mem=64gb -l walltime=01:30:00 -v CMD="deactivate; module load gcc/11.2.0 cuda/12.2.2; bash genpoint3d/shape/evaluate/foundationpose/install.sh" scripts/run.pbs
 #PBS -N foundationpose
 #PBS -l select=1:ncpus=16:ngpus=1:mem=64gb
 #PBS -l walltime=02:00:00

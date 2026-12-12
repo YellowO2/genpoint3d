@@ -13,9 +13,12 @@ export TORCH_CUDA_ARCH_LIST=${ARCH:-8.0} MAX_JOBS=${JOBS:-16}
 source $V/bin/activate
 pip install -q --upgrade pip setuptools wheel ninja
 pip install -q torch==2.4.0 torchvision==0.19.0 --index-url https://download.pytorch.org/whl/cu121
-pip install -q -r $REPO/requirements.txt pybind11 gdown
+printf "torch==2.4.0\ntorchvision==0.19.0\n" > $SRC/pins.txt
+pip install -q -r $REPO/requirements.txt pybind11 gdown -c $SRC/pins.txt
+python -c "import torch; assert torch.__version__.startswith('2.4.0'), torch.__version__"
 echo "=== python deps in"
 command -v nvcc >/dev/null || { echo "no nvcc: load a CUDA module"; exit 1; }
+[ "$(g++ -dumpversion | cut -d. -f1)" -ge 11 ] || { echo "g++ $(g++ -dumpversion): load gcc/11.2.0"; exit 1; }
 build() {
   python -c "import $1" 2>/dev/null && return
   pip install -v --no-build-isolation $2 > $SRC/$1_build.log 2>&1 || { grep -n -i -E "error|fatal" $SRC/$1_build.log | head -40; exit 1; }
