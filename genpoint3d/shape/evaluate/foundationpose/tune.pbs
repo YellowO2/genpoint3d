@@ -28,7 +28,7 @@ cd $CODE
 source $R/venvs/foundationpose/bin/activate
 for M in $MESHES; do
   IMAGINED=$([ $M = imagined ] && echo "--imagined $MADE" || true)
-  PYTHONPATH=$R/foundationpose_src/FoundationPose:$CODE python -m genpoint3d.shape.evaluate.foundationpose.tune ${TRAIN:+--train $(printf "$R/look_kubric/%s " $TRAIN)} \
+  PYTHONPATH=$R/foundationpose_src/FoundationPose:$CODE python -m genpoint3d.shape.evaluate.foundationpose.${SCRIPT:-tune} ${TRAIN:+--train $(printf "$R/look_kubric/%s " $TRAIN)} \
     --val $(printf "$R/look_kubric/%s " $VAL) --gso $R/data/gso $IMAGINED --steps $STEPS --every $EVERY --lr $LR ${MINUTES:+--minutes $MINUTES} ${MUST_FALL:+--must-fall $MUST_FALL} --out $OUT/$M
 done
 echo "=== FP TUNE DONE ==="
