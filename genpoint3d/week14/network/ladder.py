@@ -54,21 +54,6 @@ def pose_report(errors):
                   f"over 5 cm {np.mean(move[mask] > 5):4.0%}", flush=True)
 
 
-def tracks(clip, truth, mj, poses):
-    world = transform(clip.query_xyz, np.linalg.inv(truth.world_to_cam[0]))
-    px = np.floor(clip.query_xy).astype(int)
-    label = mj.seg[clip.query_t, px[:, 1], px[:, 0]]
-    out = np.repeat(world[None], clip.length, 0)
-    for k, b in enumerate(mj.drawn):
-        rows = np.flatnonzero(label == mj.segment[b])
-        if not len(rows):
-            continue
-        at = poses[clip.query_t[rows], k]
-        local = np.einsum("nji,nj->ni", at[:, :3, :3], world[rows] - at[:, :3, 3])
-        out[:, rows] = np.einsum("tij,nj->tni", poses[:, k, :3, :3], local) + poses[:, None, k, :3, 3]
-    return transform(out, truth.world_to_cam[0])
-
-
 def seen_bodies(mj, T):
     return np.array([[binary_erosion(mj.seg[t] == mj.segment[b]).sum() >= MIN_POINTS for b in mj.drawn] for t in range(T)])
 
@@ -223,8 +208,6 @@ def scored(args, path):
         rows[how] = at_scale_one(pred, truth)
         d_arm, d_guess = near(pred)[hidden], near(guess)[hidden]
         nearer[how] = (int((d_arm < d_guess).sum()), int((d_arm > d_guess).sum()), int(hidden.sum()))
-    if mj:
-        rows["true poses"] = at_scale_one(tracks(clip, truth, mj, true_pose), truth)
     print(path.name, {k: round(v["moving_seen"], 3) for k, v in rows.items()}, flush=True)
     return path.name, rows, errors, nearer
 
