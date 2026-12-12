@@ -46,10 +46,11 @@ def main(tracker):
     p.add_argument("clips", nargs="+", type=Path, help="clip folders written by look.prep")
     p.add_argument("--gso", required=True)
     p.add_argument("--imagined", type=Path, help="folder of imagined meshes written by evaluate.imagined; none: the true meshes")
+    p.add_argument("--refiner", help="FoundationPose's refiner fine-tuned by its tune; none: as released")
     p.add_argument("--out", required=True, type=Path)
     args = p.parse_args()
     (args.out / "rolled").mkdir(parents=True, exist_ok=True)
-    track_clip = tracker(args.out)
+    track_clip = tracker(args)
     for folder in args.clips:
         saved = clip_arrays(str(folder))
         rolled = track_clip(saved, meshes(saved, args.gso, args.imagined and args.imagined / f"{folder.name}.npz"))

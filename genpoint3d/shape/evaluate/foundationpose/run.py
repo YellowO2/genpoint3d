@@ -28,9 +28,12 @@ def tracked(saved, k, mesh, est):
     return {"poses": poses, "looked": good}
 
 
-def tracker(out):
+def tracker(args):
     logging.getLogger().setLevel(logging.WARNING)
     est = None
+    refiner = PoseRefinePredictor()
+    if args.refiner:
+        refiner.model.load_state_dict(torch.load(args.refiner))
 
     def track_clip(saved, meshes):
         nonlocal est
@@ -38,7 +41,7 @@ def tracker(out):
         for k, mesh in meshes.items():
             if est is None:
                 est = FoundationPose(model_pts=mesh.vertices, model_normals=mesh.vertex_normals, mesh=mesh, scorer=ScorePredictor(),
-                                     refiner=PoseRefinePredictor(), glctx=dr.RasterizeCudaContext(), debug_dir=str(out / "debug"))
+                                     refiner=refiner, glctx=dr.RasterizeCudaContext(), debug_dir=str(args.out / "debug"))
             rolled[k] = tracked(saved, k, mesh, est)
         return rolled
     return track_clip

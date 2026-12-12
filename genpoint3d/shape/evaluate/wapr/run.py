@@ -9,7 +9,7 @@ from wapr.tracking import track_many_categories_many_instances
 from genpoint3d.shape.evaluate.released import depth_of, first_sight, main, start_pose, to_world
 
 
-def tracker(out):
+def tracker(args):
     est = WAPREstimator(device="cuda:0")
 
     def track_clip(saved, meshes):
