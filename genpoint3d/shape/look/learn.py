@@ -15,7 +15,8 @@ from genpoint3d.shape.learn.LearnSettings import LearnSettings
 from genpoint3d.shape.learn.main import learn
 from genpoint3d.shape.learn.StageExamples import StageExamples
 from genpoint3d.shape.load_stage import load_stage
-from genpoint3d.shape.look.LookExamples import LookExamples, clip_arrays
+from genpoint3d.shape.look.LookExamples import LookExamples
+from genpoint3d.shape.look.rollout import clip_arrays
 from genpoint3d.shape.look.main import attach, look_conditions, look_losses, look_start, looked, turn_distance
 from genpoint3d.shape.ShapeLayers import ShapeLayers
 from genpoint3d.shape.tools.cubes import GRID

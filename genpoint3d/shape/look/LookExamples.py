@@ -1,8 +1,5 @@
 """Step 3 look data: one body in one frame, its true pose and speed played wrong by a drawn error, the inputs the look gets and what it should answer."""
 
-from functools import lru_cache
-from pathlib import Path
-
 import numpy as np
 import torch
 from scipy.ndimage import binary_erosion
@@ -15,6 +12,7 @@ from genpoint3d.shape.Body import FEATURE_SIZE, Body
 from genpoint3d.shape.Cube import Cube
 from genpoint3d.shape.EmptyCells import RESOLUTION
 from genpoint3d.shape.FrameEmpty import FrameEmpty
+from genpoint3d.shape.look.rollout import clip_arrays
 from genpoint3d.shape.tools.cubes import GRID
 from genpoint3d.shape.tools.stage_input import image_inputs, stage_input
 from genpoint3d.shape.tools.true_mesh import true_mesh
@@ -24,12 +22,6 @@ LARGE_SHARE, LARGE_TURN_DEG = 0.3, (30.0, 180.0)
 SPEED_NOISE, SPIN_NOISE = 0.1, 0.5
 CUBE_MARGIN = 1e-3
 ERRORS = ("mixed", "small", "large")
-
-
-@lru_cache(maxsize=None)
-def clip_arrays(folder):
-    folder = Path(folder)
-    return {name: np.load(folder / f"{name}.npy", mmap_mode="r") for name in ("frames", "depth", "seg")} | dict(np.load(folder / "bodies.npz"))
 
 
 def turn_about(rng, angle_deg):

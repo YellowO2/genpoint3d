@@ -12,7 +12,8 @@ from torch.utils.data import DataLoader
 from genpoint3d.shape.learn.val_loss import val_loss
 from genpoint3d.shape.load_stage import load_stage
 from genpoint3d.shape.look.learn import VAL_ITEMS, VAL_SEED, spread
-from genpoint3d.shape.look.LookExamples import LookExamples, clip_arrays
+from genpoint3d.shape.look.LookExamples import LookExamples
+from genpoint3d.shape.look.rollout import clip_arrays
 from genpoint3d.shape.look.main import attach, look_conditions, look_losses, look_start, looked, turn_distance, turn_of
 from genpoint3d.shape.ShapeLayers import CHANNELS, ShapeLayers
 

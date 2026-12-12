@@ -1,6 +1,7 @@
 """Step 3 look over a whole clip: each body found once at its first sight, then every frame its pose played on and looked at."""
 
 import argparse
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -8,9 +9,15 @@ from scipy.ndimage import binary_erosion
 from scipy.spatial.transform import Rotation
 
 from genpoint3d.shape.Body import FEATURE_SIZE
-from genpoint3d.shape.look.LookExamples import clip_arrays
 from genpoint3d.shape.tools.cubes import GRID
 from genpoint3d.shape.tools.true_mesh import true_mesh
+
+
+@lru_cache(maxsize=None)
+def clip_arrays(folder):
+    folder = Path(folder)
+    return {name: np.load(folder / f"{name}.npy", mmap_mode="r") for name in ("frames", "depth", "seg")} | dict(np.load(folder / "bodies.npz"))
+
 
 def seen_points(saved, k, t):
     K, depth = saved["intrinsics"], np.asarray(saved["depth"][t])
