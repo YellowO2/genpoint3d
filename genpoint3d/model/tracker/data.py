@@ -110,4 +110,5 @@ def example(name, points, device):
     segment = saved["segment"][i].long()
     moves = torch.zeros(int(segment.max()) + 1, dtype=torch.bool)
     moves[segment[(traj[:, i] - anchor[i]).norm(dim=-1).amax(0) > STATIC_M]] = True
-    return batch, target[None].to(device), (weight / weight.mean())[None].to(device), torch.where(moves[segment], segment, 0).to(device)
+    centre = (saved["centre_metric"][:, i].float() / s["unit"] / TRAJ_SCALE_DISP)[None].to(device)
+    return batch, target[None].to(device), (weight / weight.mean())[None].to(device), torch.where(moves[segment], segment, 0).to(device), centre

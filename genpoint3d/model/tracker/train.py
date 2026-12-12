@@ -45,7 +45,7 @@ def matched(paths, member, target, weight, segment):
     return objects[torch.from_numpy(chosen).to(segment.device)], torch.from_numpy(slots).to(segment.device)
 
 
-def losses(paths, member, objectness, target, weight, segment):
+def losses(paths, member, objectness, centres, target, weight, segment, centre):
     objects, slots = matched(paths, member, target, weight, segment)
     S = objectness.shape[1]
     slot_of = torch.full_like(segment, S)
@@ -58,8 +58,9 @@ def losses(paths, member, objectness, target, weight, segment):
     is_object = torch.zeros(S, device=segment.device)
     is_object[slots] = 1.0
     object_loss = F.binary_cross_entropy_with_logits(objectness[0], is_object)
+    centre_loss = (centres[0, :, slot_of[i]] - centre[0][:, i]).norm(dim=-1).mean() if len(i) else centres.sum() * 0
     right = (member[0].argmax(-1) == slot_of).float().mean()
-    return path_loss + member_loss + object_loss, (path_loss.item(), member_loss.item(), object_loss.item(), right.item())
+    return path_loss + member_loss + object_loss + centre_loss, (path_loss.item(), member_loss.item(), object_loss.item(), centre_loss.item(), right.item())
 
 
 class Model:
@@ -73,10 +74,10 @@ class Model:
         return torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.device.type == "cuda")
 
     def train_step(self, name):
-        batch, target, weight, segment = example(name, POINTS, self.device)
+        batch, target, weight, segment, centre = example(name, POINTS, self.device)
         with self.autocast():
-            paths, member, objectness = run(self.net, batch)
-        loss, parts = losses(paths, member, objectness, target, weight, segment)
+            paths, member, objectness, centres = run(self.net, batch)
+        loss, parts = losses(paths, member, objectness, centres, target, weight, segment, centre)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(self.net.parameters(), GRAD_CLIP)
         self.optimiser.step()
@@ -96,7 +97,7 @@ class Model:
         tracked = torch.nonzero(near(s, anchor, query_t))[:, 0]
         batch = clip_inputs(s, self.device) | point_inputs(s, anchor[tracked], query_t[tracked], torch.from_numpy(clip.query_xy).float()[tracked], self.device)
         with self.autocast():
-            paths, member, _ = run(net, batch)
+            paths, member, _, _ = run(net, batch)
         slot = member[0].argmax(-1)
         on = slot < paths.shape[3]
         path = torch.zeros(T, len(tracked), 3, device=self.device)
@@ -149,7 +150,7 @@ def main():
         if step == args.steps or step - best["step"] >= 3 * args.eval_every:
             log["stopped"] = step
         (out / "log.json").write_text(json.dumps(log))
-        print(f"step {step}  loss path/member/object/member right {entry['loss']}  val number {val_number(entry):.4f}  train {entry['train_s']:.0f} s  "
+        print(f"step {step}  loss path/member/object/centre/member right {entry['loss']}  val number {val_number(entry):.4f}  train {entry['train_s']:.0f} s  "
               f"val {entry['val_s']:.0f} s\n" + table({args.run: entry["summary"]}), flush=True)
         if "stopped" in log:
             print(f"stopped at step {step}: best val {val_number(best):.4f} at step {best['step']} kept in {out / 'model.pt'}", flush=True)

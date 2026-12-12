@@ -71,4 +71,4 @@ class Slots(nn.Module):
             points = (self.point_key(id_card) + self.point_pos(anchor)).float()
             member = torch.einsum("bnd,bnsd->bns", points, keys) / self.dim ** 0.5
             member = torch.cat([member, self.none.expand(*member.shape[:2], 1)], -1)
-            return carried(R, c, anchor.float(), query_t), member, self.objectness(h.mean(1)).float()[..., 0]
+            return carried(R, c, anchor.float(), query_t), member, self.objectness(h.mean(1)).float()[..., 0], c / TRAJ_SCALE_DISP
