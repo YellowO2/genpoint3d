@@ -82,6 +82,8 @@ results.tsv           — every run and check
 
 The Mac is for editing and git only; a real model on its CPU once crashed it. How to use the laptop, NSCC and the mini PC is in the omen, nscc and mini skills (~/projects/compute, shared by all projects); this project's own paths there are in the machines skill.
 
+Whatever is set up on one GPU machine (a venv, weights, data) is set up on the others too (both NSCC accounts, the laptop), so runs can spread over all of them.
+
 ## Rules
 
 - Speed is most important. Our main philosophy is to be as efficient as possible. We want to prefer actions that can acheive our goal the fastest, or typical work smart not hard.
