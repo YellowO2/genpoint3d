@@ -699,3 +699,20 @@ How: two sonnet agents in parallel (web, arXiv, gh); DynamicPose TeX and RoPT's 
 - Not found: any paper that retrains FoundationPose's own refiner on larger perturbations. Moving6DPoSe is a dataset without FoundationPose numbers.
 
 Verdict: the gains all come from what goes around a frozen FoundationPose (start pose from a 2D track and depth plus a motion prior, several rotation candidates, loss check and re-registration), except WAPR, whose weights are not out. The largest motion tested in RoPT (16x, 23 mm / 6 deg per frame) is far below our 20 to 70 cm frames; DynamicPose's frame rate, so its motion per frame, not checked.
+
+## Search: an existing model for design B, slots with a rigid pose per frame and point membership (2026-12-13)
+
+Question: is there a model (2021-2026) that takes video with depth and camera, has a fixed set of object queries (no masks in, true objects only as training targets), and gives per query an object flag, a rigid 6-DoF pose per frame and which query each point belongs to; trained on Kubric, scored as a 3D tracker; objects entering later.
+
+How: four Sonnet agents in parallel (slot models on MOVi; rigid scene flow and motion segmentation; DETR query trackers and multi-object 6D pose; object-level 4D), web and arXiv search, GitHub API. TeX fetched for sm4rt, mose3, ricola, sire, raft3d, motpose, poet, motr, pftrack, savipp, unislot, opple, dynavol. SM4RT and MoSE3 method and main tables checked in the TeX by the papers agent; repos and licences checked on GitHub.
+
+Found:
+- None does all of it. Closest: SM4RT (2607.22534): N learned motion tokens, each a twist per frame, plus sparse per-pixel weights; Kubric first; TAPVid-3D minival ADT APD 40.6; train.py and weights, CC BY-NC. Lacks given depth, late entry, objectness, object labels.
+- MoSE3 (2610.03716): per-pixel SE(3) by a differentiable Horn fit weighted by a rigidity embedding; objects by HDBSCAN after; Art-Kubric data with per-object SE(3); inference only.
+- RICOLA (2611.37520): K = 10 slots group given 3D tracks, self-supervised, no pose head.
+- MOTPose (2403.09309): DETR queries with an object flag and 6D pose per frame, Hungarian matching; RGB, class-specific, no identity; no code.
+- MOTR, PF-Track: track queries plus detect queries for births; 2D boxes, or 3D boxes with yaw.
+- Slot models on MOVi (SAVi++, UniSlot): masks, active flags, no 3D pose.
+- Per-video fits with rigid motions and membership: DynMF2, 4D Primitive-Mache, OVOW, PRC4D (abstracts only).
+
+Not checked: VITA, Mask2Former-VIS, SeqFormer, DVIS, GenVIS, CTVIS (2D masks); MOTRv2, MeMOTR, CO-MOT, TrackFormer, MUTR3D, Sparse4D v3, 3DMOTFormer; OSRT, DyMON, uOCF, Neural Assets, DORSal, VideoSAUR, SOLV; Gojcic 2021, Multi-Body Neural Scene Flow, MultiBodySync beyond snippets; SM4RT appendix and code; MoSE3 speed; SM4RT's Kubric-Rigid table re-read.

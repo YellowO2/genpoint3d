@@ -10,6 +10,8 @@ Last searched: 11 Dec 2026 (searches.md, "Search: closest projects" and "Search:
 
 | project | paper | what it already does like us | what it does not do | code and weights |
 | --- | --- | --- | --- | --- |
+| SM4RT | arXiv 2607.22534, sm4rt/ | N learned motion tokens, each a rigid twist per frame over the clip, plus sparse per-pixel weights over them; Kubric-first training; TAPVid-3D minival ADT AJ 32.5, APD 40.6 | RGB only (own depth and camera); weights on the source frame only, so no late objects; no objectness, no object labels | train.py and weights out, CC BY-NC 4.0 (wzzheng/SM4RT); 1.38B, 2.9 s per clip |
+| MoSE3 | arXiv 2610.03716, mose3/ | per-pixel SE(3) over the clip from tracks plus a rigidity embedding, by a differentiable weighted Horn fit; objects by HDBSCAN after; Art-Kubric data with per-object SE(3) truth | RGB only; no object list; one query frame | inference and weights out, BSD-3; no training code; data CC BY-NC 4.0 |
 | 4DAnything | arXiv 2612.02443, four_anything/ | video to one complete shape in the object's own frame plus a pose per frame; the shape prior (SAM 3D) sits inside the video model, attending across frames | one object at a time, mask given; no physics, no forecast; no tracking score | inference code MIT; weights out (SAM Licence, needs gated SAM 3D Objects); 24 GB for 32 frames; no training code seen |
 | Aion | arXiv 2612.15409 (9 Dec 2026), aion/ | reconstruction, 3D tracking and forecasting in one model, built by fine-tuning a pretrained 3D backbone (VGGT-Omega); TAPVid-3D full length, RGB only, median scale: ADT AJ 42.3, APD 52.8, the highest ADT number found; a forecasting test made from TAPVid-3D minival | whole clip, not frame by frame; no bodies, no hidden-side shape, no physics; hidden points not scored; 128 H100 | no code link in the paper |
 | OVOW | arXiv 2606.31388 (ECCV 2026) | one video to a scene of whole meshes per object with 6-DoF paths, written as URDF/GLB that stays stable in a physics engine; amodal completion under occlusion | a chain of ready models, no training; motion is tracked, not simulated; no mass, no forecast | code yisuanwang/OVOW |
@@ -62,12 +64,12 @@ The projects above are not repeated below.
 | --- | --- | --- | --- | --- | --- |
 | AGT | 2026-12 | amodal 4D for driving scenes | not read | no | 2612.12136 |
 | HIST3R | 2026-11 | online against offline reconstruction | arXiv | online trails offline on camera | 2611.12011, hist3r/ |
-| RICOLA | 2026-11 | groups points into rigid bodies | not read | how points become bodies | 2611.37520 |
+| RICOLA | 2026-11 | self-supervised slot attention (K = 10) groups given 3D trajectories into rigid bodies; Kubric ARI 0.73 with true tracks; pose only by refit after | arXiv; code promised | how points become bodies, no pose head | 2611.37520, ricola/ |
 | BAT3R | 2026-10 | long-sequence reconstruction with a classical back end | arXiv | feed-forward front, BA back | 2610.16330, ttt3r/ |
 | Complet4R | 2026-03 | full geometry every frame from VGGT, scored by APD | CVPR 2026; code promised | closest scored rival on hidden parts | 2603.27300 |
 | TTT3R | 2025-09 | test-time training for long sequences | code out | long-video data point | 2509.26645, ttt3r/ |
 | VGGT-Long | 2025-07 | VGGT in chunks for long video | code out | 8 GB option | 2507.16443, ttt3r/ |
-| SIRE | 2025-03 | rigid groups from tracks | not read | how points become bodies | 2503.07739 |
+| SIRE | 2025-03 | 2D tracks lifted to a per-track SE(3) path with rigidity weights; trained on CO3D | arXiv; no repo found | per track, no objects | 2503.07739, sire/ |
 | D4RT | 2026 | query-decoder 4D model, over 1B parameters, private data; TAPVid-3D first 48 frames AJ 21.2, APD 28.3 (ADT 24.0, 31.9), as copied in ARROW's table | DeepMind; no code or weights | numbers secondhand, 48 frames only | - |
 | SM4RT, pi^4, 4RROW, V-DPM, TraceAnything, Any4D, Track4World, TrackCraft3R | 2025-26 | 4D and tracking models that report TAPVid-3D, WorldTrack or Kubric | named only | not read | - |
 | Occupancy world models (SparseWorld, DIO, UNO) | 2025 | a grid per frame for driving | not read | no: heavy, no point identity | 2510.17482 |
@@ -167,6 +169,15 @@ The projects above are not repeated below.
 
 | name | date | what it is | trust | verdict | link |
 | --- | --- | --- | --- | --- | --- |
+| MOTPose | 2024-03 | RGB video, DETR queries (20 to 30), Hungarian matching, each query a class (no-object included) and 6D pose per frame, 8-frame temporal fusion; YCB-V AUC ADD-S 91.2 at 30 fps | ICRA 2024; no code found | queries to object flag and pose; class-specific, no identity over frames | 2403.09309, motpose/ |
+| PF-Track | 2023-02 | online query tracker: track queries kept, detection queries added each frame, past and future reasoning; 3D boxes with yaw; nuScenes val AMOTA 0.479 | CVPR 2023; code out (TRI-ML/PF-Track) | how new objects are born with queries | 2302.03802, pftrack/ |
+| MOTR | 2021-05 | track queries carried frame to frame, detect queries give births, tracklet-aware label assignment; 2D boxes | ECCV 2022; code out | the birth mechanism | 2105.03247, motr/ |
+| PoET | 2022-11 | single-image 6D pose, queries from a detector's boxes | CoRL 2022; code out | not slots, no video | 2211.14125, poet/ |
+| UniSlot | 2026-06 | recurrent slots with an active flag, 2D position and scale, masks; MOVi-C and MOVi-E | arXiv; code out (AmauryWEI/unislot) | objectness flag on slots; no 3D pose | 2606.23436, unislot/ |
+| SAVi++ | 2022-06 | slots over video with depth as target; MOVi-E mIoU 47.1; needs first-frame boxes | Google, Apache-2.0 | masks only | 2206.07764, savipp/ |
+| RAFT-3D | 2020-12 | two RGB-D frames to a dense SE(3) field with rigid-motion embeddings; FlyingThings3D EPE 0.062 | BSD-3, code out | two frames only | 2012.00726, raft3d/ |
+| DynMF2, 4D Primitive-Mache, OVOW, PRC4D | 2025-26 | per-video fits that give rigid motions with membership or per-object 6-DoF paths | arXiv | per video, not learned; abstracts only | 2611.34931, 2512.16564, 2606.31388, 2611.32396 |
+| OPPLE, DynaVol, SegAnyMo | 2023-25 | yaw-only objects; per-scene volumes; motion masks | various | no | 2403.03730, 2305.00393, 2503.22268 |
 | RoPT | 2026-10 | frozen FoundationPose plus EdgeTAM masks, a GTSAM kinematic factor graph with pose hypotheses, lighting fit, loss check (score, or a jump over 50 mm / 15 deg) and MASt3R re-localization; RGB-D | arXiv, code "will be released" | holds on large motion: YCBInEOAT 16x frames skipped (23 mm / 5.8 deg per frame) ADD/ADD-S 90.9/94.6 vs FoundationPose 38.9/42.0, FoundationPose++ 67.4/79.6 (tab:ycbineoat-cmp); 53.7 vs 23.3 ms | 2610.28962, ropt/source |
 | DynamicPose | 2025-08 | FoundationPose made robust to fast motion, no retraining: crop moved by VIO, start translation from a 2D box tracker plus median depth, Kalman filter on rotation with 1 or 3 candidates per axis, hierarchical refinement with FoundationPose's refiner; RGB-D | arXiv; code out, GPL-3.0, FoundationPose weights | own Isaac Sim test (13 YCB, over 1.5 m/s, 3 rad/s): ADD-S/ADD 88.9/75.8 vs FoundationPose 17.1/16.0; about 10 Hz on a 3060 | 2508.11950, dynamicpose/source |
 | NovaSplat | 2026-10 | model-free 6D detection: 3DGS onboarding from a phone video, differentiable refinement; BOP-H3 APH3 0.495, 25.6 s | WACV 2027, code out | second on BOP-H3, single image | 2610.13309 |
