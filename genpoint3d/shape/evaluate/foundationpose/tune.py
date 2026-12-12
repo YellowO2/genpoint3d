@@ -136,7 +136,7 @@ def main():
     train, rng = Bodies(args.train, args.gso, args.imagined), np.random.default_rng(1)
     optimiser = torch.optim.Adam(refiner.model.parameters(), lr=args.lr)
     refiner.model.requires_grad_(True)
-    seen, began, start_loss = [], time.time(), best[0]
+    seen, began, start_loss, best_step = [], time.time(), best[0], 0
     for step in range(1, args.steps + 1):
         each, _, _ = losses(refiner, batch(train, refiner, glctx, train.draw(rng, BATCH)))
         optimiser.zero_grad()
@@ -148,9 +148,12 @@ def main():
             report(f"step {step} ({(time.time() - began) / step:.2f} s a step) train loss {np.mean(seen):.4f}, val", result)
             seen = []
             if result[0] < best[0]:
-                best = result
+                best, best_step = result, step
                 torch.save(refiner.model.state_dict(), args.out / "refiner_best.pt")
                 print(f"step {step}: saved", flush=True)
+            if step - best_step >= 3 * args.every:
+                print(f"step {step}: val has not improved over the last three vals", flush=True)
+                break
         if time.time() - began > 60 * args.minutes:
             print(f"step {step}: {args.minutes} minutes up", flush=True)
             break
