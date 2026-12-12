@@ -7,7 +7,7 @@ THRESHOLDS = (1, 2, 4, 8, 16)
 SHORT_SIDE = 256
 STATIC_M = 0.02
 SHORT_S = 1.0
-MASKS = ("static", "moving_seen", "moving_hidden_short", "moving_hidden_long", "hidden_pooled")
+MASKS = ("static", "moving_seen", "moving_hidden", "moving_hidden_short", "moving_hidden_long", "hidden_pooled")
 OFFICIAL = ("hidden_pooled",)
 FULL = ("aj", "oa", "apd_official")
 INPUTS = ("true", "estimated")
@@ -75,7 +75,7 @@ def masks(truth, world):
     seen = truth.visible & given_frames(truth)
     ref, _ = sightings(seen)
     short = np.abs(np.arange(len(seen))[:, None] - ref) <= SHORT_S * truth.fps
-    return {"static": static, "moving_seen": ~static & seen, "moving_hidden_short": ~static & ~seen & short,
+    return {"static": static, "moving_seen": ~static & seen, "moving_hidden": ~static & ~seen, "moving_hidden_short": ~static & ~seen & short,
             "moving_hidden_long": ~static & ~seen & ~short, "hidden_pooled": ~truth.visible & given_frames(truth)}
 
 
