@@ -40,7 +40,7 @@ Read 8 Dec 2026 through a page reader (GitHub raw pages, summarised by a small m
 
 As used and measured by us (12 Dec 2026; rows in results.tsv)
 
-- In our code (genpoint3d/shape/ShapeLayers.py): the latent is 16^3 cells with 8 channels, so 4,096 tokens of width 1024. The denoiser is kept frozen; a control branch per stage (coarse, fine) is what is trained. Conditions: the seen points voxelised in the body's cube and encoded, the seen and known-empty masks, crop tokens. The flow loss draws its time as sigmoid(randn + 1), so mostly high noise: the frozen denoiser does little in one step at low noise.
+- In our code (genpoint3d/model/shape/ShapeLayers.py): the latent is 16^3 cells with 8 channels, so 4,096 tokens of width 1024. The denoiser is kept frozen; a control branch per stage (coarse, fine) is what is trained. Conditions: the seen points voxelised in the body's cube and encoded, the seen and known-empty masks, crop tokens. The flow loss draws its time as sigmoid(randn + 1), so mostly high noise: the frozen denoiser does little in one step at low noise.
 - Shape on 28 Kubric val bodies, never-seen-side chamfer: our fine-tune at step 5,000 gives 0.058 with true depth and 0.253 with Depth Pro 2 depth. Estimated depth costs far more here than in their Table 4a, where the depth is fitted to truth first.
 - Its grid is 64^3, about 1.5 cm and 2 degrees on a 1 m body: good for shape, coarse for a body's pose.
 - A pose head on its fine stage's tokens, taught 2,000 steps, corrected nothing on seen frames (rows look_first, look_sees_latent, look_new_only). The cause was not found when this was written.

@@ -32,7 +32,7 @@ Access:
 TAPVid-3D clips to ADT (adt_utils.py, generate_adt.py):
 - A clip name is <sequence>_<chunk>, e.g. Apartment_release_clean_seq140_3. adt_v1v2_mappings.py maps the sequence to the real folder, "Apartment_release_clean_seq140" to "Apartment_release_clean_seq140_M1292", Lite ones to "..._61283".
 - Frames: N_FRAMES = 300; the chunk is timestamps_ns[chunk*300 : (chunk+1)*300] of the RGB stream "214-1" (device 0), after dropping timestamps outside the ground truth's start and end. So the clip is frames 300*chunk to 300*chunk+299 of the 30 fps RGB stream, 10 s. Rendered at 512 x 512, focal 280 (constants in adt_utils.py).
-- The real names of our 12 clips are the ones in genpoint3d/harness/splits/adt.txt, so the original sequences are fully identified; the same 12 are in tapvid3d_splits.py MINIVAL_FILES.
+- The real names of our 12 clips are the ones in genpoint3d/data/splits/adt.txt, so the original sequences are fully identified; the same 12 are in tapvid3d_splits.py MINIVAL_FILES.
 - The generator downloads only the main_vrs, main_groundtruth, segmentation and depth files (README: "-d 0 6 7 8"), so the camera, depth, masks, object poses and the skeleton in main_groundtruth are all there for the same frames.
 
 For our design

@@ -31,7 +31,7 @@ TAPVid-3D, real video with estimated depth (TAPIP3D, Table 1), far harder: TAPIP
 
 4D reconstruction on Kubric (dense, Sim(3)-aligned, so it favours them): 4RC APD 85.44, V-DPM 71.12, TraceAnything 59.98, St4RTrack 50.65. Use it for the scale of the number, not the gap. sota2.com reports 4RC at 55.38; don't cite it.
 
-The metric (TAPIP3D `evaluation/tapvid3d_metrics.py`, ours in `genpoint3d/train/tools/metrics.py`): the share of points within 1, 2, 4, 8, 16 px thresholds back-projected into 3D by depth (a far point gets a larger tolerance), averaged: APD3D. AJ3D also needs visibility right, so APD is always at or above AJ. Scored after a global median rescale, as TAPIP3D does.
+The metric (TAPIP3D `evaluation/tapvid3d_metrics.py`, ours in `genpoint3d/week14/train/tools/metrics.py`): the share of points within 1, 2, 4, 8, 16 px thresholds back-projected into 3D by depth (a far point gets a larger tolerance), averaged: APD3D. AJ3D also needs visibility right, so APD is always at or above AJ. Scored after a global median rescale, as TAPIP3D does.
 
 ## 3D forecasting
 

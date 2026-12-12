@@ -17,11 +17,11 @@ TAPIP3D (`tapip3d/repo`)
 
 TAPVid-3D, real video with estimated depth (TAPIP3D, Table 1), far harder: TAPIP3D AJ3D 18.8 / APD3D 27.4, DELTA 17.8 / 26.3, CoTracker3 + M-SaM 17.3 / 25.9.
 
-The metric (TAPIP3D `evaluation/tapvid3d_metrics.py`, ours in `genpoint3d/train/tools/metrics.py`): the share of points within 1, 2, 4, 8, 16 px thresholds back-projected into 3D by depth (a far point gets a larger tolerance), averaged: APD3D. AJ3D also needs visibility right, so APD is always at or above AJ. Scored after a global median rescale, as TAPIP3D does.
+The metric (TAPIP3D `evaluation/tapvid3d_metrics.py`, ours in `genpoint3d/week14/train/tools/metrics.py`): the share of points within 1, 2, 4, 8, 16 px thresholds back-projected into 3D by depth (a far point gets a larger tolerance), averaged: APD3D. AJ3D also needs visibility right, so APD is always at or above AJ. Scored after a global median rescale, as TAPIP3D does.
 
 For our design
 
-Source of our metric and Kubric data. Pixel thresholds are defined at a 256 px short side, which our scoring must copy (see docs/design.md and genpoint3d/harness/score.py).
+Source of our metric and Kubric data. Pixel thresholds are defined at a 256 px short side, which our scoring must copy (see docs/design.md and genpoint3d/evaluate/score.py).
 
 How much was read
 

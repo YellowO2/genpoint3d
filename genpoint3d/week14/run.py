@@ -1,44 +1,23 @@
 import argparse
 import importlib
 import json
-import random
 import time
-from pathlib import Path
 
 import numpy as np
 import torch
 
 from genpoint3d.data.clips import MODES, check_inputs, split, stream
-from genpoint3d.evaluate.score import INPUTS, gaps, mean, paired, score, summary, table, unscored_line
+from genpoint3d.evaluate.score import INPUTS, OUTPUTS, SEED, gaps, mean, paired, scored, seed_everything, summary, table, unscored_line
 
-SEED = 0
 STEPS = 2000
 EVAL_EVERY = 200
 PATIENCE = 3
 VAL_ON = ("static", "moving_seen", "moving_hidden")
-OUTPUTS = Path("outputs")
 TRAIN_INPUT = "true"
-
-
-def seed_everything():
-    random.seed(SEED)
-    np.random.seed(SEED)
-    torch.manual_seed(SEED)
 
 
 def build(module):
     return importlib.import_module(module).Model()
-
-
-def predicted(model, clip):
-    pred, visible = model.predict(clip)
-    if pred.shape[0] != clip.length or visible.shape != pred.shape[:2]:
-        raise ValueError(f"{clip.name}: {pred.shape} tracks and {visible.shape} visibility answered, {clip.length} frames asked")
-    return pred, visible
-
-
-def scored(model, clip, truth, setting, with_official):
-    return score(*predicted(model, clip), clip.world_to_cam, truth, setting, with_official)
 
 
 def val_number(entry):

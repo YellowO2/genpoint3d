@@ -1,5 +1,5 @@
 #!/bin/bash
-# qsub genpoint3d/model/prep.pbs      (COUNT train clips from 000700 that have a MOVi-F twin, and val 000000-000019, into ~/scratch/look_kubric)
+# qsub genpoint3d/inputs/look_kubric.pbs      (COUNT train clips from 000700 that have a MOVi-F twin, and val 000000-000019, into ~/scratch/look_kubric)
 #PBS -N look_prep
 #PBS -l select=1:ncpus=16:mem=64gb
 #PBS -l walltime=01:00:00
@@ -21,6 +21,6 @@ for c in $(cat genpoint3d/data/splits/train.txt); do
   if [ -f $R/movi_objects/$c.npz ]; then CLIPS="$CLIPS $c"; COUNT=$(( COUNT - 1 )); fi
   if [ $COUNT -eq 0 ]; then break; fi
 done
-echo $CLIPS | tr ' ' '\n' | sed "s|^|$R/kubric/|" | xargs -n 10 -P 16 python -m genpoint3d.model.prep --twins $R/movi_objects --out $R/look_kubric || echo "SOME CLIPS FAILED, see above"
+echo $CLIPS | tr ' ' '\n' | sed "s|^|$R/kubric/|" | xargs -n 10 -P 16 python -m genpoint3d.inputs.look_kubric --twins $R/movi_objects --out $R/look_kubric || echo "SOME CLIPS FAILED, see above"
 echo "$(ls $R/look_kubric/*/bodies.npz | wc -l) clips prepared"
 echo "=== PREP DONE ==="

@@ -33,7 +33,7 @@ class Settings(argparse.Namespace):
         p.add_argument("--init", default=None, metavar="CKPT",
                        help="start from this run's weights, by name and shape")
         p.add_argument("--fine-init", default=None,
-                       help="TAPIP3D's CNN and comparison (scripts/extract_tapip3d_finder.py)")
+                       help="TAPIP3D's CNN and comparison (genpoint3d/external/tapip3d/extract_finder.py)")
         p.add_argument("--steps", type=int, default=1000)
         p.add_argument("--batch", type=int, default=1)
         p.add_argument("--accum", type=int, default=1, help="micro-batches per optimiser step")

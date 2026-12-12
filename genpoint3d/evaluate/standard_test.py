@@ -4,8 +4,7 @@ import json
 import torch
 
 from genpoint3d.data.clips import MODES, check_inputs, split, stream, test_folder
-from genpoint3d.week14.run import OUTPUTS, scored, seed_everything
-from genpoint3d.evaluate.score import INPUTS, gaps, paired, summary, table, unscored_line
+from genpoint3d.evaluate.score import INPUTS, OUTPUTS, gaps, paired, scored, seed_everything, summary, table, unscored_line
 
 TESTS = ("quick", "full")
 REAL = {"quick": ("adt",), "full": ("minival_adt", "minival_pstudio", "minival_drivetrack")}

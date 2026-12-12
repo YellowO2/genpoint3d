@@ -2,8 +2,7 @@ import argparse
 
 from genpoint3d.evaluate.baselines import guess
 from genpoint3d.data.clips import split, stream
-from genpoint3d.week14.run import scored, seed_everything
-from genpoint3d.evaluate.score import gaps, given_frames, paired, score, summary, table, to_first_camera
+from genpoint3d.evaluate.score import gaps, given_frames, paired, score, scored, seed_everything, summary, table, to_first_camera
 from genpoint3d.week14.model import Model
 
 STATIC_FLOOR = 0.5

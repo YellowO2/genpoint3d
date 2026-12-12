@@ -35,7 +35,7 @@ import cv2
 import numpy as np
 import torch
 
-OURS = Path(__file__).resolve().parent.parent
+OURS = Path(__file__).resolve().parents[3]
 
 
 def kubric_video(raw: Path, seq: str) -> tuple[str, list[int], np.ndarray, np.ndarray]:

@@ -1,3 +1,6 @@
+import random
+from pathlib import Path
+
 import numpy as np
 import torch
 
@@ -12,6 +15,25 @@ OFFICIAL = ("hidden_pooled",)
 FULL = ("aj", "oa", "apd_official")
 INPUTS = ("true", "estimated")
 WIDTH = 26
+SEED = 0
+OUTPUTS = Path("outputs")
+
+
+def seed_everything():
+    random.seed(SEED)
+    np.random.seed(SEED)
+    torch.manual_seed(SEED)
+
+
+def predicted(model, clip):
+    pred, visible = model.predict(clip)
+    if pred.shape[0] != clip.length or visible.shape != pred.shape[:2]:
+        raise ValueError(f"{clip.name}: {pred.shape} tracks and {visible.shape} visibility answered, {clip.length} frames asked")
+    return pred, visible
+
+
+def scored(model, clip, truth, setting, with_official):
+    return score(*predicted(model, clip), clip.world_to_cam, truth, setting, with_official)
 
 
 def transform(points, pose):
