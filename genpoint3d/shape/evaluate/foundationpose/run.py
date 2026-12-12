@@ -1,7 +1,9 @@
 """Step 3 check: FoundationPose's tracking as released, model-based, in place of the look: each body started at its true pose at its first sight, then tracked on every frame it shows in, one body at a time."""
 
+import json
 import logging
 import time
+from pathlib import Path
 
 import numpy as np
 import nvdiffrast.torch as dr
@@ -43,6 +45,9 @@ def tracker(args):
     est = None
     refiner = PoseRefinePredictor()
     if args.refiner:
+        far = {name: bins["over 20 cm"] for name, bins in json.loads((Path(args.refiner).parent / "val_bins.json").read_text()).items()}
+        if far["best"]["loss"] > far["released"]["loss"]:
+            raise SystemExit(f"the tuned refiner is worse than the released one on val starts over 20 cm off, so it is not scored: {far}")
         refiner.model.load_state_dict(torch.load(args.refiner))
 
     def track_clip(saved, meshes):

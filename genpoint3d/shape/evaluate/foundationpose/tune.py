@@ -1,6 +1,7 @@
-"""Step 3 look, FoundationPose's refiner fine-tuned on imagined shapes: each body's mesh rendered at its true pose perturbed as FoundationPose trains, beside the real crop, L2 on the move and turn back to the true pose."""
+"""Step 3 look, FoundationPose's refiner fine-tuned on imagined shapes: each body's mesh rendered where tracking starts it, at its true pose of the frame before plus a little noise, beside the real crop, L2 on the move and turn back to the true pose."""
 
 import argparse
+import json
 import time
 from pathlib import Path
 
@@ -15,41 +16,54 @@ from genpoint3d.shape.evaluate.foundationpose.run import tabletop_depth_filters
 from genpoint3d.shape.evaluate.released import depth_of, meshes
 from genpoint3d.shape.look.rollout import clip_arrays
 
-PERTURB_M = np.array([0.02, 0.02, 0.05])
-PERTURB_DEG = 20.0
+NOISE_M = np.array([0.02, 0.02, 0.05])
+NOISE_DEG = 5.0
 BATCH = 16
-VAL_SAMPLES = 128
+VAL_SAMPLES = 256
+START_BINS_CM = (("under 6 cm", 0, 6), ("6-20 cm", 6, 20), ("over 20 cm", 20, np.inf))
 
 
 class Bodies:
     def __init__(self, folders, gso, imagined):
         self.saved = {folder.name: clip_arrays(str(folder)) for folder in folders}
         self.gso, self.imagined, self.prepared = gso, imagined, {}
-        self.pairs = []
+        self.pairs, self.moving_pairs = [], []
         for name, saved in self.saved.items():
             for k, mesh in meshes(saved, gso, imagined and imagined / f"{name}.npz").items():
                 centre = (mesh.vertices.max(0) + mesh.vertices.min(0)) / 2
                 centred = mesh.copy()
                 centred.vertices = centred.vertices - centre
                 self.prepared[name, k] = (centred, make_mesh_tensors(centred), compute_mesh_diameter(model_pts=centred.vertices, n_sample=10000), centre)
-                self.pairs += [(name, k, t) for t in np.flatnonzero(saved["seen"][:, k])]
-        print(f"{len(self.saved)} clips, {len(self.prepared)} bodies, {len(self.pairs)} seen body-frames", flush=True)
+                starts = [(name, k, t) for t in np.flatnonzero(saved["seen"][1:, k]) + 1]
+                self.pairs += starts
+                self.moving_pairs += starts if saved["moving"][k] else []
+        print(f"{len(self.saved)} clips, {len(self.prepared)} bodies, {len(self.pairs)} seen body-frames after the first frame, {len(self.moving_pairs)} moving", flush=True)
 
-    def draw(self, rng, count):
-        return [(*self.pairs[i], *perturbation(rng)) for i in rng.integers(len(self.pairs), size=count)]
+    def draw(self, rng, count, pairs):
+        return [(*pairs[i], *self.tracking_start(rng, *pairs[i])) for i in rng.integers(len(pairs), size=count)]
+
+    def tracking_start(self, rng, name, k, t):
+        before, now = (in_camera(self.saved[name], k, u, self.prepared[name, k][3]) for u in (t - 1, t))
+        turn, move = noise(rng)
+        return turn @ before[:3, :3] @ now[:3, :3].T, before[:3, 3] + move - now[:3, 3]
 
 
-def perturbation(rng):
+def in_camera(saved, k, t, centre):
+    pose = saved["world_to_cam"][t] @ saved["pose"][t, k]
+    pose[:3, 3] += pose[:3, :3] @ centre
+    return pose
+
+
+def noise(rng):
     axis = rng.normal(size=3)
-    turn = Rotation.from_rotvec(axis / np.linalg.norm(axis) * np.radians(rng.uniform(0, PERTURB_DEG))).as_matrix()
-    return turn, rng.uniform(-1, 1, 3) * PERTURB_M
+    turn = Rotation.from_rotvec(axis / np.linalg.norm(axis) * np.radians(rng.uniform(0, NOISE_DEG))).as_matrix()
+    return turn, rng.uniform(-1, 1, 3) * NOISE_M
 
 
 def pair(bodies, refiner, glctx, name, k, t, turn, move):
     saved = bodies.saved[name]
     centred, tensors, diameter, centre = bodies.prepared[name, k]
-    true = saved["world_to_cam"][t] @ saved["pose"][t, k]
-    true[:3, 3] += true[:3, :3] @ centre
+    true = in_camera(saved, k, t, centre)
     start = true.copy()
     start[:3, :3], start[:3, 3] = turn @ true[:3, :3], true[:3, 3] + move
     K = saved["intrinsics"]
@@ -101,13 +115,20 @@ def checked(bodies, refiner, glctx, drawn):
         before.append(np.stack([np.degrees(np.linalg.norm(wanted_turn.cpu().numpy(), axis=-1)), 100 * np.linalg.norm(wanted_move.cpu().numpy(), axis=-1)], 1))
         after.append(np.stack([np.degrees(moved), 100 * np.linalg.norm((move - wanted_move).cpu().numpy(), axis=-1)], 1))
         loss.append(each.cpu().numpy())
-    before, after = np.concatenate(before), np.concatenate(after)
-    return float(np.concatenate(loss).mean()), np.median(before, 0), np.median(after, 0)
+    before, after, loss = np.concatenate(before), np.concatenate(after), np.concatenate(loss)
+    bins = {}
+    for label, low, high in START_BINS_CM:
+        inside = (before[:, 1] >= low) & (before[:, 1] < high)
+        if not inside.any():
+            raise SystemExit(f"no val start is {label} off")
+        bins[label] = {"n": int(inside.sum()), "loss": float(loss[inside].mean()), "turn": float(np.median(after[inside, 0])), "move": float(np.median(after[inside, 1]))}
+    return float(loss.mean()), np.median(before, 0), np.median(after, 0), bins
 
 
 def report(label, result):
-    loss, before, after = result
-    print(f"{label}: loss {loss:.4f}; median turn {before[0]:.1f} -> {after[0]:.1f} deg, move {before[1]:.2f} -> {after[1]:.2f} cm", flush=True)
+    loss, before, after, bins = result
+    by_start = "; ".join(f"{name} (n {b['n']}): loss {b['loss']:.4f}, {b['turn']:.1f} deg, {b['move']:.2f} cm" for name, b in bins.items())
+    print(f"{label}: loss {loss:.4f}; median turn {before[0]:.1f} -> {after[0]:.1f} deg, move {before[1]:.2f} -> {after[1]:.2f} cm; by start move: {by_start}", flush=True)
 
 
 def main():
@@ -128,7 +149,7 @@ def main():
     refiner, glctx = PoseRefinePredictor(), dr.RasterizeCudaContext()
     torch.set_default_tensor_type("torch.cuda.FloatTensor")
     val = Bodies(args.val, args.gso, args.imagined)
-    val_drawn = val.draw(np.random.default_rng(0), VAL_SAMPLES)
+    val_drawn = val.draw(np.random.default_rng(0), VAL_SAMPLES, val.moving_pairs)
     best = checked(val, refiner, glctx, val_drawn)
     report("step 0 val", best)
     if not args.train:
@@ -136,9 +157,9 @@ def main():
     train, rng = Bodies(args.train, args.gso, args.imagined), np.random.default_rng(1)
     optimiser = torch.optim.Adam(refiner.model.parameters(), lr=args.lr)
     refiner.model.requires_grad_(True)
-    seen, began, start_loss, best_step = [], time.time(), best[0], 0
+    seen, began, released, best_step = [], time.time(), best, 0
     for step in range(1, args.steps + 1):
-        each, _, _ = losses(refiner, batch(train, refiner, glctx, train.draw(rng, BATCH)))
+        each, _, _ = losses(refiner, batch(train, refiner, glctx, train.draw(rng, BATCH, train.pairs)))
         optimiser.zero_grad()
         each.mean().backward()
         optimiser.step()
@@ -157,8 +178,9 @@ def main():
         if time.time() - began > 60 * args.minutes:
             print(f"step {step}: {args.minutes} minutes up", flush=True)
             break
-    if args.must_fall is not None and best[0] > args.must_fall * start_loss:
-        raise SystemExit(f"best val loss {best[0]:.4f} did not fall below {args.must_fall} of the released refiner's {start_loss:.4f}")
+    (args.out / "val_bins.json").write_text(json.dumps({"released": released[3], "best": best[3]}))
+    if args.must_fall is not None and best[0] > args.must_fall * released[0]:
+        raise SystemExit(f"best val loss {best[0]:.4f} did not fall below {args.must_fall} of the released refiner's {released[0]:.4f}")
 
 
 if __name__ == "__main__":
