@@ -7,8 +7,34 @@ from pathlib import Path
 import numpy as np
 
 from genpoint3d.harness.score import summary, table
-from genpoint3d.network.ladder import at_scale_one, pose_errors, pose_report, tracks
+from genpoint3d.network.ladder import at_scale_one, pose_errors, pose_report, tracks, turn_error_deg
 from genpoint3d.shape.evaluate.four_anything.main import bodies_of, filled, linked
+
+
+TURNED_DEG = (0, 30, 90, 181)
+
+
+def per_body(as_true, true, seen, first):
+    n = np.arange(true.shape[1])
+    after = np.arange(len(true))[:, None] >= first[None]
+    turned = turn_error_deg(true[..., :3, :3], true[first, n, None, :3, :3].swapaxes(0, 1))
+    turn = turn_error_deg(as_true[..., :3, :3], true[..., :3, :3])
+    move = 100 * np.linalg.norm(as_true[..., :3, 3] - true[..., :3, 3], axis=-1)
+    return [(turned[after[:, k], k], turn[after[:, k], k], move[after[:, k], k], seen[after[:, k], k]) for k in n]
+
+
+def turned_report(name, bodies):
+    print(f"{name}: per body, by its turn since first sight (deg): seen frames' median turn error deg / move error cm")
+    for clip, k, (turned, turn, move, seen) in bodies:
+        print(f"  {clip} body {k:2d}: turned up to {turned.max():5.1f}, seen {int(seen.sum()):3d} frames {np.median(turn[seen]) if seen.any() else np.nan:5.1f} / "
+              f"{np.median(move[seen]) if seen.any() else np.nan:5.1f}, hidden {int((~seen).sum()):3d}")
+    turned, turn, move, seen = (np.concatenate(x) for x in zip(*[b for _, _, b in bodies]))
+    for low, high in zip(TURNED_DEG, TURNED_DEG[1:]):
+        for where, mask in (("seen", seen), ("hidden", ~seen)):
+            chosen = mask & (turned >= low) & (turned < high)
+            if chosen.any():
+                print(f"  turned {low:3d}-{high:3d} {where:6s} {int(chosen.sum()):6d} body-frames: turn median {np.median(turn[chosen]):5.1f} deg, "
+                      f"move median {np.median(move[chosen]):5.1f} cm", flush=True)
 
 
 def score_clip(path, rolled_file, twins):
@@ -24,7 +50,8 @@ def score_clip(path, rolled_file, twins):
     found = saved["found"]
     first = seen[:, found].argmax(0)
     as_true = np.stack([linked(poses[:, k], true[:, k], f) for k, f in zip(found, first)], 1)
-    return at_scale_one(pred, truth), pose_errors(as_true, true[:, found], seen[:, found])
+    return at_scale_one(pred, truth), pose_errors(as_true, true[:, found], seen[:, found]), \
+        [(path.name, k, b) for k, b in zip(found, per_body(as_true, true[:, found], seen[:, found], first))]
 
 
 def main():
@@ -38,6 +65,7 @@ def main():
     scores = summary([d[0] for d in done.values()])
     print(f"{len(done)} clips, true inputs, tracking, scale 1\n" + table({args.name: scores}))
     pose_report({args.name: [d[1] for d in done.values()]})
+    turned_report(args.name, [b for d in done.values() for b in d[2]])
     (args.out / "scores.json").write_text(json.dumps({"summary": scores, "clips": {n: d[0] for n, d in done.items()}}, indent=1))
 
 

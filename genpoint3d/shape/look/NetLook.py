@@ -22,6 +22,11 @@ def reach_of(side):
     return side / RESOLUTION * np.sqrt(3) / 2
 
 
+def body_at(saved, t, points, to_body, feature, side, shown):
+    empty = FrameEmpty(np.asarray(saved["depth"][t]), saved["intrinsics"], saved["world_to_cam"][t] @ np.linalg.inv(to_body), reach_of(side))
+    return Body(points @ to_body[:3, :3].T + to_body[:3, 3], feature, empty, np.asarray(saved["frames"][t]), shown)
+
+
 class NetLook:
     def __init__(self, weights, coarse, look, first_sight, sees_latent):
         self.layers = ShapeLayers(weights, image=True).cuda()
@@ -34,15 +39,10 @@ class NetLook:
         self.saved, self.bodies, self.generator = saved, {}, torch.Generator(self.device).manual_seed(SEED)
         return self
 
-    def body_at(self, t, points, to_body, feature, side, shown):
-        saved = self.saved
-        empty = FrameEmpty(np.asarray(saved["depth"][t]), saved["intrinsics"], saved["world_to_cam"][t] @ np.linalg.inv(to_body), reach_of(side))
-        return Body(points @ to_body[:3, :3].T + to_body[:3, 3], feature, empty, np.asarray(saved["frames"][t]), shown)
-
     def find(self, k, first, points, shown):
         feature = np.zeros(FEATURE_SIZE, np.float32)
         coarse = coarse_cube(points)
-        body = self.body_at(first, points, np.eye(4), feature, coarse.side, shown)
+        body = body_at(self.saved, first, points, np.eye(4), feature, coarse.side, shown)
         try:
             fine = fine_cube(coarse, self.layers.sample("coarse", stage_input(Body(body.points, feature, body.empty), coarse, Augment.none()), SEED))
         except EmptyShape:
@@ -60,7 +60,7 @@ class NetLook:
         items = []
         for asked in bodies:
             points, shown = seen_points(self.saved, asked["k"], asked["t"])
-            body = self.body_at(asked["t"], points, np.linalg.inv(asked["played"]), asked["feature"], asked["side"], shown)
+            body = body_at(self.saved, asked["t"], points, np.linalg.inv(asked["played"]), asked["feature"], asked["side"], shown)
             items.append(vars(stage_input(body, Cube(np.zeros(3), asked["side"]), Augment.none())) | {"first": self.bodies[asked["k"]]["first"]})
         batch = {name: torch.stack([item[name] for item in items]) for name in items[0]}
         latent = torch.cat([self.bodies[asked["k"]]["latent"] for asked in bodies])
