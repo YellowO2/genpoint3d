@@ -2,6 +2,7 @@
 # Step 3 check: a released pose tracker (TOOL foundationpose or wapr) in place of the look on Kubric val clips (true inputs, tracking), each body started at its true pose at first sight,
 # with its true mesh (row true) and with 3D-Fixer's imagined mesh from its first sight (row imagined), read into our tracks and scored by the harness (OUT/ROW/scores.json).
 # qsub -N fp_shapes1 -v "TOOL=foundationpose,OUT=$HOME/scratch/genpoint3d/outputs/fp_shapes1,SCORE=000000" genpoint3d/shape/evaluate/released.pbs
+# A tuned refiner (foundationpose): add ROWS=imagined,REFINER=<tune's OUT>/imagined/refiner_best.pt
 # Install first: qsub -N TOOL_install -l select=1:ncpus=16:mem=64gb -l walltime=00:40:00 -v CMD="deactivate; module load gcc/11.2.0 cuda/12.2.2; bash genpoint3d/shape/evaluate/TOOL/install.sh" scripts/run.pbs
 #PBS -N released
 #PBS -l select=1:ncpus=16:ngpus=1:mem=64gb
@@ -25,17 +26,13 @@ esac
 SCORE=${SCORE:-"000000 000001 000002 000003 000004 000005 000006 000007 000008 000009"}
 ROWS=${ROWS:-"true imagined"}
 CLIPS=$(printf "$R/look_kubric/%s " $SCORE)
-F=$R/genpoint3d/outputs/shape_fixer_full
 export PYTHONUNBUFFERED=1
 cd $CODE
 for ROW in $ROWS; do
   IMAGINED=""
   if [ $ROW = imagined ]; then
-    source $R/venvs/fixer/bin/activate
-    TORCH_HOME=$R/torch_hub ATTN_BACKEND=xformers PYTHONPATH=$CODE:$R/3d_fixer python -m genpoint3d.shape.evaluate.imagined $CLIPS --weights $R/3d_fixer/weights/3D-Fixer \
-      --stages $F/coarse_step005000.pt $F/fine_step005000.pt --out $OUT/imagined_meshes
-    deactivate
-    IMAGINED="--imagined $OUT/imagined_meshes"
+    bash genpoint3d/shape/evaluate/imagined.sh $SCORE
+    IMAGINED="--imagined $R/genpoint3d/outputs/imagined_meshes"
   fi
   source $R/venvs/$TOOL/bin/activate
   PYTHONPATH=$SRC:$CODE python -m genpoint3d.shape.evaluate.$TOOL.run $CLIPS --gso $R/data/gso $IMAGINED ${REFINER:+--refiner $REFINER} --out $OUT/$ROW

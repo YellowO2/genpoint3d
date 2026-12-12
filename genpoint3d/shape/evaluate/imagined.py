@@ -1,6 +1,7 @@
 """Step 3 check: each body's imagined mesh from 3D-Fixer at its first sight (true points, sized by true depth), coloured by its first-sight crop, in the body's true frame, for a released tracker in place of the true mesh."""
 
 import argparse
+import time
 from pathlib import Path
 
 import numpy as np
@@ -46,14 +47,14 @@ def main():
     for file in args.stages:
         load_stage(layers, file, False)
     for folder in args.clips:
-        saved, made = clip_arrays(str(folder)), {}
+        saved, made, start = clip_arrays(str(folder)), {}, time.time()
         for k in np.flatnonzero(saved["seen"].any(0)):
             try:
                 made |= {f"{name}{k}": value for name, value in imagined(saved, k, layers).items()}
             except EmptyShape:
                 print(f"{folder.name} body {k}: empty shape, not tracked", flush=True)
         np.savez(args.out / f"{folder.name}.npz", **made)
-        print(f"{folder.name}: {len(made) // 3} imagined meshes", flush=True)
+        print(f"{folder.name}: {len(made) // 3} imagined meshes in {time.time() - start:.0f} s", flush=True)
 
 
 if __name__ == "__main__":

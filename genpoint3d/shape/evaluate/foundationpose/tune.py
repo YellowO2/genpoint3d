@@ -1,6 +1,7 @@
 """Step 3 look, FoundationPose's refiner fine-tuned on imagined shapes: each body's mesh rendered at its true pose perturbed as FoundationPose trains, beside the real crop, L2 on the move and turn back to the true pose."""
 
 import argparse
+import time
 from pathlib import Path
 
 import numpy as np
@@ -117,6 +118,8 @@ def main():
     p.add_argument("--steps", type=int, default=0)
     p.add_argument("--every", type=int, default=100)
     p.add_argument("--lr", type=float, default=1e-5)
+    p.add_argument("--minutes", type=float, default=np.inf, help="stop learning after this long")
+    p.add_argument("--must-fall", type=float, help="fail unless the best val loss ends below this fraction of the released refiner's")
     p.add_argument("--out", required=True, type=Path)
     args = p.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -131,7 +134,7 @@ def main():
     train, rng = Bodies(args.train, args.gso, args.imagined), np.random.default_rng(1)
     optimiser = torch.optim.Adam(refiner.model.parameters(), lr=args.lr)
     refiner.model.requires_grad_(True)
-    seen = []
+    seen, began, start_loss = [], time.time(), best[0]
     for step in range(1, args.steps + 1):
         each, _, _ = losses(refiner, batch(train, refiner, glctx, train.draw(rng, BATCH)))
         optimiser.zero_grad()
@@ -140,12 +143,17 @@ def main():
         seen.append(each.mean().item())
         if step % args.every == 0:
             result = checked(val, refiner, glctx, val_drawn)
-            report(f"step {step} train loss {np.mean(seen):.4f}, val", result)
+            report(f"step {step} ({(time.time() - began) / step:.2f} s a step) train loss {np.mean(seen):.4f}, val", result)
             seen = []
             if result[0] < best[0]:
                 best = result
                 torch.save(refiner.model.state_dict(), args.out / "refiner_best.pt")
                 print(f"step {step}: saved", flush=True)
+        if time.time() - began > 60 * args.minutes:
+            print(f"step {step}: {args.minutes} minutes up", flush=True)
+            break
+    if args.must_fall is not None and best[0] > args.must_fall * start_loss:
+        raise SystemExit(f"best val loss {best[0]:.4f} did not fall below {args.must_fall} of the released refiner's {start_loss:.4f}")
 
 
 if __name__ == "__main__":
