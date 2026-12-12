@@ -1,5 +1,5 @@
 """Cut rendered Kubric clips (scripts/kubric_movi.pbs) to their first F frames,
-as a raw root our cache builder reads unchanged (genpoint3d/prepare), and leave
+as a raw root our cache builder reads unchanged (genpoint3d/week14/prepare), and leave
 out clips with little moving in view.
 
 Each kept clip gets `<dst>/<id>/<id>.npy` with every per-frame array cut to F

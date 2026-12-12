@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from genpoint3d.tools.thumbnail import thumbnail
+from genpoint3d.week14.tools.thumbnail import thumbnail
 
 p = argparse.ArgumentParser()
 p.add_argument("--a", required=True, help="raw clips to protect, e.g. the old Kubric (<id>/frames/000.png)")

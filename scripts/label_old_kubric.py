@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from genpoint3d.tools.kubric_models import FLIP, turns
+from genpoint3d.data.kubric_models import FLIP, turns
 
 p = argparse.ArgumentParser()
 p.add_argument("--old", required=True)

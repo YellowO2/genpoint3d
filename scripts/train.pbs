@@ -39,7 +39,7 @@ if [ -n "${RESUME:-}" ]; then ARGS="$ARGS --resume outputs/$OUT/resume.pt"; fi
 # each on its own clips, so a step is N clips.
 GPUS=${GPUS:-1}
 if [ "$GPUS" -gt 1 ]; then LAUNCH="torchrun --standalone --nproc_per_node=$GPUS -m"; else LAUNCH="python -m"; fi
-$LAUNCH genpoint3d.train.main --cache $(printf "$ROOT/%s " $CACHE) --frames-cache $(printf "$ROOT/%s " $FRAMES) \
+$LAUNCH genpoint3d.week14.train.main --cache $(printf "$ROOT/%s " $CACHE) --frames-cache $(printf "$ROOT/%s " $FRAMES) \
   --out outputs/$OUT \
   --init $INIT --fine-init $ROOT/weights/tapip3d_finder.pt $ARGS
 

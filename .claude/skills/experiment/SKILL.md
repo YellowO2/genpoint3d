@@ -1,6 +1,6 @@
 ---
 name: experiment
-description: The experimentation loop - define the question, find the fastest test, warm start and its reference, run through the compute manager, val against the reference, the standard test once, the results.tsv row; who writes, checks, builds and runs it, and the fixed harness. Use before any training run or check.
+description: The experimentation loop - define the question, find the fastest test, warm start and its reference, run through the compute manager, val against the reference, the standard test once, the results.tsv row; who writes, checks, builds and runs it, and the shared data and scoring. Use before any training run or check.
 ---
 
 # Experiment
@@ -13,7 +13,7 @@ These steps help keep the work clean, verifiable and fast, to ensure iterations 
    - Whether it is worth running: only what can change a decision or an insight. No repeats, sweeps or rescoring for their own sake.
 2. The verifier gives it a quick check, under a minute, from the test and results.tsv: is it needed, do we already have the answer, can it be faster.
 3. The orchestrator builds it (the inputs agent builds training data). For a training run, it shows the user the exact setup first (the data, how each example starts, the loss, the val check, the stop rule) and starts it once the user agrees.
-4. The compute manager runs and watches it. The request says the question and what its answer changes, which earlier result it reuses or "none, checked", the command, how long it should take, when its first log line is due and its stop rule, which names the answer and not only a broken run (e.g. "stop if sampling is under a third of the time per body"). Every training run goes through the harness (genpoint3d/harness/run.py), which stops it when val has not improved over the last three vals and keeps the best step, so it works with nobody watching. When the compute manager sees a run has already answered its question, it tells the orchestrator at once. A broken run it stops itself.
+4. The compute manager runs and watches it. The request says the question and what its answer changes, which earlier result it reuses or "none, checked", the command, how long it should take, when its first log line is due and its stop rule, which names the answer and not only a broken run (e.g. "stop if sampling is under a third of the time per body"). Every training loop (a model's train.py) stops when val has not improved over the last three vals and keeps the best step, so it works with nobody watching. When the compute manager sees a run has already answered its question, it tells the orchestrator at once. A broken run it stops itself.
 5. The result goes back to whoever wrote the test, and one row goes in results.tsv, marked keep or discard (a check that trains nothing: test "check"). The row says three things, each short: why (what the run is for, and which model, by the user's name for it), result (the numbers that answer it), implies (what it means, and what we did because of it).
 
 ## Training runs
@@ -23,9 +23,9 @@ These steps help keep the work clean, verifiable and fast, to ensure iterations 
 - Val picks between changes, never the test. The order has settled once the gap is past its +- and has not shrunk over the last three vals; a gap smaller than a score's +- is not a result. A kept design gets the standard test once.
 - A loss that will not go down means a bug, not slow learning. Never give "more training steps" as the cause of a gap; look for the design cause.
 
-## The harness
+## Shared data and scoring
 
-Experiments change only the model's files. The harness (genpoint3d/harness) is fixed: the train/val/test splits (by whole clip), the seed, val scoring, the dumb baselines and the standard test. It changes between experiments, never during one: the orchestrator fixes a fault in it, and reads each run's log for what in the harness wastes time. Every run says its input setting (`--input true` or `estimated`) and its mode (`--mode tracking` or `forecasting`), as the standard test in AGENTS.md defines them; a comparison is only valid between runs with the same two.
+Experiments change only the model's files. genpoint3d/data (the train/val/test splits, by whole clip, and loading the clips) and genpoint3d/evaluate (the metric, the dumb baselines and the standard test) are shared by every model, so scores stay comparable. They change between experiments, never during one. Every run says its input setting (`--input true` or `estimated`) and its mode (`--mode tracking` or `forecasting`), as the standard test in AGENTS.md defines them; a comparison is only valid between runs with the same two.
 
 ## Lessons from earlier runs
 

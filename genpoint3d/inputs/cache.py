@@ -7,16 +7,16 @@ import cv2
 import numpy as np
 import torch
 
-from genpoint3d.CachedClip import CachedClip
-from genpoint3d.harness.clips import is_tapvid3d, load, split
-from genpoint3d.harness.score import to_first_camera, transform
-from genpoint3d.prepare.ModelInputs import ModelInputs
-from genpoint3d.prepare.VisualEncoder import VisualEncoder
-from genpoint3d.prepare.describe_clip import describe_clip
-from genpoint3d.prepare.encode_clip import encode_clip
-from genpoint3d.prepare.unproject_depths import unproject_depths
-from genpoint3d.tools.cell_depth import cell_depth
-from genpoint3d.train.data.ClipDataset import DEPTH
+from genpoint3d.week14.CachedClip import CachedClip
+from genpoint3d.data.clips import is_tapvid3d, load, split
+from genpoint3d.evaluate.score import to_first_camera, transform
+from genpoint3d.week14.prepare.ModelInputs import ModelInputs
+from genpoint3d.week14.prepare.VisualEncoder import VisualEncoder
+from genpoint3d.week14.prepare.describe_clip import describe_clip
+from genpoint3d.week14.prepare.encode_clip import encode_clip
+from genpoint3d.week14.prepare.unproject_depths import unproject_depths
+from genpoint3d.week14.tools.cell_depth import cell_depth
+from genpoint3d.week14.train.data.ClipDataset import DEPTH
 
 RES = 384
 UPRIGHT = 0.7

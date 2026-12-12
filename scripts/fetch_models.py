@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from genpoint3d.tools.kubric_models import fetch
+from genpoint3d.data.kubric_models import fetch
 
 p = argparse.ArgumentParser()
 p.add_argument("--objects", required=True)

@@ -3,7 +3,7 @@
 # with too little motion dropped (scripts/crop_raw.py, for our rendered clips), and from that cut copy the
 # clips whose seeds the fall test's clips came from left out (the same seed is the same scene) and those listed
 # in DROP (repeats of clips we test on, scripts/find_duplicates.py); then DINOv3 features and each point's
-# object cached (genpoint3d.prepare, ARGS its flags), then the frames and their depth (scripts/cache_frames.py).
+# object cached (genpoint3d.week14.prepare, ARGS its flags), then the frames and their depth (scripts/cache_frames.py).
 #
 #   qsub -v SRC=kubric_obj,NAME=kubric_obj48,CROP=48 scripts/cache_kubric.pbs
 #   qsub -v SRC=movi_f_raw,NAME=movi_f24,CROP=24,DROP=movi_f_drop.txt scripts/cache_kubric.pbs
@@ -48,7 +48,7 @@ if [ -n "${CROP:-}" ]; then
   echo "$(ls $RAW | wc -l) clips kept"
 fi
 
-python -m genpoint3d.prepare.main --root $RAW --out $ROOT/cache/$NAME --features --image-size 384 $ARGS
+python -m genpoint3d.week14.prepare.main --root $RAW --out $ROOT/cache/$NAME --features --image-size 384 $ARGS
 
 export KUBRIC_READ_WORKERS=4
 python scripts/cache_frames.py --src $ROOT/cache/$NAME --raw $RAW \

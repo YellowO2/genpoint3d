@@ -10,7 +10,7 @@ The user is a researcher at NTU Singapore working on state-of-the-art 4D reconst
 
 ## Experiments
 
-Before any run or check, load the experiment skill: the loop, the three agents and the harness.
+Before any run or check, load the experiment skill.
 
 The standard test, once for a kept design. Every row names its inputs and its mode.
 
@@ -58,14 +58,13 @@ The verifier (model "fable"), read-only, gets only the user's intent, in their w
 ## Project layout
 
 ```
-genpoint3d/harness/   — the fixed harness (do not modify)
-  run.py              — the training loop: seed, clip order, steps, val against the reference
-  score.py            — the metric
-  splits/, clips.py   — the train/val/test clips and their loading
-  baselines.py        — the dumb baselines
-  standard_test.py    — the standard test
-genpoint3d/           — the model: Model() with train_step and predict (experiments modify this)
-scripts/              — live scripts
+genpoint3d/data/      — the train/val/test splits and loading the clips (shared, fixed)
+genpoint3d/evaluate/  — the metric, the standard test, the dumb baselines (shared, fixed)
+genpoint3d/model/     — the model we build now (FoundationPose and imagined shapes), with its train.py
+genpoint3d/week14/    — the old tracker, kept only to score against
+genpoint3d/external/  — installing and running other people's models (FoundationPose, TAPIP3D)
+genpoint3d/inputs/    — making the inputs and the training data
+scripts/              — job scripts and downloads still in use
 docs/design.md        — the design
 docs/todo.md          — the user's to-do (agents do not care or edit this)
 references/README.md  — papers read

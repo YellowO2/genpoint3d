@@ -2,7 +2,7 @@
 Cache each clip's RGB frames, small, beside an existing feature cache.
 
 The feature cache holds what DINOv3 made of the frames and not the frames. The
-relative finder (`genpoint3d/train/model/FineFinder.py`) trains a CNN on the pixels, so
+relative finder (`genpoint3d/week14/train/model/FineFinder.py`) trains a CNN on the pixels, so
 training needs them again -- and decoding 24 PNGs per clip per step off Lustre
 is what the feature cache was built to avoid.
 
@@ -45,9 +45,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from genpoint3d.prepare.KubricSequenceDataset import KubricSequenceDataset
-from genpoint3d.tools.cell_depth import cell_depth
-from genpoint3d.train.data.ClipDataset import DEPTH
+from genpoint3d.data.KubricSequenceDataset import KubricSequenceDataset
+from genpoint3d.week14.tools.cell_depth import cell_depth
+from genpoint3d.week14.train.data.ClipDataset import DEPTH
 
 
 def _save(array: np.ndarray, dst: Path, name: str) -> None:

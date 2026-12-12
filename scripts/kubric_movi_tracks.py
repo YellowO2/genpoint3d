@@ -3,7 +3,7 @@
 # camera drawn from the seed's rng, a spin for each thrown object, 0-2 rolling
 # balls or cylinders, their flags, --tracks and --samples_per_pixel,
 # and before kb.done() the 3D point tracks written in the layout our
-# reader takes (genpoint3d/prepare/KubricSequenceDataset.py). Real size: each
+# reader takes (genpoint3d/data/KubricSequenceDataset.py). Real size: each
 # scanned object at its scanned size in metres (MOVi's are 0.75-3 m long, the
 # scans' median 0.24 m), MOVi's lengths (spawn regions, camera) x SHRINK, its
 # speeds x sqrt(SHRINK) and 30 fps, so under the same gravity the motion is

@@ -6,7 +6,7 @@
 import argparse
 from pathlib import Path
 
-from genpoint3d.train.data.split_clips import split_clips
+from genpoint3d.week14.train.data.split_clips import split_clips
 
 
 def main() -> int:

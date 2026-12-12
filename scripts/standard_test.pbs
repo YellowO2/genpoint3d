@@ -15,5 +15,5 @@ exec > >(tee -a $ROOT/${PBS_JOBNAME:-job}.live.log) 2>&1
 module load python/3.11.7-gcc11
 module load cuda/12.2.2
 source $ROOT/venvs/fyp/bin/activate
-python -m genpoint3d.harness.standard_test --run ${RUN:?} --ref ${REF:?} --data $ROOT/data --synthetic ${SYNTHETIC:?} --input ${INPUT:?} --mode ${MODE:?} --test ${TEST:?}
+python -m genpoint3d.evaluate.standard_test --run ${RUN:?} --ref ${REF:?} --data $ROOT/data --synthetic ${SYNTHETIC:?} --input ${INPUT:?} --mode ${MODE:?} --test ${TEST:?}
 echo "=== STANDARD TEST DONE ==="

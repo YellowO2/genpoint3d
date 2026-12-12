@@ -1,0 +1,83 @@
+import torch
+
+from genpoint3d.week14.tools.feature_lookup import id_cards
+from genpoint3d.data.traj_scale import REACH
+from genpoint3d.week14.train.tools.batch import whole_frames
+from genpoint3d.week14.train.tools.camera import project
+from genpoint3d.week14.train.tools.farthest_first import SURFACE_TOL, add_points, spacing
+from genpoint3d.week14.train.tools.select import cell_centres, drawn_at
+
+
+def spawn_points(model, b: dict, fine: dict, view: torch.Tensor, points: int, gap: float, tracks_of) -> dict:
+    b = _spawned(model, b, fine, torch.zeros_like(b["traj"]), None, view, gap, points, True)
+    return _spawned(model, b, fine, *tracks_of(b), view, gap, points, False)
+
+
+@torch.no_grad()
+def _spawned(model, b: dict, fine: dict, tracks: torch.Tensor, logits: torch.Tensor | None, view: torch.Tensor, gap: float,
+             points: int, first: bool) -> dict:
+    if b["traj"].shape[0] != 1:
+        raise ValueError("spawning scores one clip at a time (--batch 1)")
+    T, N = tracks.shape[1:3]
+    pos = model.lookup_pos(tracks.float(), b["anchor"].float())[0]
+    proj = fine["fine_proj"][0].float()
+    H, W = b["hw"][0].tolist()
+    whole = whole_frames(view[0])
+    q = b["query_t"][0]
+    exists = (q[None] <= torch.arange(T, device=q.device)[:, None]) & whole[q][None]
+    believed = (torch.sigmoid(logits[0].float()) > 0.5 if logits is not None
+                else torch.ones(T, N, dtype=torch.bool, device=pos.device))
+    xyz = fine["fine_xyz"][0].flatten(2).transpose(1, 2)
+    h, w = fine["fine_xyz"].shape[-2:]
+    cell_px = cell_centres(h, w, pos.device) * torch.tensor([W, H], device=pos.device)
+    carrier = {}
+
+    def at(t0, cell):
+        if (t0, cell) not in carrier:
+            own = torch.nonzero(exists[t0])[:, 0]
+            p = xyz[t0, cell]
+            carrier[t0, cell] = p, int(own[(pos[t0, own] - p).norm(dim=-1).argmin()])
+        return carrier[t0, cell]
+
+    def candidates(t, born):
+        z = b["depth"][0, t].flatten().float()
+        cand = torch.nonzero(z < REACH)[:, 0] if exists[t].any() else cell_px.new_zeros(0).long()
+        return cell_px[cand], cand, spacing(z[cand], float(b["intrinsics"][0, t, 0, 0]), W, gap)
+
+    def covering(t, born):
+        own = torch.nonzero(exists[t])[:, 0]
+        carried = [(p + pos[t, i] - pos[t0, i], i) for t0, c in born for p, i in [at(t0, c)]]
+        here = torch.cat([pos[t, own]] + [x[None] for x, _ in carried])
+        shown = torch.cat([believed[t, own], believed[t, [i for _, i in carried]]])
+        uv, z = project(here[None, None], proj[None, t:t + 1])
+        uv, z = uv[0, 0], z[0, 0]
+        _, _, surface = drawn_at(uv, z, b["depth"][0, t].float())
+        on = ((z - surface).abs() < SURFACE_TOL * surface) & shown
+        return uv[on] * uv.new_tensor([W, H])
+
+    seen = torch.nonzero(whole)[:, 0].tolist()
+    born = [(t0, c, *at(t0, c)) for t0, c in add_points(seen[:1] if first else seen, points - N, candidates, covering)]
+    if not born:
+        return b
+    M = len(born)
+    start = torch.tensor([t for t, *_ in born], device=pos.device)
+    cell = torch.tensor([c for _, c, *_ in born], device=pos.device)
+    anchor = torch.stack([p for *_, p, _ in born])[None]
+    card = id_cards(b["context"][0], start, cell_px[cell], (H, W))
+    out = dict(b)
+    add = lambda k, x, dim: torch.cat([b[k], x.to(b[k].dtype)], dim)
+    out["traj"] = add("traj", torch.zeros(1, T, M, 3, device=pos.device), 2)
+    out["visibility"] = add("visibility", torch.zeros(1, T, M, dtype=torch.bool, device=pos.device), 2)
+    out["anchor"] = add("anchor", anchor, 1)
+    out["query_t"] = add("query_t", start[None], 1)
+    out["id_card"] = add("id_card", card[None], 1)
+    if "segment" in b:
+        out["segment"] = add("segment", torch.full((1, M), -1, device=pos.device), 1)
+    if "centre" in b:
+        out["centre"] = add("centre", torch.zeros(1, T, M, 3, device=pos.device), 2)
+        out["centre_known"] = add("centre_known", torch.zeros(1, M, dtype=torch.bool, device=pos.device), 1)
+    if "norm_offset" in b:
+        out["norm_offset"] = add("norm_offset", anchor[:, None], 2)
+    if "asked" in b:
+        out["asked"] = add("asked", torch.zeros(1, M, dtype=torch.bool, device=pos.device), 1)
+    return out

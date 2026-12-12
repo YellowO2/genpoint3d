@@ -18,9 +18,9 @@ from scipy.spatial.transform import Rotation
 from genpoint3d.inputs.Body import Body
 from genpoint3d.inputs.Simulator import Simulator
 from genpoint3d.inputs.World import World
-from genpoint3d.harness.score import STATIC_M
+from genpoint3d.evaluate.score import STATIC_M
 from genpoint3d.inputs.catalogue import CATEGORY_MASS, FURNITURE, ROOMS
-from genpoint3d.tools.kubric_models import fetch
+from genpoint3d.data.kubric_models import fetch
 
 HERE = Path(__file__).parent
 GSO = "https://storage.googleapis.com/kubric-public/assets/GSO/GSO.json"

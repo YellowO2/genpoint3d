@@ -19,7 +19,7 @@ import tensorflow_datasets as tfds  # noqa: E402
 from PIL import Image  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from genpoint3d.tools.thumbnail import thumbnail  # noqa: E402
+from genpoint3d.week14.tools.thumbnail import thumbnail  # noqa: E402
 
 p = argparse.ArgumentParser()
 p.add_argument("--root", required=True)
