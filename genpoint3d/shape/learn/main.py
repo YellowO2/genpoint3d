@@ -18,6 +18,10 @@ from genpoint3d.shape.ShapeLayers import ShapeLayers
 DROP_SHARE = 0.1
 
 
+def by_term(terms):
+    return f"{sum(terms.values()):.5f}" + (" (" + " ".join(f"{name} {value:.4f}" for name, value in terms.items()) + ")" if len(terms) > 1 else "")
+
+
 def learn(train_examples, val_examples, layers: ShapeLayers, settings: LearnSettings, loss_of=flow_loss):
     if len(train_examples) < settings.batch:
         raise ValueError(f"{len(train_examples)} train bodies, fewer than a batch of {settings.batch}")
@@ -27,20 +31,22 @@ def learn(train_examples, val_examples, layers: ShapeLayers, settings: LearnSett
     optimiser = Optimiser(layers.stages[settings.stage], settings.rate)
     step = load_resume(layers, optimiser, settings)
     generator = torch.Generator(device).manual_seed(settings.seed + step)
-    logging.info("step %d val %.5f%s", step, val_loss(layers, settings.stage, val_batches, device, loss_of), " (resumed)" if step else "")
+    logging.info("step %d val %s%s", step, by_term(val_loss(layers, settings.stage, val_batches, device, loss_of)), " (resumed)" if step else "")
     faulthandler.cancel_dump_traceback_later()
     losses, start, best = [], time.time(), float("inf")
     writer, writing = ThreadPoolExecutor(1), None
     while step < settings.steps:
         for batch in loader:
             step += 1
-            loss = loss_of(layers, settings.stage, batch, generator, DROP_SHARE)
-            norm = optimiser.step(loss)
-            losses.append(float(loss))
+            terms = loss_of(layers, settings.stage, batch, generator, DROP_SHARE)
+            norm = optimiser.step(sum(terms.values()))
+            losses.append({name: float(value) for name, value in terms.items()})
             if step % settings.every == 0 or step == settings.steps:
-                val = val_loss(layers, settings.stage, val_batches, device, loss_of)
-                logging.info("step %d train %.5f grad %.3f val %.5f %.2f s/step %.1f GB", step, sum(losses) / len(losses), norm,
-                             val, (time.time() - start) / len(losses), torch.cuda.max_memory_allocated() / 1e9)
+                val_terms = val_loss(layers, settings.stage, val_batches, device, loss_of)
+                val = sum(val_terms.values())
+                train_terms = {name: sum(row[name] for row in losses) / len(losses) for name in losses[0]}
+                logging.info("step %d train %s grad %.3f val %s %.2f s/step %.1f GB", step, by_term(train_terms), norm,
+                             by_term(val_terms), (time.time() - start) / len(losses), torch.cuda.max_memory_allocated() / 1e9)
                 losses, start = [], time.time()
                 if val < best:
                     best = val

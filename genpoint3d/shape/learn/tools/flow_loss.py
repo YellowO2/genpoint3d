@@ -19,4 +19,4 @@ def flow_loss(layers, stage, batch, generator, drop_share):
     cond = {k: v * keep.view(-1, *[1] * (v.ndim - 1)) for k, v in cond.items()}
     spread = t.view(-1, 1, 1, 1, 1)
     x_t = (1 - spread) * target + (SIGMA_MIN + (1 - SIGMA_MIN) * spread) * noise
-    return F.mse_loss(layers.velocity(stage, x_t, t, cond), (1 - SIGMA_MIN) * noise - target)
+    return {"flow": F.mse_loss(layers.velocity(stage, x_t, t, cond), (1 - SIGMA_MIN) * noise - target)}

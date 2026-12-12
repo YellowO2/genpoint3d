@@ -69,7 +69,7 @@ def looked(layers, x_t, t, cond):
     return velocity, layers.stages["fine"].look(tokens[0].float())
 
 
-def look_losses(layers, batch, generator, drop_share, first_sight):
+def look_losses(layers, stage, batch, generator, drop_share, first_sight):
     device = generator.device
     target = layers.encode(batch["target"].to(device))
     cond = look_conditions(layers, batch, device, first_sight)
@@ -91,7 +91,3 @@ def look_losses(layers, batch, generator, drop_share, first_sight):
             "speed": per((out["speed"] - batch["speed"].to(device)).abs().mean(-1)),
             "spin": per((out["spin"] - batch["spin"].to(device)).abs().mean(-1)),
             "visible": per(F.binary_cross_entropy_with_logits(out["visible"], batch["visible"].to(device), reduction="none"))}
-
-
-def look_loss(layers, stage, batch, generator, drop_share, first_sight):
-    return sum(look_losses(layers, batch, generator, drop_share, first_sight).values())

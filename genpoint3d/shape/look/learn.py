@@ -16,7 +16,7 @@ from genpoint3d.shape.learn.main import learn
 from genpoint3d.shape.learn.StageExamples import StageExamples
 from genpoint3d.shape.load_stage import load_stage
 from genpoint3d.shape.look.LookExamples import LookExamples, clip_arrays
-from genpoint3d.shape.look.main import attach, look_conditions, look_loss, look_start, looked, turn_distance
+from genpoint3d.shape.look.main import attach, look_conditions, look_losses, look_start, looked, turn_distance
 from genpoint3d.shape.ShapeLayers import ShapeLayers
 from genpoint3d.shape.tools.cubes import GRID
 
@@ -91,7 +91,7 @@ def main():
         val_examples.items = spread(val_examples.items, VAL_ITEMS)
         logging.info("look: %d train body-frames, %d find bodies, %d val body-frames, first sight %s", len(train), len(find or []), len(val_examples), args.first_sight)
         settings = LearnSettings("fine", args.steps, args.batch, args.rate, args.every, args.save_every, args.workers, SEED, args.out)
-        learn(train, val_examples, layers, settings, partial(look_loss, first_sight=args.first_sight))
+        learn(train, val_examples, layers, settings, partial(look_losses, first_sight=args.first_sight))
         return
     if args.look:
         load_stage(layers, args.look, False)
