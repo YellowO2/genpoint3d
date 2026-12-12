@@ -50,7 +50,7 @@ def first_hit(clip, meshes, poses):
     for t in np.unique(clip.query_t):
         rows = np.flatnonzero(clip.query_t == t)
         scene = o3d.t.geometry.RaycastingScene()
-        owner = {scene.add_triangles(m.vertices.astype(np.float32) @ P[:3, :3].T.astype(np.float32) + P[:3, 3].astype(np.float32), m.faces.astype(np.uint32)): k
+        owner = {scene.add_triangles(o3d.core.Tensor(transform(np.asarray(m.vertices), P).astype(np.float32)), o3d.core.Tensor(np.asarray(m.faces, np.uint32))): k
                  for k, m in meshes.items() for P in [clip.world_to_cam[t] @ poses[t, k]]}
         rays = np.c_[clip.query_xy[rows], np.ones(len(rows))] @ np.linalg.inv(clip.intrinsics).T
         ids = scene.cast_rays(o3d.core.Tensor(np.c_[np.zeros_like(rays), rays].astype(np.float32)))["geometry_ids"].numpy()
