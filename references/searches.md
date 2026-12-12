@@ -682,3 +682,20 @@ Model-free trackers:
 - Any6D: one anchor image, per-frame estimator, reuses FoundationPose's weights; fails at tracking in ProxyPose's table.
 - Not runnable: UA-Pose (code not out), GRC-Pose (no repo), 6DOPE-GS (no code; HO3D 95.1 / 84.3, 0.23 s per frame), GTR, GSGTrack.
 - No 2025-26 benchmark built for model-free tracking, apart from each paper's own (YCBMultiTrack, GTR3D).
+
+## Check: trackers that beat FoundationPose on large inter-frame motion (2026-12-13)
+
+Question: FoundationPose fails on Kubric frames where an object moves over 20 cm between frames (its refiner is trained on 2 cm / 20 deg). Which 2025-2026 trackers or estimators beat it there, with numbers, inputs, speed, weights and licence; and the standard fixes we could add.
+
+How: two sonnet agents in parallel (web, arXiv, gh); DynamicPose TeX and RoPT's experiments TeX read by me; WAPR repo pulled (no change since 21 Nov) and its weight link checked with curl (still 401). Not checked: any run; RRTrack's and GoTrack's papers in full; Co-op beyond its abstract and table.
+
+- RoPT (2610.28962, sec/4_experiments.tex, tab:ycbineoat-cmp): YCBInEOAT with frames skipped, ADD/ADD-S. 1x: FoundationPose 92.0/95.2, RoPT 92.0/95.1. 8x (12.4 mm / 3.5 deg per frame): 57.2/61.4 vs 91.6/95.1. 16x (23.2 mm / 5.8 deg): 38.9/42.0 vs 90.9/94.6; FoundationPose++ 67.4/79.6. Ablation (tab:ablation): the factor graph gives most of it (16x 81.8), MASt3R recovery the rest. 53.7 vs 23.3 ms. Code not out.
+- DynamicPose (2508.11950): own Isaac Sim test, ADD-S/ADD 88.9/75.8 vs FoundationPose 17.1/16.0, SRT3D 19.7/6.7. Says FoundationPose fails from "invalid region initialization" and that "large inter-frame rotations exceed the processing capabilities of the refinement network" (Sec. 4.1). Code out, GPL-3.0.
+- RRTrack (2607.23669): fast-motion Isaac ADD-S AR 73.5 vs 44.2; drone 81.7 vs 9.2; 55 FPS; repo up, code "will be released".
+- WAPR: own refiner trained to 90 deg; weights still 401. README: "A 2D region may still initialize translation at a large frame stride"; the tracking code leaves start, association and recovery to the caller.
+- RGBTrack (2506.17119), GearTrack (2409.19986), FoundationPose++: 2D tracker or mask for x,y, depth for z, Kalman on rotation, re-registration on loss.
+- GoTrack (2506.07155), Co-op (2503.17731): flow-based refiners, no fast-motion test, no weights we can get.
+- NVlabs/FoundationPose issues #136 (threshold the score to detect loss), #103 (dropped frames break tracking).
+- Not found: any paper that retrains FoundationPose's own refiner on larger perturbations. Moving6DPoSe is a dataset without FoundationPose numbers.
+
+Verdict: the gains all come from what goes around a frozen FoundationPose (start pose from a 2D track and depth plus a motion prior, several rotation candidates, loss check and re-registration), except WAPR, whose weights are not out. The largest motion tested (16x, 23 mm / 6 deg per frame; DynamicPose's 1.5 m/s at its frame rate) is below our 20 cm to 70 cm frames.
