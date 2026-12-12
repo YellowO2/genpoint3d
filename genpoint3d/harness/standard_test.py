@@ -36,11 +36,11 @@ def main():
         if ref["synthetic_folder"] != args.synthetic:
             raise SystemExit(f"{args.ref} was tested on {ref['synthetic_folder']}, not {args.synthetic}")
     log = json.loads((out / "log.json").read_text())
-    if log["evals"][-1]["step"] != log["steps"]:
-        raise SystemExit(f"{args.run} stopped at step {log['evals'][-1]['step']} of {log['steps']}")
+    if "stopped" not in log:
+        raise SystemExit(f"{args.run} has not stopped: its last val is at step {log['evals'][-1]['step']}")
     seed_everything()
     model = torch.load(out / "model.pt", weights_only=False)
-    settings = f"trained on {log['train_input']} inputs, tested on {args.input} inputs, {args.mode} mode, {args.test} test"
+    settings = f"best val at step {log['best_step']}, trained on {log['train_input']} inputs, tested on {args.input} inputs, {args.mode} mode, {args.test} test"
     result = {"synthetic_folder": args.synthetic, "train_input": log["train_input"], "input": args.input, "mode": args.mode,
               "test": args.test}
     for name, paths in sets.items():

@@ -9,11 +9,13 @@ import numpy as np
 import torch
 
 from genpoint3d.harness.clips import MODES, check_inputs, split, stream
-from genpoint3d.harness.score import INPUTS, gaps, paired, score, summary, table, unscored_line
+from genpoint3d.harness.score import INPUTS, gaps, mean, paired, score, summary, table, unscored_line
 
 SEED = 0
 STEPS = 2000
 EVAL_EVERY = 200
+PATIENCE = 3
+VAL_ON = ("static", "moving_seen", "moving_hidden")
 OUTPUTS = Path("outputs")
 TRAIN_INPUT = "true"
 
@@ -39,20 +41,19 @@ def scored(model, clip, truth, setting, with_official):
     return score(*predicted(model, clip), clip.world_to_cam, truth, setting, with_official)
 
 
+def val_number(entry):
+    return mean([entry["summary"][name][0] for name in VAL_ON])
+
+
 def reference_log(ref, train_clips, setting, mode):
     if ref == "none":
         return {}
-    for path in (OUTPUTS / ref / "log.json", Path("runs") / f"{ref}.json"):
-        if path.exists():
-            log = json.loads(path.read_text())
-            if "mode" not in log:
-                raise SystemExit(f"{ref} was run before the input setting and the mode were settings, so its log does not say them")
-            if (log["steps"], log["eval_every"], log["train_clips"], log["input"], log["mode"]) != (
-                    STEPS, EVAL_EVERY, train_clips, setting, mode):
-                raise SystemExit(f"{ref} ran {log['steps']} steps, val every {log['eval_every']}, on {log['train_clips']} "
-                                 f"train clips, val on {log['input']} inputs in {log['mode']} mode")
-            return {e["step"]: e for e in log["evals"]}
-    raise SystemExit(f"no log for the reference run {ref}")
+    log = json.loads((OUTPUTS / ref / "log.json").read_text())
+    if (log["steps"], log["eval_every"], log["train_clips"], log["input"], log["mode"]) != (
+            STEPS, EVAL_EVERY, train_clips, setting, mode):
+        raise SystemExit(f"{ref} ran {log['steps']} steps, val every {log['eval_every']}, on {log['train_clips']} "
+                         f"train clips, val on {log['input']} inputs in {log['mode']} mode")
+    return {e["step"]: e for e in log["evals"]}
 
 
 def main():
@@ -87,7 +88,7 @@ def main():
     order = [pool[i] for i in np.random.default_rng(SEED).integers(len(pool), size=STEPS)]
     check_inputs(val + guard, args.input, args.mode)
     losses = []
-    started = time.time()
+    started, best = time.time(), None
     for step, (clip, truth) in enumerate(stream(order, TRAIN_INPUT, args.mode), 1):
         losses.append(float(model.train_step(clip, truth)))
         if step % EVAL_EVERY:
@@ -102,19 +103,26 @@ def main():
         started = time.time()
         losses = []
         log["evals"].append(entry)
+        if best is None or val_number(entry) > val_number(best):
+            best = entry
+            torch.save(model, out / "model.pt")
+        log["best_step"] = best["step"]
+        if step == STEPS or step - best["step"] >= PATIENCE * EVAL_EVERY:
+            log["stopped"] = step
         (out / "log.json").write_text(json.dumps(log))
-        torch.save(model, out / "model.pt")
-        print(f"step {step}  loss {entry['loss']:.4f}  train {entry['train_s']:.0f} s  val {entry['val_s']:.0f} s  "
+        print(f"step {step}  loss {entry['loss']:.4f}  val number {val_number(entry):.4f}  train {entry['train_s']:.0f} s  val {entry['val_s']:.0f} s  "
               f"trained on {TRAIN_INPUT} inputs, val on {args.input} inputs, {args.mode} mode\n" + table({args.run: entry["summary"]}), flush=True)
         if guard:
             print(table({f"{args.run}, guard: {args.guard} val": entry["guard"]["summary"]}), flush=True)
         if step == EVAL_EVERY:
             print(unscored_line(per_clip.values()), flush=True)
-        if args.ref != "none":
-            if step not in refs:
-                raise SystemExit(f"{args.ref} has no val score at step {step}")
-            print(gaps({f"minus {args.ref}, paired, {args.input} inputs, {args.mode} mode": paired(per_clip, refs[step]["clips"])}),
+        if refs:
+            at = step if step in refs else max(refs.values(), key=val_number)["step"]
+            print(gaps({f"minus {args.ref} at step {at}, paired, {args.input} inputs, {args.mode} mode": paired(per_clip, refs[at]["clips"])}),
                   flush=True)
+        if "stopped" in log:
+            print(f"stopped at step {step}: best val {val_number(best):.4f} at step {best['step']} kept in {out / 'model.pt'}", flush=True)
+            break
 
 
 if __name__ == "__main__":
