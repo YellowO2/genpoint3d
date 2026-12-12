@@ -38,28 +38,23 @@ Shape is scored by never-seen-side chamfer (all, over 60 px, 20 to 60 px). Track
 
 Seen point-frames use the official formula, while hidden and future point-frames use a variation, because the official formula depends on the direction the camera faces, so for a point beside the camera, out of view, the depth falls to zero, so the variation uses the straight-line distance instead.
 
-## Lanes
+## Agents
 
-The user and the orchestrator design the model. The work is split into lanes. Each lane has its own owner agent, kept across the session (continued with SendMessage, not started fresh), working only in its own folders, so lanes run in parallel without editing the same files. The orchestrator talks to the user, starts and steers the lanes, and owns the shared files (AGENTS.md, the skills, the reports); a lane only adds its own rows to results.tsv. Every message to the user about a lane starts with its name. When the user gives an instruction or a question for a lane, the orchestrator passes it on with the user's words attached verbatim, in case the orchestrator mixed up or lost the user's actual meaning. A lane builds what its brief says; who writes and checks the brief is in the experiment skill.
+The user and the orchestrator design the model. The orchestrator writes the model's code itself, in the conversation, so the user sees every change. Before a training run it shows the user the exact setup in a few lines (the data, how each example starts, the loss, the val check, the stop rule), and starts it once the user agrees.
 
-| Lane | Owns | What it is for |
+| Agent | Owns | What it is for |
 |---|---|---|
 | papers | references/ | finds and reads papers and code, and answers questions about them; it does not design |
 | inputs | genpoint3d/inputs | the inputs the model is given (depth, camera, masks) and making the training data |
-| tracking | genpoint3d/network, genpoint3d/train | the network for tracking points related, and its score against TAPIP3D |
-| shape | genpoint3d/shape | the reconstructing shapes related |
+| compute | ~/projects/compute/jobs.tsv | runs, watches and stops every job on NSCC and every laptop job over about 10 minutes, and reports when a job ends, is stopped or breaks |
+| rival | | pushes back on a design or a plan (see Rules) |
+| verifier | | checks a change that matters (below) |
 
-A kept agent is named by its role (compute, shape, papers), not by its first task.
+A kept agent is named by its role, kept across the session (continued with SendMessage, not started fresh). When the user gives an instruction or a question for an agent, the orchestrator passes it on with the user's words attached verbatim. A one-off agent with no file of its own is "opus" when it does real work (reading papers, searching code) and "sonnet" for trivial manual work.
 
-The compute manager (agent "compute") runs, watches and stops every job on NSCC and every laptop job over about 10 minutes. A lane hands its run request to the orchestrator, who passes it on, and never watches a job itself; the compute manager reports back when a job ends, is stopped or breaks. Everything running is in ~/projects/compute/jobs.tsv.
+An agent compacts itself at about 300k tokens. So that a compaction never breaks a task midway, the brief says what done looks like, and state is kept where it survives: jobs in ~/projects/compute/jobs.tsv, results in results.tsv.
 
-A one-off agent with no file of its own is "opus" when it does real work (reading papers, searching code) and "sonnet" for trivial manual work.
-
-A lane agent compacts itself at about 300k tokens (autoCompactWindow in its agent file). So that a compaction or a restart never breaks a task midway, the orchestrator's brief says what done looks like, and the agent keeps its state where it survives: jobs in ~/projects/compute/jobs.tsv, results in results.tsv, and when asked for a handover it says what is done with numbers, what is running and how to finish it, files changed, what failed, the next step.
-
-Tracking and shape might eventually be one network, trained end to end. For now they are separate lanes; when they merge, they become one lane.
-
-Separate the builder and the verifier. The lane's owner builds. For a change that matters, a second agent (model "fable") in a fresh thread, read-only, checks whether the result does what the user asked for: it gets the user's ask and the diff, never the builder's reasoning, as a model reviewing its own work in the same thread is biased by its own previous output. Self-review is fine for small changes, or when tests give feedback.
+For a change that matters, the verifier (model "fable") in a fresh thread, read-only, checks whether the result does what the user asked for: it gets the user's ask and the diff, never the builder's reasoning. Self-review is fine for small changes, or when tests give feedback.
 
 ## Project layout
 
@@ -95,7 +90,7 @@ What we will keep using (a venv, weights, data), not a one-off test, is set up o
 - Designing a new piece of the model, and turning research into ideas for it, is done against a rival: an agent (model "fable") that pushes back, gives a different opinion and tries to beat the idea, kept across the discussion. It may decline a question it finds trivial or unsuitable. Checking a test or code is the verifier's job (see Lanes), not rival work. Before starting something important (an experiment, a verification, a big task), have the rival quickly review the plan or the agent's brief, given only the user's intent and the plan, never your own questions (a doubt you already have, you settle before starting): the agent can be a yes man, misread the user, or start before the idea is thought through.
 - No memory files or other new notes files: what should be remembered goes in this file, or in a skill when it is a procedure. 
 - Commit and push without asking.
-- Never ask the user to say go. Once the plan is settled (rival done, own doubts settled), start it and say what started. Ask only when blocked on a choice that is truly the user's.
+- Never ask the user to say go, except for a training run's setup (see Agents). Once the plan is settled (rival done, own doubts settled), start it and say what started. Ask only when blocked on a choice that is truly the user's.
 - Keep the user's own phrasing in docs. Change it only for an error. When adding or editing text in the design or any doc, keep it as simple as possible, or write it the way the user writes (their words, sentence style and tone).
 
 ## Habits
@@ -109,6 +104,6 @@ Timed jobs. They live only in a session, so the orchestrator sets them again (Cr
 
 - Answer as simply and as shortly as possible: when there is a simple direct answer, give only that. Do not lecture: no moral commentary, useless disclaimers, or explanations the user did not ask for, such as "One honest caveat".
 - When a background result comes in on a topic the user is not on now, say only that it finished. Bring it up once the current thought is settled, so the train of thought is not broken.
-- The user's phrasing can be unclear. When not sure what the user means, restate their point in one line and ask, before answering or acting on a guess. A lane agent asks the orchestrator, who asks the user.
+- The user's phrasing can be unclear. When not sure what the user means, restate their point in one line and ask, before answering or acting on a guess. Another agent asks the orchestrator, who asks the user.
 - When the user's reply suggests they understood something differently from what was meant, say so and settle it before acting.
 - When the user pushes back, re-check honestly. When the user is wrong, correct them plainly; when they are right, do not correct them.
