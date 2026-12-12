@@ -171,6 +171,7 @@ The projects above are not repeated below.
 | HLOBA | 2026-03 | the trust from forecast and reading uncertainty | arXiv | correction idea | 2603.04395 |
 | DynaGSLAM, SegFusion | 2026 | dynamic SLAM with motion prediction | WACV 2026 | not read | - |
 | DynoSAM | 2025-01 | object-level dynamic SLAM, per video | arXiv | bodies, no physics | 2501.11893 |
+| FoundationPose | 2023-12 | one network tracks a novel rigid object's 6D pose: render at the last pose, crop the frame around it (160x160 RGB+xyz), output turn and move; YCB-Video tracking ADD 96.0, ADD-S 97.9 from the true start | NVlabs, CVPR 2024; code and weights out, research-only licence; no training code | its refiner is our look step; no motion law, no hidden-object handling | 2312.08344, foundationpose/ |
 | PBPF | 2022-11 | physics particle filter for pose under occlusion | arXiv | our pick-by-return is its update | 2211.13572 |
 | Physically Embodied Gaussian Splatting | 2024-06 | image pushes into an engine | CoRL 2024 | hand-tuned per scene | 2406.10788 |
 | Kandukuri et al. | 2023-09 | Kalman filter with a differentiable engine | 3DV 2024 | per video | 2309.15703 |

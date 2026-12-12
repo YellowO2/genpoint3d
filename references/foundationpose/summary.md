@@ -1,0 +1,66 @@
+# FoundationPose
+
+Source: NVlabs, CVPR 2024, arXiv 2312.08344, code NVlabs/FoundationPose (NVIDIA Source Code License, research only), weights out; training code and data generator not in the repo.
+
+## What it does
+
+6D pose of one novel rigid object from RGBD, given its mesh or about 16 posed reference images (then a neural SDF is fitted and turned into a mesh). Estimation: many poses are refined and ranked, the best kept. Tracking: each frame, render the object at the last pose, compare it with the frame's crop, output a pose update. One trained network for all objects, no fine-tuning.
+
+## Tracking, step by step
+
+- In (appendix, Pose Tracking): "the cropped current frame and the rendering using the previous pose". One render at that pose, no extra views.
+- Crop (Sec. 3.3): centred on the object origin projected at the last pose; size is the projected object diameter times 1.2 (crop_ratio in the code). Render and frame use the same crop window, so a wrong position shows as an offset in the crop.
+- Resolution: both resized to 160x160 (appendix). Each is 6 channels: RGB and an xyz map from depth, taken relative to the last pose's centre and divided by the object radius; points beyond 2 radii or with depth under 0.1 m are set to zero (h5_dataset.py, transform_depth_to_xyzmap). Real depth is eroded and bilateral-filtered first.
+- Network (Sec. 3.3, refine_network.py): one shared CNN encodes render and crop (stride 4, 128 ch), the two maps are concatenated channel-wise, more ResNet blocks to 512 ch at stride 8 (20x20 = 400 tokens), position embedding, then two separate transformer encoder layers (512 dim, 4 heads), one for move, one for turn, each mean-pooled and linearly projected.
+- Output: move dt in 3D in the camera frame (scaled by the radius), turn dR as axis-angle (tanh times a max angle, then exp) in the camera frame. Update: t+ = t + dt, R+ = dR R. "this disentangled representation removes the dependency on the updated orientation" (Sec. 3.3).
+- Rounds: 1 in training, 5 for estimation, 1 for tracking (appendix); the demo script defaults to 2 for tracking. No ranking network in tracking, so about 32 Hz on an RTX 3090 (Sec. 4.5).
+- Loss (Eq. 7): L2 on dt plus L2 on dR, both weights 1. Training poses: ground truth perturbed by up to 2, 2, 5 cm (x, y, z) and 20 degrees.
+- Ranking (estimation only): each pose's render-crop pair is encoded to a 512 vector, then self-attention across all K hypotheses gives the scores; trained by a pairwise margin loss, positives within 10 degrees of the truth (Sec. 3.4). Removing the cross-hypothesis attention costs 2.5 ADD (ablation).
+
+## Training data
+
+All synthetic (Sec. 3.1, appendix): Objaverse-LVIS (40K objects) and GSO, textures augmented by TexFusion with ChatGPT-written prompts, 70 to 90 objects dropped onto a platform with physics in Isaac Sim, path traced, objects 5 to 30 cm, cameras 0.2 to 3 m. About 600K scenes, 1.2M images; gains saturate near 1M images (Fig. 7). One week on 4 V100s.
+
+## Wrong or hidden object
+
+Nothing special. The tracker uses no mask after frame 1, no confidence and no lost-track test (estimater.py, track_one). Numbers are reported "no re-initialization" (Sec. 4.4). Occlusion is handled only by what the refiner learned from cluttered synthetic scenes. The paper's limits (appendix): it needs an outside 2D detector, and "false or missing detection frequently bottlenecks" estimation; it fails on textureless objects under heavy occlusion with few edges (Fig. 10).
+
+## Numbers
+
+YCB-Video tracking, AUC of ADD and ADD-S, RGBD, start from the true pose (tables/ycbv_tracking.tex, Table 4):
+
+| Method | needs training on the object | re-init | ADD | ADD-S |
+|---|---|---|---|---|
+| DeepIM | yes | 290 times | 82.3 | 91.9 |
+| se(3)-TrackNet | yes | no | 93.0 | 95.7 |
+| PoseRBPF + SDF | yes | 2 | 87.5 | 95.2 |
+| ICG | no, mesh | no | 86.4 | 96.5 |
+| FoundationPose, mesh | no | no | 96.0 | 97.9 |
+| FoundationPose, 16 reference images | no | no | 93.7 | 97.5 |
+
+YCBInEOAT (robot manipulation video, 5 objects), all objects, model-based (Table 3):
+
+| Method | start | ADD-S | ADD |
+|---|---|---|---|
+| se(3)-TrackNet | true | 95.53 | 92.66 |
+| BundleTrack | true | 92.53 | 87.34 |
+| BundleSDF | true | 93.77 | 86.95 |
+| FoundationPose | true | 96.42 | 93.09 |
+| FoundationPose | own estimate | 96.40 | 93.22 |
+
+Ablation, YCB-Video, model-free (Table 5): full 91.52 / 97.40; no transformer 90.77 / 97.33; no cross-hypothesis ranking 89.05 / 96.67.
+
+HO3D: not in this paper. Nothing we have read gives FoundationPose on HO3D.
+
+## For our design
+
+- Its tracker is the same loop as our "look": render the body at the predicted pose, crop the frame around it, output a turn and move in the camera frame. A working, simple recipe: one render, a pose-centred crop sized by the body's diameter, 160x160, RGB plus xyz relative to the body centre, one or two rounds, L2 on the update, trained on poses perturbed around the truth.
+- It needs depth and a known shape. Our shapes are imagined, so the hidden side is guessed; how its refiner copes with a wrong shape is not tested in the paper (the 16-image setting is the nearest: 93.7 vs 96.0 ADD).
+- It has no motion law and no hidden-object handling; its numbers start from the true pose, one object at a time. Our physics step would supply the predicted pose it starts from, and something must decide when not to trust the look (hidden or wrong body); the paper gives nothing for that.
+- The estimation stage (many hypotheses, ranked jointly) is the paper's answer to a bad start, too slow per frame (1.3 s an object).
+
+## How much was read
+
+TeX source: main.tex whole (method, experiments), suppl.tex whole, tables ycbv_tracking, ycbineoat, ablation; figures not opened. Code: estimater.py (register, track_one), learning/models/refine_network.py, learning/training/predict_pose_refine.py (predict, make_crop_data_batch), learning/datasets/h5_dataset.py (transform_depth_to_xyzmap), learning/training/training_config.py, run_demo.py, Utils.py (egocentric_delta_pose_to_pose, compute_crop_window_tf_batch). Score network not read.
+
+Code paths (references/foundationpose/repo/): refiner network learning/models/refine_network.py; refiner inference, crop and update learning/training/predict_pose_refine.py; tracking loop estimater.py, FoundationPose.track_one, driven by run_demo.py.
