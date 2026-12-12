@@ -7,7 +7,7 @@ set -euo pipefail
 SRC=${FPOSE_SRC:-$HOME/scratch/foundationpose_src}
 V=${FPOSE_VENV:-$HOME/scratch/venvs/foundationpose}
 REPO=$SRC/FoundationPose
-export TORCH_CUDA_ARCH_LIST=${ARCH:-8.0} MAX_JOBS=${JOBS:-16} FORCE_CUDA=1
+export TORCH_CUDA_ARCH_LIST=${ARCH:-8.0} MAX_JOBS=${JOBS:-16}
 
 [ -f $V/bin/activate ] || python3 -m venv $V
 source $V/bin/activate
@@ -21,7 +21,7 @@ build() {
   pip install -v --no-build-isolation $2 > $SRC/$1_build.log 2>&1 || { grep -n -i -E "error|fatal" $SRC/$1_build.log | head -40; exit 1; }
   echo "=== $1 in"
 }
-build pytorch3d $SRC/pytorch3d
+FORCE_CUDA=0 build pytorch3d $SRC/pytorch3d
 build nvdiffrast $SRC/nvdiffrast
 
 if [ ! -d $SRC/eigen-3.4.0 ]; then
