@@ -4,11 +4,13 @@ from pathlib import Path
 import numpy as np
 import nvdiffrast.torch as dr
 import torch
-from estimater import PoseRefinePredictor, bilateral_filter_depth, depth2xyzmap_batch, erode_depth
+from estimater import PoseRefinePredictor, bilateral_filter_depth, compute_mesh_diameter, depth2xyzmap_batch, erode_depth, make_mesh_tensors
 from scipy.spatial.transform import Rotation
 
 from genpoint3d.shape.evaluate.foundationpose.tune import VAL_SAMPLES, Bodies, batch, update
 from genpoint3d.shape.evaluate.released import depth_of
+
+SHRINK = 10.0
 
 
 def errors(true, poses):
@@ -44,6 +46,32 @@ def theirs(bodies, refiner, glctx, item, iteration):
     return true, pose[0].cpu().numpy()
 
 
+def shrunk(bodies, scale, drawn):
+    for saved in bodies.saved.values():
+        saved["depth"] = np.asarray(saved["depth"]) / scale
+        saved["world_to_cam"][:, :3, 3] /= scale
+        saved["pose"][..., :3, 3] /= scale
+    for key, (centred, _, _, centre) in bodies.prepared.items():
+        centred.vertices = centred.vertices / scale
+        bodies.prepared[key] = (centred, make_mesh_tensors(centred), compute_mesh_diameter(model_pts=centred.vertices, n_sample=10000), centre / scale)
+    return [(name, k, t, turn, move / scale) for name, k, t, turn, move in drawn]
+
+
+def rows(bodies, refiner, glctx, drawn, unit):
+    true = np.stack([theirs(bodies, refiner, glctx, d, 1)[0] for d in drawn])
+    starts = np.stack([np.eye(4) for _ in drawn])
+    for i, (name, k, t, turn, move) in enumerate(drawn):
+        starts[i][:3, :3], starts[i][:3, 3] = turn @ true[i][:3, :3], true[i][:3, 3] + move
+    in_metres = np.array([1, unit, unit])
+    print("start", (np.median(errors(true, starts), 0) * in_metres).round(2), flush=True)
+    for label, dtype in (("ours bf16", torch.bfloat16), ("ours fp16", torch.float16)):
+        each = np.concatenate([ours(bodies, refiner, glctx, drawn[a:a + 16], dtype) for a in range(0, len(drawn), 16)])
+        print(label, (np.median(each, 0) * in_metres).round(2), flush=True)
+    for iteration in (1, 2):
+        poses = np.stack([theirs(bodies, refiner, glctx, d, iteration)[1] for d in drawn])
+        print(f"predict iteration {iteration}", (np.median(errors(true, poses), 0) * in_metres).round(2), flush=True)
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--val", nargs="+", type=Path, required=True)
@@ -53,17 +81,10 @@ def main():
     torch.set_default_tensor_type("torch.cuda.FloatTensor")
     bodies = Bodies(args.val, args.gso, None)
     drawn = bodies.draw(np.random.default_rng(0), VAL_SAMPLES)
-    true0 = np.stack([theirs(bodies, refiner, glctx, d, 1)[0] for d in drawn])
-    starts = np.stack([np.eye(4) for _ in drawn])
-    for i, (name, k, t, turn, move) in enumerate(drawn):
-        starts[i][:3, :3], starts[i][:3, 3] = turn @ true0[i][:3, :3], true0[i][:3, 3] + move
-    print("median turn deg, move xy cm, move z cm", flush=True)
-    print("start", np.median(errors(true0, starts), 0).round(2), flush=True)
-    for label, dtype in (("ours bf16", torch.bfloat16), ("ours fp16", torch.float16)):
-        print(label, np.median(np.concatenate([ours(bodies, refiner, glctx, drawn[a:a + 16], dtype) for a in range(0, len(drawn), 16)]), 0).round(2), flush=True)
-    for iteration in (1, 2):
-        poses = np.stack([theirs(bodies, refiner, glctx, d, iteration)[1] for d in drawn])
-        print(f"predict iteration {iteration}", np.median(errors(true0, poses), 0).round(2), flush=True)
+    print("median turn deg, move xy cm, move z cm (in the true scene's cm)", flush=True)
+    rows(bodies, refiner, glctx, drawn, 1)
+    print(f"scene shrunk {SHRINK}x: depth, camera and body translations, meshes", flush=True)
+    rows(bodies, refiner, glctx, shrunk(bodies, SHRINK, drawn), SHRINK)
 
 
 if __name__ == "__main__":
