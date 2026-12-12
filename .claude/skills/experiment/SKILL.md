@@ -7,7 +7,7 @@ description: The experimentation loop - define the question, find the fastest te
 
 These steps help keep the work clean, verifiable and fast, to ensure iterations are working to narrow the solution space. For anything that has to be run to find something out:
 
-1. The orchestrator writes the test; for a model design question the model expert writes it.
+1. The orchestrator writes the test.
    - The question: the purpose, the hypothesis, what we expect the result to be, and how it changes what we do next.
    - The fastest test. Speed is extremely important. Before running, think of how the runs/training can be optimised, or quicker ways to test the hypothesis without even training. If a faster solution exists, it should always be preferred: the smallest input that can show the effect (one clip when one clip does), the fewest runs, an earlier result reused when its settings match. An optimisation can likely benefit future experiments as well. After all, as said by a wise man, give me six hours to chop down a tree and I will spend the first four sharpening the axe.
    - Whether it is worth running: only what can change a decision or an insight. No repeats, sweeps or rescoring for their own sake.

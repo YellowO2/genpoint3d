@@ -41,11 +41,11 @@ Seen point-frames use the official formula, while hidden and future point-frames
 
 ## Lanes
 
-The work is split into lanes. Each lane has its own owner agent, kept across the session (continued with SendMessage, not started fresh), working only in its own folders, so lanes run in parallel without editing the same files. The orchestrator talks to the user, starts and steers the lanes, and owns the shared files (AGENTS.md, the skills, the reports); a lane only adds its own rows to results.tsv. Every message to the user about a lane starts with its name. When the user gives an instruction or a question for a lane, the orchestrator passes it on with the user's words attached verbatim, in case the orchestrator mixed up or lost the user's actual meaning. A lane builds what its brief says; who writes and checks the brief is in the experiment skill.
+The user and the orchestrator design the model. The work is split into lanes. Each lane has its own owner agent, kept across the session (continued with SendMessage, not started fresh), working only in its own folders, so lanes run in parallel without editing the same files. The orchestrator talks to the user, starts and steers the lanes, and owns the shared files (AGENTS.md, the skills, the reports); a lane only adds its own rows to results.tsv. Every message to the user about a lane starts with its name. When the user gives an instruction or a question for a lane, the orchestrator passes it on with the user's words attached verbatim, in case the orchestrator mixed up or lost the user's actual meaning. A lane builds what its brief says; who writes and checks the brief is in the experiment skill.
 
 | Lane | Owns | What it is for |
 |---|---|---|
-| model | references/, proposed text for docs/design.md | the model expert: anything about the model's design, choosing the backbone included, and researching and reading up on areas related to it |
+| papers | references/ | finds and reads papers and code, and answers questions about them; it does not design |
 | inputs | genpoint3d/inputs | the inputs the model is given (depth, camera, masks) and making the training data |
 | tracking | genpoint3d/network, genpoint3d/train | the network for tracking points related, and its score against TAPIP3D |
 | shape | genpoint3d/shape | the reconstructing shapes related |
