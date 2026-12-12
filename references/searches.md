@@ -627,3 +627,12 @@ Works, against (a) to (e):
 - Also seen: Event6D (CVPR 2026, event camera, over 120 FPS); MyFoundationPose (a thesis repo, SAM 3D mesh plus FoundationPose, about 33 fps).
 
 Verdict: found nothing that does (a) to (e) in one learned network. The parts exist apart: all objects at once with no mask and a shape (UniPR, single frame), several objects through hiding (Point2Pose, pipeline), generated shapes (GRC-Pose), physics through hiding (TwinTrack, RoPT), whole scene to a simulator (OVOW, Agentic Real2Sim, pipelines).
+
+## Check: fast BOP Classic-Core entries that can track instead of FoundationPose (2026-12-12)
+
+Question: of the BOP Classic-Core unseen entries under 2 s per image with paper and code, which can follow an object frame to frame from the last pose, whose refiner they use, and what is released.
+
+How: the leaderboard page; the WAPR repo cloned (references/wapr/repo/, README, wapr/tracking.py, licences). Not checked: the WAPR paper's TeX; Co-op's code; any run.
+
+- Under 2 s, AR: WAPR.v2.1 (MUSE) 0.806 at 0.72 s; FRTPose-WAPR.v2 (MUSE) 0.801 at 0.83 s (same work, trains a net per object); Co-op 0.759 at 0.77 s; SAM-6D about 0.66 at 1.3 s; everything else under 0.6.
+- WAPR: its own networks (WAPR, trained up to 90 deg off; SAPR for small corrections; WBPS scorer), trained on their SA6D set. FoundationPose appears only as a comparison. wapr/tracking.py track_many_categories_many_instances: per frame, from the previous pose and a region-propagated centre, WAPR then SAPR give six candidates, WBPS picks; mask-free net, many objects batched; no re-detection inside the loop. Needs RGB-D and a metric mesh. Code LGPL-2.1; the four weights CC-BY-ND-4.0; no training code seen. Speed: 88 to 90 instances per second for full estimation (12 hypotheses) on an RTX 5090 with TensorRT FP16; no tracking time given, but a tracking step is lighter (6 candidates). Their own demo: YCBInEOAT mustard at stride 32, 100% ADD recall against FoundationPose's 68.2%, one sequence only.
