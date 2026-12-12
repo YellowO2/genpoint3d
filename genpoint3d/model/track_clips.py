@@ -1,4 +1,4 @@
-"""Step 3 check: a released pose tracker in place of the look, on clips written by look.prep, true inputs: each body's true GSO mesh or its imagined one, started at its true pose at first sight, then tracked on every frame it shows in."""
+"""Step 3 check: FoundationPose on clips written by inputs/look_kubric, true inputs: each body's true GSO mesh or its imagined one, started at its true pose at first sight, then tracked on every frame it shows in."""
 
 import argparse
 from pathlib import Path
@@ -43,7 +43,7 @@ def to_world(saved, t, in_cam):
 
 def main(tracker):
     p = argparse.ArgumentParser()
-    p.add_argument("clips", nargs="+", type=Path, help="clip folders written by look.prep")
+    p.add_argument("clips", nargs="+", type=Path, help="clip folders written by inputs/look_kubric")
     p.add_argument("--gso", required=True)
     p.add_argument("--imagined", type=Path, help="folder of imagined meshes written by evaluate.imagined; none: the true meshes")
     p.add_argument("--refiner", help="FoundationPose's refiner fine-tuned by its tune; none: as released")

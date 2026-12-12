@@ -451,12 +451,3 @@ def regress_loss(
                    "logits": run.vis, "groups": run.groups, "down": run.down,
                    "arrows": run.arrow, "centre": centre_total,
                    "fit": run.fit_inputs(run.whole, run.groups)}
-
-
-@torch.no_grad()
-def refine(model: nn.Module, anchor: torch.Tensor, num_frames: int, window: int = 0, overlap: int = 0, schedule: str = "ffbb",
-           **cond) -> tuple[torch.Tensor, Optional[torch.Tensor]]:
-    run = Sweeps(model, anchor, num_frames, schedule, window, overlap, cond)
-    for _ in run:
-        pass
-    return run.whole, run.vis

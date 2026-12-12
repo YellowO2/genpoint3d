@@ -133,8 +133,8 @@ def report(label, result):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--train", nargs="*", default=[], type=Path, help="clip folders written by look.prep to learn on; none: only check")
-    p.add_argument("--val", nargs="+", type=Path, required=True, help="clip folders written by look.prep to check on")
+    p.add_argument("--train", nargs="*", default=[], type=Path, help="clip folders written by inputs/look_kubric to learn on; none: only check")
+    p.add_argument("--val", nargs="+", type=Path, required=True, help="clip folders written by inputs/look_kubric to check on")
     p.add_argument("--gso", required=True)
     p.add_argument("--imagined", type=Path, help="folder of imagined meshes written by evaluate.imagined; none: the true meshes")
     p.add_argument("--steps", type=int, default=0)

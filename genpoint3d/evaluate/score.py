@@ -2,6 +2,7 @@ import random
 from pathlib import Path
 
 import numpy as np
+import open3d as o3d
 import torch
 
 from genpoint3d.evaluate.tapvid3d_metrics import compute_tapvid3d_metrics
@@ -42,6 +43,31 @@ def transform(points, pose):
 
 def to_first_camera(cam, world_to_cam):
     return transform(transform(cam, np.linalg.inv(world_to_cam)), world_to_cam[0])
+
+
+def first_hit(clip, meshes, poses):
+    hit = np.full(len(clip.query_t), -1)
+    for t in np.unique(clip.query_t):
+        rows = np.flatnonzero(clip.query_t == t)
+        scene = o3d.t.geometry.RaycastingScene()
+        owner = {scene.add_triangles(m.vertices.astype(np.float32) @ P[:3, :3].T.astype(np.float32) + P[:3, 3].astype(np.float32), m.faces.astype(np.uint32)): k
+                 for k, m in meshes.items() for P in [clip.world_to_cam[t] @ poses[t, k]]}
+        rays = np.c_[clip.query_xy[rows], np.ones(len(rows))] @ np.linalg.inv(clip.intrinsics).T
+        ids = scene.cast_rays(o3d.core.Tensor(np.c_[np.zeros_like(rays), rays].astype(np.float32)))["geometry_ids"].numpy()
+        hit[rows] = [owner.get(int(i), -1) for i in ids]
+    return hit
+
+
+def objects_to_points(clip, meshes, poses):
+    world = transform(clip.query_xyz, np.linalg.inv(clip.world_to_cam[0]))
+    out = np.repeat(world[None], clip.length, 0)
+    hit = first_hit(clip, meshes, poses) if meshes else np.full(len(world), -1)
+    for k in meshes:
+        rows = np.flatnonzero(hit == k)
+        at = poses[clip.query_t[rows], k]
+        local = np.einsum("nji,nj->ni", at[:, :3, :3], world[rows] - at[:, :3, 3])
+        out[:, rows] = np.einsum("tij,nj->tni", poses[:, k, :3, :3], local) + poses[:, None, k, :3, 3]
+    return transform(out, clip.world_to_cam[0])
 
 
 def median_scale(pred, truth, vis):

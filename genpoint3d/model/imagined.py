@@ -7,14 +7,22 @@ from pathlib import Path
 import numpy as np
 from scipy.ndimage import distance_transform_edt
 
-from genpoint3d.model.shape.Body import FEATURE_SIZE
+from genpoint3d.model.shape.Body import FEATURE_SIZE, Body
+from genpoint3d.model.shape.EmptyCells import RESOLUTION
+from genpoint3d.model.shape.FrameEmpty import FrameEmpty
 from genpoint3d.model.shape.grid.main import grid
 from genpoint3d.model.shape.load_stage import load_stage
-from genpoint3d.model.NetLook import SEED, body_at
 from genpoint3d.model.rollout import clip_arrays, seen_points
 from genpoint3d.model.shape.mesh import mesh
 from genpoint3d.model.shape.ShapeLayers import ShapeLayers
 from genpoint3d.model.shape.tools.cubes import EmptyShape, coarse_cube
+
+SEED = 0
+
+
+def body_at(saved, t, points, feature, side, shown):
+    empty = FrameEmpty(np.asarray(saved["depth"][t]), saved["intrinsics"], saved["world_to_cam"][t], side / RESOLUTION * np.sqrt(3) / 2)
+    return Body(points, feature, empty, np.asarray(saved["frames"][t]), shown)
 
 
 def crop_colours(saved, t, shown, world):
@@ -29,7 +37,7 @@ def crop_colours(saved, t, shown, world):
 def imagined(saved, k, layers):
     first = int(np.flatnonzero(saved["seen"][:, k])[0])
     points, shown = seen_points(saved, k, first)
-    body = body_at(saved, first, points, np.eye(4), np.zeros(FEATURE_SIZE, np.float32), coarse_cube(points).side, shown)
+    body = body_at(saved, first, points, np.zeros(FEATURE_SIZE, np.float32), coarse_cube(points).side, shown)
     world, faces = mesh(grid(body, layers, SEED))
     to_body = np.linalg.inv(saved["pose"][first, k])
     return {"vertices": world @ to_body[:3, :3].T + to_body[:3, 3], "faces": faces, "colours": crop_colours(saved, first, shown, world)}
@@ -37,7 +45,7 @@ def imagined(saved, k, layers):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("clips", nargs="+", type=Path, help="clip folders written by look.prep")
+    p.add_argument("clips", nargs="+", type=Path, help="clip folders written by inputs/look_kubric")
     p.add_argument("--weights", required=True, help="3D-Fixer's weights folder")
     p.add_argument("--stages", nargs=2, required=True, help="the taught coarse and fine stages")
     p.add_argument("--out", required=True, type=Path)
