@@ -636,3 +636,17 @@ How: the leaderboard page; the WAPR repo cloned (references/wapr/repo/, README, 
 
 - Under 2 s, AR: WAPR.v2.1 (MUSE) 0.806 at 0.72 s; FRTPose-WAPR.v2 (MUSE) 0.801 at 0.83 s (same work, trains a net per object); Co-op 0.759 at 0.77 s; SAM-6D about 0.66 at 1.3 s; everything else under 0.6.
 - WAPR: its own networks (WAPR, trained up to 90 deg off; SAPR for small corrections; WBPS scorer), trained on their SA6D set. FoundationPose appears only as a comparison. wapr/tracking.py track_many_categories_many_instances: per frame, from the previous pose and a region-propagated centre, WAPR then SAPR give six candidates, WBPS picks; mask-free net, many objects batched; no re-detection inside the loop. Needs RGB-D and a metric mesh. Code LGPL-2.1; the four weights CC-BY-ND-4.0; no training code seen. Speed: 88 to 90 instances per second for full estimation (12 hypotheses) on an RTX 5090 with TensorRT FP16; no tracking time given, but a tracking step is lighter (6 candidates). Their own demo: YCBInEOAT mustard at stride 32, 100% ADD recall against FoundationPose's 68.2%, one sequence only.
+
+## Check: every work in the top 22 of BOP Classic-Core unseen, for tracking (2026-12-12)
+
+Question: for each work in the top 22 (grouped), paper and code, whether it can follow an object from the last pose, whose refiner, weights released. Per-image time is for estimation from scratch with many hypotheses; a tracking step is far cheaper.
+
+How: the leaderboard and each work's method_info page; GitHub for code (gh search). Not checked: the WAPR paper TeX; papers of the no-paper entries (none found).
+
+- SHARP-test (1): "SHARP w/ visibility mask", RTX 4090; no paper, code, refiner or training stated.
+- CIPE-6D++ (2, 3): no paper or code; an ensemble verified by WAPR and FoundationPose's refiner and scorer.
+- WAPR v2, v2.1 (4, 12, 17, 22): ECCV 2026, arXiv 2610.09535; code and weights out (LGPL, CC-BY-ND); its own refiners and scorer; tracking loop from the last pose in wapr/tracking.py.
+- FRTPose-WAPR, FRTPose.v1, FRTPose (5 to 8, 11, 14 to 16, 18, 20, 21): same group; a ResNet34 trained per object (about 4.5 min on an H100) predicts surface coordinates, PnP, then a modified FoundationPose refiner (older versions) or WAPR (newer). No paper; github WangYuLin-SEU/FRTPose holds only "under review". Per-object training does not fit unseen objects in a video.
+- FreeZe V2, 2.1, 2.2 (9, 13, 19): ECCV 2024 paper; no code (the github repo is only its website); training-free RANSAC plus ICP; no learned refiner. ICP from the last pose could track, but nothing released.
+- SRTP-FoundationPose-Unseen (10): no paper or code; FoundationPose's own weights with 252 hypotheses.
+Verdict: WAPR is the only work in the top 22 with paper, code, weights, its own refiner and a tracking loop.
