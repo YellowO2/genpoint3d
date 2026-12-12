@@ -21,6 +21,10 @@ def frame_spread(first):
     return mean, (first - mean[:, :, None, None]).std(dim=(1, 2, 3)).clamp_min(1e-6)
 
 
+def cached(name):
+    return any((cache / f"{name}.pt").exists() for cache in CACHES)
+
+
 def source(name):
     found = [(cache / f"{name}.pt", frames) for cache, frames in CACHES.items() if (cache / f"{name}.pt").exists()]
     if len(found) != 1:

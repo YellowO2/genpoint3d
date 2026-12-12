@@ -11,7 +11,7 @@ from scipy.optimize import linear_sum_assignment
 from genpoint3d.data.clips import split, stream
 from genpoint3d.data.traj_scale import TRAJ_SCALE_DISP
 from genpoint3d.evaluate.score import OUTPUTS, SEED, mean, scored, seed_everything, summary, table
-from genpoint3d.model.tracker.data import DEPTH, STRIDE, cell_depth, clip_inputs, example, near, point_inputs, scene
+from genpoint3d.model.tracker.data import DEPTH, STRIDE, cached, cell_depth, clip_inputs, example, near, point_inputs, scene
 from genpoint3d.model.tracker.network import Slots
 
 INPUT, MODE = "true", "tracking"
@@ -123,7 +123,8 @@ def main():
     if out.exists():
         raise SystemExit(f"{out} exists: name the run anew")
     seed_everything()
-    train = [Path(args.data) / "kubric" / args.overfit] if args.overfit else split(args.data, "train")[:args.train_clips]
+    train = [Path(args.data) / "kubric" / args.overfit] if args.overfit else [p for p in split(args.data, "train") if cached(p.name)][:args.train_clips]
+    print(f"{len(train)} train clips with a cache", flush=True)
     val = train if args.overfit else split(args.data, "val")[:args.val_clips]
     model = Model()
     out.mkdir(parents=True)
