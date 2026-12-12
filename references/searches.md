@@ -698,4 +698,4 @@ How: two sonnet agents in parallel (web, arXiv, gh); DynamicPose TeX and RoPT's 
 - NVlabs/FoundationPose issues #136 (threshold the score to detect loss), #103 (dropped frames break tracking).
 - Not found: any paper that retrains FoundationPose's own refiner on larger perturbations. Moving6DPoSe is a dataset without FoundationPose numbers.
 
-Verdict: the gains all come from what goes around a frozen FoundationPose (start pose from a 2D track and depth plus a motion prior, several rotation candidates, loss check and re-registration), except WAPR, whose weights are not out. The largest motion tested (16x, 23 mm / 6 deg per frame; DynamicPose's 1.5 m/s at its frame rate) is below our 20 cm to 70 cm frames.
+Verdict: the gains all come from what goes around a frozen FoundationPose (start pose from a 2D track and depth plus a motion prior, several rotation candidates, loss check and re-registration), except WAPR, whose weights are not out. The largest motion tested in RoPT (16x, 23 mm / 6 deg per frame) is far below our 20 to 70 cm frames; DynamicPose's frame rate, so its motion per frame, not checked.
