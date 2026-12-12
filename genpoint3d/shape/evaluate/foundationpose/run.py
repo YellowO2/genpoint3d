@@ -5,10 +5,19 @@ import time
 
 import numpy as np
 import nvdiffrast.torch as dr
+import estimater
 import torch
 from estimater import FoundationPose, PoseRefinePredictor, ScorePredictor
 
 from genpoint3d.shape.evaluate.released import depth_of, first_sight, main, start_pose, to_world
+
+TABLETOP_SHRINK = 10.0
+
+
+def tabletop_depth_filters():
+    for name in ("erode_depth", "bilateral_filter_depth"):
+        released = getattr(estimater, name)
+        setattr(estimater, name, lambda depth, released=released, **kw: released(depth / TABLETOP_SHRINK, **kw) * TABLETOP_SHRINK)
 
 
 def tracked(saved, k, mesh, est):
@@ -30,6 +39,7 @@ def tracked(saved, k, mesh, est):
 
 def tracker(args):
     logging.getLogger().setLevel(logging.WARNING)
+    tabletop_depth_filters()
     est = None
     refiner = PoseRefinePredictor()
     if args.refiner:

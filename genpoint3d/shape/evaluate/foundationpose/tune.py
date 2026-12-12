@@ -5,12 +5,13 @@ import time
 from pathlib import Path
 
 import numpy as np
+import estimater
 import nvdiffrast.torch as dr
 import torch
-from estimater import (PoseRefinePredictor, bilateral_filter_depth, compute_mesh_diameter, depth2xyzmap_batch, erode_depth, make_crop_data_batch,
-                       make_mesh_tensors)
+from estimater import PoseRefinePredictor, compute_mesh_diameter, depth2xyzmap_batch, make_crop_data_batch, make_mesh_tensors
 from scipy.spatial.transform import Rotation
 
+from genpoint3d.shape.evaluate.foundationpose.run import tabletop_depth_filters
 from genpoint3d.shape.evaluate.released import depth_of, meshes
 from genpoint3d.shape.look.rollout import clip_arrays
 
@@ -53,7 +54,7 @@ def pair(bodies, refiner, glctx, name, k, t, turn, move):
     start[:3, :3], start[:3, 3] = turn @ true[:3, :3], true[:3, 3] + move
     K = saved["intrinsics"]
     depth = torch.as_tensor(depth_of(saved, t), device="cuda", dtype=torch.float)
-    depth = bilateral_filter_depth(erode_depth(depth, radius=2, device="cuda"), radius=2, device="cuda")
+    depth = estimater.bilateral_filter_depth(estimater.erode_depth(depth, radius=2, device="cuda"), radius=2, device="cuda")
     xyz = depth2xyzmap_batch(depth[None], torch.as_tensor(K, device="cuda", dtype=torch.float)[None], zfar=np.inf)[0]
     data = make_crop_data_batch(refiner.cfg.input_resize, torch.as_tensor(start[None], device="cuda", dtype=torch.float), centred,
                                 torch.as_tensor(np.asarray(saved["frames"][t]), device="cuda", dtype=torch.float), depth, K,
@@ -123,6 +124,7 @@ def main():
     p.add_argument("--out", required=True, type=Path)
     args = p.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
+    tabletop_depth_filters()
     refiner, glctx = PoseRefinePredictor(), dr.RasterizeCudaContext()
     torch.set_default_tensor_type("torch.cuda.FloatTensor")
     val = Bodies(args.val, args.gso, args.imagined)
