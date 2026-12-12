@@ -650,3 +650,16 @@ How: the leaderboard and each work's method_info page; GitHub for code (gh searc
 - FreeZe V2, 2.1, 2.2 (9, 13, 19): ECCV 2024 paper; no code (the github repo is only its website); training-free RANSAC plus ICP; no learned refiner. ICP from the last pose could track, but nothing released.
 - SRTP-FoundationPose-Unseen (10): no paper or code; FoundationPose's own weights with 252 hypotheses.
 Verdict: WAPR is the only work in the top 22 with paper, code, weights, its own refiner and a tracking loop.
+
+## Check: 2025-26 object pose trackers whose weights download now (2026-12-12)
+
+Question: since WAPR's weights are private (huggingface.co/SEU-WYL/WAPR answers 401, checked), which 2025-2026 method that follows a known object's pose frame to frame has weights that download now, and does any beat FoundationPose on YCB-Video, YCBInEOAT or HO3D.
+
+How: two sonnet agents in parallel, links checked with curl (status only, nothing downloaded); web and gh searches. Not checked: the papers in full; any run.
+
+- No released weights of their own: GRC-Pose, RRTrack ("being prepared"), UA-Pose ("soon"), 6DOPE-GS (code 404), Co-op, FRTPose ("under review"; the third-party repo Fritingo/6d-pose expects local WAPR weights, hosts none), V-HOP, the tool-tracking paper 2611.36594, 2610.11815.
+- Reuse FoundationPose's weights: Any6D, RGBTrack, Event6D (its refiner starts from FoundationPose's).
+- Weights out but not trackers: PicoPose (BOP estimator, Drive link 200).
+- No learned weights: Point2Pose (point tracker plus solver); 2607.23468 (ICG+ based, repo only a README).
+- Numbers against FoundationPose with CAD, same tables: 2607.23468 YCB-Video ADD 95.0 vs 96.0, YCBInEOAT 93.14 vs 93.09 (level); 2610.11815 YCB-Video ADD-S 98.2 vs 98.0, YCBInEOAT 94.4 vs 96.4, HO3D 96.4 vs 97.0, 10 fps vs 22.9; GRC-Pose with metric CAD on YCBInEOAT ADD 92.5 vs 84.5 as run by them (FoundationPose's own paper gives 93.1).
+Verdict: nothing from 2025-26 with weights out beats FoundationPose at tracking; those that run are FoundationPose's refiner again.
