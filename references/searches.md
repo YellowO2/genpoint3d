@@ -600,3 +600,30 @@ How: one web search, result snippets only, nothing read. Not checked: any of the
 - Variance across about ten samples of a generator used as an uncertainty map (a 2026 posterior-sampling paper, arXiv 2605.10830) and in grasping (arXiv 2504.16183, shape completion uncertainty). Verdict: sample disagreement as "not sure yet" is a known measure, not a tested one for us.
 - 3D ShapeNets (arXiv 1406.5670): picks the next view by how much it would reduce uncertainty over completion samples. Pred-NBV (arXiv 2304.11465): prediction-guided next view.
 - Found no paper with a rule for when to complete, in a video model that tracks.
+
+## Search: successors of FoundationPose and render-and-compare tracking; benchmark leaders (2026-12-12)
+
+Question: what since 2024 builds on FoundationPose or tracks by render and compare, and which of these each does: (a) many objects in one pass, (b) no mask given, (c) shape imagined instead of a given mesh, (d) objects kept through hiding, or physics or motion used, (e) whole scene, video, toward a world model. Then the benchmarks these papers use and their best methods, with credibility (paper, code, venue) and speed.
+
+How: about 12 web searches; the BOP leaderboards and method pages; the BOP 2024 report (2504.02812); arXiv abstracts; TeX read for Point2Pose (method, results, runtime), and the results tables and runtime of GRC-Pose and ProxyPose. Not checked: MOTPose, Moving6DPoSe, Support2Sim, Mesh4D, FIRE3D; any code run; GRC-Pose's code link; ProxyPose's numbers in detail.
+
+Benchmarks:
+- BOP has no tracking task. Its tasks are single-image 6D localization or detection with a model (seen or unseen objects) and model-free detection on BOP-H3 after onboarding from a short video.
+- BOP Classic-Core, unseen, RGB-D, AR: SHARP-test 0.871 (3.5 s, no paper or code), CIPE-6D++ 0.852 (36 s, no paper or code; an ensemble around the FoundationPose refiner and scorer), WAPR.v2 0.845 (50 s, ECCV 2026, code out), FreeZeV2.2 0.833 (22 s, ECCV 2024). The credible leaders are slow ensembles built on the FoundationPose scorer.
+- BOP-H3 model-free, APH3: X0 0.508 (no paper or code), NovaSplat 0.495 (25.6 s, WACV 2027, code out; 3DGS onboarding from a phone video).
+- Tracking sets (YCB-Video, YCBInEOAT, HO3D): FoundationPose with CAD still leads (HO3D 97.16 / 93.40 ADD-S / ADD as run by Point2Pose; YCBInEOAT 96.0 / 92.5). Nothing found beats it with the same inputs. HOT3D is where newer prior-free work wins (GRC-Pose).
+
+Works, against (a) to (e):
+- Point2Pose (2604.10415, ECCV 2026, code): (a) partly, (d) through long 2D tracks; needs clicks and SAM2, TSDF shape only of what is seen; 2 to 10 Hz. references/point2pose/summary.md
+- GRC-Pose (2609.39116, preprint): (c) shape from SAM 3D, RGB only with VGGT-Omega depth, SAM3 masks per object, sequence-level offline. HOT3D avg AR 34.0 (FoundationPose with SAM3D mesh 3.4, Dynhor 31.9); YCBInEOAT ADD / ADD-S 41.2 / 67.0 (FoundationPose 43.1 / 67.2). About 3.3 s per frame on 4 A100.
+- ProxyPose (2607.06555, preprint): a LoRA video diffusion model turns one marked pixel into a proxy polyhedron video; RGB only, no mask, mesh or depth; (b) partly, one object per query, clips bounded by the video model. Reports ATE and ARE, not ADD.
+- UniPR (2603.19616, CVPR 2026): stereo, all objects in one pass with object queries, pose, scale and shape; (a), (b), (c); single frame; about 100x faster than per-object methods.
+- RoPT (2610.28962): kinematic factor graph forecasts pose through hiding and re-localizes; (d).
+- RRTrack (2607.23669, code out): video object memory, 6D check, DINOv2 recovery, 55 FPS; (d); gains shown on its own synthetic set.
+- TwinTrack (ICRA 2026): contact physics in a real-to-sim twin fused with a visual tracker, unknown objects, real time; (d) with physics.
+- Physics-constrained Real2Sim (2602.12633, RA-L 2026): differentiable rigid-body simulation refines poses, mass and friction; (d), (e) partly.
+- Agentic Real2Sim (2607.19190) and OVOW (ECCV 2026): VLM-driven chains of SAM3, image-to-3D and FoundationPose into a simulatable scene; (b), (c), (e) as pipelines, one object at a time.
+- Any6D (CVPR 2025, code), UA-Pose (CVPR 2025), 6DOPE-GS (2412): (c) from one anchor image or online completion; masks needed.
+- Also seen: Event6D (CVPR 2026, event camera, over 120 FPS); MyFoundationPose (a thesis repo, SAM 3D mesh plus FoundationPose, about 33 fps).
+
+Verdict: found nothing that does (a) to (e) in one learned network. The parts exist apart: all objects at once with no mask and a shape (UniPR, single frame), several objects through hiding (Point2Pose, pipeline), generated shapes (GRC-Pose), physics through hiding (TwinTrack, RoPT), whole scene to a simulator (OVOW, Agentic Real2Sim, pipelines).

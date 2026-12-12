@@ -167,6 +167,19 @@ The projects above are not repeated below.
 
 | name | date | what it is | trust | verdict | link |
 | --- | --- | --- | --- | --- | --- |
+| RoPT | 2026-10 | 6D tracking that forecasts pose through hiding with a kinematic factor graph and re-localizes | arXiv | does (d), not read | 2610.28962 |
+| NovaSplat | 2026-10 | model-free 6D detection: 3DGS onboarding from a phone video, differentiable refinement; BOP-H3 APH3 0.495, 25.6 s | WACV 2027, code out | second on BOP-H3, single image | 2610.13309 |
+| GRC-Pose | 2026-09 | prior-free RGB tracking with SAM 3D meshes and VGGT-Omega depth, sequence-level posterior; HOT3D avg AR 34.0 vs FoundationPose 3.4 with the same mesh; about 3.3 s per frame on 4 A100 | preprint | generated shapes, masks still given, offline | 2609.39116 |
+| RRTrack | 2026-07 | video object memory plus 6D check plus DINOv2 recovery around a FoundationPose-like tracker, 55 FPS | arXiv, code out | does (d); gains on its own set | 2607.23669 |
+| ProxyPose | 2026-07 | video diffusion LoRA turns one marked pixel into a proxy polyhedron video; RGB only, no mask, mesh or depth | preprint | one object per query, clips bounded by the video model | 2607.06555 |
+| Point2Pose | 2026-04 | several unknown objects tracked causally: one 2D point tracker for all, RANSAC, TSDF, factor graph; recovers after full hiding; HO3D ADD-S 94.6 vs FoundationPose with CAD 97.2; 2 to 10 Hz | ECCV 2026, code out | closest released multi-object tracker, a pipeline | 2604.10415, point2pose/summary.md |
+| UniPR | 2026-03 | stereo, all objects in one pass with object queries: pose, scale and shape, about 100x faster | CVPR 2026 | does (a), (b), (c), single frame | 2603.19616 |
+| TwinTrack | 2026 | contact physics of a real-to-sim twin fused with a visual tracker, unknown objects, real time | ICRA 2026 | physics through hiding, not read | - |
+| WAPR | 2026 | wide-angle refinement from 24 starts, FoundationPose scorer; BOP Classic-Core unseen AR 0.845, 50 s | ECCV 2026, code WangYuLin-SEU/WAPR | best BOP entry with a paper; slow | - |
+| BOP leaderboards | 2026-12 | no tracking task; Classic-Core unseen top SHARP-test 0.871 and CIPE-6D++ 0.852, BOP-H3 top X0 0.508 | leaderboard entries, no paper or code | count little | bop.felk.cvut.cz |
+| Event6D | 2026 | event camera 6D tracking, over 120 FPS | CVPR 2026 | not for us | - |
+| Any6D, UA-Pose | 2025 | unseen object pose from one anchor image; image-to-3D shape completed online | CVPR 2025, Any6D code out | does (c), masks given | - |
+| 6DOPE-GS | 2024-12 | online model-free tracking with 2D Gaussian splats, 5x faster than BundleSDF | arXiv | not read | - |
 | WeatherDreamer | 2026-11 | forecast corrected by readings with a learned trust | arXiv | correction idea | 2611.18393 |
 | HLOBA | 2026-03 | the trust from forecast and reading uncertainty | arXiv | correction idea | 2603.04395 |
 | DynaGSLAM, SegFusion | 2026 | dynamic SLAM with motion prediction | WACV 2026 | not read | - |
@@ -186,6 +199,8 @@ The projects above are not repeated below.
 
 | name | date | what it is | trust | verdict | link |
 | --- | --- | --- | --- | --- | --- |
+| Agentic Real2Sim | 2026-07 | VLM agents chain segmentation, image-to-3D and FoundationPose tracking into a simulatable twin | arXiv | whole scene to sim as a pipeline | 2607.19190 |
+| Physics-constrained Real2Sim | 2026-02 | differentiable rigid-body simulation refines tracked poses, mass and friction | RA-L 2026 | fitting through an engine | 2602.12633 |
 | PhysVerse | 2026-12 | video to physics of one soft object | not read | no | 2612.04049 |
 | Awesome-Real2Sim | 2026-11 | list of real-to-sim work | Real2SimLab | nearest survey | 2611.34849 |
 | DeXplicit | 2026-10 | 3D object motion first, then rendering | arXiv | idea | 2610.30781 |
