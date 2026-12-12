@@ -35,15 +35,6 @@ class RMSNorm(nn.Module):
         return rms_norm(x, self.scale)
 
 
-class AdaRMSNorm(nn.Module):
-    def __init__(self, dim, cond_dim):
-        super().__init__()
-        self.linear = zero_init(nn.Linear(cond_dim, dim, bias=False))
-
-    def forward(self, x, cond):
-        return rms_norm(x, self.linear(cond) + 1.0)
-
-
 class GEGLU(nn.Linear):
     def __init__(self, in_dim, out_dim):
         super().__init__(in_dim, out_dim * 2, bias=False)
@@ -99,35 +90,33 @@ class Attention(nn.Module):
 
 
 class Block(nn.Module):
-    def __init__(self, dim, num_heads, mlp_mult, cond_dim):
+    def __init__(self, dim, num_heads, mlp_mult):
         super().__init__()
-        self.norm_attn = AdaRMSNorm(dim, cond_dim)
+        self.norm_attn = RMSNorm(dim)
         self.attn = Attention(dim, num_heads)
-        self.norm_ff = AdaRMSNorm(dim, cond_dim)
+        self.norm_ff = RMSNorm(dim)
         self.ff_up = GEGLU(dim, dim * mlp_mult)
         self.ff_down = zero_init(nn.Linear(dim * mlp_mult, dim, bias=False))
 
-    def forward(self, x, cond, theta):
-        h = self.norm_attn(x, cond)
+    def forward(self, x, theta):
+        h = self.norm_attn(x)
         x = x + self.attn(h, h, theta=theta)
-        return x + self.ff_down(self.ff_up(self.norm_ff(x, cond)))
+        return x + self.ff_down(self.ff_up(self.norm_ff(x)))
 
 
 class CrossBlock(nn.Module):
-    FAR = 100.0
-
-    def __init__(self, dim, num_heads, mlp_mult, cond_dim):
+    def __init__(self, dim, num_heads, mlp_mult):
         super().__init__()
-        self.norm_q = AdaRMSNorm(dim, cond_dim)
+        self.norm_q = RMSNorm(dim)
         self.norm_kv = RMSNorm(dim)
         self.attn = Attention(dim, num_heads)
-        self.norm_ff = AdaRMSNorm(dim, cond_dim)
+        self.norm_ff = RMSNorm(dim)
         self.ff_up = GEGLU(dim, dim * mlp_mult)
         self.ff_down = zero_init(nn.Linear(dim * mlp_mult, dim, bias=False))
 
-    def forward(self, x, cond, context, window):
-        x = x + self.attn(self.norm_q(x, cond), self.norm_kv(context), attn_mask=window[:, None].to(context.dtype))
-        return x + self.ff_down(self.ff_up(self.norm_ff(x, cond)))
+    def forward(self, x, context):
+        x = x + self.attn(self.norm_q(x), self.norm_kv(context))
+        return x + self.ff_down(self.ff_up(self.norm_ff(x)))
 
 
 class FourierEmbedding(nn.Module):

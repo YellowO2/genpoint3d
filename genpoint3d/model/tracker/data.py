@@ -6,7 +6,7 @@ import torch
 import torch.nn.functional as F
 
 from genpoint3d.data.traj_scale import MATCH_SPREAD, RADIUS, REACH, TRAJ_SCALE_DISP
-from genpoint3d.evaluate.score import transform
+from genpoint3d.evaluate.score import STATIC_M, transform
 
 SCRATCH = Path.home() / "scratch"
 CACHES = {SCRATCH / "cache" / "kubric_dense_own": SCRATCH / "cache" / "kubric_frames384",
@@ -103,4 +103,7 @@ def example(name, points, device):
     target = (traj[:, i] - anchor[i]) / s["unit"] / TRAJ_SCALE_DISP
     z = transform(anchor[i, None], s["E"][query_t[i]])[:, 0, 2].clamp_min(0.1)
     weight = (s["K"][query_t[i], 0, 0] * s["K"][query_t[i], 1, 1]).sqrt() / z
-    return batch, target[None].to(device), (weight / weight.mean())[None].to(device), saved["segment"][i].long().to(device)
+    segment = saved["segment"][i].long()
+    moves = torch.zeros(int(segment.max()) + 1, dtype=torch.bool)
+    moves[segment[(traj[:, i] - anchor[i]).norm(dim=-1).amax(0) > STATIC_M]] = True
+    return batch, target[None].to(device), (weight / weight.mean())[None].to(device), torch.where(moves[segment], segment, 0).to(device)

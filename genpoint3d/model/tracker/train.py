@@ -7,7 +7,6 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from scipy.optimize import linear_sum_assignment
-from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 
 from genpoint3d.data.clips import split, stream
 from genpoint3d.data.traj_scale import TRAJ_SCALE_DISP
@@ -16,13 +15,15 @@ from genpoint3d.model.tracker.data import DEPTH, STRIDE, cell_depth, clip_inputs
 from genpoint3d.model.tracker.network import Slots
 
 INPUT, MODE = "true", "tracking"
-VAL_ON = ("static", "moving_seen", "moving_hidden")
+VAL_ON = ("moving_seen",)
 POINTS = 256
 WINDOW, OVERLAP = 16, 4
-LR, WEIGHT_DECAY, GRAD_CLIP, WARMUP, EMA = 2e-4, 1e-4, 20.0, 100, 0.999
+LR, WEIGHT_DECAY, GRAD_CLIP, WARMUP = 2e-4, 1e-4, 20.0, 100
 
 
 def windows(T):
+    if not 0 <= OVERLAP < WINDOW:
+        raise ValueError(f"windows need 0 <= overlap < window, got {OVERLAP} and {WINDOW}")
     if WINDOW >= T:
         return [(0, T)]
     starts = list(range(0, T - WINDOW, WINDOW - OVERLAP)) + [T - WINDOW]
@@ -57,14 +58,14 @@ def losses(paths, member, objectness, target, weight, segment):
     is_object = torch.zeros(S, device=segment.device)
     is_object[slots] = 1.0
     object_loss = F.binary_cross_entropy_with_logits(objectness[0], is_object)
-    return path_loss + member_loss + object_loss, (path_loss.item(), member_loss.item(), object_loss.item())
+    right = (member[0].argmax(-1) == slot_of).float().mean()
+    return path_loss + member_loss + object_loss, (path_loss.item(), member_loss.item(), object_loss.item(), right.item())
 
 
 class Model:
     def __init__(self):
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.net = Slots().to(self.device)
-        self.average = AveragedModel(self.net, multi_avg_fn=get_ema_multi_avg_fn(EMA))
         self.optimiser = torch.optim.AdamW(self.net.parameters(), lr=LR, weight_decay=WEIGHT_DECAY)
         self.schedule = torch.optim.lr_scheduler.LambdaLR(self.optimiser, lambda step: min(1.0, (step + 1) / WARMUP))
 
@@ -81,12 +82,11 @@ class Model:
         self.optimiser.step()
         self.optimiser.zero_grad(set_to_none=True)
         self.schedule.step()
-        self.average.update_parameters(self.net)
         return parts
 
     @torch.no_grad()
     def predict(self, clip):
-        net, T = self.average.module, len(clip.frames)
+        net, T = self.net, len(clip.frames)
         s = scene(clip.name, T)
         cells = np.load(s["frames_dir"] / f"{clip.name}{DEPTH}")[:T]
         if not np.allclose(cells, cell_depth(clip.depth, cells.shape[-1] * STRIDE), rtol=1e-5):
@@ -143,12 +143,12 @@ def main():
         parts, started = [], time.time()
         if best is None or val_number(entry) > val_number(best):
             best = entry
-            torch.save(model.average.module.state_dict(), out / "model.pt")
+            torch.save(model.net.state_dict(), out / "model.pt")
         log["best_step"] = best["step"]
         if step == args.steps or step - best["step"] >= 3 * args.eval_every:
             log["stopped"] = step
         (out / "log.json").write_text(json.dumps(log))
-        print(f"step {step}  loss path/member/object {entry['loss']}  val number {val_number(entry):.4f}  train {entry['train_s']:.0f} s  "
+        print(f"step {step}  loss path/member/object/member right {entry['loss']}  val number {val_number(entry):.4f}  train {entry['train_s']:.0f} s  "
               f"val {entry['val_s']:.0f} s\n" + table({args.run: entry["summary"]}), flush=True)
         if "stopped" in log:
             print(f"stopped at step {step}: best val {val_number(best):.4f} at step {best['step']} kept in {out / 'model.pt'}", flush=True)
