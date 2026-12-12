@@ -11,7 +11,7 @@ references/README.md is the menu (one row per work), references/searches.md the 
 
 ## 2. Search, when the question is which works exist
 
-The newest strong papers on the task and what they use, their citations, 2026 surveys, then each candidate's paper and code. 2025 work is probably outdated. Search for tools and generators too, not only released results (a dataset can be made with a public generator).
+Start from the benchmarks the task's papers report on: find each benchmark's leaderboard and its best recent methods, then the newest strong papers on the task, their citations, 2026 surveys, then each candidate's paper and code. 2025 work is probably outdated. Search for tools and generators too, not only released results (a dataset can be made with a public generator).
 
 Write the search into references/searches.md: the question, the date, how it was searched (which sites and queries), what was found, and what was not checked. Add each work worth keeping as one row in its category's table in references/README.md (newest first); keep every work found, with a weak one's row shorter.
 
