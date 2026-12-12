@@ -663,3 +663,22 @@ How: two sonnet agents in parallel, links checked with curl (status only, nothin
 - No learned weights: Point2Pose (point tracker plus solver); 2607.23468 (ICG+ based, repo only a README).
 - Numbers against FoundationPose with CAD, same tables: 2607.23468 YCB-Video ADD 95.0 vs 96.0, YCBInEOAT 93.14 vs 93.09 (level); 2610.11815 YCB-Video ADD-S 98.2 vs 98.0, YCBInEOAT 94.4 vs 96.4, HO3D 96.4 vs 97.0, 10 fps vs 22.9; GRC-Pose with metric CAD on YCBInEOAT ADD 92.5 vs 84.5 as run by them (FoundationPose's own paper gives 93.1).
 Verdict: nothing from 2025-26 with weights out beats FoundationPose at tracking; those that run are FoundationPose's refiner again.
+
+## Check: model-free pose, BOP leaderboards and trackers we can run (2026-12-12)
+
+Question: no full mesh given. BOP's model-free leaderboards and model-free trackers of 2024-26: paper, code, weights that download now, whether it follows an object frame to frame, what it needs instead of a mesh, speed.
+
+How: two sonnet agents in parallel; the BOP-H3 model-free pages and method_info pages; repos; weight links checked with curl (status only). Not checked: any run; BOP's dynamic-onboarding description; the Point2Pose YCBInEOAT table was re-read from our own TeX read (earlier entry).
+
+BOP model-free: only on BOP-H3 (HOT3D, HOPEv2, HANDAL), 6D detection and 2D detection, onboarding from static or dynamic videos in under 5 min on 1 GPU; no tracking task.
+- 6D detection, AP: X0 0.508 (40 s, no paper or code); NovaSplat 0.495 (25.6 s, WACV 2027, MIT code, trains no weights, needs DINOv3 and YOLOE, both 200; 3DGS from the onboarding video; its refiner takes a start pose); GFreeDet2 0.466 (ICRA 2026, code, refiner is GoTrack on a gsplat renderer, which tracks, but GoTrack's weights are not public: facebook/gotrack 401); OPFormer, NeMO-Pose lower, no code.
+- FoundationPose model-free, Any6D, GRC-Pose, BundleSDF, UA-Pose: not on these boards.
+
+Model-free trackers:
+- FoundationPose model-free: a few posed reference views, a neural object field trained in seconds; weights 200; tracks at about 32 Hz. No model-free tracking numbers in its paper.
+- BundleSDF (2023): video plus first-frame mask; weights 200; 0.8 to 2.1 s per frame. HO3D ADD-S / ADD 93.3 / 87.4 (Point2Pose's run).
+- Point2Pose (ECCV 2026): video, a few clicked points, SAM2; no weights of its own (SAM2 200); 2 to 10 Hz in its paper; HO3D 94.6 / 80.8, YCBInEOAT 92.7 / 85.1, many objects, recovers after full hiding.
+- ProxyPose (2607.06555): video plus one pixel, RGB only, no mask or depth; weights 200 (LoRA on Wan2.1 14B or 1.3B); about 5.5 min per clip on an H100. HO3D ATE 15 to 19 mm, ARE 4 to 5 deg against BundleSDF 23 mm / 14 deg and FoundationPose 25 mm / 15 deg in its table.
+- Any6D: one anchor image, per-frame estimator, reuses FoundationPose's weights; fails at tracking in ProxyPose's table.
+- Not runnable: UA-Pose (code not out), GRC-Pose (no repo), 6DOPE-GS (no code; HO3D 95.1 / 84.3, 0.23 s per frame), GTR, GSGTrack.
+- No 2025-26 benchmark built for model-free tracking, apart from each paper's own (YCBMultiTrack, GTR3D).
