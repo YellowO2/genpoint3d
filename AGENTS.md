@@ -33,8 +33,7 @@ Shape is scored by never-seen-side chamfer (all, over 60 px, 20 to 60 px). Track
 |---|---|
 | Static | points that never move, every frame |
 | Moving, seen | moving points while visible |
-| Moving, hidden short | moving points hidden up to 1 s since last seen |
-| Moving, hidden long | moving points hidden longer, the future included |
+| Moving, hidden | moving points while hidden, the future included (split into short, up to 1 s since last seen, and long, when needed) |
 | Hidden, as SparTrack3D | all hidden point-frames pooled, official formula, to compare with SparTrack3D |
 
 Seen point-frames use the official formula, while hidden and future point-frames use a variation, because the official formula depends on the direction the camera faces, so for a point beside the camera, out of view, the depth falls to zero, so the variation uses the straight-line distance instead.

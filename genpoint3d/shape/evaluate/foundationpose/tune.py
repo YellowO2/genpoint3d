@@ -35,7 +35,7 @@ class Bodies:
         print(f"{len(self.saved)} clips, {len(self.prepared)} bodies, {len(self.pairs)} seen body-frames", flush=True)
 
     def draw(self, rng, count):
-        return [(*self.pairs[i], perturbation(rng)) for i in rng.integers(len(self.pairs), size=count)]
+        return [(*self.pairs[i], *perturbation(rng)) for i in rng.integers(len(self.pairs), size=count)]
 
 
 def perturbation(rng):
