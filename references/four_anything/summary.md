@@ -27,3 +27,9 @@ The strongest 2026 case for shape once, in the body's own frame, plus motion per
 How much was read
 
 TeX: abstract, method, experiments (setup, main table, ablation text), appendix (model and training, training data, evaluation). Not read: the extra results tables.
+
+As measured by us (12 Dec 2026; rows in results.tsv)
+
+- It takes one object with its mask and the whole clip at once. It is not frame by frame and not many bodies together.
+- Shape on 28 Kubric val bodies, never-seen-side chamfer: 0.102 to 0.118 (0.150 placed by the true pose), against 0.133 for the seen hull and 0.058 for our fine-tuned 3D-Fixer.
+- As a tracker on 3 MuJoCo clips (bodies with tracks read off, hidden frames by the coded law): static 0.894, moving seen 0.236, far below week 14 and TAPIP3D. Its poses cost the most: with the true shape and its poses moving seen is 0.287, with its shape and the true poses 0.484.
