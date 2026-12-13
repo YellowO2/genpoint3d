@@ -106,7 +106,7 @@ def main():
     p.add_argument("--val-clips", type=int)
     p.add_argument("--overfit", help="one Kubric clip to train and val on, for the one-clip overfit")
     p.add_argument("--steps", type=int, default=100000)
-    p.add_argument("--own-from", type=int, help="the step from which the parallel training starts each frame from its own poses (post-training)")
+    p.add_argument("--own-from", type=int, help="the step from which each frame starts from its own poses (post-training); by default the first val plateau")
     p.add_argument("--eval-every", type=int, default=200)
     args = p.parse_args()
     out = OUTPUTS / args.run
@@ -121,9 +121,9 @@ def main():
     log = {"run": args.run, "steps": args.steps, "eval_every": args.eval_every, "train_clips": len(train),
            "overfit": args.overfit, "own_from": args.own_from, "train_input": INPUT, "input": INPUT, "mode": MODE, "evals": []}
     order = np.random.default_rng(SEED).integers(len(train), size=args.steps)
-    parts, started, best = [], time.time(), None
+    parts, started, best, own_from = [], time.time(), None, args.own_from
     for step, i in enumerate(order, 1):
-        if step == args.own_from:
+        if step == own_from:
             model.own_poses = True
         parts.append(model.train_step(train[i].name))
         if step == 1:
@@ -140,7 +140,12 @@ def main():
             best = entry
             torch.save(model.net.state_dict(), out / "model.pt")
         log["best_step"] = best["step"]
-        if step == args.steps or step - max(best["step"], args.own_from or 0) >= 3 * args.eval_every:
+        plateau = step - max(best["step"], own_from or 0) >= 3 * args.eval_every
+        if plateau and own_from is None:
+            own_from, plateau = step + 1, False
+            log["own_from"] = own_from
+            print(f"val plateau: post-training from step {own_from}", flush=True)
+        if step == args.steps or plateau:
             log["stopped"] = step
         (out / "log.json").write_text(json.dumps(log))
         print(f"step {step}  loss path/member/member right/centre off pred/coarse/final/turn/box/gradient {entry['loss']}  val number {val_number(entry):.4f}  train {entry['train_s']:.0f} s  "
