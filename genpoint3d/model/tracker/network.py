@@ -99,6 +99,8 @@ class Tracker(nn.Module):
         self.box_change = zero_init(nn.Linear(dim, 4), almost=False)
         self.cell_proj = nn.Linear(cnn_dim + dino_dim + 1, dim, bias=False)
         self.cell_place_code = FourierEmbedding(3, dim, std=1.0)
+        self.shape_kind = nn.Parameter(torch.randn(dim) * 0.02)
+        self.shape_noise_code = FourierEmbedding(1, dim, std=1.0)
         self.memory_blocks = nn.ModuleList(Block(dim, num_heads, mlp_mult) for _ in range(narrow_depth))
         self.read_blocks = nn.ModuleList(CrossBlock(dim, num_heads, mlp_mult) for _ in range(narrow_depth))
         self.norm = RMSNorm(dim)
@@ -117,7 +119,12 @@ class Tracker(nn.Module):
             local = torch.einsum("fsji,fsnj->fsni", rotation.float(), xyz.float() - position.float()[:, :, None]) / radius[..., None, None]
         return self.cell_proj(torch.cat([cnn, dino, inside], -1)) + self.cell_place_code(local)
 
-    def frames_step(self, frames, position, rotation, last_move, last_turn, maps, context, patch_xyz, camera, focal, unit, radius, alive, memory, memory_frames):
+    def shape_keys(self, shape, shape_noise, radius):
+        B, S, M = shape.shape[:3]
+        keys = self.cell_place_code(shape / radius[..., None, None]) + self.shape_kind + self.shape_noise_code((shape_noise[..., None] + 0.005).log())[:, :, None]
+        return keys.view(B * S, M, -1)
+
+    def frames_step(self, frames, position, rotation, last_move, last_turn, maps, context, patch_xyz, camera, focal, unit, radius, alive, shape, memory, memory_frames):
         clips = len(position) // len(frames)
         first = (frames == 0).repeat(clips)[:, None, None]
         token = self.first_token + self.feedback(torch.cat([last_move / radius[..., None], six_of(last_turn)], -1))
@@ -138,10 +145,11 @@ class Tracker(nn.Module):
         T = F // clips
         cells = cells.view(clips, T, S, N, D).transpose(1, 2).reshape(clips * S, T * N, D)
         mask = visible(frames, torch.cat([memory_frames, frames]), N)
+        mask = torch.cat([mask.new_ones(len(mask), shape.shape[1]), mask], 1)
         inputs = []
         for layer, (memory_block, read_block) in enumerate(zip(self.memory_blocks, self.read_blocks)):
             inputs.append(cells)
-            cells = memory_block(cells, None, memory[layer] if memory else None, mask)
+            cells = memory_block(cells, None, torch.cat([shape, memory[layer]], 1) if memory else shape, mask)
             by_frame = cells.view(clips, S, T, N, D).transpose(1, 2).reshape(F * S, N, D)
             token = read_block(token.reshape(F * S, 1, D), by_frame).view(F, S, D)
         out = self.norm(token)
@@ -154,18 +162,20 @@ class Tracker(nn.Module):
                 "mask": mask.view(F, S, GRID, GRID)}
         return kept, inputs
 
-    def forward(self, context, patch_xyz, cnn, xyz_map, camera, focal, unit, radius, alive, frame_position, frame_rotation, last_move, last_turn):
+    def forward(self, context, patch_xyz, cnn, xyz_map, camera, focal, unit, radius, alive, shape, shape_noise, frame_position, frame_rotation, last_move, last_turn):
         B, T = context.shape[:2]
+        shape = self.shape_keys(shape, shape_noise, radius)
         context, patch_xyz, cnn, xyz_map, camera, focal, frame_position, frame_rotation, last_move, last_turn = (
             x.flatten(0, 1) for x in (context, patch_xyz, cnn, xyz_map, camera, focal, frame_position, frame_rotation, last_move, last_turn))
         radius, alive = (x.repeat_interleave(T, 0) for x in (radius, alive))
         every = torch.arange(T, device=radius.device)
         kept, _ = self.frames_step(every, frame_position, frame_rotation, last_move, last_turn, self.maps(cnn, context, xyz_map), context, patch_xyz,
-                                   camera, focal, unit.repeat_interleave(T)[:, None], radius, alive, None, every[:0])
+                                   camera, focal, unit.repeat_interleave(T)[:, None], radius, alive, shape, None, every[:0])
         return {k: x.view(B, T, *x.shape[1:]) for k, x in kept.items()} | {"none": self.none}
 
-    def rollout(self, context, patch_xyz, cnn, xyz_map, camera, focal, unit, radius, alive, start_position):
+    def rollout(self, context, patch_xyz, cnn, xyz_map, camera, focal, unit, radius, alive, shape, shape_noise, start_position):
         B, T = context.shape[:2]
+        shape = self.shape_keys(shape, shape_noise, radius)
         maps = [m.view(B, T, *m.shape[1:]) for m in self.maps(cnn.flatten(0, 1), context.flatten(0, 1), xyz_map.flatten(0, 1))]
         position = start_position
         rotation = torch.eye(3, device=radius.device).expand(*position.shape[:2], 3, 3)
@@ -176,7 +186,7 @@ class Tracker(nn.Module):
             memory = [torch.cat([inputs[f][layer] for f in remembered], 1) for layer in range(len(self.memory_blocks))] if frame else None
             out, this = self.frames_step(torch.tensor([frame], device=radius.device), position, rotation, last_move, last_turn,
                                          [m[:, frame] for m in maps], context[:, frame], patch_xyz[:, frame], camera[:, frame], focal[:, frame], unit[:, None],
-                                         radius, alive, memory, torch.tensor(remembered, device=radius.device, dtype=torch.long))
+                                         radius, alive, shape, memory, torch.tensor(remembered, device=radius.device, dtype=torch.long))
             inputs.append(this)
             kept.append(out)
             new_position, new_rotation = out["position"], out["rotation"]

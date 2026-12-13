@@ -18,6 +18,7 @@ MIN_BOX_POINTS = 2
 MIN_OBJECT_POINTS = 3
 JITTER = 0.1
 NOISE_RADII, NOISE_DEGREES = 0.2, 20.0
+SHAPE_POINTS, SHAPE_CLEAN, SHAPE_NOISE = 64, 0.5, (0.01, 1.0)
 
 
 def frame_spread(first):
@@ -62,7 +63,7 @@ def cell_depth(depth, res):
     return depth[:, ((2 * STRIDE * j + 1) * H) // (2 * res)][:, :, ((2 * STRIDE * j + 1) * W) // (2 * res)].astype(np.float32)
 
 
-def scene(name, frames=None):
+def scene(name, frames=None, fresh=False):
     path, frames_dir = source(name)
     saved = torch.load(path, weights_only=False)
     T = frames or saved["traj_metric"].shape[0]
@@ -75,10 +76,10 @@ def scene(name, frames=None):
             "context": saved["context"][:T].float(),
             "patch_xyz": p * (RADIUS / p.norm(dim=-1, keepdim=True).clamp_min(1e-6)).clamp(max=1) / unit, "camera": proj,
             "cnn": torch.from_numpy(np.load(frames_dir / f"{name}{CNN}")[:T]), "xyz_map": cell_xyz(depth, proj),
-            "focal": torch.stack([K[:, 0, 0] / hw[1], K[:, 1, 1] / hw[0]], -1)} | objects(saved, T, unit, proj)
+            "focal": torch.stack([K[:, 0, 0] / hw[1], K[:, 1, 1] / hw[0]], -1)} | objects(saved, T, unit, proj, None if fresh else torch.Generator().manual_seed(0))
 
 
-def objects(saved, T, unit, camera):
+def objects(saved, T, unit, camera, draw):
     segment, centre, traj = saved["segment"].long(), saved["centre_metric"][:T].float(), saved["traj_metric"][:T].float()
     ids, count = segment[segment > 0].unique(return_counts=True)
     ids = ids[count >= MIN_OBJECT_POINTS]
@@ -86,8 +87,9 @@ def objects(saved, T, unit, camera):
     centres = centre[:, first]
     r = torch.stack([(traj[0, segment == k] - centres[0, i]).norm(dim=-1).max() for i, k in enumerate(ids)]).clamp_min(MIN_RADIUS_M)
     boxes, boxed = tight_boxes(traj / unit, saved["visibility"][:T], segment, ids, camera)
+    shape = torch.stack([(lambda own: own[torch.randint(len(own), (SHAPE_POINTS,), generator=draw)])(traj[0, segment == k] - centres[0, i]) for i, k in enumerate(ids)]) / unit
     return {"ids": ids, "centres": centres / unit, "rotations": true_rotations(traj, centres, segment, ids), "start_position": centres[0] / unit,
-            "radius": r / unit, "boxes": boxes, "boxed": boxed}
+            "radius": r / unit, "boxes": boxes, "boxed": boxed, "shape": shape, "shape_noise": torch.zeros(len(ids))}
 
 
 def true_rotations(traj, centres, segment, ids):
@@ -123,6 +125,12 @@ def axis_angle(vector):
     return torch.eye(3) + angle.sin() * cross + (1 - angle.cos()) * cross @ cross
 
 
+def noisy_shape(shape, radius):
+    low, high = np.log(SHAPE_NOISE[0]), np.log(SHAPE_NOISE[1])
+    noise = torch.where(torch.rand(len(shape)) < SHAPE_CLEAN, 0.0, torch.empty(len(shape)).uniform_(low, high).exp())
+    return shape + torch.randn_like(shape) * (noise * radius)[:, None, None], noise
+
+
 def noisy_starts(centres, rotations, radius, start_position):
     T, S = centres.shape[:2]
     position = centres + torch.randn(T, S, 3) * NOISE_RADII * radius[:, None]
@@ -145,17 +153,17 @@ def near(s, anchor, query_t):
 
 
 def clip_inputs(s, device):
-    return {k: s[k][None].to(device) for k in ("context", "patch_xyz", "cnn", "xyz_map", "camera", "focal", "start_position", "radius")} | {
+    return {k: s[k][None].to(device) for k in ("context", "patch_xyz", "cnn", "xyz_map", "camera", "focal", "start_position", "radius", "shape", "shape_noise")} | {
         "unit": s["unit"].reshape(1).to(device), "alive": torch.ones(1, len(s["radius"]), dtype=torch.bool, device=device)}
 
 
-OBJECT_AXIS = {"radius": 1, "alive": 1, "start_position": 1, "frame_position": 2, "last_move": 2, "frame_rotation": 2, "last_turn": 2}
+OBJECT_AXIS = {"radius": 1, "alive": 1, "shape": 1, "shape_noise": 1, "start_position": 1, "frame_position": 2, "last_move": 2, "frame_rotation": 2, "last_turn": 2}
 CLIP_KEYS = ("context", "patch_xyz", "cnn", "xyz_map", "camera", "focal", "unit") + tuple(OBJECT_AXIS)
 
 
 def collate(batches):
     S = max(b["radius"].shape[1] for b in batches)
-    fill = {"radius": torch.tensor(1.0), "alive": torch.tensor(False), "frame_rotation": torch.eye(3), "last_turn": torch.eye(3)}
+    fill = {"radius": torch.tensor(1.0), "alive": torch.tensor(False), "shape_noise": torch.tensor(1.0), "frame_rotation": torch.eye(3), "last_turn": torch.eye(3)}
 
     def padded(k, x):
         if k not in OBJECT_AXIS:
@@ -173,7 +181,7 @@ def point_inputs(s, anchor, query_t, query_uv, device):
 
 
 def example(name, points, device, fixed=False):
-    s = scene(name)
+    s = scene(name, fresh=True)
     saved = s["saved"]
     traj, anchor = saved["traj_metric"].float(), saved["anchor_metric"].float()
     query_t = saved["query_t"].long()
@@ -183,6 +191,7 @@ def example(name, points, device, fixed=False):
         s["start_position"] = s["start_position"] + torch.randn_like(s["start_position"]) * JITTER * s["radius"][:, None]
         s["radius"] = s["radius"] * torch.empty_like(s["radius"]).uniform_(-JITTER, JITTER).exp()
     starts = noisy_starts(s["centres"], s["rotations"], s["radius"], s["start_position"])
+    s["shape"], s["shape_noise"] = noisy_shape(s["shape"], s["radius"])
     batch = clip_inputs(s, device) | point_inputs(s, anchor[i], query_t[i], saved["query_uv"][i], device) | {k: x[None].to(device) for k, x in starts.items()}
     target = (traj[:, i] - anchor[i]) / s["unit"] / TRAJ_SCALE_DISP
     z = transform(anchor[i, None], s["E"][query_t[i]])[:, 0, 2].clamp_min(0.1)

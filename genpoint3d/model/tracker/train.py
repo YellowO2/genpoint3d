@@ -24,7 +24,7 @@ POST_LR = 0.1
 WORKERS = 8
 
 
-CLIP = ("context", "patch_xyz", "cnn", "xyz_map", "camera", "focal", "unit", "radius", "alive")
+CLIP = ("context", "patch_xyz", "cnn", "xyz_map", "camera", "focal", "unit", "radius", "alive", "shape", "shape_noise")
 STARTS = ("frame_position", "frame_rotation", "last_move", "last_turn")
 
 
@@ -167,7 +167,10 @@ def main():
     model = Model(fixed=bool(args.overfit))
     model.trains_for(pre, post)
     if args.init:
-        model.net.load_state_dict(torch.load(args.init, map_location=model.device))
+        loaded = model.net.load_state_dict(torch.load(args.init, map_location=model.device), strict=False)
+        if loaded.unexpected_keys:
+            raise SystemExit(f"--init has weights this model does not: {loaded.unexpected_keys}")
+        print(f"warm start from {args.init}; new parts start fresh: {loaded.missing_keys}", flush=True)
     out.mkdir(parents=True)
     log = {"run": args.run, "train_for": args.train_for, "post_for": args.post_for, "eval_every": args.eval_every, "train_clips": len(train),
            "overfit": args.overfit, "clips_per_step": args.clips, "init": args.init, "train_input": INPUT, "input": INPUT, "mode": MODE, "evals": []}
