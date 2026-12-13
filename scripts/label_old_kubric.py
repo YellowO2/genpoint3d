@@ -15,6 +15,7 @@ import numpy as np
 import torch
 
 from genpoint3d.data.kubric_models import FLIP, turns
+from genpoint3d.inputs.object_truth import PIXEL_SHIFT, movi_index
 
 p = argparse.ArgumentParser()
 p.add_argument("--old", required=True)
@@ -39,8 +40,7 @@ for f in sorted(objects.glob("*.npz"))[: args.limit]:
     T, h, w = seg.shape
     side = 2 * w                                                                           # the old clips are the 512 px render
     # Pixel j of the 256 px video is pixel 2j of the 512 px render.
-    u = np.clip(np.floor(xy[..., 0] / side * w).astype(int), 0, w - 1)
-    v = np.clip(np.floor(xy[..., 1] / side * h).astype(int), 0, h - 1)
+    u, v = movi_index(xy[..., 0] / side, w, PIXEL_SHIFT), movi_index(xy[..., 1] / side, h, PIXEL_SHIFT)
     shown = seg[np.arange(T)[None], v, u]                                                  # (N, T)
     K = len(o["positions"])
     votes = np.stack([((shown == k) & seen).sum(1) for k in range(K + 1)], 1)              # (N, K + 1)
