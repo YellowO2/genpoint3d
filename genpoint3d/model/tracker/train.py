@@ -192,7 +192,7 @@ def main():
             best = entry
             torch.save(model.net.state_dict(), out / "model.pt")
         log["best_step"] = best["step"]
-        plateau = step - max(best["step"], own_from or 0) >= 3 * eval_every
+        plateau = not args.overfit and step - max(best["step"], own_from or 0) >= 3 * eval_every
         if plateau and own_from is None:
             own_from, plateau = step + 1, False
             log["own_from"] = own_from
