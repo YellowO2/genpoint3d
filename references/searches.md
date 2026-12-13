@@ -716,3 +716,22 @@ Found:
 - Per-video fits with rigid motions and membership: DynMF2, 4D Primitive-Mache, OVOW, PRC4D (abstracts only).
 
 Not checked: VITA, Mask2Former-VIS, SeqFormer, DVIS, GenVIS, CTVIS (2D masks); MOTRv2, MeMOTR, CO-MOT, TrackFormer, MUTR3D, Sparse4D v3, 3DMOTFormer; OSRT, DyMON, uOCF, Neural Assets, DORSal, VideoSAUR, SOLV; Gojcic 2021, Multi-Body Neural Scene Flow, MultiBodySync beyond snippets; SM4RT appendix and code; MoSE3 speed; SM4RT's Kubric-Rigid table re-read.
+
+## Search: closest projects, slots and newest trackers (2026-12-13)
+
+Question: new projects close to ours since 10 Dec: per-object rigid-motion slots or queries for 4D tracking (with reference points or local attention), object-centric 4D from monocular video with physics, 3D trackers beating TAPIP3D or SpatialTracker, shape completion from video, and new code and weights. Asked because global slots do not learn to follow objects.
+
+How: 10 web searches (object-centric rigid queries for 3D tracking; new TAPVid-3D leaders; monocular video to physics; slot attention with SE(3) on Kubric; DETR-style 6DoF pose tracking with reference points; video to simulation-ready scenes; dense world-centric tracking; video shape completion and 3D-Fixer follow-ups; Aion code); arXiv API sorted by date for point tracking 3D, object-centric 4D, physics plus monocular rigid, shape completion video, slot rigid, amodal video, object permanence, Kubric rigid, TAPVid-3D; abstracts of 19 new ids; GitHub API for PhysCoder, MoGe, SM4RT, 3D-Fixer, OVOW, iSEE, TrackOpt, and repo searches for Aion, Point4Cast, Complet4R, MoGe-4D, 4RROW. TeX read: 4RROW (method, VIS results), TrackOpt (method, main and static-moving tables), iSEE (method, table heads), MoCA4D (dynamic branch, MOVi-F table).
+
+- MoCA4D (2611.34370): per-object queries, each given its box and previous 3D centre plus RoI tokens from its own region, output rotation and a move at the previous centre per frame; MOVi-F causal EPE 0.219 beats offline SM4RT 0.233. Verdict: the closest answer to slots not following objects: give each query its location. references/moca4d/summary.md
+- 4RROW (2612.01686): 64 instance queries inside a DINOv3 video backbone, Hungarian matched, points pick a query; TAPVid-3D AJ 22.5. Verdict: nearest form of our slots, identity only; suggests a membership loss first. references/4rrow/summary.md
+- iSEE (2610.01201): slot attention logit = appearance term + position term; a walker carries hidden slots; code MIT. Verdict: the local-attention idea for slots. references/isee/summary.md
+- TrackOpt (2612.04828): rigid fit per SAM3 group after any tracker; ADT moving points APD 17.7 against static 46.5; rigid fit adds 0.4 on moving. Verdict: reference numbers for our moving rows. references/trackopt/summary.md
+- PhysCoder (2612.16566): agent-written fitting from video to rigid simulation, code MIT. Verdict: a real-to-sim rival, per video. Abstract only.
+- MemWin (2612.10626): interpolated true tracks from 32 frames score APD 0.92 or more. Verdict: check our test clips need dense motion. Abstract only.
+- Who Moved? (2611.40498): feed-forward 4D cameras absorb a dominant mover's motion. Verdict: check ViPE cameras on clips with a big moving object. Abstract only.
+- Track4D, JtT, TrajVG, EDMTracker, MoDiR, Harness4D, LaGSplat, WROP, Fast Spatial Tracking with VGGT: rows only, abstracts or snippets.
+- Code: MoGe-4D still not out (utils3d_moge4d package appeared 10 Dec); no repo found for Aion, Point4Cast, Complet4R, 4RROW; TrackOpt code on acceptance.
+- Found no new shape completion from video beyond what is listed (AmodalMate 2612.10420 is single-image assembly parts, no).
+
+Not checked: MoCA4D supplement; 4RROW's TAPVid-3D split and length; Δynamics, SimuScene, CP4D, Art2Sim, MonoPhysics beyond snippets; cited-by lists of SM4RT and MoSE3; CVPR 2027 submissions not on arXiv.

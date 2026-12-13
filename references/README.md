@@ -6,10 +6,15 @@ A menu of the works we know, by topic, newest first. A paper read has its own fo
 
 Projects that do much of what we want to do. We take their ideas, details and priors. The model expert searches for new ones every 3 days.
 
-Last searched: 11 Dec 2026 (searches.md, "Search: closest projects" and "Search: which pretrained weights to build the model on").
+Last searched: 13 Dec 2026 (searches.md, "Search: closest projects, slots and newest trackers"). Rows marked 13 Dec were added then.
 
 | project | paper | what it already does like us | what it does not do | code and weights |
 | --- | --- | --- | --- | --- |
+| MoCA4D (13 Dec) | arXiv 2611.34370, moca4d/ | one query per object outputs a rotation and a move per frame, shared camera queries; each object query is given its box and previous 3D centre and reads RoI tokens from its own region, so it follows its object; MOVi-F causal EPE 0.219, IoU 0.717, beats SM4RT 0.233 / 0.688 | needs a 2D box per object per frame; boxes, not point tracks; frozen DA3 | not found |
+| 4RROW (13 Dec) | arXiv 2612.01686, 4rrow/ | 64 instance queries inside a DINOv3 video backbone (last 4 layers), Hungarian matched to true instances, each point picks a query by dot product; 4D, tracking and instance masks in one model; TAPVid-3D AJ 22.5 against D4RT 21.2 | queries carry identity, no pose; point motion is per point; no physics, no completion | not found |
+| iSEE (13 Dec) | arXiv 2610.01201, isee/ | slots with an appearance and a position stream; a slot's attention is biased to patches near its position, and a walker carries it while hidden; reappearing object back in its own slot 86% against SlotContrast 32% (LA-CATER) | 2D, self-supervised, no depth or pose | code and checkpoints out, MIT (insait-institute/iSEE) |
+| TrackOpt (13 Dec) | arXiv 2612.04828, trackopt/ | after any tracker, groups tracks by SAM3 masks and fits one rigid motion per object; TAPIP3D with its depth and cameras: minival ADT AJ 33.5, APD 44.5; ADT moving points APD 17.7 against static 46.5, rigid fit adds 0.4 on moving | per-scene fit after the fact; masks from SAM3 | code on acceptance (cvlab-kaist/TrackOpt is the page only) |
+| PhysCoder (13 Dec) | arXiv 2612.16566 | monocular video to a rigid-body simulation; a coding agent writes the fitting from depth, cameras, masks and meshes, checked against renders per object and frame; 100 synthetic rigid clips (CLEVRER, Physion++, PhysInOne), position error 42% lower than its hand pipeline | an agent's search per video, not a learned model | code and example data out, MIT (davidfox-66/PhysCoder) |
 | SM4RT | arXiv 2607.22534, sm4rt/ | N learned motion tokens, each a rigid twist per frame over the clip, plus sparse per-pixel weights over them; Kubric-first training; TAPVid-3D minival ADT AJ 32.5, APD 40.6 | RGB only (own depth and camera); weights on the source frame only, so no late objects; no objectness, no object labels | train.py and weights out, CC BY-NC 4.0 (wzzheng/SM4RT); 1.38B, 2.9 s per clip |
 | MoSE3 | arXiv 2610.03716, mose3/ | per-pixel SE(3) over the clip from tracks plus a rigidity embedding, by a differentiable weighted Horn fit; objects by HDBSCAN after; Art-Kubric data with per-object SE(3) truth | RGB only; no object list; one query frame | inference and weights out, BSD-3; no training code; data CC BY-NC 4.0 |
 | 4DAnything | arXiv 2612.02443, four_anything/ | video to one complete shape in the object's own frame plus a pose per frame; the shape prior (SAM 3D) sits inside the video model, attending across frames | one object at a time, mask given; no physics, no forecast; no tracking score | inference code MIT; weights out (SAM Licence, needs gated SAM 3D Objects); 24 GB for 32 frames; no training code seen |
@@ -22,7 +27,7 @@ Last searched: 11 Dec 2026 (searches.md, "Search: closest projects" and "Search:
 | Gen-points | CVPR 2026, gen_points/ | one network does tracking and forecasting; forecasting training lifts hidden tracking | 2D pixels only | repo empty when checked |
 | PRC4D | arXiv 2611.32396 | monocular multi-object 4D that carries occluded parts by physical couplings (contact, shared motion), verified over the sequence, so a held cup moves with its hand | no shape completion said; no forecast; per-scene or not unclear | none linked |
 | COM4D | arXiv 2512.05272 (CVPR 2026), com4d/ | video to several complete objects in one model on a TripoSG point-set prior | a shape per frame for moving things (no point identity); still camera; no physics | code and weights out (INSAIT-Institute/COM4D) |
-| MoGe-4D | arXiv 2611.32198 (Microsoft) | one feed-forward model for depth, camera and dense 3D tracking; RigIDTrack, synthetic data of rigid affine bodies with exact 3D paths | no hidden-point or completion claim; no physics | code and data "coming soon" |
+| MoGe-4D | arXiv 2611.32198 (Microsoft) | one feed-forward model for depth, camera and dense 3D tracking; RigIDTrack, synthetic data of rigid affine bodies with exact 3D paths | no hidden-point or completion claim; no physics | code and data "coming soon"; still not out on 13 Dec (a utils3d_moge4d package appeared 10 Dec) |
 | 4RC | arXiv 2602.10094, 4rc/ | 4D reconstruction from RGB only, queried anytime and anywhere | no bodies, no physics | code Luo-Yihang/4RC |
 | PhysTwin | arXiv 2503.17973, phystwin/ | video to a physical twin that is simulated forward and compared with the video | deformable objects; fitted per video; several cameras | code MIT (Jianghanxiao/PhysTwin) |
 
@@ -32,6 +37,12 @@ The projects above are not repeated below.
 
 | name | date | what it is | trust | verdict | link |
 | --- | --- | --- | --- | --- | --- |
+| MemWin | 2026-12 | training-free online windows for 4D models on long video; true tracks interpolated from 32 frames still score APD 0.92 or more, so benchmarks miss motion; builds HOT3D-Long | arXiv; abstract only | warning for our scoring: check our clips are not solved by interpolation | 2612.10626 |
+| EDMTracker | 2026-12 | event-camera dense 3D tracker | WACV 2027; abstract only | no | 2612.03628 |
+| Track4D | 2026-11 | Wan video diffusion with LoRA outputs dense 3D tracks as a video, on given point maps | NeurIPS 2026; abstract only | prior from a video model | 2611.15287 |
+| JtT | 2026-10 | rigid-body motion forecast from one image by a 50M diffusion transformer on point coordinates; only diffusing per-frame velocities keeps rigidity (Kubric) | arXiv; abstract only | forecasting parameter hint | 2610.16591 |
+| TrajVG | 2026-02 | feed-forward reconstruction that predicts 3D tracks with point maps and camera | arXiv; abstract only | no | 2602.04439 |
+| Fast Spatial Tracking with VGGT | 2026 | fast 3D tracker on VGGT; beats TAPIP3D, within 2% of SpatialTrackerV2 | CVPR 2026; snippet only | no | - |
 | WASO | 2026-12 | training-free: online 2D tracker plus MoGe-3 depth, one scale fix per frame; TAPVid-3D full split AJ 23.2, APD 33.0 | arXiv; code not checked | depth scale drift is the main error; widest table of published numbers | 2612.12897, waso/ |
 | StreamTAP3D | 2026-11 | strictly causal 3D tracker, 17 FPS; WorldTrack average APD 58.2 | arXiv; code not found | streaming data point; WorldTrack only | 2611.41415, streamtap3d/ |
 | SparTrack3D | 2026-12 | 3D tracker that also scores hidden points; TAPVid-3D full split, full length, VGGT-Omega: AJ 28.2, APD 38.1 (ADT 41.6, 51.9), hidden APD 23.2 | arXiv; no code | best on the full split; our hidden-point comparison | 2612.01257, spartrack3d/ |
@@ -62,6 +73,8 @@ The projects above are not repeated below.
 
 | name | date | what it is | trust | verdict | link |
 | --- | --- | --- | --- | --- | --- |
+| Who Moved? | 2026-11 | benchmark: in 15 feed-forward 4D models the camera absorbs a dominant mover's motion | arXiv, pre-registered; abstract only | a failure to check in our estimated cameras when a big object moves | 2611.40498 |
+| MoDiR | 2026-11 | token reduction for feed-forward 4D models, up to 4.3x faster | arXiv; abstract only | no | 2611.38529 |
 | AGT | 2026-12 | amodal 4D for driving scenes | not read | no | 2612.12136 |
 | HIST3R | 2026-11 | online against offline reconstruction | arXiv | online trails offline on camera | 2611.12011, hist3r/ |
 | RICOLA | 2026-11 | self-supervised slot attention (K = 10) groups given 3D trajectories into rigid bodies; Kubric ARI 0.73 with true tracks; pose only by refit after | arXiv; code promised | how points become bodies, no pose head | 2611.37520, ricola/ |
@@ -213,6 +226,8 @@ The projects above are not repeated below.
 
 | name | date | what it is | trust | verdict | link |
 | --- | --- | --- | --- | --- | --- |
+| Harness4D | 2026-12 | agent turns one RGB video into a Blender scene, checks collisions and containment | arXiv; abstract only | pipeline, no | 2612.08678 |
+| LaGSplat | 2026-08 | one object's dynamics as a learned Lagrangian over a few latent coordinates, from video | arXiv; abstract only | one object, fitted | 2608.16324 |
 | Agentic Real2Sim | 2026-07 | VLM agents chain segmentation, image-to-3D and FoundationPose tracking into a simulatable twin | arXiv | whole scene to sim as a pipeline | 2607.19190 |
 | Physics-constrained Real2Sim | 2026-02 | differentiable rigid-body simulation refines tracked poses, mass and friction | RA-L 2026 | fitting through an engine | 2602.12633 |
 | PhysVerse | 2026-12 | video to physics of one soft object | not read | no | 2612.04049 |
@@ -252,6 +267,7 @@ The projects above are not repeated below.
 
 | name | date | what it is | trust | verdict | link |
 | --- | --- | --- | --- | --- | --- |
+| WROP | 2026-09 | 150 object-permanence tasks from Blender generators, 1.5M clips, a 16B world model | arXiv; data and weights out (abstract) | maybe hidden-object test clips | 2609.28654 |
 | IPE-Sim | 2026-12 | 22,795 MuJoCo kitchen clips with per-pixel physics | release not stated | no 3D tracks | 2612.06280 |
 | TrajRealm, GameRealm | 2026-11 | game footage with 3D tracks | CC BY-NC-ND | no | 2611.27136 |
 | Moving6DPoSe | 2026-09 | thrown and falling objects, 6D poses | not read | no | 2609.26161 |
