@@ -11,6 +11,7 @@ GRID = 8
 MARGIN = 1.3
 NEAR_M = 0.05
 OUTSIDE = -20.0
+BACKPROP_FRAMES = 8
 
 
 def exact(x):
@@ -165,6 +166,8 @@ class Tracker(nn.Module):
         last_window = first_window = None
         kept = {k: [] for k in ("position", "rotation", "predicted", "coarse", "box", "window", "mask")}
         for frame in range(T):
+            if frame and frame % BACKPROP_FRAMES == 0:
+                token, last_window, first_window = token.detach(), last_window.detach(), first_window.detach()
             maps = [cnn[frame], dino[frame], ones[frame], xyz_map[frame]]
             token, position, rotation, last_move, last_turn, last_window, predicted, coarse, box, window, mask = self.step(
                 frame, token, position.detach(), rotation.detach(), last_move.detach(), last_turn.detach(), last_window, first_window, maps,
