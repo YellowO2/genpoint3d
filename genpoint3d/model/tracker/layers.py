@@ -84,7 +84,7 @@ class Attention(nn.Module):
         s = self.scale[None, :, None, None].sqrt()
         q, k = F.normalize(q, dim=-1) * s, F.normalize(k, dim=-1) * s
         if theta is not None:
-            q, k = apply_rope(q, theta), apply_rope(k, theta)
+            q, k = apply_rope(q, theta[..., -q.shape[-2]:, :]), apply_rope(k, theta)
         out = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, scale=1.0)
         return self.to_out(out.transpose(1, 2).flatten(2))
 

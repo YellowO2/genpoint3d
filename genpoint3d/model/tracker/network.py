@@ -3,7 +3,7 @@ from torch import nn
 from torchvision.ops import roi_align
 
 from genpoint3d.data.traj_scale import TRAJ_SCALE_DISP
-from genpoint3d.model.tracker.layers import Block, CrossBlock, FourierEmbedding, RMSNorm, zero_init
+from genpoint3d.model.tracker.layers import Block, CrossBlock, FourierEmbedding, RMSNorm, RoPE, zero_init
 
 IDENTITY_6D = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
 GRID = 16
@@ -103,6 +103,8 @@ class Tracker(nn.Module):
         self.shape_noise_code = FourierEmbedding(1, dim, std=1.0)
         self.memory_blocks = nn.ModuleList(Block(dim, num_heads, mlp_mult) for _ in range(narrow_depth))
         self.read_blocks = nn.ModuleList(CrossBlock(dim, num_heads, mlp_mult) for _ in range(narrow_depth))
+        self.time_blocks = nn.ModuleList(Block(dim, num_heads, mlp_mult) for _ in range(narrow_depth))
+        self.time_rope = RoPE(dim // num_heads, num_heads)
         self.norm = RMSNorm(dim)
         self.move, self.turn = zero_init(nn.Linear(dim, 3)), zero_init(nn.Linear(dim, 6))
         self.object_key, self.cell_key = nn.Linear(dim, dim), nn.Linear(dim, dim)
@@ -143,14 +145,22 @@ class Tracker(nn.Module):
         F, S, N, D = cells.shape
         T = F // clips
         cells = cells.view(clips, T, S, N, D).transpose(1, 2).reshape(clips * S, T * N, D)
-        mask = visible(frames, torch.cat([memory_frames, frames]), N)
+        seen_frames = torch.cat([memory_frames, frames])
+        mask = visible(frames, seen_frames, N)
         mask = torch.cat([mask.new_ones(len(mask), shape.shape[1]), mask], 1)
+        time_mask = visible(frames, seen_frames, 1)
+        when = self.time_rope(seen_frames[None, :, None].float())
         inputs = []
-        for layer, (memory_block, read_block) in enumerate(zip(self.memory_blocks, self.read_blocks)):
-            inputs.append(cells)
-            cells = memory_block(cells, None, torch.cat([shape, memory[layer]], 1) if memory else shape, mask)
+        for layer, (memory_block, read_block, time_block) in enumerate(zip(self.memory_blocks, self.read_blocks, self.time_blocks)):
+            cell_memory, token_memory = memory[layer] if memory else (None, None)
+            layer_cells = cells
+            cells = memory_block(cells, None, shape if cell_memory is None else torch.cat([shape, cell_memory], 1), mask)
             by_frame = cells.view(clips, S, T, N, D).transpose(1, 2).reshape(F * S, N, D)
             token = read_block(token.reshape(F * S, 1, D), by_frame).view(F, S, D)
+            timeline = token.view(clips, T, S, D).transpose(1, 2).reshape(clips * S, T, D)
+            inputs.append((layer_cells, timeline))
+            timeline = time_block(timeline, when, token_memory, time_mask)
+            token = timeline.view(clips, S, T, D).transpose(1, 2).reshape(F, S, D)
         out = self.norm(token)
         with exact(position):
             new_position = coarse + torch.einsum("fsij,fsj->fsi", predicted_rotation, radius[..., None] * self.move(out).float())
@@ -182,7 +192,7 @@ class Tracker(nn.Module):
         inputs, kept = [], []
         for frame in range(T):
             remembered = [0] + list(range(max(1, frame - RECENT), frame)) if frame else []
-            memory = [torch.cat([inputs[f][layer] for f in remembered], 1) for layer in range(len(self.memory_blocks))] if frame else None
+            memory = [tuple(torch.cat([inputs[f][layer][part] for f in remembered], 1) for part in range(2)) for layer in range(len(self.memory_blocks))] if frame else None
             out, this = self.frames_step(torch.tensor([frame], device=radius.device), position, rotation, last_move, last_turn,
                                          [m[:, frame] for m in maps], context[:, frame], patch_xyz[:, frame], camera[:, frame], focal[:, frame], unit[:, None],
                                          radius, alive, shape, memory, torch.tensor(remembered, device=radius.device, dtype=torch.long))
