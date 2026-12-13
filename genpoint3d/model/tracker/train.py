@@ -31,7 +31,7 @@ def losses(paths, member, out, target, weight, slot_of, centres):
     path_loss = ((paths[0, :, i, slot_of[i]] - target[0][:, i]).norm(dim=-1) * weight[0][i]).mean()
     off = {k: (out[k][0] - centres[0]).norm(dim=-1).mean() / TRAJ_SCALE_DISP for k in ("predicted", "coarse", "position")}
     right = (member[0].argmax(-1) == slot_of).float().mean()
-    return path_loss + member_loss + off["coarse"], (path_loss.item(), member_loss.item(), right.item(), *(x.item() for x in off.values()))
+    return path_loss + member_loss + off["predicted"] + off["coarse"], (path_loss.item(), member_loss.item(), right.item(), *(x.item() for x in off.values()))
 
 
 class Model:
