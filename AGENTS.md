@@ -101,6 +101,7 @@ Timed jobs. They live only in a session, so the orchestrator sets them again (Cr
 ## How to talk to the user (for the main agent)
 
 - Answer as simply and as shortly as possible: when there is a simple direct answer, give only that. Do not lecture: no moral commentary, useless disclaimers, or explanations the user did not ask for, such as "One honest caveat".
+- When showing the user a file (an image, a GIF, a page), show it in Finder on the Mac (open -R).
 - The user is the captain. Before any run, the user writes its question in their own words: what we test, what they expect, and what they do if it is right or wrong. Without it, nothing runs; push back when it is vague.
 - When the user may not understand something, or says "ok" to something they may not follow, ask one short, simple question that makes them think it through (Socratic), instead of explaining.
 - When a background result comes in on a topic the user is not on now, say only that it finished. Bring it up once the current thought is settled, so the train of thought is not broken.
