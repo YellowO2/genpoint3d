@@ -14,9 +14,9 @@ DEPTH = ".depth.npy"
 CNN = ".cnn.npy"
 SURFACE = ".surface.npy"
 LABELS = ".labels.npy"
+POSES = ".poses.npy"
 STRIDE = 4
 MIN_RADIUS_M = 0.25
-MIN_OBJECT_POINTS = 3
 JITTER = 0.1
 NOISE_RADII, NOISE_DEGREES = 0.2, 20.0
 SHAPE_POINTS, SHAPE_CLEAN, SHAPE_NOISE = 256, 0.5, (0.01, 1.0)
@@ -77,33 +77,20 @@ def scene(name, frames=None, fresh=False):
             "context": saved["context"][:T].float(),
             "patch_xyz": p * (RADIUS / p.norm(dim=-1, keepdim=True).clamp_min(1e-6)).clamp(max=1) / unit, "camera": proj,
             "cnn": torch.from_numpy(np.load(frames_dir / f"{name}{CNN}")[:T]), "xyz_map": cell_xyz(depth, proj),
-            "focal": torch.stack([K[:, 0, 0] / hw[1], K[:, 1, 1] / hw[0]], -1)} | objects(saved, T, unit, torch.from_numpy(np.load(frames_dir / f"{name}{SURFACE}")), torch.from_numpy(np.load(frames_dir / f"{name}{LABELS}")[:T]), None if fresh else torch.Generator().manual_seed(0))
+            "focal": torch.stack([K[:, 0, 0] / hw[1], K[:, 1, 1] / hw[0]], -1)} | objects(*(torch.from_numpy(np.load(frames_dir / f"{name}{kind}")) for kind in (SURFACE, POSES, LABELS)), T, unit, None if fresh else torch.Generator().manual_seed(0))
 
 
-def objects(saved, T, unit, surface, labels, draw):
-    segment, centre, traj = saved["segment"].long(), saved["centre_metric"][:T].float(), saved["traj_metric"][:T].float()
-    ids, count = segment[segment > 0].unique(return_counts=True)
-    ids = ids[count >= MIN_OBJECT_POINTS]
-    first = torch.stack([torch.nonzero(segment == k)[0, 0] for k in ids])
-    centres = centre[:, first]
-    surface = surface[ids - 1]
+def objects(surface, poses, labels, T, unit, draw):
+    labels = labels[:T]
+    ids = torch.nonzero(torch.bincount(labels.flatten().long(), minlength=len(surface) + 1)[1:])[:, 0] + 1
+    surface, poses = surface[ids - 1], poses[ids - 1, :T].transpose(0, 1)
+    centres = poses[..., :3, 3] / unit
     r = surface.norm(dim=-1).amax(-1).clamp_min(MIN_RADIUS_M)
     boxes, boxed = mask_boxes(labels, ids)
     drawn = torch.randint(surface.shape[1], (len(ids), SHAPE_POINTS), generator=draw)
     shape = surface.gather(1, drawn[..., None].expand(-1, -1, 3)) / unit
-    return {"ids": ids, "centres": centres / unit, "rotations": true_rotations(traj, centres, segment, ids), "start_position": centres[0] / unit,
+    return {"ids": ids, "centres": centres, "rotations": poses[..., :3, :3], "start_position": centres[0],
             "radius": r / unit, "boxes": boxes, "boxed": boxed, "labels": labels, "shape": shape, "shape_noise": torch.zeros(len(ids))}
-
-
-def true_rotations(traj, centres, segment, ids):
-    rotations = []
-    for i, k in enumerate(ids):
-        local = traj[:, segment == k].double() - centres[:, i, None].double()
-        U, _, Vh = torch.linalg.svd(torch.einsum("tni,nj->tij", local, local[0]))
-        flip = torch.ones(len(local), 3, dtype=torch.float64)
-        flip[:, 2] = torch.linalg.det(U @ Vh).sign()
-        rotations.append((U * flip[:, None]) @ Vh)
-    return torch.stack(rotations, 1).float()
 
 
 def mask_boxes(labels, ids):
