@@ -44,7 +44,7 @@ def carried_exact(rotation, position, anchor, query_t):
     return (world - anchor[:, None, :, None]) / TRAJ_SCALE_DISP
 
 
-def membership(windows, masks, none, query_t, uv):
+def membership(windows, masks, query_t, uv):
     N, S = query_t.shape[1], windows.shape[2]
     window, mask = windows[0, query_t[0]], masks[0, query_t[0]]
     lo, hi = window[..., :2], window[..., 2:]
@@ -52,7 +52,7 @@ def membership(windows, masks, none, query_t, uv):
     at = ((uv[0, :, None] - lo) / (hi - lo).clamp_min(1e-6) * 2 - 1).reshape(N * S, 1, 1, 2)
     logit = nn.functional.grid_sample(mask.reshape(N * S, 1, GRID, GRID), at, align_corners=False).view(N, S)
     logit = torch.where(inside, logit, torch.full_like(logit, OUTSIDE))
-    return torch.cat([logit, none.expand(N, 1)], -1)[None]
+    return torch.cat([logit, logit.new_zeros(N, 1)], -1)[None]
 
 
 def box_around(position, radius, unit, camera, focal, change):
@@ -106,7 +106,6 @@ class Tracker(nn.Module):
         self.norm = RMSNorm(dim)
         self.move, self.turn = zero_init(nn.Linear(dim, 3)), zero_init(nn.Linear(dim, 6))
         self.object_key, self.cell_key = nn.Linear(dim, dim), nn.Linear(dim, dim)
-        self.none = nn.Parameter(torch.zeros(()))
         self.register_buffer("identity_6d", torch.tensor(IDENTITY_6D))
 
     def maps(self, cnn, context, xyz_map):
@@ -171,7 +170,7 @@ class Tracker(nn.Module):
         every = torch.arange(T, device=radius.device)
         kept, _ = self.frames_step(every, frame_position, frame_rotation, last_move, last_turn, self.maps(cnn, context, xyz_map), context, patch_xyz,
                                    camera, focal, unit.repeat_interleave(T)[:, None], radius, alive, shape, None, every[:0])
-        return {k: x.view(B, T, *x.shape[1:]) for k, x in kept.items()} | {"none": self.none}
+        return {k: x.view(B, T, *x.shape[1:]) for k, x in kept.items()}
 
     def rollout(self, context, patch_xyz, cnn, xyz_map, camera, focal, unit, radius, alive, shape, shape_noise, start_position):
         B, T = context.shape[:2]
@@ -194,4 +193,4 @@ class Tracker(nn.Module):
                 with exact(position):
                     last_move, last_turn = new_position - position, rotation_of(six_of(new_rotation @ rotation.transpose(-1, -2)))
             position, rotation = new_position, new_rotation
-        return {k: torch.stack([o[k] for o in kept], 1) for k in kept[0]} | {"none": self.none}
+        return {k: torch.stack([o[k] for o in kept], 1) for k in kept[0]}

@@ -4,7 +4,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from genpoint3d.data.traj_scale import MATCH_SPREAD, RADIUS, REACH, TRAJ_SCALE_DISP
+from genpoint3d.data.traj_scale import MATCH_SPREAD, RADIUS, REACH
 from genpoint3d.evaluate.score import transform
 
 SCRATCH = Path.home() / "scratch"
@@ -12,13 +12,15 @@ CACHES = {SCRATCH / "cache" / "kubric_dense_own": SCRATCH / "cache" / "kubric_fr
           SCRATCH / "cache" / "kubric_more_dense_own": SCRATCH / "cache" / "kubric_more_frames384"}
 DEPTH = ".depth.npy"
 CNN = ".cnn.npy"
+SURFACE = ".surface.npy"
+LABELS = ".labels.npy"
 STRIDE = 4
 MIN_RADIUS_M = 0.25
 MIN_BOX_POINTS = 2
 MIN_OBJECT_POINTS = 3
 JITTER = 0.1
 NOISE_RADII, NOISE_DEGREES = 0.2, 20.0
-SHAPE_POINTS, SHAPE_CLEAN, SHAPE_NOISE = 64, 0.5, (0.01, 1.0)
+SHAPE_POINTS, SHAPE_CLEAN, SHAPE_NOISE = 256, 0.5, (0.01, 1.0)
 
 
 def frame_spread(first):
@@ -28,7 +30,7 @@ def frame_spread(first):
 
 
 def cached(name):
-    return any((cache / f"{name}.pt").exists() for cache in CACHES)
+    return any((cache / f"{name}.pt").exists() and (frames / f"{name}{SURFACE}").exists() for cache, frames in CACHES.items())
 
 
 def source(name):
@@ -76,18 +78,20 @@ def scene(name, frames=None, fresh=False):
             "context": saved["context"][:T].float(),
             "patch_xyz": p * (RADIUS / p.norm(dim=-1, keepdim=True).clamp_min(1e-6)).clamp(max=1) / unit, "camera": proj,
             "cnn": torch.from_numpy(np.load(frames_dir / f"{name}{CNN}")[:T]), "xyz_map": cell_xyz(depth, proj),
-            "focal": torch.stack([K[:, 0, 0] / hw[1], K[:, 1, 1] / hw[0]], -1)} | objects(saved, T, unit, proj, None if fresh else torch.Generator().manual_seed(0))
+            "focal": torch.stack([K[:, 0, 0] / hw[1], K[:, 1, 1] / hw[0]], -1)} | objects(saved, T, unit, proj, torch.from_numpy(np.load(frames_dir / f"{name}{SURFACE}")), None if fresh else torch.Generator().manual_seed(0))
 
 
-def objects(saved, T, unit, camera, draw):
+def objects(saved, T, unit, camera, surface, draw):
     segment, centre, traj = saved["segment"].long(), saved["centre_metric"][:T].float(), saved["traj_metric"][:T].float()
     ids, count = segment[segment > 0].unique(return_counts=True)
     ids = ids[count >= MIN_OBJECT_POINTS]
     first = torch.stack([torch.nonzero(segment == k)[0, 0] for k in ids])
     centres = centre[:, first]
-    r = torch.stack([(traj[0, segment == k] - centres[0, i]).norm(dim=-1).max() for i, k in enumerate(ids)]).clamp_min(MIN_RADIUS_M)
+    surface = surface[ids - 1]
+    r = surface.norm(dim=-1).amax(-1).clamp_min(MIN_RADIUS_M)
     boxes, boxed = tight_boxes(traj / unit, saved["visibility"][:T], segment, ids, camera)
-    shape = torch.stack([(lambda own: own[torch.randint(len(own), (SHAPE_POINTS,), generator=draw)])(traj[0, segment == k] - centres[0, i]) for i, k in enumerate(ids)]) / unit
+    drawn = torch.randint(surface.shape[1], (len(ids), SHAPE_POINTS), generator=draw)
+    shape = surface.gather(1, drawn[..., None].expand(-1, -1, 3)) / unit
     return {"ids": ids, "centres": centres / unit, "rotations": true_rotations(traj, centres, segment, ids), "start_position": centres[0] / unit,
             "radius": r / unit, "boxes": boxes, "boxed": boxed, "shape": shape, "shape_noise": torch.zeros(len(ids))}
 
@@ -180,25 +184,13 @@ def point_inputs(s, anchor, query_t, query_uv, device):
             "uv": ((query_uv.float() + 0.5) / torch.tensor([W, H]))[None].to(device)}
 
 
-def example(name, points, device, fixed=False):
+def example(name, fixed=False):
     s = scene(name, fresh=True)
-    saved = s["saved"]
-    traj, anchor = saved["traj_metric"].float(), saved["anchor_metric"].float()
-    query_t = saved["query_t"].long()
-    i = torch.nonzero(near(s, anchor, query_t))[:, 0]
-    i = i[torch.randperm(len(i), generator=torch.Generator().manual_seed(0) if fixed else None)[:points]]
     if not fixed:
         s["start_position"] = s["start_position"] + torch.randn_like(s["start_position"]) * JITTER * s["radius"][:, None]
         s["radius"] = s["radius"] * torch.empty_like(s["radius"]).uniform_(-JITTER, JITTER).exp()
     starts = noisy_starts(s["centres"], s["rotations"], s["radius"], s["start_position"])
     s["shape"], s["shape_noise"] = noisy_shape(s["shape"], s["radius"])
-    batch = clip_inputs(s, device) | point_inputs(s, anchor[i], query_t[i], saved["query_uv"][i], device) | {k: x[None].to(device) for k, x in starts.items()}
-    target = (traj[:, i] - anchor[i]) / s["unit"] / TRAJ_SCALE_DISP
-    z = transform(anchor[i, None], s["E"][query_t[i]])[:, 0, 2].clamp_min(0.1)
-    weight = (s["K"][query_t[i], 0, 0] * s["K"][query_t[i], 1, 1]).sqrt() / z
-    segment = saved["segment"][i].long()
-    slot_of = torch.full_like(segment, len(s["ids"]))
-    for k, o in enumerate(s["ids"].tolist()):
-        slot_of[segment == o] = k
-    return (batch, target[None].to(device), (weight / weight.mean())[None].to(device), slot_of.to(device), s["centres"][None].to(device),
-            s["rotations"].to(device), s["boxes"].to(device), s["boxed"].to(device))
+    labels = torch.from_numpy(np.load(s["frames_dir"] / f"{name}{LABELS}")[:len(s["centres"])])
+    return (clip_inputs(s, "cpu") | {k: x[None] for k, x in starts.items()}, s["centres"][None], s["rotations"], s["boxes"], s["boxed"],
+            labels[:, None] == s["ids"][:, None, None])

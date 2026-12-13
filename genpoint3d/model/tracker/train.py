@@ -6,20 +6,19 @@ from pathlib import Path
 
 import numpy as np
 import torch
-import torch.nn.functional as F
-from torchvision.ops import generalized_box_iou_loss
+from torchvision.ops import generalized_box_iou_loss, sigmoid_focal_loss
 
 from genpoint3d.data.clips import split, stream
 from genpoint3d.data.traj_scale import TRAJ_SCALE_DISP
 from genpoint3d.evaluate.score import OUTPUTS, SEED, mean, scored, seed_everything, summary, table
 from genpoint3d.model.tracker.data import DEPTH, STRIDE, cached, cell_depth, clip_inputs, collate, example, near, point_inputs, scene, starts_from
-from genpoint3d.model.tracker.network import OUTSIDE, Tracker, carried, membership
+from genpoint3d.model.tracker.network import GRID, Tracker, carried, crop, membership
 
 INPUT, MODE = "true", "tracking"
 VAL_ON = ("moving_seen",)
-POINTS = 256
 LR, WEIGHT_DECAY, GRAD_CLIP, WARMUP = 2e-4, 1e-4, 10.0, 0.03
 GIOU_WEIGHT = 0.2
+FOCAL_WEIGHT, DICE_WEIGHT = 20.0, 1.0
 POST_LR = 0.1
 WORKERS = 8
 
@@ -34,7 +33,7 @@ def run(net, batch, rollout=False):
 
 
 def read_points(out, batch):
-    return carried(out["rotation"], out["position"], batch["anchor"], batch["query_t"]), membership(out["window"], out["mask"], out["none"], batch["query_t"], batch["uv"])
+    return carried(out["rotation"], out["position"], batch["anchor"], batch["query_t"]), membership(out["window"], out["mask"], batch["query_t"], batch["uv"])
 
 
 def on(x, device):
@@ -51,23 +50,21 @@ class Examples(torch.utils.data.Dataset):
         return len(self.names)
 
     def __getitem__(self, i):
-        return example(self.names[i], POINTS, "cpu", self.fixed)
+        return example(self.names[i], self.fixed)
 
 
-def losses(paths, member, out, radius, target, weight, slot_of, centres, rotations, boxes, boxed):
-    S = out["position"].shape[2]
-    member = member[0].float()
-    missed = (slot_of < S) & (member.gather(1, slot_of.clamp(max=S - 1)[:, None])[:, 0] == OUTSIDE)
-    member_loss = F.cross_entropy(member, slot_of.masked_fill(missed, -100), ignore_index=-100)
-    i = torch.nonzero(slot_of < S)[:, 0]
-    path_loss = ((paths[0, :, i, slot_of[i]] - target[0][:, i]).norm(dim=-1) * weight[0][i]).mean()
+def losses(out, radius, centres, rotations, boxes, boxed, truth):
+    truth = crop(truth.float(), out["window"][0].float(), GRID).diagonal(dim1=1, dim2=3).transpose(1, 2)
+    mask = out["mask"][0].flatten(-2).float()
+    focal = sigmoid_focal_loss(mask, truth, reduction="mean")
+    p = mask.sigmoid()
+    dice = (1 - (2 * (p * truth).sum(-1) + 1) / (p.sum(-1) + truth.sum(-1) + 1)).mean()
     off = {k: ((out[k][0].float() - centres[0]).norm(dim=-1) / radius).mean() for k in ("predicted", "coarse", "position")}
-    right = (member.argmax(-1) == slot_of).float().mean()
     box, true_box = out["box"][0][boxed].float(), boxes[boxed]
     box_loss = (box - true_box).abs().sum(-1).mean() + GIOU_WEIGHT * generalized_box_iou_loss(box, true_box, reduction="mean")
     turn_loss = (out["rotation"][0].float() - rotations).norm(dim=(-2, -1)).mean()
-    loss = path_loss + member_loss + sum(off.values()) + turn_loss + box_loss
-    return loss, (path_loss.item(), member_loss.item(), right.item(), missed.float().mean().item(), *(x.item() for x in off.values()), turn_loss.item(), box_loss.item())
+    loss = FOCAL_WEIGHT * focal + DICE_WEIGHT * dice + sum(off.values()) + turn_loss + box_loss
+    return loss, (focal.item(), dice.item(), *(x.item() for x in off.values()), turn_loss.item(), box_loss.item())
 
 
 class Model:
@@ -102,10 +99,7 @@ class Model:
         each = []
         for b, (batch, *labels) in enumerate(examples):
             S = batch["radius"].shape[1]
-            mine = {k: x[b:b + 1, :, :S] for k, x in out.items() if k != "none"} | {"none": out["none"]}
-            with self.autocast():
-                paths, member = read_points(mine, batch)
-            each.append(losses(paths, member, mine, batch["radius"][0], *labels))
+            each.append(losses({k: x[b:b + 1, :, :S] for k, x in out.items()}, batch["radius"][0], *labels))
         loss = sum(loss for loss, _ in each) / len(each)
         parts = np.mean([parts for _, parts in each], 0).tolist()
         loss.backward()
@@ -167,7 +161,7 @@ def main():
     model = Model(fixed=bool(args.overfit))
     model.trains_for(pre, post)
     if args.init:
-        loaded = model.net.load_state_dict(torch.load(args.init, map_location=model.device), strict=False)
+        loaded = model.net.load_state_dict({k: x for k, x in torch.load(args.init, map_location=model.device).items() if k != "none"}, strict=False)
         if loaded.unexpected_keys:
             raise SystemExit(f"--init has weights this model does not: {loaded.unexpected_keys}")
         print(f"warm start from {args.init}; new parts start fresh: {loaded.missing_keys}", flush=True)
@@ -204,7 +198,7 @@ def main():
         if step == steps:
             log["stopped"] = step
         (out / "log.json").write_text(json.dumps(log))
-        print(f"step {step}  clips seen {step * args.clips}  learning rate {model.schedule.get_last_lr()[0]:.2e}  gradient p90 {entry['gradient_p90']:.2f}, clipped {entry['clipped']:.0%}  loss path/member/member right/window missed/centre off pred/coarse/final/turn/box/gradient {entry['loss']}  val number {val_number(entry):.4f}  same on train clips {mean([on_train[k][0] for k in VAL_ON]):.4f}  train {entry['train_s']:.0f} s  "
+        print(f"step {step}  clips seen {step * args.clips}  learning rate {model.schedule.get_last_lr()[0]:.2e}  gradient p90 {entry['gradient_p90']:.2f}, clipped {entry['clipped']:.0%}  loss mask focal/dice/centre off pred/coarse/final/turn/box/gradient {entry['loss']}  val number {val_number(entry):.4f}  same on train clips {mean([on_train[k][0] for k in VAL_ON]):.4f}  train {entry['train_s']:.0f} s  "
               f"val {entry['val_s']:.0f} s  data wait {waited:.0f} s  gpu busy {entry['gpu_busy']}%  peak {entry['gpu_peak_gb']} GB\n" + table({args.run: entry["summary"]}), flush=True)
         if "stopped" in log:
             print(f"stopped at step {step}: best val {val_number(best):.4f} at step {best['step']} kept in {out / 'model.pt'}", flush=True)
