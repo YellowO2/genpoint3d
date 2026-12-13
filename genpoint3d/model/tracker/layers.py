@@ -52,17 +52,14 @@ def apply_rope(x, theta):
 
 
 class RoPE(nn.Module):
-    def __init__(self, head_dim, num_heads, n_axes=1, max_freq=10.0):
+    def __init__(self, head_dim, base=10000.0):
         super().__init__()
-        per_axis = (head_dim // 2) // n_axes
-        n = num_heads * per_axis
-        freqs = torch.linspace(math.log(math.pi), math.log(max_freq * math.pi), n + 1)[:-1].exp()
-        self.register_buffer("freqs", freqs.view(per_axis, num_heads).T.contiguous()[None].repeat(n_axes, 1, 1))
+        half = head_dim // 2
+        self.register_buffer("freqs", base ** (-torch.arange(half) / half))
 
     def forward(self, pos):
         with torch.autocast(device_type=pos.device.type, enabled=False):
-            theta = pos.float()[..., None, None] * self.freqs
-        return theta.movedim(-2, -3).flatten(-2).transpose(-3, -2)
+            return (pos.float()[..., None] * self.freqs)[..., None, :, :]
 
 
 class Attention(nn.Module):

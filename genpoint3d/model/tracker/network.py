@@ -104,7 +104,7 @@ class Tracker(nn.Module):
         self.memory_blocks = nn.ModuleList(Block(dim, num_heads, mlp_mult) for _ in range(narrow_depth))
         self.read_blocks = nn.ModuleList(CrossBlock(dim, num_heads, mlp_mult) for _ in range(narrow_depth))
         self.time_blocks = nn.ModuleList(Block(dim, num_heads, mlp_mult) for _ in range(narrow_depth))
-        self.time_rope = RoPE(dim // num_heads, num_heads)
+        self.time_rope = RoPE(dim // num_heads)
         self.norm = RMSNorm(dim)
         self.move, self.turn = zero_init(nn.Linear(dim, 3)), zero_init(nn.Linear(dim, 6))
         self.object_key, self.cell_key = nn.Linear(dim, dim), nn.Linear(dim, dim)
@@ -149,7 +149,7 @@ class Tracker(nn.Module):
         mask = visible(frames, seen_frames, N)
         mask = torch.cat([mask.new_ones(len(mask), shape.shape[1]), mask], 1)
         time_mask = visible(frames, seen_frames, 1)
-        when = self.time_rope(seen_frames[None, :, None].float())
+        when = self.time_rope(seen_frames[None])
         inputs = []
         for layer, (memory_block, read_block, time_block) in enumerate(zip(self.memory_blocks, self.read_blocks, self.time_blocks)):
             cell_memory, token_memory = memory[layer] if memory else (None, None)
