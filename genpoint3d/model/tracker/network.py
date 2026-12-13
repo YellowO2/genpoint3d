@@ -157,11 +157,11 @@ class Tracker(nn.Module):
                 "mask": mask.view(F, S, GRID, GRID)}
         return kept, inputs
 
-    def forward(self, context, patch_xyz, frames, xyz_map, camera, focal, unit, radius, start_position, start_rotation, last_move, last_turn):
-        context, patch_xyz, frames, xyz_map, camera, focal, radius, start_position, start_rotation, last_move, last_turn = (
-            x[0] for x in (context, patch_xyz, frames, xyz_map, camera, focal, radius, start_position, start_rotation, last_move, last_turn))
+    def forward(self, context, patch_xyz, frames, xyz_map, camera, focal, unit, radius, frame_position, frame_rotation, last_move, last_turn):
+        context, patch_xyz, frames, xyz_map, camera, focal, radius, frame_position, frame_rotation, last_move, last_turn = (
+            x[0] for x in (context, patch_xyz, frames, xyz_map, camera, focal, radius, frame_position, frame_rotation, last_move, last_turn))
         every = torch.arange(len(context), device=radius.device)
-        kept, _ = self.frames_step(every, start_position, start_rotation, last_move, last_turn, self.maps(frames, context, xyz_map),
+        kept, _ = self.frames_step(every, frame_position, frame_rotation, last_move, last_turn, self.maps(frames, context, xyz_map),
                                    context, patch_xyz, camera, focal, unit, radius, None, every[:0])
         return {k: x[None] for k, x in kept.items()} | {"none": self.none}
 
@@ -181,9 +181,9 @@ class Tracker(nn.Module):
                                          torch.tensor(remembered, device=radius.device, dtype=torch.long))
             inputs.append(this)
             kept.append(out)
-            new_position, new_rotation = out["position"][0], out["rotation"][0]
+            new_position, new_rotation = out["position"][0].detach(), out["rotation"][0].detach()
             if frame:
                 with exact(position):
                     last_move, last_turn = new_position - position, rotation_of(six_of(new_rotation @ rotation.transpose(1, 2)))
-            position, rotation = new_position, new_rotation
+            position, rotation = new_position.detach(), new_rotation.detach()
         return {k: torch.cat([o[k] for o in kept])[None] for k in kept[0]} | {"none": self.none}

@@ -11,7 +11,7 @@ from torchvision.ops import generalized_box_iou_loss
 from genpoint3d.data.clips import split, stream
 from genpoint3d.data.traj_scale import TRAJ_SCALE_DISP
 from genpoint3d.evaluate.score import OUTPUTS, SEED, mean, scored, seed_everything, summary, table
-from genpoint3d.model.tracker.data import DEPTH, STRIDE, cached, cell_depth, clip_inputs, example, near, point_inputs, scene
+from genpoint3d.model.tracker.data import DEPTH, STRIDE, cached, cell_depth, clip_inputs, example, near, point_inputs, scene, starts_from
 from genpoint3d.model.tracker.network import Tracker, carried, membership
 
 INPUT, MODE = "true", "tracking"
@@ -21,7 +21,7 @@ LR, WEIGHT_DECAY, GRAD_CLIP, WARMUP = 2e-4, 1e-4, 1.0, 100
 
 
 CLIP = ("context", "patch_xyz", "frames", "xyz_map", "camera", "focal", "unit", "radius")
-STARTS = ("start_position", "start_rotation", "last_move", "last_turn")
+STARTS = ("frame_position", "frame_rotation", "last_move", "last_turn")
 
 
 def run(net, batch, rollout=False):
@@ -43,12 +43,12 @@ def losses(paths, member, out, target, weight, slot_of, centres, boxes, boxed):
 
 
 class Model:
-    def __init__(self, cnn, fixed=False):
+    def __init__(self, cnn, fixed=False, training="parallel"):
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.net = Tracker()
         self.net.load_cnn(cnn)
         self.net.to(self.device)
-        self.fixed = fixed
+        self.fixed, self.training = fixed, training
         self.optimiser = torch.optim.AdamW(self.net.parameters(), lr=LR, weight_decay=0.0 if fixed else WEIGHT_DECAY)
         self.schedule = torch.optim.lr_scheduler.LambdaLR(self.optimiser, lambda step: min(1.0, (step + 1) / WARMUP))
 
@@ -57,8 +57,12 @@ class Model:
 
     def train_step(self, name):
         batch, target, weight, slot_of, centres, boxes, boxed = example(name, POINTS, self.device, self.fixed)
+        if self.training == "own":
+            with torch.no_grad(), self.autocast():
+                own = run(self.net, batch, rollout=True)[2]
+            batch |= {k: x[None] for k, x in starts_from(own["position"][0].float(), own["rotation"][0].float(), batch["start_position"][0]).items()}
         with self.autocast():
-            paths, member, out = run(self.net, batch)
+            paths, member, out = run(self.net, batch, rollout=self.training == "rollout")
         loss, parts = losses(paths, member, out, target, weight, slot_of, centres, boxes, boxed)
         loss.backward()
         gradient = torch.nn.utils.clip_grad_norm_(self.net.parameters(), GRAD_CLIP).item()
@@ -101,6 +105,8 @@ def main():
     p.add_argument("--val-clips", type=int)
     p.add_argument("--overfit", help="one Kubric clip to train and val on, for the one-clip overfit")
     p.add_argument("--steps", type=int, default=100000)
+    p.add_argument("--training", choices=("parallel", "rollout"), default="parallel", help="all frames at once from the true pose plus noise, or frame by frame on its own poses")
+    p.add_argument("--own-from", type=int, help="the step from which the parallel training starts each frame from its own poses (post-training)")
     p.add_argument("--eval-every", type=int, default=200)
     args = p.parse_args()
     out = OUTPUTS / args.run
@@ -110,13 +116,15 @@ def main():
     train = [Path(args.data) / "kubric" / args.overfit] if args.overfit else [p for p in split(args.data, "train") if cached(p.name)][:args.train_clips]
     print(f"{len(train)} train clips with a cache", flush=True)
     val = train if args.overfit else split(args.data, "val")[:args.val_clips]
-    model = Model(args.cnn, fixed=bool(args.overfit))
+    model = Model(args.cnn, fixed=bool(args.overfit), training=args.training)
     out.mkdir(parents=True)
     log = {"run": args.run, "steps": args.steps, "eval_every": args.eval_every, "train_clips": len(train),
-           "overfit": args.overfit, "train_input": INPUT, "input": INPUT, "mode": MODE, "evals": []}
+           "overfit": args.overfit, "training": args.training, "own_from": args.own_from, "train_input": INPUT, "input": INPUT, "mode": MODE, "evals": []}
     order = np.random.default_rng(SEED).integers(len(train), size=args.steps)
     parts, started, best = [], time.time(), None
     for step, i in enumerate(order, 1):
+        if step == args.own_from:
+            model.training = "own"
         parts.append(model.train_step(train[i].name))
         if step == 1:
             print(f"step 1 loss {np.round(parts[0], 4).tolist()}", flush=True)

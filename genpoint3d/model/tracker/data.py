@@ -129,8 +129,12 @@ def noisy_starts(centres, rotations, radius, start_position, generator):
     angle = torch.rand(T, S, 1, generator=generator) * np.deg2rad(NOISE_DEGREES)
     rotation = axis_angle(direction * angle) @ rotations
     rotation[0] = torch.eye(3)
-    still, eye = torch.zeros(1, S, 3), torch.eye(3).expand(1, S, 3, 3)
-    return {"start_position": torch.cat([start_position[None], position[:-1]]), "start_rotation": torch.cat([eye, rotation[:-1]]),
+    return starts_from(position, rotation, start_position)
+
+
+def starts_from(position, rotation, start_position):
+    still, eye = position[:1] * 0, torch.eye(3, device=position.device).expand(1, *position.shape[1:2], 3, 3)
+    return {"frame_position": torch.cat([start_position[None], position[:-1]]), "frame_rotation": torch.cat([eye, rotation[:-1]]),
             "last_move": torch.cat([still, still, position[1:-1] - position[:-2]]),
             "last_turn": torch.cat([eye, eye, rotation[1:-1] @ rotation[:-2].transpose(-1, -2)])}
 
