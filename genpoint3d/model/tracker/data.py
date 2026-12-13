@@ -2,6 +2,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from torch import nn
 
 from genpoint3d.data.traj_scale import MATCH_SPREAD, RADIUS, REACH, TRAJ_SCALE_DISP
 from genpoint3d.evaluate.score import transform
@@ -13,7 +14,9 @@ DEPTH = ".depth.npy"
 STRIDE = 4
 MIN_RADIUS_M = 0.25
 MIN_BOX_POINTS = 2
+MIN_OBJECT_POINTS = 3
 JITTER = 0.1
+NOISE_RADII, NOISE_DEGREES = 0.2, 20.0
 
 
 def frame_spread(first):
@@ -76,12 +79,25 @@ def scene(name, frames=None):
 
 def objects(saved, T, unit, camera):
     segment, centre, traj = saved["segment"].long(), saved["centre_metric"][:T].float(), saved["traj_metric"][:T].float()
-    ids = segment[segment > 0].unique()
+    ids, count = segment[segment > 0].unique(return_counts=True)
+    ids = ids[count >= MIN_OBJECT_POINTS]
     first = torch.stack([torch.nonzero(segment == k)[0, 0] for k in ids])
     centres = centre[:, first]
     r = torch.stack([(traj[0, segment == k] - centres[0, i]).norm(dim=-1).max() for i, k in enumerate(ids)]).clamp_min(MIN_RADIUS_M)
     boxes, boxed = tight_boxes(traj / unit, saved["visibility"][:T], segment, ids, camera)
-    return {"ids": ids, "centres": centres / unit, "start_position": centres[0] / unit, "radius": r / unit, "boxes": boxes, "boxed": boxed}
+    return {"ids": ids, "centres": centres / unit, "rotations": true_rotations(traj, centres, segment, ids), "start_position": centres[0] / unit,
+            "radius": r / unit, "boxes": boxes, "boxed": boxed}
+
+
+def true_rotations(traj, centres, segment, ids):
+    rotations = []
+    for i, k in enumerate(ids):
+        local = traj[:, segment == k].double() - centres[:, i, None].double()
+        U, _, Vh = torch.linalg.svd(torch.einsum("tni,nj->tij", local, local[0]))
+        flip = torch.ones(len(local), 3, dtype=torch.float64)
+        flip[:, 2] = torch.linalg.det(U @ Vh).sign()
+        rotations.append((U * flip[:, None]) @ Vh)
+    return torch.stack(rotations, 1).float()
 
 
 def tight_boxes(points, visible, segment, ids, camera):
@@ -96,6 +112,27 @@ def tight_boxes(points, visible, segment, ids, camera):
                 boxes[t, i] = torch.cat([seen.amin(0), seen.amax(0)])
                 boxed[t, i] = True
     return boxes, boxed
+
+
+def axis_angle(vector):
+    angle = vector.norm(dim=-1, keepdim=True)[..., None]
+    k = vector / vector.norm(dim=-1, keepdim=True).clamp_min(1e-12)
+    zero = torch.zeros_like(k[..., 0])
+    cross = torch.stack([zero, -k[..., 2], k[..., 1], k[..., 2], zero, -k[..., 0], -k[..., 1], k[..., 0], zero], -1).view(*k.shape, 3)
+    return torch.eye(3) + angle.sin() * cross + (1 - angle.cos()) * cross @ cross
+
+
+def noisy_starts(centres, rotations, radius, start_position, generator):
+    T, S = centres.shape[:2]
+    position = centres + torch.randn(T, S, 3, generator=generator) * NOISE_RADII * radius[:, None]
+    direction = nn.functional.normalize(torch.randn(T, S, 3, generator=generator), dim=-1)
+    angle = torch.rand(T, S, 1, generator=generator) * np.deg2rad(NOISE_DEGREES)
+    rotation = axis_angle(direction * angle) @ rotations
+    rotation[0] = torch.eye(3)
+    still, eye = torch.zeros(1, S, 3), torch.eye(3).expand(1, S, 3, 3)
+    return {"start_position": torch.cat([start_position[None], position[:-1]]), "start_rotation": torch.cat([eye, rotation[:-1]]),
+            "last_move": torch.cat([still, still, position[1:-1] - position[:-2]]),
+            "last_turn": torch.cat([eye, eye, rotation[1:-1] @ rotation[:-2].transpose(-1, -2)])}
 
 
 def near(s, anchor, query_t):
@@ -122,7 +159,8 @@ def example(name, points, device, fixed=False):
     if not fixed:
         s["start_position"] = s["start_position"] + torch.randn_like(s["start_position"]) * JITTER * s["radius"][:, None]
         s["radius"] = s["radius"] * torch.empty_like(s["radius"]).uniform_(-JITTER, JITTER).exp()
-    batch = clip_inputs(s, device) | point_inputs(s, anchor[i], query_t[i], saved["query_uv"][i], device)
+    starts = noisy_starts(s["centres"], s["rotations"], s["radius"], s["start_position"], torch.Generator().manual_seed(0) if fixed else None)
+    batch = clip_inputs(s, device) | point_inputs(s, anchor[i], query_t[i], saved["query_uv"][i], device) | {k: x[None].to(device) for k, x in starts.items()}
     target = (traj[:, i] - anchor[i]) / s["unit"] / TRAJ_SCALE_DISP
     z = transform(anchor[i, None], s["E"][query_t[i]])[:, 0, 2].clamp_min(0.1)
     weight = (s["K"][query_t[i], 0, 0] * s["K"][query_t[i], 1, 1]).sqrt() / z

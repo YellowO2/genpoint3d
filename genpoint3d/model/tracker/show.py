@@ -37,7 +37,7 @@ def main():
     i = i[torch.randperm(len(i), generator=torch.Generator().manual_seed(0))[:POINTS]]
     batch = clip_inputs(s, model.device) | point_inputs(s, anchor[i], query_t[i], saved["query_uv"][i], model.device)
     with torch.no_grad(), model.autocast():
-        paths, member, out = run(model.net, batch)
+        paths, member, out = run(model.net, batch, rollout=True)
     S = out["position"].shape[2]
     slot = member[0].argmax(-1)
     rows = torch.arange(len(i), device=slot.device)

@@ -20,8 +20,12 @@ POINTS = 256
 LR, WEIGHT_DECAY, GRAD_CLIP, WARMUP = 2e-4, 1e-4, 1.0, 100
 
 
-def run(net, batch):
-    out = net(*(batch[k] for k in ("context", "patch_xyz", "frames", "xyz_map", "camera", "focal", "unit", "start_position", "radius")))
+CLIP = ("context", "patch_xyz", "frames", "xyz_map", "camera", "focal", "unit", "radius")
+STARTS = ("start_position", "start_rotation", "last_move", "last_turn")
+
+
+def run(net, batch, rollout=False):
+    out = net.rollout(*(batch[k] for k in CLIP), batch["start_position"]) if rollout else net(*(batch[k] for k in CLIP + STARTS))
     return carried(out["rotation"], out["position"], batch["anchor"], batch["query_t"]), membership(out["window"], out["mask"], out["none"], batch["query_t"], batch["uv"]), out
 
 
@@ -75,7 +79,7 @@ class Model:
         tracked = torch.nonzero(near(s, anchor, query_t))[:, 0]
         batch = clip_inputs(s, self.device) | point_inputs(s, anchor[tracked], query_t[tracked], torch.from_numpy(clip.query_xy).float()[tracked], self.device)
         with self.autocast():
-            paths, member, _ = run(net, batch)
+            paths, member, _ = run(net, batch, rollout=True)
         slot = member[0].argmax(-1)
         on = slot < paths.shape[3]
         path = torch.zeros(T, len(tracked), 3, device=self.device)

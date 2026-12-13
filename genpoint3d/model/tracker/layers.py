@@ -98,9 +98,10 @@ class Block(nn.Module):
         self.ff_up = GEGLU(dim, dim * mlp_mult)
         self.ff_down = zero_init(nn.Linear(dim * mlp_mult, dim, bias=False))
 
-    def forward(self, x, theta):
+    def forward(self, x, theta, earlier=None, attn_mask=None):
         h = self.norm_attn(x)
-        x = x + self.attn(h, h, theta=theta)
+        context = h if earlier is None else self.norm_attn(torch.cat([earlier, x], 1))
+        x = x + self.attn(h, context, theta=theta, attn_mask=attn_mask)
         return x + self.ff_down(self.ff_up(self.norm_ff(x)))
 
 
