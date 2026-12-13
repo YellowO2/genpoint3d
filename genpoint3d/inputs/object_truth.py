@@ -17,7 +17,7 @@ SURFACE, LABELS = ".surface.npy", ".labels.npy"
 SURFACE_POINTS, NEAREST_TRIANGLES = 2048, 16
 PIXEL_SHIFTS, FRAME_SHIFTS = (-0.5, 0.0, 0.5), (-1, 0, 1)
 PIXEL_SHIFT = 0.0
-CENTRE_M, OFF_MESH_M = 0.001, 0.002
+CENTRE_M, OFF_MESH_M = 0.001, 0.001
 
 
 @lru_cache(maxsize=64)
