@@ -52,11 +52,11 @@ class Model:
             paths, member, out = run(self.net, batch)
         loss, parts = losses(paths, member, out, target, weight, slot_of, centres)
         loss.backward()
-        torch.nn.utils.clip_grad_norm_(self.net.parameters(), GRAD_CLIP)
+        gradient = torch.nn.utils.clip_grad_norm_(self.net.parameters(), GRAD_CLIP).item()
         self.optimiser.step()
         self.optimiser.zero_grad(set_to_none=True)
         self.schedule.step()
-        return parts
+        return (*parts, gradient)
 
     @torch.no_grad()
     def predict(self, clip):
@@ -124,7 +124,7 @@ def main():
         if step == args.steps or step - best["step"] >= 3 * args.eval_every:
             log["stopped"] = step
         (out / "log.json").write_text(json.dumps(log))
-        print(f"step {step}  loss path/member/member right/centre off pred/coarse/final {entry['loss']}  val number {val_number(entry):.4f}  train {entry['train_s']:.0f} s  "
+        print(f"step {step}  loss path/member/member right/centre off pred/coarse/final/gradient {entry['loss']}  val number {val_number(entry):.4f}  train {entry['train_s']:.0f} s  "
               f"val {entry['val_s']:.0f} s\n" + table({args.run: entry["summary"]}), flush=True)
         if "stopped" in log:
             print(f"stopped at step {step}: best val {val_number(best):.4f} at step {best['step']} kept in {out / 'model.pt'}", flush=True)

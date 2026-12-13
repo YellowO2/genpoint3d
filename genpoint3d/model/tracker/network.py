@@ -153,7 +153,7 @@ class Tracker(nn.Module):
         for frame in range(T):
             maps = [cnn[frame], dino[frame], ones[frame], xyz_map[frame]]
             token, position, rotation, last_move, last_turn, last_window, predicted, coarse, window, mask = self.step(
-                frame, token, position, rotation, last_move, last_turn, last_window, first_window, maps,
+                frame, token, position.detach(), rotation.detach(), last_move.detach(), last_turn.detach(), last_window, first_window, maps,
                 context[frame], patch_xyz[frame], camera[frame], focal[frame], unit, radius)
             if frame == 0:
                 first_window = last_window
