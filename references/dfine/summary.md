@@ -10,3 +10,5 @@ d. Sampling: MSDeformableAttention, 3 levels (strides 8,16,32), num_points [3,6,
 e. Training (configs/dfine/include/optimizer.yml, dfine_hgnetv2_l_coco.yml): AdamW lr 2.5e-4, backbone lr 1.25e-5, weight decay 1.25e-4 (0 for norm), betas 0.9/0.999; LinearWarmup 500 iterations then MultiStep gamma 0.1 near the end (L: epochs 80, 72 + 2n, flat last stage); clip_max_norm 0.1; EMA decay 0.9999 warmups 1000, restarted at epoch 72 (ema_restart_decay 0.9999); AMP on; total batch 32 (4 x 8 GPUs).
 
 How much was read: dfine_decoder.py (TransformerDecoder.forward, headers of the rest), dfine_utils.py (distance2bbox, weighting_function head), dfine_criterion.py (loss_boxes), denoising.py (noise lines), configs/dfine/include/optimizer.yml, dfine_hgnetv2.yml, dataloader.yml, dfine_hgnetv2_l_coco.yml, README.md table. Not read: encoder, matcher internals, loss_local body, MSDeformableAttention body.
+
+For us, training settings: the LR schedule and EMA here are for the final run only; the design-stage runs keep a constant LR (README, "Which training settings ... belong to which runs").

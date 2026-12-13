@@ -764,3 +764,10 @@ How: four Sonnet agents cloned and skimmed core code (model, head, loss, train c
 Found: summaries in sam2/, sam3/, yolo26/, dfine/, motr/, motip/, cotracker3/, and "From the code" sections in tapip3d/ and foundationpose/. Common practice: features from a full-frame CNN, then sampled; reference coordinates detached between steps, hidden state not; short clips (2 to 8) or truncated windows; grad clip 0.1 to 10; lr decay.
 
 Not checked: DEIMv2 or newer DETR detectors, MATR (2509.21715) code, SAM 3 tracker training config (not released), FoundationPose loss code (not in the repo).
+
+## Training guides: design-stage runs against the final run (13 Dec 2026)
+
+Question: what do trusted guides say about training during design (short runs compared mid-run) against the final run, for example LR decay?
+How: the user gave Karpathy's post (karpathy.github.io/2019/04/25/recipe/), which we read whole. We cloned Google's tuning_playbook and read its README. A sonnet agent read Hugging Face's Smol Training Playbook from the Space's article.mdx. For a newer guide of this kind, the agent searched 2024 to 2026 and found only the Smol playbook.
+Found: all three keep a constant LR while comparing designs, and leave decay for the end. Smol uses WSD, so a run can be compared mid-way, and a run that was decayed is compared only with another decayed run. Karpathy's overfit stage turns off augmentation, overfits one fixed batch and checks the loss at init. The playbook sets the clip from the logged gradient norms.
+Not checked: Stas Bekman's ml-engineering book (mostly infrastructure); the AlgoPerf schedule results.

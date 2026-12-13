@@ -10,3 +10,5 @@ e. Losses: DETR focal class coef 2, L1 5, GIoU 2, aux loss on decoder layers (DE
 f. Training (configs/r50_deformable_detr_motip_dancetrack.yaml, train.py): AdamW, lr 1e-4, backbone x0.1, ref/offset x0.05, weight decay 5e-4, 1 epoch warmup, 10 epochs, MultiStepLR [6,9] gamma 0.1, grad clip 0.1 applied separately to DETR and other params (SEPARATE_CLIP_NORM), batch size 1 per GPU, 8 GPUs, DETR pretrained on DanceTrack first. Query drop/insert: replaced by the trajectory occlusion and switch augmentation.
 
 How much was read: configs/r50_deformable_detr_motip_dancetrack.yaml, docs/MODEL_ZOO.md, docs/GET_STARTED.md (grep), models/motip/trajectory_modeling.py, id_criterion.py, id_decoder.py (grep), models/runtime_tracker.py (grep), train.py (optimizer, train loop, clip).
+
+For us, training settings: the LR schedule and EMA here are for the final run only; the design-stage runs keep a constant LR (README, "Which training settings ... belong to which runs").

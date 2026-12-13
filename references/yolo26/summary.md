@@ -10,3 +10,5 @@ d. Sampling around the box: none; each cell sees only its 3x3 conv receptive fie
 e. Training (cfg/default.yaml, engine/trainer.py): optimizer auto -> MuSGD lr 0.01 momentum 0.9 nesterov if iterations > 10000 else AdamW lr = 0.002*5/(4+nc) (build_optimizer); weight decay 5e-4 on weights only, none on bias/BN; lrf 0.01 (linear to 1% unless cos_lr); warmup_epochs 3, warmup_momentum 0.8; epochs 100, batch 16, nbs 64 (gradient accumulation to 64); grad clip max_norm 10.0 (optimizer_step); ModelEMA decay 0.9999, tau 2000 (utils/torch_utils.py); close_mosaic 10.
 
 How much was read: cfg/models/26/yolo26.yaml, cfg/default.yaml, nn/modules/head.py (Detect, grep of the rest), utils/loss.py (BboxLoss, E2ELoss, bbox_decode), utils/tal.py dist2bbox, engine/trainer.py (build_optimizer, optimizer_step), utils/torch_utils.py ModelEMA init, docs/en/models/yolo26.md header. Not read: TaskAlignedAssigner internals, augmentation, per-size AP table (only the range).
+
+For us, training settings: the LR schedule and EMA here are for the final run only; the design-stage runs keep a constant LR (README, "Which training settings ... belong to which runs").

@@ -73,3 +73,5 @@ HO3D: not in this paper. Nothing we have read gives FoundationPose on HO3D.
 TeX source: main.tex whole (method, experiments), suppl.tex whole, tables ycbv_tracking, ycbineoat, ablation; figures not opened. Code: estimater.py (register, track_one), learning/models/refine_network.py, learning/training/predict_pose_refine.py (predict, make_crop_data_batch), learning/datasets/h5_dataset.py (transform_depth_to_xyzmap), learning/training/training_config.py, run_demo.py, Utils.py (egocentric_delta_pose_to_pose, compute_crop_window_tf_batch). Score network not read.
 
 Code paths (references/foundationpose/repo/): refiner network learning/models/refine_network.py; refiner inference, crop and update learning/training/predict_pose_refine.py; tracking loop estimater.py, FoundationPose.track_one, driven by run_demo.py.
+
+For us, training settings: the LR schedule and EMA here are for the final run only; the design-stage runs keep a constant LR (README, "Which training settings ... belong to which runs").

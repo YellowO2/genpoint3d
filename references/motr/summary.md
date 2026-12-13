@@ -10,3 +10,5 @@ e. Losses (motr.py:ClipMatcher, build): focal class loss coef 2 (cls_loss_coef),
 f. Training (configs/r50_motr_train_dance.sh, main.py): AdamW, lr 2e-4, backbone 2e-5, ref/offset linears x0.1, weight decay 1e-4, StepLR drop at epoch 10, 20 epochs, grad clip max norm 0.1, batch size 1 per GPU on 8 GPUs, COCO-pretrained Deformable DETR. Augmentation: random_drop 0.1 (drops active tracks, qim.py:random_drop_tracks), fp_ratio 0.3 (adds unmatched detect queries as false-positive tracks, qim.py:_add_fp_tracks). Inference: score_thresh 0.7 to start, filter 0.6, miss_tolerance 5 (motr.py:RuntimeTrackerBase).
 
 How much was read: models/motr.py, models/qim.py, models/deformable_transformer_plus.py (grep and decoder lines), main.py (args, optimizer), configs/r50_motr_train_dance.sh, datasets/dance.py (sampler), README.md.
+
+For us, training settings: the LR schedule and EMA here are for the final run only; the design-stage runs keep a constant LR (README, "Which training settings ... belong to which runs").

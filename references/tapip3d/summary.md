@@ -38,3 +38,5 @@ How much was read
 Code read: tapip3d/repo (configs/dataset/train/kubric_base.yaml, evaluation/metrics.py, evaluation/tapvid3d_metrics.py). Paper Table 1 numbers as quoted. Date of reading not recorded in the old README.
 
 Also read, 13 Dec 2026: configs/tapip3d.yaml and configs/model, models/point_tracker_3d.py, models/corr_features/knn_feature_4d_optimized.py, training/criterion.py, training/engine.py, train_eval.py (partly).
+
+For us, training settings: the LR schedule and EMA here are for the final run only; the design-stage runs keep a constant LR (README, "Which training settings ... belong to which runs").

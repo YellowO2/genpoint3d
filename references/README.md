@@ -353,6 +353,27 @@ Read from their code on 13 Dec 2026 to check our tracker against the field's sta
 | MOTR | arXiv 2105.03247 | track queries carried undetached, reference detached, clips grown 2 to 5, grad clip 0.1 | motr/ |
 | CoTracker3 | arXiv 2410.11831 | CNN on the full frame then 7x7 correlation, coords detached per iteration, OneCycle, grad clip 1 | cotracker3/ |
 
+Training guides (how to run design-stage runs against the final run):
+
+| guide | source | point | summary |
+| --- | --- | --- | --- |
+| Smol Training Playbook | HF 2025 | ablations change one thing; WSD keeps the LR constant so runs can be compared mid-run, decay only at the end | smol_playbook/ |
+| Deep Learning Tuning Playbook | Google 2023 | constant LR in the starting configuration, decay in the final run; clip at about the 90th percentile of logged gradient norms | tuning_playbook/ |
+| A Recipe for Training Neural Networks | Karpathy 2019 | overfit one fixed batch with augmentation off; check the loss at init; constant LR, decay tuned at the very end | karpathy_recipe/ |
+
+Which training settings of the models above belong to which runs (per the three guides):
+
+| setting | design-stage runs | final run only |
+| --- | --- | --- |
+| LR after warmup | constant (TAPIP3D, FoundationPose) | decay: cosine (SAM 2), OneCycle (CoTracker3), linear (YOLO26), step (D-FINE, MOTR, MOTIP) |
+| EMA of the weights | | YOLO26, D-FINE |
+| gradient clip | yes, at about the 90th percentile of our own logged norms (not the value copied from SAM 2, MOTR or D-FINE, which use 0.1 with their own LR) | same |
+| loss weights (L1 5, GIoU 2) | yes, they are part of the design | |
+| gradient cut between windows (CoTracker3, TAPIP3D), reference detached (DETR, MOTR) | yes, part of the design | |
+| clip-length curriculum (MOTR) | yes, if long clips do not train | |
+| augmentation, weight decay | off for the one-clip overfit; on for the design-stage runs on many clips | tuned |
+| long schedules, large batch on many GPUs, hyperparameter search | | yes |
+
 ## Test sets and benchmarks
 
 | name | date | what it is | trust | verdict | link |

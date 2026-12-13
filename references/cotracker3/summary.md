@@ -27,3 +27,5 @@ From the code (13 Dec 2026)
 - Training: offline sequence_len 60, 512 tracks, one window of the whole clip; online sequence_len 64, window 16, 384 tracks; batch 1 per GPU on 32 GPUs; AdamW lr 5e-4, wd 5e-4, OneCycleLR cos with pct_start 0.05, num_steps + 100; grad clip 1.0; mixed precision. Gradient does not pass between windows (detach each iteration).
 
 How much was read: cotracker3_offline.py, cotracker3_online.py, losses.py, train_on_kubric.py, launch scripts, blocks.py (encoder head).
+
+For us, training settings: the LR schedule and EMA here are for the final run only; the design-stage runs keep a constant LR (README, "Which training settings ... belong to which runs").

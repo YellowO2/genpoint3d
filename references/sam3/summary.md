@@ -11,3 +11,5 @@ f. Detector loss (configs/roboflow_v100/roboflow_v100_full_ft_100_images.yaml, t
 g. Training (detector ft config): AdamW, bf16, grad clip max_norm 0.1, batch 1, 20 epochs, lr transformer 8e-5, vision 2.5e-5 with layer decay 0.9, warmup/cooldown 20 with timescale 20. Clip length and memory detach not in the released code.
 
 How much was read: model_builder.py (tracker parts), model/sam3_tracker_base.py (memory, filter), geometry_encoders.py (grep), decoder.py (grep), maskformer_segmentation.py (MaskPredictor), train/loss/loss_fns.py and the roboflow ft yaml (grep).
+
+For us, training settings: the LR schedule and EMA here are for the final run only; the design-stage runs keep a constant LR (README, "Which training settings ... belong to which runs").

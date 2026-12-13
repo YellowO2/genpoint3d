@@ -11,3 +11,5 @@ f. Loss (training/loss_fns.py:MultiStepMultiMasksAndIous, config sam2.1_hiera_b+
 g. Training: num_frames 8, max_num_objects 3, batch 1 per GPU, 40 epochs, AdamW, cosine lr base 5e-6 (vision 3e-6) decaying to /10, gradient clip max_norm 0.1 (config). Gradients flow through memory across frames (no detach anywhere in training/model/sam2.py or sam2_base.py). Training simulates interaction: prob 0.5 point vs 0.5 box prompt on the first frame, 2 init cond frames, up to 2 correction frames with 7 click points each.
 
 How much was read: sam2/modeling/sam2_base.py (prompt, memory, encode parts), memory_attention.py, position_encoding.py, sam/mask_decoder.py, sam/prompt_encoder.py, training/loss_fns.py, training/model/sam2.py (grep), the MOSE finetune yaml.
+
+For us, training settings: the LR schedule and EMA here are for the final run only; the design-stage runs keep a constant LR (README, "Which training settings ... belong to which runs").
