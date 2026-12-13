@@ -63,6 +63,11 @@ def window_around(position, radius, unit, camera, focal):
         return torch.cat([centre - half, centre + half], -1)
 
 
+def crop(image, window, size):
+    boxes = torch.cat([torch.zeros_like(window[:, :1]), window * window.new_tensor([image.shape[-1], image.shape[-2]]).repeat(2)], -1)
+    return roi_align(image[None].float(), boxes, size, aligned=True)
+
+
 class Tracker(nn.Module):
     def __init__(self, dim=256, wide_depth=2, narrow_depth=3, num_heads=4, mlp_mult=3, dino_dim=384, cnn_dim=128):
         super().__init__()
@@ -91,20 +96,16 @@ class Tracker(nn.Module):
         self.cnn.load_state_dict({k[len("fnet."):]: v for k, v in torch.load(path, map_location="cpu").items() if k.startswith("fnet.")})
 
     @torch.no_grad()
-    def cnn_maps(self, frames):
-        return torch.stack([self.cnn(f[None].permute(0, 3, 1, 2).float() / 127.5 - 1.0)[0] for f in frames])
-
-    def crop(self, maps, window):
-        boxes = torch.cat([torch.zeros_like(window[:, :1]), window], -1)
-        return [roi_align(m[None].float(), boxes * boxes.new_tensor([1, m.shape[-1], m.shape[-2], m.shape[-1], m.shape[-2]]), GRID,
-                          aligned=True).flatten(2).transpose(1, 2) for m in maps]
+    def cnn_cells(self, image, window):
+        pixels = crop(image.permute(2, 0, 1), window, GRID * 4) / 127.5 - 1.0
+        return self.cnn(pixels).flatten(2).transpose(1, 2)
 
     def cell_tokens(self, cnn, dino, inside, xyz, position, rotation, radius):
         with exact(position):
             local = torch.einsum("sji,snj->sni", rotation.float(), xyz.float() - position.float()[:, None]) / radius[:, None, None]
         return self.cell_proj(torch.cat([cnn, dino, inside], -1)) + self.cell_place_code(local)
 
-    def step(self, frame, token, position, rotation, last_move, last_turn, last_window, first_window, maps, patches, patch_xyz, camera, focal, unit, radius):
+    def step(self, frame, token, position, rotation, last_move, last_turn, last_window, first_window, image, maps, patches, patch_xyz, camera, focal, unit, radius):
         if frame:
             token = token + self.feedback(torch.cat([last_move / radius[:, None], six_of(last_turn)], -1))
             predicted = position + last_move + radius[:, None] * self.predict_move(self.norm(token)).float()
@@ -119,7 +120,8 @@ class Tracker(nn.Module):
             token = wide_block(object_block(token[None], None), patches, place)[0]
         coarse = predicted + radius[:, None] * self.coarse_move(self.norm(token)).float()
         window = window_around(coarse.detach(), radius, unit, camera, focal)
-        cnn, dino, inside, xyz = self.crop(maps, window)
+        cnn = self.cnn_cells(image, window)
+        dino, inside, xyz = (crop(m, window, GRID).flatten(2).transpose(1, 2) for m in maps)
         cells = self.cell_tokens(cnn, dino, inside, xyz, coarse.detach(), predicted_rotation.detach(), radius)
         if frame:
             remembered = torch.cat([first_window + self.window_kind[0], last_window + self.window_kind[1]], 1)
@@ -146,7 +148,6 @@ class Tracker(nn.Module):
         context, patch_xyz, frames, xyz_map, camera, focal, start_position, radius = (
             x[0] for x in (context, patch_xyz, frames, xyz_map, camera, focal, start_position, radius))
         T, S, side = context.shape[0], start_position.shape[0], int(context.shape[1] ** 0.5)
-        cnn = self.cnn_maps(frames)
         dino = context.transpose(1, 2).reshape(T, -1, side, side)
         ones = torch.ones_like(xyz_map[:, :1])
         token = self.first_token.expand(S, -1)
@@ -155,9 +156,9 @@ class Tracker(nn.Module):
         last_window = first_window = None
         kept = {k: [] for k in ("position", "rotation", "predicted", "coarse", "window", "mask")}
         for frame in range(T):
-            maps = [cnn[frame], dino[frame], ones[frame], xyz_map[frame]]
+            maps = [dino[frame], ones[frame], xyz_map[frame]]
             token, position, rotation, last_move, last_turn, last_window, predicted, coarse, window, mask = self.step(
-                frame, token, position.detach(), rotation.detach(), last_move.detach(), last_turn.detach(), last_window, first_window, maps,
+                frame, token, position.detach(), rotation.detach(), last_move.detach(), last_turn.detach(), last_window, first_window, frames[frame], maps,
                 context[frame], patch_xyz[frame], camera[frame], focal[frame], unit, radius)
             if frame == 0:
                 first_window = last_window
