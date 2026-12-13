@@ -29,7 +29,7 @@ def run(net, batch, rollout=False):
     return carried(out["rotation"], out["position"], batch["anchor"], batch["query_t"]), membership(out["window"], out["mask"], out["none"], batch["query_t"], batch["uv"]), out
 
 
-def losses(paths, member, out, target, weight, slot_of, centres, boxes, boxed):
+def losses(paths, member, out, target, weight, slot_of, centres, rotations, boxes, boxed):
     S = out["position"].shape[2]
     member_loss = F.cross_entropy(member[0], slot_of)
     i = torch.nonzero(slot_of < S)[:, 0]
@@ -38,17 +38,18 @@ def losses(paths, member, out, target, weight, slot_of, centres, boxes, boxed):
     right = (member[0].argmax(-1) == slot_of).float().mean()
     box, true_box = out["box"][0][boxed].float(), boxes[boxed]
     box_loss = (box - true_box).abs().sum(-1).mean() + generalized_box_iou_loss(box, true_box, reduction="mean")
-    loss = path_loss + member_loss + off["predicted"] + off["coarse"] + box_loss
-    return loss, (path_loss.item(), member_loss.item(), right.item(), *(x.item() for x in off.values()), box_loss.item())
+    turn_loss = (out["rotation"][0].float() - rotations).norm(dim=(-2, -1)).mean()
+    loss = path_loss + member_loss + sum(off.values()) + turn_loss + box_loss
+    return loss, (path_loss.item(), member_loss.item(), right.item(), *(x.item() for x in off.values()), turn_loss.item(), box_loss.item())
 
 
 class Model:
-    def __init__(self, cnn, fixed=False, training="parallel"):
+    def __init__(self, cnn, fixed=False):
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.net = Tracker()
         self.net.load_cnn(cnn)
         self.net.to(self.device)
-        self.fixed, self.training = fixed, training
+        self.fixed, self.own_poses = fixed, False
         self.optimiser = torch.optim.AdamW(self.net.parameters(), lr=LR, weight_decay=0.0 if fixed else WEIGHT_DECAY)
         self.schedule = torch.optim.lr_scheduler.LambdaLR(self.optimiser, lambda step: min(1.0, (step + 1) / WARMUP))
 
@@ -56,14 +57,14 @@ class Model:
         return torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.device.type == "cuda")
 
     def train_step(self, name):
-        batch, target, weight, slot_of, centres, boxes, boxed = example(name, POINTS, self.device, self.fixed)
-        if self.training == "own":
+        batch, target, weight, slot_of, centres, rotations, boxes, boxed = example(name, POINTS, self.device, self.fixed)
+        if self.own_poses:
             with torch.no_grad(), self.autocast():
                 own = run(self.net, batch, rollout=True)[2]
             batch |= {k: x[None] for k, x in starts_from(own["position"][0].float(), own["rotation"][0].float(), batch["start_position"][0]).items()}
         with self.autocast():
-            paths, member, out = run(self.net, batch, rollout=self.training == "rollout")
-        loss, parts = losses(paths, member, out, target, weight, slot_of, centres, boxes, boxed)
+            paths, member, out = run(self.net, batch)
+        loss, parts = losses(paths, member, out, target, weight, slot_of, centres, rotations, boxes, boxed)
         loss.backward()
         gradient = torch.nn.utils.clip_grad_norm_(self.net.parameters(), GRAD_CLIP).item()
         self.optimiser.step()
@@ -105,7 +106,6 @@ def main():
     p.add_argument("--val-clips", type=int)
     p.add_argument("--overfit", help="one Kubric clip to train and val on, for the one-clip overfit")
     p.add_argument("--steps", type=int, default=100000)
-    p.add_argument("--training", choices=("parallel", "rollout"), default="parallel", help="all frames at once from the true pose plus noise, or frame by frame on its own poses")
     p.add_argument("--own-from", type=int, help="the step from which the parallel training starts each frame from its own poses (post-training)")
     p.add_argument("--eval-every", type=int, default=200)
     args = p.parse_args()
@@ -116,15 +116,15 @@ def main():
     train = [Path(args.data) / "kubric" / args.overfit] if args.overfit else [p for p in split(args.data, "train") if cached(p.name)][:args.train_clips]
     print(f"{len(train)} train clips with a cache", flush=True)
     val = train if args.overfit else split(args.data, "val")[:args.val_clips]
-    model = Model(args.cnn, fixed=bool(args.overfit), training=args.training)
+    model = Model(args.cnn, fixed=bool(args.overfit))
     out.mkdir(parents=True)
     log = {"run": args.run, "steps": args.steps, "eval_every": args.eval_every, "train_clips": len(train),
-           "overfit": args.overfit, "training": args.training, "own_from": args.own_from, "train_input": INPUT, "input": INPUT, "mode": MODE, "evals": []}
+           "overfit": args.overfit, "own_from": args.own_from, "train_input": INPUT, "input": INPUT, "mode": MODE, "evals": []}
     order = np.random.default_rng(SEED).integers(len(train), size=args.steps)
     parts, started, best = [], time.time(), None
     for step, i in enumerate(order, 1):
         if step == args.own_from:
-            model.training = "own"
+            model.own_poses = True
         parts.append(model.train_step(train[i].name))
         if step == 1:
             print(f"step 1 loss {np.round(parts[0], 4).tolist()}", flush=True)
@@ -140,10 +140,10 @@ def main():
             best = entry
             torch.save(model.net.state_dict(), out / "model.pt")
         log["best_step"] = best["step"]
-        if step == args.steps or step - best["step"] >= 3 * args.eval_every:
+        if step == args.steps or step - max(best["step"], args.own_from or 0) >= 3 * args.eval_every:
             log["stopped"] = step
         (out / "log.json").write_text(json.dumps(log))
-        print(f"step {step}  loss path/member/member right/centre off pred/coarse/final/box/gradient {entry['loss']}  val number {val_number(entry):.4f}  train {entry['train_s']:.0f} s  "
+        print(f"step {step}  loss path/member/member right/centre off pred/coarse/final/turn/box/gradient {entry['loss']}  val number {val_number(entry):.4f}  train {entry['train_s']:.0f} s  "
               f"val {entry['val_s']:.0f} s\n" + table({args.run: entry["summary"]}), flush=True)
         if "stopped" in log:
             print(f"stopped at step {step}: best val {val_number(best):.4f} at step {best['step']} kept in {out / 'model.pt'}", flush=True)

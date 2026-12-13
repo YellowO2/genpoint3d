@@ -122,11 +122,11 @@ def axis_angle(vector):
     return torch.eye(3) + angle.sin() * cross + (1 - angle.cos()) * cross @ cross
 
 
-def noisy_starts(centres, rotations, radius, start_position, generator):
+def noisy_starts(centres, rotations, radius, start_position):
     T, S = centres.shape[:2]
-    position = centres + torch.randn(T, S, 3, generator=generator) * NOISE_RADII * radius[:, None]
-    direction = nn.functional.normalize(torch.randn(T, S, 3, generator=generator), dim=-1)
-    angle = torch.rand(T, S, 1, generator=generator) * np.deg2rad(NOISE_DEGREES)
+    position = centres + torch.randn(T, S, 3) * NOISE_RADII * radius[:, None]
+    direction = nn.functional.normalize(torch.randn(T, S, 3), dim=-1)
+    angle = torch.rand(T, S, 1) * np.deg2rad(NOISE_DEGREES)
     rotation = axis_angle(direction * angle) @ rotations
     rotation[0] = torch.eye(3)
     return starts_from(position, rotation, start_position)
@@ -163,7 +163,7 @@ def example(name, points, device, fixed=False):
     if not fixed:
         s["start_position"] = s["start_position"] + torch.randn_like(s["start_position"]) * JITTER * s["radius"][:, None]
         s["radius"] = s["radius"] * torch.empty_like(s["radius"]).uniform_(-JITTER, JITTER).exp()
-    starts = noisy_starts(s["centres"], s["rotations"], s["radius"], s["start_position"], torch.Generator().manual_seed(0) if fixed else None)
+    starts = noisy_starts(s["centres"], s["rotations"], s["radius"], s["start_position"])
     batch = clip_inputs(s, device) | point_inputs(s, anchor[i], query_t[i], saved["query_uv"][i], device) | {k: x[None].to(device) for k, x in starts.items()}
     target = (traj[:, i] - anchor[i]) / s["unit"] / TRAJ_SCALE_DISP
     z = transform(anchor[i, None], s["E"][query_t[i]])[:, 0, 2].clamp_min(0.1)
@@ -173,4 +173,4 @@ def example(name, points, device, fixed=False):
     for k, o in enumerate(s["ids"].tolist()):
         slot_of[segment == o] = k
     return (batch, target[None].to(device), (weight / weight.mean())[None].to(device), slot_of.to(device), s["centres"][None].to(device),
-            s["boxes"].to(device), s["boxed"].to(device))
+            s["rotations"].to(device), s["boxes"].to(device), s["boxed"].to(device))

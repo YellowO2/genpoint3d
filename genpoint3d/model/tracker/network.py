@@ -181,9 +181,9 @@ class Tracker(nn.Module):
                                          torch.tensor(remembered, device=radius.device, dtype=torch.long))
             inputs.append(this)
             kept.append(out)
-            new_position, new_rotation = out["position"][0].detach(), out["rotation"][0].detach()
+            new_position, new_rotation = out["position"][0], out["rotation"][0]
             if frame:
                 with exact(position):
                     last_move, last_turn = new_position - position, rotation_of(six_of(new_rotation @ rotation.transpose(1, 2)))
-            position, rotation = new_position.detach(), new_rotation.detach()
+            position, rotation = new_position, new_rotation
         return {k: torch.cat([o[k] for o in kept])[None] for k in kept[0]} | {"none": self.none}
