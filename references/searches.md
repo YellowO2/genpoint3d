@@ -735,3 +735,22 @@ How: 10 web searches (object-centric rigid queries for 3D tracking; new TAPVid-3
 - Found no new shape completion from video beyond what is listed (AmodalMate 2612.10420 is single-image assembly parts, no).
 
 Not checked: MoCA4D supplement; 4RROW's TAPVid-3D split and length; Δynamics, SimuScene, CP4D, Art2Sim, MonoPhysics beyond snippets; cited-by lists of SM4RT and MoSE3; CVPR 2027 submissions not on arXiv.
+
+## Search: ready-made models for every object's pose over time (2026-12-13)
+
+Question: given a video from one moving camera, is there a model that outputs how each object moves (its pose over time), wider than the TAPVid-3D leaderboard? Asked because FoundationPose fine-tuned reaches moving seen APD 0.83 with true shapes but fails over 20 cm a frame, and our slot model did not learn to follow objects.
+
+How: web and arXiv searches over BOP 2024-26, robotics and AR 6D tracking, image or video to 3D objects with layout, 4D reconstruction with rigid objects, real-to-sim pipelines; then two open searches with only the core question (one on orientation and relative pose models, point tracks to rigid motion, thrown objects). TeX read: WildTrack3D, OVOW.
+
+Found:
+- No single released model does it. Every working system is a chain: SAM 3 masks every frame, a mesh from image-to-3D (SAM 3D, Hi3DGen, TRELLIS), FoundationPose with re-registration (OVOW, Agentic Real2Sim, VidAct, GRC-Pose, WildTrack3D's labels).
+- OVOW (2606.31388): that chain, runnable, MIT plus non-commercial parts, 40 GB, no pose score. references/ovow/summary.md
+- WildTrack3D (2612.12963): learned many-object 3D boxes on SAM 3.1 masks plus depth, start from median depth in the mask; not released. references/wildtrack3d/summary.md
+- MoSE3 (2610.03716): per-pixel SE(3) and grouping, RGB only, no masks, weights BSD-3; HO3D rotation error 17.96 deg vs SpatialTrackerV2 32.56.
+- DynamicPose (2508.11950), already listed: FoundationPose plus a 2D box tracker and median depth for the start, Kalman on rotation; ADD-S 88.9 vs 17.1 on fast objects; code GPL-3.0. The one fix aimed at fast motion.
+- Orient Anything V2 (2601.05573): orientation and relative rotation from images, weights out; median 6 to 8 deg on small turns, too coarse per frame.
+- BOP 2025 has no video task; BOP 2026 adds BOP-Refer (grounding). No leaderboard scores tracking.
+- No 6D tracker of thrown objects with numbers found; WildTrack3D caps speeds, OVOW names motion blur as a limit.
+- Verdict, ranked: 1. the OVOW chain (SAM 3 masks every frame give FoundationPose its start, the DynamicPose idea), the first reference to run; 2. MoSE3 as a mask-free motion baseline on Kubric val; 3. WildTrack3D (not out) or SM4RT (CC BY-NC) as the learned many-object routes. The common thread: a per-frame 2D mask from a video segmenter anchors each object, which our slot model lacked.
+
+Not checked: OPT-Pose, MonoTracker, YOPO, Beyond Templates, RoPT, Moving6DPoSe, PoseStreamer, VidAct, ObjectForesight, Do as I Do, SimToolReal beyond snippets; SIRE, Flow4R, Dynamic Point Maps as track-to-rigid routes; Orient Anything V2's 6D benchmarks; any run on our clips.
