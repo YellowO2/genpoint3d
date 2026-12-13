@@ -7,7 +7,7 @@ from genpoint3d.model.tracker.layers import Block, CrossBlock, FourierEmbedding,
 from genpoint3d.week14.train.model.BasicEncoder import BasicEncoder
 
 IDENTITY_6D = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
-GRID = 8
+GRID = 16
 MARGIN = 1.3
 NEAR_M = 0.05
 OUTSIDE = -20.0
