@@ -68,7 +68,7 @@ The projects above are not repeated below.
 | CoTracker3 | 2024-10 | 2D tracker, online and offline | Meta, Oxford; code out | online close to offline | 2410.11831, cotracker3/ |
 | DELTA | 2024-10 | dense 3D tracker | Snap, ICLR 2025; code out | the most compared baseline | 2410.24211, delta/ |
 | SpatialTracker | 2024-04 | 3D tracker with a learned rigidity embedding | CVPR 2024; code out | closest to our grouping into bodies | 2404.04319 |
-| Loci-Looped | 2023-10 | slot model that imagines dynamics while hidden | not read | old predict-then-correct idea | 2310.10372 |
+| Loci-Looped | 2023-10 | slot model that imagines dynamics while hidden: a per-object gate between guess and image that can close to 0, fed an occlusion state; ADEPT 96.6% kept tracks, 7.4% without the gate | arXiv | the predict-then-correct pattern; blackout training | 2310.10372, loci_looped/ |
 
 ## 4D reconstruction
 
@@ -164,19 +164,26 @@ The projects above are not repeated below.
 | Galileo, GIC | 2015, 2024 | fit on the whole clip | NeurIPS 2015 | not read | 2406.14927 |
 | Simultaneous contact and dynamics learning | 2023-10 | learned model on real tosses | not read | learned beats engine | 2310.12054 |
 | PAC-NeRF | 2023-03 | gradient fit of physics from video | ICLR 2023 | warm start after contacts | 2303.05512, pac_nerf/ |
-| SlotFormer | 2022-10 | slot rollout | ICLR 2023 | error accumulates | 2210.05861, slotformer/ |
+| SOLD | 2024-10 | slot world model for control: relational attention across slots, then temporal per slot; own rollout, 15 steps | ICML 2025 | background is one slot | 2410.08822, sold/ |
+| OCVP | 2023-02 | slot prediction with object attention and interaction attention split | ICIP 2023 | background is one slot | 2302.11850, ocvp/ |
+| SlotFormer | 2022-10 | slot rollout: one transformer over all slots and frames, 6 burn-in, trained on its own 10-step rollout (teacher forcing worse) | ICLR 2023 | error accumulates | 2210.05861, slotformer/ |
 | Suh et al. | 2022-02 | simulator gradients are biased through stiff contact | ICML 2022 | not read | 2202.00817 |
 | Metz et al. | 2021-11 | gradients fail through long unrolls and contacts | Google | avoid long gradients | 2111.05803, metz_gradients/ |
 | Acosta et al. | 2021-10 | real cube tosses replayed in Drake, Bullet, MuJoCo | RA-L 2022 | MuJoCo worst; all miss | 2110.00541, acosta_sim_impacts/ |
 | Heiden et al. | 2021-09 | multiple shooting for simulator fits | arXiv | windows fit better | 2109.08815, heiden_multiple_shooting/ |
 | ContactNets | 2020-09 | learned contact on real cube tosses | not read | learned beats engine | 2009.11193 |
 | Residual contact learners | 2020-09 | learned residual on an engine | not read | learned beats engine | 2009.03994 |
-| GNS | 2020-02 | graph network learns particle physics | DeepMind, ICML 2020 | a point follows its body | 2002.09405 |
+| GNS | 2020-02 | graph network learns particle physics; C = 5 past velocities (1 to 2 is the big gain), random-walk input noise 3e-4 with corrected target, one-step loss; flat walls as clipped distances, other obstacles as boundary particles | DeepMind, ICML 2020 | the standard recipe | 2002.09405, gns/ |
+| Interaction Networks | 2016-12 | objects and relations as a graph; walls are static objects (inverse mass 0) | DeepMind, NeurIPS 2016 | origin of object-relation physics | 1612.00222, interaction_networks/ |
 | Bounce and Learn | 2019-04 | restitution depends on the material pair | not read | no restitution database | 1904.06827 |
 | SAIN, TossingBot | 2019 | learned throwing and pushing | not read | learned beats engine | 1904.06580, 1903.11239 |
 | Collins et al. | 2018-11 | motion capture against MuJoCo, PyBullet, V-Rep | not read | rolling worst | 1811.01484 |
 | Fazeli et al. | 2017 | contact models against real planar impacts | ICRA 2017 | all fall short | 1710.04979 |
-| FIGNet, HopNet | 2022-23 | mesh-based learned rigid simulators | DeepMind | RigidFormer's predecessors | - |
+| SDF-Sim | 2024-05 | learned rigid simulator with each object (floor too) as a learned SDF; 2 velocities, one-step loss, noise 0.003 | DeepMind, NeurIPS 2024 | floor as just another object | 2405.14045, sdf_sim/ |
+| FIGNet | 2022-12 | mesh learned rigid simulator, face-face contact edges; floor = 2 big triangles flagged kinematic; 2 velocities, one-step loss | DeepMind, ICLR 2023 | RigidFormer's predecessor | 2212.03574, fignet/ |
+| HopNet | 2025 | mesh learned rigid simulator, MOVi best before RigidFormer | not read | - | - |
+| MP-PDE | 2022-02 | pushforward trick: unroll 2 steps, gradient only through the last | ICLR 2022 | cheap multi-step training | 2202.03376, mp_pde/ |
+| MeshGraphNets | 2020-10 | mesh simulator; 0 or 1 past velocities best, more overfits; input noise | DeepMind, ICLR 2021 | history and noise | 2010.03409, meshgraphnets/ |
 | PyBullet | - | engine | - | laptop checks only | - |
 
 ## Filters, SLAM and bodies over time
@@ -247,7 +254,7 @@ The projects above are not repeated below.
 | Δynamics | 2026-05 | a VLM writes the scene for an engine; 400K MuJoCo scenes | CVPR 2026 | CLEVRER only | 2605.20576 |
 | MatPhys, ReconPhys, EgoPhys | 2026 | video to physics of one soft object | not read | no | 2605.19386, 2604.07882 |
 | MonoPhysics | 2026 | per-scene differentiable engine | not read | per scene | - |
-| V-JEPA 2 | 2025 | learned containment after 3,000 synthetic steps | Meta | against an explicit world | - |
+| V-JEPA 2 | 2025 | learned containment after 3,000 synthetic steps; V-JEPA 2-AC trains its predictor with teacher forcing over 15 steps plus a 2-step rollout loss | Meta | against an explicit world | 2506.09985, vjepa2/ |
 
 ## Depth and camera
 
@@ -340,6 +347,15 @@ The projects above are not repeated below.
 | GIMO, EgoBody | 2022 | body and scene, no handled objects | - | no | - |
 
 ## Standard models, read for how a part is normally done
+
+World models read on 13 Dec 2026 for how a guess (prior) is trained to run without images (searches.md, "Search: learned physics for the guess").
+
+| model | paper | what we read it for | summary |
+| --- | --- | --- | --- |
+| Self Forcing | arXiv 2506.08009 | training on its own rollout beats teacher forcing and Diffusion Forcing frame by frame (84.3 / 80.3 / 77.2); parallel pre-training then sequential post-training | self_forcing/ |
+| Diffusion Forcing | arXiv 2407.01392 | a noise level per frame, so fully noised frames act as hidden; parallel; rolls out far past training length | diffusion_forcing/ |
+| DreamerV3 | arXiv 2301.04104 | one-step prior trained by KL to the posterior (dynamics 1.0, representation 0.1, 1 free nat); 45 open-loop frames | dreamerv3/ |
+| PlaNet | arXiv 1811.04551 | RSSM prior and posterior; latent overshooting did not help the RSSM | planet/ |
 
 Read from their code on 13 Dec 2026 to check our tracker against the field's standard parts (searches.md, "Check: standard parts of the tracker").
 

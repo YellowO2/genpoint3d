@@ -12,6 +12,11 @@ Key numbers
 - The Kabsch fit inside the network, with gradient through it, lowers 100-step error 0.169 to 0.161 (step 1), 0.146 to 0.136 (step 5) (ablation, Sec. 4).
 - One depth camera, each object only its seen side (appendix I, Table "partial"): MOVi-B 100 frames 0.108 full, 0.142 seen side only, 0.129 seen side plus a completion network; spheres 0.078 full, 0.184 seen side, 0.083 completed. Completing the back matters most for round things.
 - Input per point: distance to the nearest point of another object or the ground, speed from two frames, offset from the first frame, and mass, friction, restitution of its object (Sec. 3.1).
+- History: two frames only, x_{t+1} = f(x_{t-1}, x_t) (Sec. 3); the static scene is only a ground plane, seen through the nearest-point offset.
+- Other objects: one token per object, a 4-layer transformer over all object tokens plus 16 registers, gated attention, object position as RoPE (ARoPE) (Sec. 3.1, App. arch).
+- Training: multi-step, sequences of T = 8 frames, step size 1, 5 or 10 frames drawn at random; Smooth L1 on anchor position (weight 10) and acceleration (weight 1), before and after the rigid fit; no noise injection, curriculum or scheduled sampling said (App. training). Test: 4 true frames, then rollout to 100 frames.
+- Larger step sizes (10) give the lowest 100-frame error: fewer autoregressive calls (Sec. 4, Tab. ablation_steps).
+- Cost: 107M parameters at inference, 12 ms per step for 10 objects on an RTX 5080; 300 epochs on A100s (App. F).
 
 Quotes
 
@@ -24,4 +29,4 @@ The clearest case of physics inside the model with the engine's tools as layers:
 
 How much was read
 
-TeX: abstract, method, experiments (Tables 1, 2, ablations, partial clouds), appendix I. Not read: other appendices, runtime.
+TeX: abstract, method, experiments (Tables 1, 2, ablations, partial clouds), appendix I, training schedule and loss, runtime (13 Dec 2026).
