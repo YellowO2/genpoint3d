@@ -16,3 +16,8 @@ i. Detector Masks loss (loss_fns.py:575-715): matched queries only, sigmoid foca
 How much was read: model_builder.py (tracker parts), model/sam3_tracker_base.py (memory, filter), geometry_encoders.py (grep), decoder.py (grep), maskformer_segmentation.py (MaskPredictor), train/loss/loss_fns.py and the roboflow ft yaml (grep).
 
 For us, training settings: the LR schedule and EMA here are for the final run only; the design-stage runs keep a constant LR (README, "Which training settings ... belong to which runs").
+
+Crop or whole image, small objects (TeX read 14 Dec 2026: main.tex training data, limitations; multiplex.tex):
+- Detector and tracker both read the whole frame. Backbone: ViT-L-size (1024 wide, 32 layers) at 1008 px, patch 14, so 72x72, windowed attention (24) with 4 global layers. The neck upsamples by transposed conv to 4x, 2x, 1x (288, 144, 72; scale_factors [4,2,1,0.5], scalp drops 0.5) and the pixel decoder fuses them (3 upsampling stages), so masks are 288x288 (model_builder.py, necks.py).
+- Small objects are handled by data, not a crop: "cropping and resizing ... help with small objects" (training augmentation); data mining for "images with very small objects".
+- Cost with many objects: "the cost of inference scales linearly with the number of objects" (model card). SAM 3.1 Multiplex puts 16 objects in one bucket, one memory pass per bucket, O(N) to O(N/16); about 7% slower for 1 object, faster from 2 on, 5.2x faster at 128 objects on one H100 (multiplex.tex, efficiency figure). VOS scores go up slightly with Multiplex (multiplex VOS table).

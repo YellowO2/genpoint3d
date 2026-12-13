@@ -12,3 +12,5 @@ f. Training (configs/r50_deformable_detr_motip_dancetrack.yaml, train.py): AdamW
 How much was read: configs/r50_deformable_detr_motip_dancetrack.yaml, docs/MODEL_ZOO.md, docs/GET_STARTED.md (grep), models/motip/trajectory_modeling.py, id_criterion.py, id_decoder.py (grep), models/runtime_tracker.py (grep), train.py (optimizer, train loop, clip).
 
 For us, training settings: the LR schedule and EMA here are for the final run only; the design-stage runs keep a constant LR (README, "Which training settings ... belong to which runs").
+
+Local read, confirmed in code: the same MSDeformAttn (repo/models/deformable_detr/ops/modules/ms_deform_attn.py) with DETR_NUM_FEATURE_LEVELS 4, DETR_DEC_N_POINTS 4, DETR_ENC_N_POINTS 4 (config). Decoder branch at deformable_transformer.py line 333: 4-d reference boxes use box-scaled offsets (ref_xy + offsets / n_points * wh * 0.5). The ID decoder never reads pixels; only DETR queries (300) do, locally.

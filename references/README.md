@@ -370,6 +370,24 @@ Read from their code on 13 Dec 2026 to check our tracker against the field's sta
 | MOTR | arXiv 2105.03247 | track queries carried undetached, reference detached, clips grown 2 to 5, grad clip 0.1 | motr/ |
 | CoTracker3 | arXiv 2410.11831 | CNN on the full frame then 7x7 correlation, coords detached per iteration, OneCycle, grad clip 1 | cotracker3/ |
 
+Does each object read the whole image or a crop around it (14 Dec 2026, searches.md, "Search: whole image or crop per object").
+
+| model | paper | how an object reads the image; resolution; many objects | summary |
+| --- | --- | --- | --- |
+| VidEoMT | arXiv 2602.17807, CVPR 2026 | whole image, queries inside the last 4 ViT blocks, stride 16 at 640; 200 queries; VIPSeg 55.2 VPQ at 75 fps vs DVIS-DAQ 57.4 at 4 fps | videomt/ |
+| VOS-Agent | arXiv 2608.12721, LSVOS 2026 MOSEv2 1st | SAM 3 whole frame; only objects with a tiny first mask also go to a crop tracker (SUTrack) whose box prompts SAM 3: +2.75 J&F | vos_agent/ |
+| LoRATv3 | arXiv 2612.00520 | single-object crop, wide (8x) with a foveated resize beats a tight 4x crop: LaSOT 74.74 vs 62.15 | lorat3/ |
+| PVUW 2026 MOSEv2 entries | arXiv 2604.00395, 2603.23788 | SAM 3 whole frame; 3rd place infers at 1288 instead of 1008 | pvuw5_1st/, pvuw5_3rd/ |
+| VIGIL | arXiv 2611.38601 | VLM zoom crops as a check on SAM 3; small gain (SA-V test 84.8 to 85.6) | evidence_vos/ |
+| MOSEv2 | arXiv 2508.05630 | benchmark: half the masks under 1% of the frame; "limited input resolutions ... lose fine details" | mosev2/ |
+| EoMT | arXiv 2503.19108, CVPR 2025 | whole image, stride 16 at 640, masked attention annealed away; 56.0 PQ at 128 fps | eomt/ |
+| SeC, SAM2Long, DAM4SAM, SAMURAI | arXiv 2507.15852, 2410.16268, 2411.17576, 2411.11922 | SAM 2 whole frame at 1024 with memory add-ons; no small-object trick | sec/, sam2long/, dam4sam/, samurai/ |
+| DVIS++, DVIS-DAQ, CAVIS, OMG-Seg | arXiv 2312.13305, 2404.00086, 2407.03010, 2401.10229 | Mask2Former segmenter per frame; tracker reads only queries (CAVIS adds mask-boundary pooling) | dvispp/, dvis_daq/, cavis/, omgseg/ |
+| Cutie | arXiv 2310.12982, CVPR 2024 | whole stride-16 map at 480p, fg/bg masked attention, decoder up to stride 4 with skips; objects batched, 36.4 to 29.9 fps at 5 objects | cutie/ |
+| OSTrack, ODTrack, LoRAT, ZoomTrack | arXiv 2203.11991, 2401.01686, 2403.05231, 2310.10071 | single-object crop: search 4x to 5x the box side, 256 to 384 px; ZoomTrack's non-uniform zoom beats a bigger uniform input | ostrack/, odtrack/, lorat/, zoomtrack/ |
+| GenFlow | arXiv 2403.11510 | 6D pose refiner on a crop around the object, 224 / 256 | genflow/ |
+| DETR3D, MUTR3D, PF-Track, StreamPETR, Sparse4Dv3 | arXiv 2110.06922 and others | camera 3D MOT: whole image encoded once, each query samples points projected from its 3D reference (StreamPETR: global attention) | detr3d/, mutr3d/, pftrack/, streampetr/, sparse4dv3/ |
+
 Training guides (how to run design-stage runs against the final run):
 
 | guide | source | point | summary |

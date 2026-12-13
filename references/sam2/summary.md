@@ -14,3 +14,9 @@ g. Training: num_frames 8, max_num_objects 3, batch 1 per GPU, 40 epochs, AdamW,
 How much was read: sam2/modeling/sam2_base.py (prompt, memory, encode parts), memory_attention.py, position_encoding.py, sam/mask_decoder.py, sam/prompt_encoder.py, training/loss_fns.py, training/model/sam2.py (grep), the MOSE finetune yaml.
 
 For us, training settings: the LR schedule and EMA here are for the final run only; the design-stage runs keep a constant LR (README, "Which training settings ... belong to which runs").
+
+Crop or whole image, small objects (TeX read 14 Dec 2026, Sec. on model and capacity ablations):
+- Every object reads the whole frame; no crop anywhere. Memory attention runs on the stride 16 map (64x64 at 1024).
+- Small detail comes from the input size and skip features: stride 4 and 8 features of Hiera "are added to the upsampling layers in the mask decoder" (use_high_res_features_in_sam true in the b+ config); masks out at 256x256.
+- Resolution ablation (capacity ablation table, 512 default): 512 / 768 / 1024 give MOSE dev 73.0 / 76.1 / 77.0, SA-V val 68.3 / 71.1 / 70.1, speed 1.00 / 0.43 / 0.22x.
+- Cost with many objects: the image encoder runs once per frame; memory attention, memory encoder and decoder run per object (batched), so cost grows linearly with objects.

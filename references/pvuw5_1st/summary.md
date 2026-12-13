@@ -1,0 +1,1 @@
+PVUW 2026 MOSEv2 1st winner (2604.00395), TEP. Test J&F 56.91 vs SAM3 46.63 (sec/2_solution.tex table). SAM3 whole-frame; gain comes from tracking-enhancement logic, no crop. Read: solution section and table.

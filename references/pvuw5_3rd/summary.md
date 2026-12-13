@@ -1,0 +1,1 @@
+PVUW 2026 3rd place (2603.23788). Mines anchors from later frames and feeds them to SAM3. Train at 1008, infer at 1288 (sec/4_experiments.tex). Test J&F 51.17. Inference-resolution increase is the only resolution trick; whole frame. Read: experiments section.

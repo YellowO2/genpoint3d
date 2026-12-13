@@ -10,3 +10,21 @@ Read (13 Dec 2026): only the COCO panoptic configs, Base-COCO-PanopticSegmentati
 - Each mask is its own sigmoid in training; one owner per pixel only at panoptic inference (OVERLAP_THRESHOLD 0.8, OBJECT_MASK_THRESHOLD 0.8).
 
 For us: the reference for the tracker's per-object mask head and its loss (per-mask BCE plus dice on dense or sampled pixels of each object's true mask).
+
+Read for the question: does a query read the whole image or a local region (arXiv 2112.01527, Meta/UIUC, CVPR 2022, code out: facebookresearch/Mask2Former, cloned at repo/).
+
+Read type: masked attention. Cross-attention is limited to the foreground of the query's previous-layer mask ("extracts localized features by constraining cross-attention within predicted mask regions"). In code (modeling/transformer_decoder/mask2former_transformer_decoder.py) the mask is einsum(mask_embed, mask_features) at stride 4, bilinearly resized to the level's size, sigmoid below 0.5 is masked, detached, and passed as memory_mask to nn.MultiheadAttention. So it is an additive mask on dense attention: compute stays dense (no crop, no saving). A query with an empty mask attends everywhere (line 398).
+
+Resolution: pixel decoder (6 MSDeformAttn layers) gives strides 1/8, 1/16, 1/32 fed round-robin to the decoder layers (3 layers per round, 9 layers); per-pixel embedding at 1/4 for mask logits. Point loss: 12544 sampled points per mask, 3x less training memory.
+
+Ablations, R50 COCO (AP / PQ / mIoU / FLOPs):
+- full 43.7 / 51.9 / 47.2 / 226G
+- no masked attention 37.8 / 47.1 / 45.5 / 213G
+- no high-res (single 1/32) 41.5 / 50.2 / 46.1 / 218G
+- single 1/16 43.0 / 51.5 / 46.5 / 222G; single 1/8 44.0 / 51.8 / 47.4 / 239G; naive multi-scale 44.0 / 51.9 / 46.3 / 247G; round-robin 43.7 / 51.9 / 47.2 / 226G
+- attention variants: cross-attn 37.8, SMCA 37.9, mask pooling (K-Net) 43.1, masked attention 43.7 AP
+- appendix: foreground share of attention about 20% for cross-attention, almost 60% for masked; one masked layer beats 9 cross-attention layers.
+
+Small objects (COCO val, AP / AP_S / AP_M / AP_L): R50 100 queries 43.7 / 23.4 / 47.2 / 64.8 (226G, 9.7 fps); Mask R-CNN R50 400ep 42.5 / 23.8 / 45.0 / 60.0 (358G); MaskFormer R50 34.0 / 16.4; Swin-L 200 queries 50.1 / 29.9 / 53.9 / 72.1 (868G, 4.0 fps); QueryInst 300 queries 48.9 / 30.8; Swin-HTC++ 49.5 / 31.0. The text says +7.0 AP_S over MaskFormer but "APS still lags"; limitations say it struggles with small objects. So the RoI methods keep a small edge on AP_S at equal AP; this is the only RoI-vs-query numbers found (no dedicated paper found).
+
+How much was read: sections approach, expts, appendix TeX; the decoder file. Not read: video version (Mask2Former-VIS).

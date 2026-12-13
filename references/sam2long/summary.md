@@ -1,0 +1,1 @@
+SAM2Long (2410.16268, code out). Training-free memory tree over SAM2, keeps several mask hypotheses. Average +3.7 J&F over 12 comparisons, up to +5.3 on SA-V and LVOS. Whole frame, no crop or resolution change. Partly read (grepped for numbers and method).

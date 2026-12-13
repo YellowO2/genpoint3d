@@ -1,0 +1,1 @@
+Second place, MOSEv2 2026 (2608.22064). SAM3-based, TeX unpacked, only skimmed for resolution and small-object handling; nothing found beyond whole-frame SAM3 with memory tricks. Not summarised in detail.

@@ -12,3 +12,5 @@ f. Training (configs/r50_motr_train_dance.sh, main.py): AdamW, lr 2e-4, backbone
 How much was read: models/motr.py, models/qim.py, models/deformable_transformer_plus.py (grep and decoder lines), main.py (args, optimizer), configs/r50_motr_train_dance.sh, datasets/dance.py (sampler), README.md.
 
 For us, training settings: the LR schedule and EMA here are for the final run only; the design-stage runs keep a constant LR (README, "Which training settings ... belong to which runs").
+
+Local read, confirmed in code (repo/models/ops/modules/ms_deform_attn.py, lines 102-114): each query predicts sampling_offsets of shape (heads, levels, n_points, 2) and attention weights over levels*n_points. With a 4-d reference (cx, cy, w, h): sampling_locations = ref_xy + offsets / n_points * ref_wh * 0.5. So K = n_points samples per head per level lie within about half a box size of the center, offsets scaled by box size. With a 2-d reference the offsets are divided by the feature map size instead. Decoder (deformable_transformer_plus.py) uses 4-d boxes refined layer by layer when box refinement is on.
