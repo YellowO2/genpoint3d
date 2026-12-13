@@ -68,7 +68,7 @@ def scene(name, frames=None):
     p = saved["patch_xyz"][:T].float()
     return {"name": name, "saved": saved, "unit": unit, "hw": hw, "K": K, "E": E, "frames_dir": frames_dir,
             "context": saved["context"][:T].float(),
-            "patch_xyz": p * (RADIUS / p.norm(dim=-1, keepdim=True).clamp_min(1e-6)).clamp(max=1) / unit, "proj": proj,
+            "patch_xyz": p * (RADIUS / p.norm(dim=-1, keepdim=True).clamp_min(1e-6)).clamp(max=1) / unit, "camera": proj,
             "frames": torch.from_numpy(np.load(frames_dir / f"{name}.npy")[:T]), "xyz_map": cell_xyz(depth, proj),
             "focal": torch.stack([K[:, 0, 0] / hw[1], K[:, 1, 1] / hw[0]], -1)} | objects(saved, T, unit)
 
@@ -79,7 +79,7 @@ def objects(saved, T, unit):
     first = torch.stack([torch.nonzero(segment == k)[0, 0] for k in ids])
     centres = centre[:, first]
     r = torch.stack([(traj[0, segment == k] - centres[0, i]).norm(dim=-1).max() for i, k in enumerate(ids)]).clamp_min(MIN_RADIUS_M)
-    return {"ids": ids, "centres": centres / unit, "c0": centres[0] / unit, "r": r / unit}
+    return {"ids": ids, "centres": centres / unit, "start_position": centres[0] / unit, "radius": r / unit}
 
 
 def near(s, anchor, query_t):
@@ -87,7 +87,7 @@ def near(s, anchor, query_t):
 
 
 def clip_inputs(s, device):
-    return {k: s[k][None].to(device) for k in ("context", "patch_xyz", "frames", "xyz_map", "proj", "focal", "c0", "r")} | {"unit": float(s["unit"])}
+    return {k: s[k][None].to(device) for k in ("context", "patch_xyz", "frames", "xyz_map", "camera", "focal", "start_position", "radius")} | {"unit": float(s["unit"])}
 
 
 def point_inputs(s, anchor, query_t, query_uv, device):
@@ -103,8 +103,8 @@ def example(name, points, device):
     query_t = saved["query_t"].long()
     i = torch.nonzero(near(s, anchor, query_t))[:, 0]
     i = i[torch.randperm(len(i))[:points]]
-    s["c0"] = s["c0"] + torch.randn_like(s["c0"]) * JITTER * s["r"][:, None]
-    s["r"] = s["r"] * torch.empty_like(s["r"]).uniform_(-JITTER, JITTER).exp()
+    s["start_position"] = s["start_position"] + torch.randn_like(s["start_position"]) * JITTER * s["radius"][:, None]
+    s["radius"] = s["radius"] * torch.empty_like(s["radius"]).uniform_(-JITTER, JITTER).exp()
     batch = clip_inputs(s, device) | point_inputs(s, anchor[i], query_t[i], saved["query_uv"][i], device)
     target = (traj[:, i] - anchor[i]) / s["unit"] / TRAJ_SCALE_DISP
     z = transform(anchor[i, None], s["E"][query_t[i]])[:, 0, 2].clamp_min(0.1)

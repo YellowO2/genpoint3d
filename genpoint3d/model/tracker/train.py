@@ -20,18 +20,18 @@ LR, WEIGHT_DECAY, GRAD_CLIP, WARMUP = 2e-4, 1e-4, 20.0, 100
 
 
 def run(net, batch):
-    out = net(*(batch[k] for k in ("context", "patch_xyz", "frames", "xyz_map", "proj", "focal", "unit", "c0", "r")))
-    return carried(out["R"], out["c"], batch["anchor"], batch["query_t"]), membership(out["box"], out["mask"], out["none"], batch["query_t"], batch["uv"]), out
+    out = net(*(batch[k] for k in ("context", "patch_xyz", "frames", "xyz_map", "camera", "focal", "unit", "start_position", "radius")))
+    return carried(out["rotation"], out["position"], batch["anchor"], batch["query_t"]), membership(out["window"], out["mask"], out["none"], batch["query_t"], batch["uv"]), out
 
 
 def losses(paths, member, out, target, weight, slot_of, centres):
-    S = out["c"].shape[2]
+    S = out["position"].shape[2]
     member_loss = F.cross_entropy(member[0], slot_of)
     i = torch.nonzero(slot_of < S)[:, 0]
     path_loss = ((paths[0, :, i, slot_of[i]] - target[0][:, i]).norm(dim=-1) * weight[0][i]).mean()
-    off = {k: (out[k][0] - centres[0]).norm(dim=-1).mean() / TRAJ_SCALE_DISP for k in ("c_pred", "c_coarse", "c")}
+    off = {k: (out[k][0] - centres[0]).norm(dim=-1).mean() / TRAJ_SCALE_DISP for k in ("predicted", "coarse", "position")}
     right = (member[0].argmax(-1) == slot_of).float().mean()
-    return path_loss + member_loss + off["c_coarse"], (path_loss.item(), member_loss.item(), right.item(), *(x.item() for x in off.values()))
+    return path_loss + member_loss + off["coarse"], (path_loss.item(), member_loss.item(), right.item(), *(x.item() for x in off.values()))
 
 
 class Model:
