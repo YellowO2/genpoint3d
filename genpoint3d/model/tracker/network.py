@@ -1,3 +1,5 @@
+import math
+
 import torch
 from torch import nn
 
@@ -23,6 +25,13 @@ def carried(R, c, anchor, query_t):
     return (world - anchor[:, None, :, None]) / TRAJ_SCALE_DISP
 
 
+def membership(mask, query_t, grid):
+    B, T, P, K = mask.shape
+    N, g = query_t.shape[1], math.isqrt(P)
+    at = mask.gather(1, query_t[:, :, None, None].expand(B, N, P, K)).permute(0, 1, 3, 2).reshape(B * N, K, g, g)
+    return nn.functional.grid_sample(at, grid.reshape(B * N, 1, 1, 2), padding_mode="border", align_corners=False).view(B, N, K)
+
+
 class Slots(nn.Module):
     def __init__(self, slots=24, dim=256, depth=6, num_heads=4, mlp_mult=3, feat_dim=384):
         super().__init__()
@@ -40,35 +49,32 @@ class Slots(nn.Module):
         self.move = zero_init(nn.Linear(dim, 3))
         self.objectness = nn.Linear(dim, 1)
         self.slot_key = nn.Linear(dim, dim)
-        self.point_key = nn.Sequential(nn.Linear(feat_dim, dim), nn.GELU(), nn.Linear(dim, dim))
-        self.point_pos = FourierEmbedding(3, dim)
+        self.patch_key = nn.Linear(dim, dim)
         self.none = nn.Parameter(torch.zeros(()))
 
-    def window(self, h, context, patch_xyz, start):
+    def window(self, h, frames, start):
         B, T, S, _ = h.shape
-        context = (self.frame_proj(context) + self.patch_pos(patch_xyz).to(context.dtype)).reshape(B * T, -1, self.dim)
+        frames = frames.reshape(B * T, -1, self.dim)
         theta = self.time_rope(torch.arange(start, start + T, device=h.device, dtype=h.dtype)[None, :, None].expand(B * S, T, 1) / 16)
         for temporal, spatial, cross in zip(self.temporal_blocks, self.spatial_blocks, self.cross_blocks):
             h = temporal(h.permute(0, 2, 1, 3).reshape(B * S, T, -1), theta)
             h = spatial(h.view(B, S, T, -1).permute(0, 2, 1, 3).reshape(B * T, S, -1), None)
-            h = cross(h, context).view(B, T, S, -1)
+            h = cross(h, frames).view(B, T, S, -1)
         return h
 
-    def forward(self, context, patch_xyz, id_card, anchor, query_t, spans):
+    def forward(self, context, patch_xyz, spans):
         B, T = context.shape[:2]
+        frames = self.frame_proj(context) + self.patch_pos(patch_xyz).to(context.dtype)
         h = torch.empty(B, T, self.queries.shape[0], self.dim, device=context.device)
         carry = self.queries[None].expand(B, -1, -1)
         for start, end in spans:
-            out = self.window(carry[:, None].expand(-1, end - start, -1, -1), context[:, start:end], patch_xyz[:, start:end], start)
+            out = self.window(carry[:, None].expand(-1, end - start, -1, -1), frames[:, start:end], start)
             h = torch.cat([h[:, :start], out.to(h.dtype), h[:, end:]], 1)
             carry = out[:, -1]
         h = self.out_norm(h)
         with torch.autocast(device_type=h.device.type, enabled=False):
             R = rotation(self.turn(h).float() + self.turn_start)
             c = self.move(h).float() * TRAJ_SCALE_DISP
-            S, N = h.shape[2], anchor.shape[1]
-            keys = self.slot_key(h.gather(1, query_t[:, :, None, None].expand(-1, N, S, self.dim))).float()
-            points = (self.point_key(id_card) + self.point_pos(anchor)).float()
-            member = torch.einsum("bnd,bnsd->bns", points, keys) / self.dim ** 0.5
-            member = torch.cat([member, self.none.expand(*member.shape[:2], 1)], -1)
-            return carried(R, c, anchor.float(), query_t), member, self.objectness(h.mean(1)).float()[..., 0], c / TRAJ_SCALE_DISP
+            mask = torch.einsum("btpd,btsd->btps", self.patch_key(frames.float()), self.slot_key(h.float())) / self.dim ** 0.5
+            mask = torch.cat([mask, self.none.expand(*mask.shape[:3], 1)], -1)
+            return R, c, mask, self.objectness(h.mean(1)).float()[..., 0]

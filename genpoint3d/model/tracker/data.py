@@ -1,9 +1,7 @@
-import math
 from pathlib import Path
 
 import numpy as np
 import torch
-import torch.nn.functional as F
 
 from genpoint3d.data.traj_scale import MATCH_SPREAD, RADIUS, REACH, TRAJ_SCALE_DISP
 from genpoint3d.evaluate.score import STATIC_M, transform
@@ -57,18 +55,6 @@ def cell_depth(depth, res):
     return depth[:, ((2 * STRIDE * j + 1) * H) // (2 * res)][:, :, ((2 * STRIDE * j + 1) * W) // (2 * res)].astype(np.float32)
 
 
-def id_cards(context, query_t, uv, hw):
-    H, W = hw
-    g = math.isqrt(context.shape[1])
-    grid = ((uv.float() + 0.5) / torch.tensor([W, H]) * 2 - 1)[None, :, None]
-    out = torch.zeros(len(uv), context.shape[-1])
-    for t in query_t.unique().tolist():
-        m = query_t == t
-        feat = context[t].float().T.reshape(1, -1, g, g)
-        out[m] = F.grid_sample(feat, grid[:, m], padding_mode="border", align_corners=False)[0, :, :, 0].T
-    return out
-
-
 def scene(name, frames=None):
     path, frames_dir = source(name)
     saved = torch.load(path, weights_only=False)
@@ -92,8 +78,9 @@ def clip_inputs(s, device):
 
 
 def point_inputs(s, anchor, query_t, query_uv, device):
+    H, W = s["hw"]
     return {"anchor": (anchor / s["unit"])[None].to(device), "query_t": query_t[None].to(device),
-            "id_card": id_cards(s["context"], query_t, query_uv, s["hw"])[None].to(device)}
+            "grid": ((query_uv.float() + 0.5) / torch.tensor([W, H]) * 2 - 1)[None].to(device)}
 
 
 def example(name, points, device):
@@ -110,5 +97,4 @@ def example(name, points, device):
     segment = saved["segment"][i].long()
     moves = torch.zeros(int(segment.max()) + 1, dtype=torch.bool)
     moves[segment[(traj[:, i] - anchor[i]).norm(dim=-1).amax(0) > STATIC_M]] = True
-    centre = (saved["centre_metric"][:, i].float() / s["unit"] / TRAJ_SCALE_DISP)[None].to(device)
-    return batch, target[None].to(device), (weight / weight.mean())[None].to(device), torch.where(moves[segment], segment, 0).to(device), centre
+    return batch, target[None].to(device), (weight / weight.mean())[None].to(device), torch.where(moves[segment], segment, 0).to(device)
