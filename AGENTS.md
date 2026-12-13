@@ -49,7 +49,7 @@ The user and the orchestrator design the model. The orchestrator writes the mode
 | compute | ~/projects/compute/jobs.tsv | runs, watches and stops every job on NSCC and every laptop job over about 10 minutes, and reports when a job ends, is stopped or breaks |
 | verifier | | checks a design, a plan or a change against the user's intent (below) |
 
-A kept agent is named by its role, kept across the session (continued with SendMessage, not started fresh). When the user gives an instruction or a question for an agent, the orchestrator passes it on with the user's words attached verbatim. A one-off agent with no file of its own is "opus" when it does real work (reading papers, searching code) and "sonnet" for trivial manual work.
+A kept agent is named by its role, kept across the session (continued with SendMessage, not started fresh). When the user gives an instruction or a question for an agent, the orchestrator passes it on with the user's words attached verbatim. A one-off agent with no file of its own is "opus" when it does real work (reading papers, searching code) and "sonnet" for trivial manual work. Treat agents as equally capable: a brief passes only the core of what we need, without lists of requirements or defensive restrictions.
 
 An agent compacts itself at about 300k tokens. So that a compaction never breaks a task midway, the brief says what done looks like, and state is kept where it survives: jobs in ~/projects/compute/jobs.tsv, results in results.tsv.
 
