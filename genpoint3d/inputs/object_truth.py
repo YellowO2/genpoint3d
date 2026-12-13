@@ -113,7 +113,7 @@ def main():
             if (args.objects / f"{c.stem}.npz").exists() and not all((frames_dir / f"{c.stem}{s}").exists() for s in (SURFACE, LABELS))]
     print(f"{len(jobs)} clips with a twin to do", flush=True)
     jobs = jobs[: args.limit]
-    object_medians, floor_medians, clip_medians, points, agree, seen, failed, skipped = [], [], [], 0, 0, [], []
+    object_medians, floor_medians, clip_medians, points, agree, seen, failed, skipped = [], [], [], [], 0, 0, [], []
     with mp.Pool(args.workers) as pool:
         for i, r in enumerate(pool.imap_unordered(clip_truth, jobs), 1):
             if "skipped" in r:
