@@ -68,7 +68,7 @@ torch.backends.cuda.matmul.fp32_precision = "tf32"
 
 ## Batch
 
-- [ ] Largest batch that still raises clips per second, usually the largest that fits; gradient accumulation gives no speedup (tuning playbook). Retune the learning rate; the usual start is square root for Adam (Malladi et al. 2022), linear for SGD (Goyal et al. 2017). Ours: time `--clips` 1, 2, 4, 8.
+- [ ] Largest batch that still raises clips per second, usually the largest that fits; gradient accumulation gives no speedup (tuning playbook). Retune the learning rate; the usual start is square root for Adam (Malladi et al. 2022), linear for SGD (Goyal et al. 2017). Ours: time `--clips` 1, 2, 4, 8. After FlexAttention and compile, CPU time per step (269 ms) is about equal to GPU time (256 ms) on the laptop, so on an A100 the GPU waits on kernel launches: more clips per step is the next lever (design_1_closed_loop runs 2; compile cut memory to about 4.4 GB a clip, so 4 to 8 should fit in 40 GB).
 
 ```python
 lr = base_lr * (batch / base_batch) ** 0.5
