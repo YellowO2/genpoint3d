@@ -16,7 +16,6 @@ SURFACE = ".surface.npy"
 LABELS = ".labels.npy"
 STRIDE = 4
 MIN_RADIUS_M = 0.25
-MIN_BOX_POINTS = 2
 MIN_OBJECT_POINTS = 3
 JITTER = 0.1
 NOISE_RADII, NOISE_DEGREES = 0.2, 20.0
@@ -78,10 +77,10 @@ def scene(name, frames=None, fresh=False):
             "context": saved["context"][:T].float(),
             "patch_xyz": p * (RADIUS / p.norm(dim=-1, keepdim=True).clamp_min(1e-6)).clamp(max=1) / unit, "camera": proj,
             "cnn": torch.from_numpy(np.load(frames_dir / f"{name}{CNN}")[:T]), "xyz_map": cell_xyz(depth, proj),
-            "focal": torch.stack([K[:, 0, 0] / hw[1], K[:, 1, 1] / hw[0]], -1)} | objects(saved, T, unit, proj, torch.from_numpy(np.load(frames_dir / f"{name}{SURFACE}")), None if fresh else torch.Generator().manual_seed(0))
+            "focal": torch.stack([K[:, 0, 0] / hw[1], K[:, 1, 1] / hw[0]], -1)} | objects(saved, T, unit, torch.from_numpy(np.load(frames_dir / f"{name}{SURFACE}")), torch.from_numpy(np.load(frames_dir / f"{name}{LABELS}")[:T]), None if fresh else torch.Generator().manual_seed(0))
 
 
-def objects(saved, T, unit, camera, surface, draw):
+def objects(saved, T, unit, surface, labels, draw):
     segment, centre, traj = saved["segment"].long(), saved["centre_metric"][:T].float(), saved["traj_metric"][:T].float()
     ids, count = segment[segment > 0].unique(return_counts=True)
     ids = ids[count >= MIN_OBJECT_POINTS]
@@ -89,11 +88,11 @@ def objects(saved, T, unit, camera, surface, draw):
     centres = centre[:, first]
     surface = surface[ids - 1]
     r = surface.norm(dim=-1).amax(-1).clamp_min(MIN_RADIUS_M)
-    boxes, boxed = tight_boxes(traj / unit, saved["visibility"][:T], segment, ids, camera)
+    boxes, boxed = mask_boxes(labels, ids)
     drawn = torch.randint(surface.shape[1], (len(ids), SHAPE_POINTS), generator=draw)
     shape = surface.gather(1, drawn[..., None].expand(-1, -1, 3)) / unit
     return {"ids": ids, "centres": centres / unit, "rotations": true_rotations(traj, centres, segment, ids), "start_position": centres[0] / unit,
-            "radius": r / unit, "boxes": boxes, "boxed": boxed, "shape": shape, "shape_noise": torch.zeros(len(ids))}
+            "radius": r / unit, "boxes": boxes, "boxed": boxed, "labels": labels, "shape": shape, "shape_noise": torch.zeros(len(ids))}
 
 
 def true_rotations(traj, centres, segment, ids):
@@ -107,18 +106,17 @@ def true_rotations(traj, centres, segment, ids):
     return torch.stack(rotations, 1).float()
 
 
-def tight_boxes(points, visible, segment, ids, camera):
-    on_image = torch.einsum("tij,tnj->tni", camera[..., :3], points) + camera[:, None, :, 3]
-    uv = on_image[..., :2] / on_image[..., 2:]
-    boxes = torch.zeros(len(visible), len(ids), 4)
-    boxed = torch.zeros(len(visible), len(ids), dtype=torch.bool)
-    for i, k in enumerate(ids):
-        for t in range(len(visible)):
-            seen = uv[t, (segment == k) & visible[t]]
-            if len(seen) >= MIN_BOX_POINTS:
-                boxes[t, i] = torch.cat([seen.amin(0), seen.amax(0)])
-                boxed[t, i] = True
-    return boxes, boxed
+def mask_boxes(labels, ids):
+    T, h, w = labels.shape
+    on = labels[:, None] == ids[:, None, None]
+    rows, cols = on.any(-1), on.any(-2)
+
+    def span(seen, n):
+        at = torch.arange(n)
+        return torch.where(seen, at, n).amin(-1) / n, torch.where(seen, at + 1, 0).amax(-1) / n
+    (x0, x1), (y0, y1) = span(cols, w), span(rows, h)
+    boxed = rows.any(-1)
+    return torch.stack([x0, y0, x1, y1], -1).float() * boxed[..., None], boxed
 
 
 def axis_angle(vector):
@@ -191,6 +189,5 @@ def example(name, fixed=False):
         s["radius"] = s["radius"] * torch.empty_like(s["radius"]).uniform_(-JITTER, JITTER).exp()
     starts = noisy_starts(s["centres"], s["rotations"], s["radius"], s["start_position"])
     s["shape"], s["shape_noise"] = noisy_shape(s["shape"], s["radius"])
-    labels = torch.from_numpy(np.load(s["frames_dir"] / f"{name}{LABELS}")[:len(s["centres"])])
     return (clip_inputs(s, "cpu") | {k: x[None] for k, x in starts.items()}, s["centres"][None], s["rotations"], s["boxes"], s["boxed"],
-            labels[:, None] == s["ids"][:, None, None])
+            s["labels"][:, None] == s["ids"][:, None, None])
