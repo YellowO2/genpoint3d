@@ -1,6 +1,5 @@
 import argparse
 import json
-import math
 import time
 from pathlib import Path
 
@@ -40,14 +39,13 @@ def losses(paths, member, out, target, weight, slot_of, centres, boxes, boxed):
 
 
 class Model:
-    def __init__(self, cnn, steps):
+    def __init__(self, cnn):
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.net = Tracker()
         self.net.load_cnn(cnn)
         self.net.to(self.device)
         self.optimiser = torch.optim.AdamW(self.net.parameters(), lr=LR, weight_decay=WEIGHT_DECAY)
-        self.schedule = torch.optim.lr_scheduler.LambdaLR(
-            self.optimiser, lambda step: min(1.0, (step + 1) / WARMUP) * 0.5 * (1 + math.cos(math.pi * min(step, steps) / steps)))
+        self.schedule = torch.optim.lr_scheduler.LambdaLR(self.optimiser, lambda step: min(1.0, (step + 1) / WARMUP))
 
     def autocast(self):
         return torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.device.type == "cuda")
@@ -107,7 +105,7 @@ def main():
     train = [Path(args.data) / "kubric" / args.overfit] if args.overfit else [p for p in split(args.data, "train") if cached(p.name)][:args.train_clips]
     print(f"{len(train)} train clips with a cache", flush=True)
     val = train if args.overfit else split(args.data, "val")[:args.val_clips]
-    model = Model(args.cnn, args.steps)
+    model = Model(args.cnn)
     out.mkdir(parents=True)
     log = {"run": args.run, "steps": args.steps, "eval_every": args.eval_every, "train_clips": len(train),
            "overfit": args.overfit, "train_input": INPUT, "input": INPUT, "mode": MODE, "evals": []}

@@ -28,7 +28,7 @@ def main():
     p.add_argument("--clip", required=True)
     p.add_argument("--out", required=True)
     args = p.parse_args()
-    model = Model(args.cnn, 1)
+    model = Model(args.cnn)
     model.net.load_state_dict(torch.load(args.model, map_location=model.device))
     s = scene(args.clip)
     saved = s["saved"]
