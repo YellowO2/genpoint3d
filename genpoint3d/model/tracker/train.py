@@ -21,7 +21,7 @@ LR, WEIGHT_DECAY, GRAD_CLIP, WARMUP = 2e-4, 1e-4, 1.0, 100
 WORKERS = 8
 
 
-CLIP = ("context", "patch_xyz", "frames", "xyz_map", "camera", "focal", "unit", "radius", "alive")
+CLIP = ("context", "patch_xyz", "cnn", "xyz_map", "camera", "focal", "unit", "radius", "alive")
 STARTS = ("frame_position", "frame_rotation", "last_move", "last_turn")
 
 
@@ -66,10 +66,9 @@ def losses(paths, member, out, target, weight, slot_of, centres, rotations, boxe
 
 
 class Model:
-    def __init__(self, cnn, fixed=False):
+    def __init__(self, fixed=False):
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.net = Tracker()
-        self.net.load_cnn(cnn)
         self.net.to(self.device)
         self.fixed, self.own_poses = fixed, False
         self.optimiser = torch.optim.AdamW(self.net.parameters(), lr=LR, weight_decay=0.0 if fixed else WEIGHT_DECAY, fused=self.device.type == "cuda")
@@ -133,7 +132,6 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--run", required=True)
     p.add_argument("--data", required=True)
-    p.add_argument("--cnn", required=True, help="TAPIP3D's CNN (genpoint3d/external/tapip3d/extract_finder.py)")
     p.add_argument("--train-clips", type=int)
     p.add_argument("--val-clips", type=int)
     p.add_argument("--overfit", help="one Kubric clip to train and val on, for the one-clip overfit")
@@ -150,7 +148,7 @@ def main():
     train = [Path(args.data) / "kubric" / args.overfit] if args.overfit else [p for p in split(args.data, "train") if cached(p.name)][:args.train_clips]
     print(f"{len(train)} train clips with a cache", flush=True)
     val = train if args.overfit else split(args.data, "val")[:args.val_clips]
-    model = Model(args.cnn, fixed=bool(args.overfit))
+    model = Model(fixed=bool(args.overfit))
     if args.init:
         model.net.load_state_dict(torch.load(args.init, map_location=model.device))
     out.mkdir(parents=True)

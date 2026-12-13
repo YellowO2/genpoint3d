@@ -11,6 +11,7 @@ SCRATCH = Path.home() / "scratch"
 CACHES = {SCRATCH / "cache" / "kubric_dense_own": SCRATCH / "cache" / "kubric_frames384",
           SCRATCH / "cache" / "kubric_more_dense_own": SCRATCH / "cache" / "kubric_more_frames384"}
 DEPTH = ".depth.npy"
+CNN = ".cnn.npy"
 STRIDE = 4
 MIN_RADIUS_M = 0.25
 MIN_BOX_POINTS = 2
@@ -73,7 +74,7 @@ def scene(name, frames=None):
     return {"name": name, "saved": saved, "unit": unit, "hw": hw, "K": K, "E": E, "frames_dir": frames_dir,
             "context": saved["context"][:T].float(),
             "patch_xyz": p * (RADIUS / p.norm(dim=-1, keepdim=True).clamp_min(1e-6)).clamp(max=1) / unit, "camera": proj,
-            "frames": torch.from_numpy(np.load(frames_dir / f"{name}.npy")[:T]), "xyz_map": cell_xyz(depth, proj),
+            "cnn": torch.from_numpy(np.load(frames_dir / f"{name}{CNN}")[:T]), "xyz_map": cell_xyz(depth, proj),
             "focal": torch.stack([K[:, 0, 0] / hw[1], K[:, 1, 1] / hw[0]], -1)} | objects(saved, T, unit, proj)
 
 
@@ -144,12 +145,12 @@ def near(s, anchor, query_t):
 
 
 def clip_inputs(s, device):
-    return {k: s[k][None].to(device) for k in ("context", "patch_xyz", "frames", "xyz_map", "camera", "focal", "start_position", "radius")} | {
+    return {k: s[k][None].to(device) for k in ("context", "patch_xyz", "cnn", "xyz_map", "camera", "focal", "start_position", "radius")} | {
         "unit": s["unit"].reshape(1).to(device), "alive": torch.ones(1, len(s["radius"]), dtype=torch.bool, device=device)}
 
 
 OBJECT_AXIS = {"radius": 1, "alive": 1, "start_position": 1, "frame_position": 2, "last_move": 2, "frame_rotation": 2, "last_turn": 2}
-CLIP_KEYS = ("context", "patch_xyz", "frames", "xyz_map", "camera", "focal", "unit") + tuple(OBJECT_AXIS)
+CLIP_KEYS = ("context", "patch_xyz", "cnn", "xyz_map", "camera", "focal", "unit") + tuple(OBJECT_AXIS)
 
 
 def collate(batches):

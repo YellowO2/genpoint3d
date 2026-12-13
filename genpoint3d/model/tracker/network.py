@@ -4,7 +4,6 @@ from torchvision.ops import roi_align
 
 from genpoint3d.data.traj_scale import TRAJ_SCALE_DISP
 from genpoint3d.model.tracker.layers import Block, CrossBlock, FourierEmbedding, RMSNorm, zero_init
-from genpoint3d.week14.train.model.BasicEncoder import BasicEncoder
 
 IDENTITY_6D = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
 GRID = 16
@@ -89,7 +88,6 @@ class Tracker(nn.Module):
     def __init__(self, dim=256, wide_depth=2, narrow_depth=3, num_heads=4, mlp_mult=3, dino_dim=384, cnn_dim=128):
         super().__init__()
         self.dim = dim
-        self.cnn = BasicEncoder(cnn_dim).requires_grad_(False)
         self.first_token = nn.Parameter(torch.randn(dim) * 0.02)
         self.feedback = nn.Linear(9, dim)
         self.predict_move, self.predict_turn = zero_init(nn.Linear(dim, 3)), zero_init(nn.Linear(dim, 6))
@@ -109,13 +107,8 @@ class Tracker(nn.Module):
         self.none = nn.Parameter(torch.zeros(()))
         self.register_buffer("identity_6d", torch.tensor(IDENTITY_6D))
 
-    def load_cnn(self, path):
-        self.cnn.load_state_dict({k[len("fnet."):]: v for k, v in torch.load(path, map_location="cpu").items() if k.startswith("fnet.")})
-
-    @torch.no_grad()
-    def maps(self, frames, context, xyz_map):
+    def maps(self, cnn, context, xyz_map):
         T, side = context.shape[0], int(context.shape[1] ** 0.5)
-        cnn = self.cnn(frames.permute(0, 3, 1, 2).float() / 127.5 - 1.0)
         dino = context.transpose(1, 2).reshape(T, -1, side, side)
         return cnn, dino, torch.ones_like(xyz_map[:, :1]), xyz_map
 
@@ -161,20 +154,20 @@ class Tracker(nn.Module):
                 "mask": mask.view(F, S, GRID, GRID)}
         return kept, inputs
 
-    def forward(self, context, patch_xyz, frames, xyz_map, camera, focal, unit, radius, alive, frame_position, frame_rotation, last_move, last_turn):
+    def forward(self, context, patch_xyz, cnn, xyz_map, camera, focal, unit, radius, alive, frame_position, frame_rotation, last_move, last_turn):
         B, T = context.shape[:2]
-        context, patch_xyz, frames, xyz_map, camera, focal, frame_position, frame_rotation, last_move, last_turn = (
-            x.flatten(0, 1) for x in (context, patch_xyz, frames, xyz_map, camera, focal, frame_position, frame_rotation, last_move, last_turn))
+        context, patch_xyz, cnn, xyz_map, camera, focal, frame_position, frame_rotation, last_move, last_turn = (
+            x.flatten(0, 1) for x in (context, patch_xyz, cnn, xyz_map, camera, focal, frame_position, frame_rotation, last_move, last_turn))
         radius, alive = (x.repeat_interleave(T, 0) for x in (radius, alive))
         every = torch.arange(T, device=radius.device)
-        kept, _ = self.frames_step(every, frame_position, frame_rotation, last_move, last_turn, self.maps(frames, context, xyz_map), context, patch_xyz,
+        kept, _ = self.frames_step(every, frame_position, frame_rotation, last_move, last_turn, self.maps(cnn, context, xyz_map), context, patch_xyz,
                                    camera, focal, unit.repeat_interleave(T)[:, None], radius, alive, None, every[:0])
         return {k: x.view(B, T, *x.shape[1:]) for k, x in kept.items()} | {"none": self.none}
 
-    def rollout(self, context, patch_xyz, frames, xyz_map, camera, focal, unit, radius, alive, start_position):
-        context, patch_xyz, frames, xyz_map, camera, focal, radius, alive, position = (
-            x[0] for x in (context, patch_xyz, frames, xyz_map, camera, focal, radius[:, None], alive[:, None], start_position))
-        maps = self.maps(frames, context, xyz_map)
+    def rollout(self, context, patch_xyz, cnn, xyz_map, camera, focal, unit, radius, alive, start_position):
+        context, patch_xyz, cnn, xyz_map, camera, focal, radius, alive, position = (
+            x[0] for x in (context, patch_xyz, cnn, xyz_map, camera, focal, radius[:, None], alive[:, None], start_position))
+        maps = self.maps(cnn, context, xyz_map)
         rotation = torch.eye(3, device=radius.device).expand(len(position), 3, 3)
         last_move, last_turn = torch.zeros_like(position), rotation
         inputs, kept = [], []

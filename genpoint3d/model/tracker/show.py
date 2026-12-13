@@ -24,11 +24,10 @@ def on_image(xyz, camera, size):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--model", required=True)
-    p.add_argument("--cnn", required=True)
     p.add_argument("--clip", required=True)
     p.add_argument("--out", required=True)
     args = p.parse_args()
-    model = Model(args.cnn)
+    model = Model()
     model.net.load_state_dict(torch.load(args.model, map_location=model.device))
     s = scene(args.clip)
     saved = s["saved"]
@@ -46,7 +45,7 @@ def main():
     truth = (saved["traj_metric"][:, i].float() / s["unit"]).numpy()
     true_slot = {int(o): k for k, o in enumerate(s["ids"])}
     owner = [true_slot.get(int(o), S) for o in saved["segment"][i]]
-    frames, camera = s["frames"].numpy(), s["camera"].numpy()
+    frames, camera = np.load(s["frames_dir"] / f"{args.clip}.npy"), s["camera"].numpy()
     windows, masks = out["window"][0].float().cpu().numpy(), out["mask"][0].float().cpu().numpy()
     size = frames.shape[1]
     images = []
