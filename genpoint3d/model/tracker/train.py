@@ -139,6 +139,7 @@ def main():
     p.add_argument("--overfit", help="one Kubric clip to train and val on, for the one-clip overfit")
     p.add_argument("--steps", type=int, default=100000)
     p.add_argument("--clips", type=int, default=1, help="clips per step")
+    p.add_argument("--init", help="a model.pt to start from (warm start)")
     p.add_argument("--own-from", type=int, help="the step from which each frame starts from its own poses (post-training); by default the first val plateau")
     p.add_argument("--eval-every", type=int, default=200)
     args = p.parse_args()
@@ -150,9 +151,11 @@ def main():
     print(f"{len(train)} train clips with a cache", flush=True)
     val = train if args.overfit else split(args.data, "val")[:args.val_clips]
     model = Model(args.cnn, fixed=bool(args.overfit))
+    if args.init:
+        model.net.load_state_dict(torch.load(args.init, map_location=model.device))
     out.mkdir(parents=True)
     log = {"run": args.run, "steps": args.steps, "eval_every": args.eval_every, "train_clips": len(train),
-           "overfit": args.overfit, "clips_per_step": args.clips, "own_from": args.own_from, "train_input": INPUT, "input": INPUT, "mode": MODE, "evals": []}
+           "overfit": args.overfit, "clips_per_step": args.clips, "init": args.init, "own_from": args.own_from, "train_input": INPUT, "input": INPUT, "mode": MODE, "evals": []}
     order = np.random.default_rng(SEED).integers(len(train), size=args.steps * args.clips).tolist()
     loader = torch.utils.data.DataLoader(Examples([p.name for p in train], model.fixed), batch_size=args.clips, sampler=order, collate_fn=list,
                                          num_workers=WORKERS, persistent_workers=True, pin_memory=True)
