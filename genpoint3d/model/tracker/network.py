@@ -1,6 +1,7 @@
 from functools import lru_cache
 
 import torch
+import torch._inductor.config
 from torch import nn
 from torch.nn.attention.flex_attention import create_block_mask
 from torchvision.ops import roi_align
@@ -16,6 +17,7 @@ OUTSIDE = -20.0
 BOX_LOW, BOX_HIGH = -1.0, 2.0
 RECENT = 6
 torch._dynamo.config.recompile_limit = 64
+torch._inductor.config.triton.coalesce_tiling_analysis = False
 
 
 def exact(x):
