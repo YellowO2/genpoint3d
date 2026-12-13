@@ -362,6 +362,7 @@ Read from their code on 13 Dec 2026 to check our tracker against the field's sta
 | model | paper | what we read it for | summary |
 | --- | --- | --- | --- |
 | SAM 3 | arXiv 2511.16719 | tracker as SAM 2 at 1008 px; memory frames filtered by object score; detector losses | sam3/ |
+| Mask2Former | arXiv 2112.01527 | per-query mask = query . pixel embedding; per-mask BCE 5 + dice 5 on 12544 sampled points, class 2, no-object 0.1, every layer (config only) | mask2former/ |
 | SAM 2 | arXiv 2408.00714 | memory of the prompted frame plus 6 recent, RoPE, object score, focal 20 dice 1, 8-frame clips, grad clip 0.1 | sam2/ |
 | YOLO26 | arXiv 2606.03748 | box as 4 edge distances, CIoU 7.5, grad clip 10, linear lr decay, EMA | yolo26/ |
 | D-FINE | arXiv 2410.13842 | box refined per decoder layer with the reference detached, L1 5 GIoU 2, box MLP position code, grad clip 0.1 | dfine/ |

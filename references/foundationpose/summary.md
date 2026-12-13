@@ -14,7 +14,7 @@ Source: NVlabs, CVPR 2024, arXiv 2312.08344, code NVlabs/FoundationPose (NVIDIA 
 - Network (Sec. 3.3, refine_network.py): one shared CNN encodes render and crop (stride 4, 128 ch), the two maps are concatenated channel-wise, more ResNet blocks to 512 ch at stride 8 (20x20 = 400 tokens), position embedding, then two separate transformer encoder layers (512 dim, 4 heads), one for move, one for turn, each mean-pooled and linearly projected.
 - Output: move dt in 3D in the camera frame (scaled by the radius), turn dR as axis-angle (tanh times a max angle, then exp) in the camera frame. Update: t+ = t + dt, R+ = dR R. "this disentangled representation removes the dependency on the updated orientation" (Sec. 3.3).
 - Rounds: 1 in training, 5 for estimation, 1 for tracking (appendix); the demo script defaults to 2 for tracking. No ranking network in tracking, so about 32 Hz on an RTX 3090 (Sec. 4.5).
-- Loss (Eq. 7): L2 on dt plus L2 on dR, both weights 1. Training poses: ground truth perturbed by up to 2, 2, 5 cm (x, y, z) and 20 degrees.
+- Loss (Eq. 7): L2 on dt plus L2 on dR, both weights 1 (a norm, not squared). Refiner trained 50 epochs alone, then 5 epochs end to end with the selection network (suppl., Implementation). Training poses: ground truth perturbed by up to 2, 2, 5 cm (x, y, z) and 20 degrees.
 - Ranking (estimation only): each pose's render-crop pair is encoded to a 512 vector, then self-attention across all K hypotheses gives the scores; trained by a pairwise margin loss, positives within 10 degrees of the truth (Sec. 3.4). Removing the cross-hypothesis attention costs 2.5 ADD (ablation).
 
 ## Training data
