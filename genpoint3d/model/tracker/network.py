@@ -117,10 +117,10 @@ class Tracker(nn.Module):
     def step(self, frame, token, position, rotation, last_move, last_turn, last_window, first_window, maps, patches, patch_xyz, camera, focal, unit, radius):
         if frame:
             token = token + self.feedback(torch.cat([last_move / radius[:, None], six_of(last_turn)], -1))
-            predicted = position + last_move + radius[:, None] * self.predict_move(self.norm(token)).float()
+            predicted = position + radius[:, None] * self.predict_move(self.norm(token)).float()
             turn = rotation_of(self.predict_turn(self.norm(token)) + self.identity_6d)
             with exact(position):
-                predicted_rotation = rotation_of(six_of(turn @ last_turn @ rotation))
+                predicted_rotation = rotation_of(six_of(turn @ rotation))
         else:
             predicted, predicted_rotation = position, rotation
         patches = self.patch_proj(patches)[None] + self.place_code(patch_xyz)[None]
