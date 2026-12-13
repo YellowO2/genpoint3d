@@ -44,7 +44,7 @@ The user and the orchestrator design the model. The orchestrator writes the mode
 
 | Agent | Owns | What it is for |
 |---|---|---|
-| papers | references/ | finds and reads papers and code, and answers questions about them; it does not design |
+| papers | references/ | finds and reads papers and code, and answers questions about them; it does not design. When the user calls for it, it reviews the model code: for each part, the standard solution people use for that problem, and where ours differs without a reason |
 | inputs | genpoint3d/inputs | the inputs the model is given (depth, camera, masks) and making the training data |
 | compute | ~/projects/compute/jobs.tsv | runs, watches and stops every job on NSCC and every laptop job over about 10 minutes, and reports when a job ends, is stopped or breaks |
 | verifier | | checks a design, a plan or a change against the user's intent (below) |
@@ -97,7 +97,6 @@ Timed jobs. They live only in a session, so the orchestrator sets them again (Cr
 
 - Every night: clean the repo, the workflow files and the machines of anything redundant or outdated by the current design. Also look for any simplification opportunities (result in net less code): avoid overly defensive validations that are already asserted ahead of time or result in acceptable errors downstream, overly generalized functions or small one-time-use helpers, and tests that are redundant or not valuable enough. There may be none; if so, just say so. Think of simplifying any design or code if possible. 
 - Every 3 days: a search agent adds new close projects to references/README.md.
-- Every night: the papers agent reads the day's model code changes and, for each part, names the standard solution people use for that problem, flagging where ours differs without a reason. It reports to the orchestrator; it does not edit code.
 
 ## How to talk to the user (for the main agent)
 
