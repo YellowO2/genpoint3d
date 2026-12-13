@@ -14,7 +14,7 @@ from genpoint3d.data.kubric_models import FINE, poses, shape
 from genpoint3d.model.tracker.data import CACHES, CNN, STRIDE
 
 SURFACE, LABELS = ".surface.npy", ".labels.npy"
-SURFACE_POINTS, NEAREST_TRIANGLES = 2048, 16
+SURFACE_POINTS = 2048
 PIXEL_SHIFTS, FRAME_SHIFTS = (-0.5, 0.0, 0.5), (-1, 0, 1)
 PIXEL_SHIFT = 0.0
 CENTRE_M, OFF_MESH_M = 0.001, 0.001
@@ -27,9 +27,24 @@ def true_mesh(asset, size, gso):
 
 
 def mesh_distance(mesh, points):
-    near = cKDTree(mesh.triangles_center).query(points, k=min(NEAREST_TRIANGLES, len(mesh.faces)))[1].reshape(len(points), -1)
-    closest = trimesh.triangles.closest_point(mesh.triangles[near].reshape(-1, 3, 3), np.repeat(points, near.shape[1], 0))
-    return np.linalg.norm(closest.reshape(len(points), -1, 3) - points[:, None], axis=2).min(1)
+    return np.concatenate([mesh_distance_chunk(mesh, chunk) for chunk in np.array_split(points, -(-len(points) // 256))])
+
+
+def mesh_distance_chunk(mesh, points):
+    centres = mesh.triangles_center
+    reach = np.linalg.norm(mesh.triangles - centres[:, None], axis=2).max(1)
+    tree = cKDTree(centres)
+    nearest = tree.query(points, k=1)[1]
+    bound = np.linalg.norm(trimesh.triangles.closest_point(mesh.triangles[nearest], points) - points, axis=1)
+    near = tree.query_ball_point(points, bound + reach.max())
+    point = np.repeat(np.arange(len(points)), [len(n) for n in near])
+    triangle = np.concatenate(near).astype(int)
+    keep = np.linalg.norm(points[point] - centres[triangle], axis=1) - reach[triangle] <= bound[point]
+    point, triangle = point[keep], triangle[keep]
+    gap = np.linalg.norm(trimesh.triangles.closest_point(mesh.triangles[triangle], points[point]) - points[point], axis=1)
+    distance = np.full(len(points), np.inf)
+    np.minimum.at(distance, point, gap)
+    return distance
 
 
 def movi_index(fraction, side, shift):
