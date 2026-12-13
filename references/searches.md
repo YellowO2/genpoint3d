@@ -754,3 +754,13 @@ Found:
 - Verdict, ranked: 1. the OVOW chain (SAM 3 masks every frame give FoundationPose its start, the DynamicPose idea), the first reference to run; 2. MoSE3 as a mask-free motion baseline on Kubric val; 3. WildTrack3D (not out) or SM4RT (CC BY-NC) as the learned many-object routes. The common thread: a per-frame 2D mask from a video segmenter anchors each object, which our slot model lacked.
 
 Not checked: OPT-Pose, MonoTracker, YOPO, Beyond Templates, RoPT, Moving6DPoSe, PoseStreamer, VidAct, ObjectForesight, Do as I Do, SimToolReal beyond snippets; SIRE, Flow4R, Dynamic Point Maps as track-to-rigid routes; Orient Anything V2's 6D benchmarks; any run on our clips.
+
+## Check: standard parts of the tracker (13 Dec 2026)
+
+Question: for each part of genpoint3d/model/tracker (object queries and start, predict then update, wide read, window crop, memory matching, pose heads, membership and mask, losses, gradient through time), how do the best models with code do it?
+
+How: four Sonnet agents cloned and skimmed core code (model, head, loss, train config), no runs: SAM 2 and SAM 3 (facebookresearch), YOLO26 (ultralytics) and D-FINE, MOTR and MOTIP, CoTracker3, plus TAPIP3D and FoundationPose already cloned. Leaderboards checked only briefly.
+
+Found: summaries in sam2/, sam3/, yolo26/, dfine/, motr/, motip/, cotracker3/, and "From the code" sections in tapip3d/ and foundationpose/. Common practice: features from a full-frame CNN, then sampled; reference coordinates detached between steps, hidden state not; short clips (2 to 8) or truncated windows; grad clip 0.1 to 10; lr decay.
+
+Not checked: DEIMv2 or newer DETR detectors, MATR (2509.21715) code, SAM 3 tracker training config (not released), FoundationPose loss code (not in the repo).

@@ -59,6 +59,15 @@ HO3D: not in this paper. Nothing we have read gives FoundationPose on HO3D.
 - It has no motion law and no hidden-object handling; its numbers start from the true pose, one object at a time. Our physics step would supply the predicted pose it starts from, and something must decide when not to trust the look (hidden or wrong body); the paper gives nothing for that.
 - The estimation stage (many hypotheses, ranked jointly) is the paper's answer to a bad start, too slow per frame (1.3 s an object).
 
+## From the code (13 Dec 2026)
+
+- Crop (Utils.py, compute_crop_window_tf_batch, method box_3d): the object centre and 4 points at plus/minus radius in x and y, radius = mesh_diameter*crop_ratio/2, are projected; the window is a square centred on the projected centre, half-side = the largest pixel offset. crop_ratio is None in the config and set to 1.2 in predict_pose_refine.py. Fixed rule, nothing learned. Window edges are rounded to integer pixels. Resolution 160x160 (input_resize). Render and frame are warped with the same window (kornia warp_perspective; frame bilinear, xyz nearest).
+- Input xyz (h5_dataset.py, transform_depth_to_xyzmap): camera-frame points minus the pose centre (still camera axes, no rotation by the pose), divided by mesh radius; invalid if depth under 0.1 or any |value| at least 2, set to 0. Not in the object's rotated frame.
+- Output (predict_pose_refine.py, predict): trans_rep tracknet, normalize_xyz true: dt is the raw head output times mesh_diameter/2, no tanh. Rotation: axis_angle, tanh times rot_normalizer then so3_exp_map (6d also supported, rotation_6d_to_matrix). rot_normalizer and trans_normalizer come from the training data file and are not in the repo; the 20 degree perturbation of the paper is the likely value. Update (Utils.py, egocentric_delta_pose_to_pose): t_new = t + dt, R_new = dR @ R, so a camera-frame left multiply. The permute(0,2,1) on dR is a transpose, matching so3_exp_map convention.
+- Network (refine_network.py): encodeA stride 4, 128 ch, BatchNorm (use_BN true), shared by render and crop; encodeAB to 512 ch at stride 8 (20x20 = 400 tokens). Positional encoding: fixed 1D sine/cosine (PositionalEmbedding, max_len 400, base 10000) added to the 400 flattened tokens, no 2D structure. Each head: one nn.TransformerEncoderLayer (d 512, 4 heads, ffn 512) then Linear, mean over tokens.
+- Training config (training_config.py, TrainRefinerConfig): Adam, lr 1e-4, weight_decay 0, batch 64, loss_type l2, clip_grad_norm inf (no clip), warmup disabled, no decay schedule in the config; epoch_size 115200 and n_epochs 25 belong to the other config. The loss code is not in the repo.
+
+
 ## How much was read
 
 TeX source: main.tex whole (method, experiments), suppl.tex whole, tables ycbv_tracking, ycbineoat, ablation; figures not opened. Code: estimater.py (register, track_one), learning/models/refine_network.py, learning/training/predict_pose_refine.py (predict, make_crop_data_batch), learning/datasets/h5_dataset.py (transform_depth_to_xyzmap), learning/training/training_config.py, run_demo.py, Utils.py (egocentric_delta_pose_to_pose, compute_crop_window_tf_batch). Score network not read.

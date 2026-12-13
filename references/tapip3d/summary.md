@@ -23,6 +23,18 @@ For our design
 
 Source of our metric and Kubric data. Pixel thresholds are defined at a 256 px short side, which our scoring must copy (see docs/design.md and genpoint3d/evaluate/score.py).
 
+From the code (13 Dec 2026)
+
+- Iterations (models/point_tracker_3d.py, _forward_window): train_iters 4, eval_iters 6 (configs/tapip3d.yaml). coords and visibs are detached and cloned at the start of every iteration, the update is added: coords = coords + delta (3D, in the normalized space), visibs = visibs + delta. Float32 coords, bf16 for the rest.
+- Windows: seq_len 16, step 8 (half overlap), streaming_forward; the overlap of the previous window initialises the next, the last frame is repeated for the new half. Train clips are 24 frames, 384 trajectories (kubric_24frames_384trajs). Gradient does not flow between windows in effect (detach at every iteration), and streaming_backward does a backward per iteration with retain_graph, then one pass through the CNN features (engine.py, train_eval.py train_one_step).
+- Features (models/corr_features/knn_feature_4d_optimized.py): CoTracker CNN (configs/model/encoder, output 128, stride 4, pretrained, freeze none), full frame, features L2-normalised (in_norm), 4 levels by avg_pool 2; depth/pcd taken at feature resolution by nearest. Around the current 3D point: the 32 nearest map points in 3D (k_neighbors 32, pointops.knnquery), their features and 3D offsets to the point, a posenc MLP (3 layers, 128) on offsets and a 1-head attention block (dim 128), against the same 32-neighbour support at the query frame. No pixel window.
+- Positional encodings: posenc (Fourier, cotracker_utils.py) of relative coords forward and backward, degrees -2 to 14, and of the normalized pixel coords (use_uv_input true), same degrees; 1D sin/cos time embedding of length seq_len, interpolated. Updater input_dim 777, hidden 384, space 3 and time 3 layers, 64 virtual tracks, output 5 (dxyz, dvis, one spare).
+- Loss (training/criterion.py): L2 norm of the 3D error (loss_type l21) in the camera-local frame, times focal / depth (scale_loss_by_depth true), gamma 0.8 over iterations (gamma^(n-1-i)); traj_weight 0.005; visibility BCE with logits, weight 0.015, over the same gamma weights. traj_visible and traj_invisible weights are 0.
+- Optimizer (configs/tapip3d.yaml): AdamW lr 5e-4, wd 5e-4, scheduler constant, max_grad_norm 10, batch size 1, bf16.
+
+
 How much was read
 
 Code read: tapip3d/repo (configs/dataset/train/kubric_base.yaml, evaluation/metrics.py, evaluation/tapvid3d_metrics.py). Paper Table 1 numbers as quoted. Date of reading not recorded in the old README.
+
+Also read, 13 Dec 2026: configs/tapip3d.yaml and configs/model, models/point_tracker_3d.py, models/corr_features/knn_feature_4d_optimized.py, training/criterion.py, training/engine.py, train_eval.py (partly).

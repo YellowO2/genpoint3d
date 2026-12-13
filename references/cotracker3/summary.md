@@ -17,3 +17,13 @@ Online and offline are within about 1 point, so frame by frame is not much worse
 How much was read
 
 HTML Tables 1, 2 through a summariser (5 Dec 2026).
+
+From the code (13 Dec 2026)
+
+- Iterations (cotracker3_offline.py forward, cotracker3_online.py forward_window): 4 iterations in training (train_on_kubric.py --train_iters 4). coords detached at the start of each iteration, update added: coords = coords + delta; vis and confidence logits also accumulate. Online: windows of 16 step 8, previous window overlap copied in, detached per iteration.
+- Features: BasicEncoder (blocks.py) at stride 4, 128 ch, instance norm, on the full frame (384x512 model_resolution), L2-normalised, 4-level avg-pool pyramid. Each point's query feature is sampled once at the query frame in a (2r+1)^2 support, r = corr_radius 3 (7x7); at every iteration the current position's 7x7 patch of features is correlated with that support per level, giving a 7x7x7x7 volume, then an MLP (corr_mlp) per level.
+- Positional encodings: Fourier posenc (embeddings.py) of relative coords forward and backward, degrees 0 to 10 (offline); 1D sin/cos time embedding interpolated to the window length; updateformer: hidden 384, space 3 and time 3 layers, 64 virtual tracks.
+- Loss (losses.py, train_on_kubric.py): sequence_loss over iterations, gamma 0.8; Huber with delta 6 on visible points (--add_huber_loss) else L1; visible weight 0.05, invisible weight 0.01 (L1); visibility BCE weight 1; confidence BCE (is the point within 12 px) weight 1.
+- Training: offline sequence_len 60, 512 tracks, one window of the whole clip; online sequence_len 64, window 16, 384 tracks; batch 1 per GPU on 32 GPUs; AdamW lr 5e-4, wd 5e-4, OneCycleLR cos with pct_start 0.05, num_steps + 100; grad clip 1.0; mixed precision. Gradient does not pass between windows (detach each iteration).
+
+How much was read: cotracker3_offline.py, cotracker3_online.py, losses.py, train_on_kubric.py, launch scripts, blocks.py (encoder head).
