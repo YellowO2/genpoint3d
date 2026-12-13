@@ -144,7 +144,25 @@ def near(s, anchor, query_t):
 
 
 def clip_inputs(s, device):
-    return {k: s[k][None].to(device) for k in ("context", "patch_xyz", "frames", "xyz_map", "camera", "focal", "start_position", "radius")} | {"unit": float(s["unit"])}
+    return {k: s[k][None].to(device) for k in ("context", "patch_xyz", "frames", "xyz_map", "camera", "focal", "start_position", "radius")} | {
+        "unit": s["unit"].reshape(1).to(device), "alive": torch.ones(1, len(s["radius"]), dtype=torch.bool, device=device)}
+
+
+OBJECT_AXIS = {"radius": 1, "alive": 1, "start_position": 1, "frame_position": 2, "last_move": 2, "frame_rotation": 2, "last_turn": 2}
+CLIP_KEYS = ("context", "patch_xyz", "frames", "xyz_map", "camera", "focal", "unit") + tuple(OBJECT_AXIS)
+
+
+def collate(batches):
+    S = max(b["radius"].shape[1] for b in batches)
+    fill = {"radius": torch.tensor(1.0), "alive": torch.tensor(False), "frame_rotation": torch.eye(3), "last_turn": torch.eye(3)}
+
+    def padded(k, x):
+        if k not in OBJECT_AXIS:
+            return x
+        extra = list(x.shape)
+        extra[OBJECT_AXIS[k]] = S - x.shape[OBJECT_AXIS[k]]
+        return torch.cat([x, fill.get(k, torch.tensor(0.0)).to(x).expand(extra)], OBJECT_AXIS[k])
+    return {k: torch.cat([padded(k, b[k]) for b in batches]) for k in CLIP_KEYS}
 
 
 def point_inputs(s, anchor, query_t, query_uv, device):

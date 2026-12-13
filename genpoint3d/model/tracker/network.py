@@ -121,53 +121,59 @@ class Tracker(nn.Module):
 
     def cell_tokens(self, cnn, dino, inside, xyz, position, rotation, radius):
         with exact(position):
-            local = torch.einsum("fsji,fsnj->fsni", rotation.float(), xyz.float() - position.float()[:, :, None]) / radius[:, None, None]
+            local = torch.einsum("fsji,fsnj->fsni", rotation.float(), xyz.float() - position.float()[:, :, None]) / radius[..., None, None]
         return self.cell_proj(torch.cat([cnn, dino, inside], -1)) + self.cell_place_code(local)
 
-    def frames_step(self, frames, position, rotation, last_move, last_turn, maps, context, patch_xyz, camera, focal, unit, radius, memory, memory_frames):
-        first = (frames == 0)[:, None, None]
-        token = self.first_token + self.feedback(torch.cat([last_move / radius[:, None], six_of(last_turn)], -1))
-        predicted = position + torch.where(first, 0.0, radius[:, None] * self.predict_move(self.norm(token)).float())
+    def frames_step(self, frames, position, rotation, last_move, last_turn, maps, context, patch_xyz, camera, focal, unit, radius, alive, memory, memory_frames):
+        clips = len(position) // len(frames)
+        first = (frames == 0).repeat(clips)[:, None, None]
+        token = self.first_token + self.feedback(torch.cat([last_move / radius[..., None], six_of(last_turn)], -1))
+        predicted = position + torch.where(first, 0.0, radius[..., None] * self.predict_move(self.norm(token)).float())
         turn = rotation_of(self.predict_turn(self.norm(token)) + self.identity_6d)
         with exact(position):
             predicted_rotation = torch.where(first[..., None], rotation, rotation_of(six_of(turn @ rotation)))
         patches = self.patch_proj(context) + self.place_code(patch_xyz)
         place = self.place_code(predicted)
+        among = (alive[:, None, :] | torch.eye(alive.shape[1], dtype=torch.bool, device=alive.device))[:, None]
         for object_block, wide_block in zip(self.object_blocks, self.wide_blocks):
-            token = wide_block(object_block(token, None), patches, place)
-        coarse = predicted + radius[:, None] * self.coarse_move(self.norm(token)).float()
+            token = wide_block(object_block(token, None, attn_mask=among), patches, place)
+        coarse = predicted + radius[..., None] * self.coarse_move(self.norm(token)).float()
         box = box_around(coarse.detach(), radius, unit, camera, focal, self.box_change(self.norm(token)))
         window = window_of(box.detach())
         cells = self.cell_tokens(*(crop(m, window, GRID) for m in maps), coarse.detach(), predicted_rotation.detach(), radius)
         F, S, N, D = cells.shape
-        cells = cells.transpose(0, 1).reshape(S, F * N, D)
+        T = F // clips
+        cells = cells.view(clips, T, S, N, D).transpose(1, 2).reshape(clips * S, T * N, D)
         mask = visible(frames, torch.cat([memory_frames, frames]), N)
         inputs = []
         for layer, (memory_block, read_block) in enumerate(zip(self.memory_blocks, self.read_blocks)):
             inputs.append(cells)
             cells = memory_block(cells, None, memory[layer] if memory else None, mask)
-            token = read_block(token.reshape(F * S, 1, D), cells.view(S, F, N, D).transpose(0, 1).reshape(F * S, N, D)).view(F, S, D)
+            by_frame = cells.view(clips, S, T, N, D).transpose(1, 2).reshape(F * S, N, D)
+            token = read_block(token.reshape(F * S, 1, D), by_frame).view(F, S, D)
         out = self.norm(token)
         with exact(position):
-            new_position = coarse + torch.einsum("fsij,fsj->fsi", predicted_rotation, radius[:, None] * self.move(out).float())
+            new_position = coarse + torch.einsum("fsij,fsj->fsi", predicted_rotation, radius[..., None] * self.move(out).float())
             new_rotation = torch.where(first[..., None], rotation, rotation_of(six_of(predicted_rotation @ rotation_of(self.turn(out) + self.identity_6d))))
-        cells = cells.view(S, F, N, D).transpose(0, 1)
+        cells = by_frame.view(F, S, N, D)
         mask = torch.einsum("fsnd,fsd->fsn", self.cell_key(cells), self.object_key(out)) / self.dim ** 0.5
         kept = {"position": new_position, "rotation": new_rotation, "predicted": predicted, "coarse": coarse, "box": box, "window": window,
                 "mask": mask.view(F, S, GRID, GRID)}
         return kept, inputs
 
-    def forward(self, context, patch_xyz, frames, xyz_map, camera, focal, unit, radius, frame_position, frame_rotation, last_move, last_turn):
-        context, patch_xyz, frames, xyz_map, camera, focal, radius, frame_position, frame_rotation, last_move, last_turn = (
-            x[0] for x in (context, patch_xyz, frames, xyz_map, camera, focal, radius, frame_position, frame_rotation, last_move, last_turn))
-        every = torch.arange(len(context), device=radius.device)
-        kept, _ = self.frames_step(every, frame_position, frame_rotation, last_move, last_turn, self.maps(frames, context, xyz_map),
-                                   context, patch_xyz, camera, focal, unit, radius, None, every[:0])
-        return {k: x[None] for k, x in kept.items()} | {"none": self.none}
+    def forward(self, context, patch_xyz, frames, xyz_map, camera, focal, unit, radius, alive, frame_position, frame_rotation, last_move, last_turn):
+        B, T = context.shape[:2]
+        context, patch_xyz, frames, xyz_map, camera, focal, frame_position, frame_rotation, last_move, last_turn = (
+            x.flatten(0, 1) for x in (context, patch_xyz, frames, xyz_map, camera, focal, frame_position, frame_rotation, last_move, last_turn))
+        radius, alive = (x.repeat_interleave(T, 0) for x in (radius, alive))
+        every = torch.arange(T, device=radius.device)
+        kept, _ = self.frames_step(every, frame_position, frame_rotation, last_move, last_turn, self.maps(frames, context, xyz_map), context, patch_xyz,
+                                   camera, focal, unit.repeat_interleave(T)[:, None], radius, alive, None, every[:0])
+        return {k: x.view(B, T, *x.shape[1:]) for k, x in kept.items()} | {"none": self.none}
 
-    def rollout(self, context, patch_xyz, frames, xyz_map, camera, focal, unit, radius, start_position):
-        context, patch_xyz, frames, xyz_map, camera, focal, radius, position = (
-            x[0] for x in (context, patch_xyz, frames, xyz_map, camera, focal, radius, start_position))
+    def rollout(self, context, patch_xyz, frames, xyz_map, camera, focal, unit, radius, alive, start_position):
+        context, patch_xyz, frames, xyz_map, camera, focal, radius, alive, position = (
+            x[0] for x in (context, patch_xyz, frames, xyz_map, camera, focal, radius[:, None], alive[:, None], start_position))
         maps = self.maps(frames, context, xyz_map)
         rotation = torch.eye(3, device=radius.device).expand(len(position), 3, 3)
         last_move, last_turn = torch.zeros_like(position), rotation
@@ -177,7 +183,7 @@ class Tracker(nn.Module):
             memory = [torch.cat([inputs[f][layer] for f in remembered], 1) for layer in range(len(self.memory_blocks))] if frame else None
             now = slice(frame, frame + 1)
             out, this = self.frames_step(torch.tensor([frame], device=radius.device), position[None], rotation[None], last_move[None], last_turn[None],
-                                         [m[now] for m in maps], context[now], patch_xyz[now], camera[now], focal[now], unit, radius, memory,
+                                         [m[now] for m in maps], context[now], patch_xyz[now], camera[now], focal[now], unit[:, None], radius, alive, memory,
                                          torch.tensor(remembered, device=radius.device, dtype=torch.long))
             inputs.append(this)
             kept.append(out)
