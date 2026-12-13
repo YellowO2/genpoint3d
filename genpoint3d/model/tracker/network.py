@@ -8,7 +8,7 @@ from genpoint3d.model.tracker.layers import Block, CrossBlock, FourierEmbedding,
 from genpoint3d.week14.train.model.BasicEncoder import BasicEncoder
 
 IDENTITY_6D = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
-GRID = 16
+GRID = 8
 MARGIN = 1.5
 NEAR_M = 0.05
 OUTSIDE = -20.0
@@ -117,10 +117,10 @@ class Tracker(nn.Module):
                 R_pred = rotation(six_of(turn @ dR @ R))
         else:
             c_pred, R_pred = c, R
-        patches = self.patch_proj(context)[None] + self.patch_pos(patch_xyz[None] - c_pred[:, None])
+        patches = self.patch_proj(context)[None] + self.patch_pos(patch_xyz)[None]
+        place = self.patch_pos(c_pred)[None]
         for slot_block, wide_block in zip(self.slot_blocks, self.wide_blocks):
-            h = slot_block(h[None], None)[0]
-            h = wide_block(h[:, None], patches)[:, 0]
+            h = wide_block(slot_block(h[None], None), patches, place)[0]
         c_coarse = c_pred + r[:, None] * self.coarse(self.out_norm(h)).float()
         box = windows(c_coarse.detach(), r, unit, proj, focal)
         f_cnn, f_dino, f_in, f_xyz = self.cells(maps, box)

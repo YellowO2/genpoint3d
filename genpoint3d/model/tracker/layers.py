@@ -114,8 +114,8 @@ class CrossBlock(nn.Module):
         self.ff_up = GEGLU(dim, dim * mlp_mult)
         self.ff_down = zero_init(nn.Linear(dim * mlp_mult, dim, bias=False))
 
-    def forward(self, x, context):
-        x = x + self.attn(self.norm_q(x), self.norm_kv(context))
+    def forward(self, x, context, place=0):
+        x = x + self.attn(self.norm_q(x) + place, self.norm_kv(context))
         return x + self.ff_down(self.ff_up(self.norm_ff(x)))
 
 
