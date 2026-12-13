@@ -46,7 +46,7 @@ The user and the orchestrator design the model. The orchestrator writes the mode
 |---|---|---|
 | papers | references/ | finds and reads papers and code, and answers questions about them; it does not design. When the user calls for it, it reviews the model code: for each part, the standard solution people use for that problem, and where ours differs without a reason |
 | inputs | genpoint3d/inputs | the inputs the model is given (depth, camera, masks) and making the training data |
-| compute | ~/projects/compute/jobs.tsv | runs, watches and stops every job on NSCC and every laptop job over about 10 minutes, and reports when a job ends, is stopped or breaks. The orchestrator hands every such job to it and keeps discussing with the user, with a light cron check of its own in case the report never comes |
+| compute | ~/projects/compute/jobs.tsv | runs, watches and stops every job on NSCC and every laptop job over about 2 minutes, and reports when a job ends, is stopped or breaks. The orchestrator hands every such job to it and keeps discussing with the user, with a light cron check of its own in case the report never comes |
 | verifier | | checks a design, a plan or a change against the user's intent (below) |
 
 A kept agent is named by its role, kept across the session (continued with SendMessage, not started fresh). When the user gives an instruction or a question for an agent, the orchestrator passes it on with the user's words attached verbatim. A one-off agent with no file of its own is "opus" when it does real work (reading papers, searching code) and "sonnet" for trivial manual work. Treat agents as equally capable: a brief passes only the core of what we need, without lists of requirements or defensive restrictions.
