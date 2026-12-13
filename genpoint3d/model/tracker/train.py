@@ -171,7 +171,8 @@ def main():
             continue
         trained = time.time()
         per_clip = {clip.name: scored(model, clip, truth, INPUT, False) for clip, truth in stream(val, INPUT, MODE)}
-        entry = {"step": step, "loss": np.mean(parts, 0).round(4).tolist(), "summary": summary(list(per_clip.values())), "clips": per_clip,
+        on_train = summary([scored(model, clip, truth, INPUT, False) for clip, truth in stream(train[:len(val)], INPUT, MODE)])
+        entry = {"step": step, "loss": np.mean(parts, 0).round(4).tolist(), "summary": summary(list(per_clip.values())), "train_summary": on_train, "clips": per_clip,
                  "train_s": trained - started, "data_wait_s": waited, "val_s": time.time() - trained,
                  "gpu_busy": float(np.mean(busy)) if busy else None, "gpu_peak_gb": torch.cuda.max_memory_allocated() / 1e9 if busy else None}
         log["evals"].append(entry)
@@ -188,7 +189,7 @@ def main():
         if step == args.steps or plateau:
             log["stopped"] = step
         (out / "log.json").write_text(json.dumps(log))
-        print(f"step {step}  loss path/member/member right/centre off pred/coarse/final/turn/box/gradient {entry['loss']}  val number {val_number(entry):.4f}  train {entry['train_s']:.0f} s  "
+        print(f"step {step}  loss path/member/member right/centre off pred/coarse/final/turn/box/gradient {entry['loss']}  val number {val_number(entry):.4f}  same on train clips {mean([on_train[k][0] for k in VAL_ON]):.4f}  train {entry['train_s']:.0f} s  "
               f"val {entry['val_s']:.0f} s  data wait {waited:.0f} s  gpu busy {entry['gpu_busy']}%  peak {entry['gpu_peak_gb']} GB\n" + table({args.run: entry["summary"]}), flush=True)
         if "stopped" in log:
             print(f"stopped at step {step}: best val {val_number(best):.4f} at step {best['step']} kept in {out / 'model.pt'}", flush=True)
