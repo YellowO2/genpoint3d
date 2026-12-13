@@ -20,6 +20,7 @@ VAL_ON = ("moving_seen",)
 POINTS = 256
 LR, WEIGHT_DECAY, GRAD_CLIP, WARMUP = 2e-4, 1e-4, 10.0, 100
 GIOU_WEIGHT = 0.2
+OWN_SHARE, POST_LR = 0.5, 0.1
 WORKERS = 8
 
 
@@ -88,7 +89,10 @@ class Model:
             with torch.no_grad(), self.autocast():
                 own = self.net.rollout(*(together[k] for k in CLIP), together["start_position"])
             starts = [starts_from(own["position"][b].float(), own["rotation"][b].float(), together["start_position"][b]) for b in range(len(examples))]
-            together |= {k: torch.stack([s[k] for s in starts]) for k in starts[0]}
+            mine = torch.rand(together["frame_position"].shape[:2], device=self.device) < OWN_SHARE
+            for k in STARTS:
+                x = together[k]
+                together[k] = torch.where(mine.view(*mine.shape, *[1] * (x.dim() - 2)), torch.stack([s[k] for s in starts]).to(x.dtype), x)
         with self.autocast():
             out = self.net(*(together[k] for k in CLIP + STARTS))
         each = []
@@ -171,6 +175,7 @@ def main():
         waited += time.time() - ready
         if step == own_from:
             model.own_poses = True
+            model.schedule.base_lrs = [lr * POST_LR for lr in model.schedule.base_lrs]
         parts.append(model.train_step(examples))
         if model.device.type == "cuda" and step % 10 == 0:
             busy.append(torch.cuda.utilization())
