@@ -1,6 +1,5 @@
 import torch
 from torch import nn
-from torch.utils.checkpoint import checkpoint
 from torchvision.ops import roi_align
 
 from genpoint3d.data.traj_scale import TRAJ_SCALE_DISP
@@ -152,8 +151,7 @@ class Tracker(nn.Module):
         keep = {k: [] for k in ("c", "R", "c_pred", "c_coarse", "box", "mask")}
         for t in range(T):
             maps = [cnn[t], dino[t], ones[t], xyz_map[t]]
-            h, c, R, v, dR, memory, c_pred, c_coarse, box, mask = checkpoint(
-                self.step, t, h, c, R, v, dR, memory, start, maps, context[t], patch_xyz[t], proj[t], focal[t], unit, r, use_reentrant=False)
+            h, c, R, v, dR, memory, c_pred, c_coarse, box, mask = self.step(t, h, c, R, v, dR, memory, start, maps, context[t], patch_xyz[t], proj[t], focal[t], unit, r)
             if t == 0:
                 start = memory
             for k, x in zip(keep, (c, R, c_pred, c_coarse, box, mask.view(S, GRID, GRID))):
