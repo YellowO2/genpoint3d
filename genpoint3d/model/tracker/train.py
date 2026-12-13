@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn.functional as F
+from torchvision.ops import generalized_box_iou_loss
 
 from genpoint3d.data.clips import split, stream
 from genpoint3d.data.traj_scale import TRAJ_SCALE_DISP
@@ -24,14 +25,17 @@ def run(net, batch):
     return carried(out["rotation"], out["position"], batch["anchor"], batch["query_t"]), membership(out["window"], out["mask"], out["none"], batch["query_t"], batch["uv"]), out
 
 
-def losses(paths, member, out, target, weight, slot_of, centres):
+def losses(paths, member, out, target, weight, slot_of, centres, boxes, boxed):
     S = out["position"].shape[2]
     member_loss = F.cross_entropy(member[0], slot_of)
     i = torch.nonzero(slot_of < S)[:, 0]
     path_loss = ((paths[0, :, i, slot_of[i]] - target[0][:, i]).norm(dim=-1) * weight[0][i]).mean()
     off = {k: (out[k][0] - centres[0]).norm(dim=-1).mean() / TRAJ_SCALE_DISP for k in ("predicted", "coarse", "position")}
     right = (member[0].argmax(-1) == slot_of).float().mean()
-    return path_loss + member_loss + off["predicted"] + off["coarse"], (path_loss.item(), member_loss.item(), right.item(), *(x.item() for x in off.values()))
+    box, true_box = out["box"][0][boxed].float(), boxes[boxed]
+    box_loss = (box - true_box).abs().sum(-1).mean() + generalized_box_iou_loss(box, true_box, reduction="mean")
+    loss = path_loss + member_loss + off["predicted"] + off["coarse"] + box_loss
+    return loss, (path_loss.item(), member_loss.item(), right.item(), *(x.item() for x in off.values()), box_loss.item())
 
 
 class Model:
@@ -47,10 +51,10 @@ class Model:
         return torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.device.type == "cuda")
 
     def train_step(self, name):
-        batch, target, weight, slot_of, centres = example(name, POINTS, self.device)
+        batch, target, weight, slot_of, centres, boxes, boxed = example(name, POINTS, self.device)
         with self.autocast():
             paths, member, out = run(self.net, batch)
-        loss, parts = losses(paths, member, out, target, weight, slot_of, centres)
+        loss, parts = losses(paths, member, out, target, weight, slot_of, centres, boxes, boxed)
         loss.backward()
         gradient = torch.nn.utils.clip_grad_norm_(self.net.parameters(), GRAD_CLIP).item()
         self.optimiser.step()
@@ -124,7 +128,7 @@ def main():
         if step == args.steps or step - best["step"] >= 3 * args.eval_every:
             log["stopped"] = step
         (out / "log.json").write_text(json.dumps(log))
-        print(f"step {step}  loss path/member/member right/centre off pred/coarse/final/gradient {entry['loss']}  val number {val_number(entry):.4f}  train {entry['train_s']:.0f} s  "
+        print(f"step {step}  loss path/member/member right/centre off pred/coarse/final/box/gradient {entry['loss']}  val number {val_number(entry):.4f}  train {entry['train_s']:.0f} s  "
               f"val {entry['val_s']:.0f} s\n" + table({args.run: entry["summary"]}), flush=True)
         if "stopped" in log:
             print(f"stopped at step {step}: best val {val_number(best):.4f} at step {best['step']} kept in {out / 'model.pt'}", flush=True)

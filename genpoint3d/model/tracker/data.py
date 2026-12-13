@@ -12,6 +12,7 @@ CACHES = {SCRATCH / "cache" / "kubric_dense_own": SCRATCH / "cache" / "kubric_fr
 DEPTH = ".depth.npy"
 STRIDE = 4
 MIN_RADIUS_M = 0.25
+MIN_BOX_POINTS = 2
 JITTER = 0.1
 
 
@@ -70,16 +71,31 @@ def scene(name, frames=None):
             "context": saved["context"][:T].float(),
             "patch_xyz": p * (RADIUS / p.norm(dim=-1, keepdim=True).clamp_min(1e-6)).clamp(max=1) / unit, "camera": proj,
             "frames": torch.from_numpy(np.load(frames_dir / f"{name}.npy")[:T]), "xyz_map": cell_xyz(depth, proj),
-            "focal": torch.stack([K[:, 0, 0] / hw[1], K[:, 1, 1] / hw[0]], -1)} | objects(saved, T, unit)
+            "focal": torch.stack([K[:, 0, 0] / hw[1], K[:, 1, 1] / hw[0]], -1)} | objects(saved, T, unit, proj)
 
 
-def objects(saved, T, unit):
+def objects(saved, T, unit, camera):
     segment, centre, traj = saved["segment"].long(), saved["centre_metric"][:T].float(), saved["traj_metric"][:T].float()
     ids = segment[segment > 0].unique()
     first = torch.stack([torch.nonzero(segment == k)[0, 0] for k in ids])
     centres = centre[:, first]
     r = torch.stack([(traj[0, segment == k] - centres[0, i]).norm(dim=-1).max() for i, k in enumerate(ids)]).clamp_min(MIN_RADIUS_M)
-    return {"ids": ids, "centres": centres / unit, "start_position": centres[0] / unit, "radius": r / unit}
+    boxes, boxed = tight_boxes(traj / unit, saved["visibility"][:T], segment, ids, camera)
+    return {"ids": ids, "centres": centres / unit, "start_position": centres[0] / unit, "radius": r / unit, "boxes": boxes, "boxed": boxed}
+
+
+def tight_boxes(points, visible, segment, ids, camera):
+    on_image = torch.einsum("tij,tnj->tni", camera[..., :3], points) + camera[:, None, :, 3]
+    uv = on_image[..., :2] / on_image[..., 2:]
+    boxes = torch.zeros(len(visible), len(ids), 4)
+    boxed = torch.zeros(len(visible), len(ids), dtype=torch.bool)
+    for i, k in enumerate(ids):
+        for t in range(len(visible)):
+            seen = uv[t, (segment == k) & visible[t]]
+            if len(seen) >= MIN_BOX_POINTS:
+                boxes[t, i] = torch.cat([seen.amin(0), seen.amax(0)])
+                boxed[t, i] = True
+    return boxes, boxed
 
 
 def near(s, anchor, query_t):
@@ -113,4 +129,5 @@ def example(name, points, device):
     slot_of = torch.full_like(segment, len(s["ids"]))
     for k, o in enumerate(s["ids"].tolist()):
         slot_of[segment == o] = k
-    return batch, target[None].to(device), (weight / weight.mean())[None].to(device), slot_of.to(device), s["centres"][None].to(device)
+    return (batch, target[None].to(device), (weight / weight.mean())[None].to(device), slot_of.to(device), s["centres"][None].to(device),
+            s["boxes"].to(device), s["boxed"].to(device))

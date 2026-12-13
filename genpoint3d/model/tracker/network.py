@@ -8,7 +8,7 @@ from genpoint3d.week14.train.model.BasicEncoder import BasicEncoder
 
 IDENTITY_6D = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
 GRID = 8
-MARGIN = 1.5
+MARGIN = 1.3
 NEAR_M = 0.05
 OUTSIDE = -20.0
 
@@ -54,13 +54,20 @@ def membership(windows, masks, none, query_t, uv):
     return torch.cat([logit, none.expand(N, 1)], -1)[None]
 
 
-def window_around(position, radius, unit, camera, focal):
+def box_around(position, radius, unit, camera, focal, change):
     with exact(position):
         on_image = torch.einsum("ij,sj->si", camera[:, :3], position.float()) + camera[:, 3]
         depth = on_image[:, 2].clamp_min(NEAR_M)
-        centre = on_image[:, :2] / depth[:, None]
-        half = focal[None] * (MARGIN * radius * unit / depth)[:, None]
+        half = focal[None] * (radius * unit / depth)[:, None]
+        change = change.float()
+        centre = on_image[:, :2] / depth[:, None] + change[:, :2] * half
+        half = half * change[:, 2:].exp()
         return torch.cat([centre - half, centre + half], -1)
+
+
+def window_of(box):
+    centre, half = (box[:, :2] + box[:, 2:]) / 2, MARGIN * (box[:, 2:] - box[:, :2]) / 2
+    return torch.cat([centre - half, centre + half], -1)
 
 
 def crop(image, window, size):
@@ -81,6 +88,7 @@ class Tracker(nn.Module):
         self.object_blocks = nn.ModuleList(Block(dim, num_heads, mlp_mult) for _ in range(wide_depth))
         self.wide_blocks = nn.ModuleList(CrossBlock(dim, num_heads, mlp_mult) for _ in range(wide_depth))
         self.coarse_move = zero_init(nn.Linear(dim, 3))
+        self.box_change = zero_init(nn.Linear(dim, 4), almost=False)
         self.cell_proj = nn.Linear(cnn_dim + dino_dim + 1, dim, bias=False)
         self.cell_place_code = FourierEmbedding(3, dim, std=1.0)
         self.window_kind = nn.Parameter(torch.randn(3, dim) * 0.02)
@@ -119,7 +127,8 @@ class Tracker(nn.Module):
         for object_block, wide_block in zip(self.object_blocks, self.wide_blocks):
             token = wide_block(object_block(token[None], None), patches, place)[0]
         coarse = predicted + radius[:, None] * self.coarse_move(self.norm(token)).float()
-        window = window_around(coarse.detach(), radius, unit, camera, focal)
+        box = box_around(coarse.detach(), radius, unit, camera, focal, self.box_change(self.norm(token)))
+        window = window_of(box.detach())
         cnn = self.cnn_cells(image, window)
         dino, inside, xyz = (crop(m, window, GRID).flatten(2).transpose(1, 2) for m in maps)
         cells = self.cell_tokens(cnn, dino, inside, xyz, coarse.detach(), predicted_rotation.detach(), radius)
@@ -142,7 +151,7 @@ class Tracker(nn.Module):
             new_rotation, new_turn, new_move = rotation, last_turn, last_move
         mask = torch.einsum("snd,sd->sn", self.cell_key(cells), self.object_key(out)) / self.dim ** 0.5
         this_window = self.cell_tokens(cnn, dino, inside, xyz, new_position.detach(), new_rotation.detach(), radius)
-        return token, new_position, new_rotation, new_move, new_turn, this_window, predicted, coarse, window, mask
+        return token, new_position, new_rotation, new_move, new_turn, this_window, predicted, coarse, box, window, mask
 
     def forward(self, context, patch_xyz, frames, xyz_map, camera, focal, unit, start_position, radius):
         context, patch_xyz, frames, xyz_map, camera, focal, start_position, radius = (
@@ -154,14 +163,14 @@ class Tracker(nn.Module):
         position, rotation = start_position, torch.eye(3, device=radius.device).expand(S, 3, 3)
         last_move, last_turn = torch.zeros_like(position), rotation
         last_window = first_window = None
-        kept = {k: [] for k in ("position", "rotation", "predicted", "coarse", "window", "mask")}
+        kept = {k: [] for k in ("position", "rotation", "predicted", "coarse", "box", "window", "mask")}
         for frame in range(T):
             maps = [dino[frame], ones[frame], xyz_map[frame]]
-            token, position, rotation, last_move, last_turn, last_window, predicted, coarse, window, mask = self.step(
+            token, position, rotation, last_move, last_turn, last_window, predicted, coarse, box, window, mask = self.step(
                 frame, token, position.detach(), rotation.detach(), last_move.detach(), last_turn.detach(), last_window, first_window, frames[frame], maps,
                 context[frame], patch_xyz[frame], camera[frame], focal[frame], unit, radius)
             if frame == 0:
                 first_window = last_window
-            for k, x in zip(kept, (position, rotation, predicted, coarse, window, mask.view(S, GRID, GRID))):
+            for k, x in zip(kept, (position, rotation, predicted, coarse, box, window, mask.view(S, GRID, GRID))):
                 kept[k].append(x)
         return {k: torch.stack(x)[None] for k, x in kept.items()} | {"none": self.none}
