@@ -97,6 +97,7 @@ Timed jobs. They live only in a session, so the orchestrator sets them again (Cr
 
 - Every night: clean the repo, the workflow files and the machines of anything redundant or outdated by the current design. Also look for any simplification opportunities (result in net less code): avoid overly defensive validations that are already asserted ahead of time or result in acceptable errors downstream, overly generalized functions or small one-time-use helpers, and tests that are redundant or not valuable enough. There may be none; if so, just say so. Think of simplifying any design or code if possible. 
 - Every 3 days: a search agent adds new close projects to references/README.md.
+- Every night: the papers agent reads the day's model code changes and, for each part, names the standard solution people use for that problem, flagging where ours differs without a reason. It reports to the orchestrator; it does not edit code.
 
 ## How to talk to the user (for the main agent)
 
