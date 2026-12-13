@@ -79,12 +79,12 @@ class Model:
 
     def train_step(self, examples):
         examples = [on(x, self.device) for x in examples]
-        for batch, *_ in examples:
-            if self.own_poses:
-                with torch.no_grad(), self.autocast():
-                    own = run(self.net, batch, rollout=True)[2]
-                batch |= {k: x[None] for k, x in starts_from(own["position"][0].float(), own["rotation"][0].float(), batch["start_position"][0]).items()}
         together = collate([batch for batch, *_ in examples])
+        if self.own_poses:
+            with torch.no_grad(), self.autocast():
+                own = self.net.rollout(*(together[k] for k in CLIP), together["start_position"])
+            starts = [starts_from(own["position"][b].float(), own["rotation"][b].float(), together["start_position"][b]) for b in range(len(examples))]
+            together |= {k: torch.stack([s[k] for s in starts]) for k in starts[0]}
         with self.autocast():
             out = self.net(*(together[k] for k in CLIP + STARTS))
         each = []

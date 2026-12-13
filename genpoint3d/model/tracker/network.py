@@ -165,24 +165,23 @@ class Tracker(nn.Module):
         return {k: x.view(B, T, *x.shape[1:]) for k, x in kept.items()} | {"none": self.none}
 
     def rollout(self, context, patch_xyz, cnn, xyz_map, camera, focal, unit, radius, alive, start_position):
-        context, patch_xyz, cnn, xyz_map, camera, focal, radius, alive, position = (
-            x[0] for x in (context, patch_xyz, cnn, xyz_map, camera, focal, radius[:, None], alive[:, None], start_position))
-        maps = self.maps(cnn, context, xyz_map)
-        rotation = torch.eye(3, device=radius.device).expand(len(position), 3, 3)
+        B, T = context.shape[:2]
+        maps = [m.view(B, T, *m.shape[1:]) for m in self.maps(cnn.flatten(0, 1), context.flatten(0, 1), xyz_map.flatten(0, 1))]
+        position = start_position
+        rotation = torch.eye(3, device=radius.device).expand(*position.shape[:2], 3, 3)
         last_move, last_turn = torch.zeros_like(position), rotation
         inputs, kept = [], []
-        for frame in range(len(context)):
+        for frame in range(T):
             remembered = [0] + list(range(max(1, frame - RECENT), frame)) if frame else []
             memory = [torch.cat([inputs[f][layer] for f in remembered], 1) for layer in range(len(self.memory_blocks))] if frame else None
-            now = slice(frame, frame + 1)
-            out, this = self.frames_step(torch.tensor([frame], device=radius.device), position[None], rotation[None], last_move[None], last_turn[None],
-                                         [m[now] for m in maps], context[now], patch_xyz[now], camera[now], focal[now], unit[:, None], radius, alive, memory,
-                                         torch.tensor(remembered, device=radius.device, dtype=torch.long))
+            out, this = self.frames_step(torch.tensor([frame], device=radius.device), position, rotation, last_move, last_turn,
+                                         [m[:, frame] for m in maps], context[:, frame], patch_xyz[:, frame], camera[:, frame], focal[:, frame], unit[:, None],
+                                         radius, alive, memory, torch.tensor(remembered, device=radius.device, dtype=torch.long))
             inputs.append(this)
             kept.append(out)
-            new_position, new_rotation = out["position"][0], out["rotation"][0]
+            new_position, new_rotation = out["position"], out["rotation"]
             if frame:
                 with exact(position):
-                    last_move, last_turn = new_position - position, rotation_of(six_of(new_rotation @ rotation.transpose(1, 2)))
+                    last_move, last_turn = new_position - position, rotation_of(six_of(new_rotation @ rotation.transpose(-1, -2)))
             position, rotation = new_position, new_rotation
-        return {k: torch.cat([o[k] for o in kept])[None] for k in kept[0]} | {"none": self.none}
+        return {k: torch.stack([o[k] for o in kept], 1) for k in kept[0]} | {"none": self.none}
