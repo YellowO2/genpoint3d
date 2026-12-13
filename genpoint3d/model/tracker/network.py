@@ -130,13 +130,17 @@ class Tracker(nn.Module):
             token = read_block(token[:, None], cells)[:, 0]
         out = self.norm(token)
         new_position = coarse + radius[:, None] * self.move(out).float()
-        turn = rotation_of(self.turn(out) + self.identity_6d)
-        with exact(position):
-            new_rotation = rotation_of(six_of(turn @ predicted_rotation))
-            new_turn = rotation_of(six_of(new_rotation @ rotation.transpose(1, 2)))
+        if frame:
+            turn = rotation_of(self.turn(out) + self.identity_6d)
+            with exact(position):
+                new_rotation = rotation_of(six_of(turn @ predicted_rotation))
+                new_turn = rotation_of(six_of(new_rotation @ rotation.transpose(1, 2)))
+            new_move = new_position - position
+        else:
+            new_rotation, new_turn, new_move = rotation, last_turn, last_move
         mask = torch.einsum("snd,sd->sn", self.cell_key(cells), self.object_key(out)) / self.dim ** 0.5
         this_window = self.cell_tokens(cnn, dino, inside, xyz, new_position.detach(), new_rotation.detach(), radius)
-        return token, new_position, new_rotation, new_position - position, new_turn, this_window, predicted, coarse, window, mask
+        return token, new_position, new_rotation, new_move, new_turn, this_window, predicted, coarse, window, mask
 
     def forward(self, context, patch_xyz, frames, xyz_map, camera, focal, unit, start_position, radius):
         context, patch_xyz, frames, xyz_map, camera, focal, start_position, radius = (
