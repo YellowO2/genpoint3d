@@ -41,7 +41,7 @@ Seen point-frames use the official formula, while hidden and future point-frames
 
 ## Agents
 
-The user and the orchestrator design the model. The orchestrator writes the model's code itself, in the conversation, so the user sees every change. Before a training run it shows the user the exact setup in a few lines (the data, how each example starts, the loss, the val check, the stop rule), and starts it once the user agrees.
+The user and the orchestrator design the model. The orchestrator writes the model's code itself, in the conversation, so the user sees every change. Before a training run it shows the user the exact setup in a few lines (the data, the model's inputs and outputs, how each example starts, each loss term, the val check, the stop rule), each naming the standard it copies or saying it is our own, and starts it once the user agrees.
 
 | Agent | Owns | What it is for |
 |---|---|---|
