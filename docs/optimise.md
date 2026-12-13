@@ -83,10 +83,12 @@ x = checkpoint(block, x, use_reentrant=False)
 
 ## Compiler
 
-- [ ] torch.compile: fuses small elementwise ops (norms, GEGLU, RoPE, normalize). The PyTorch 2.0 release measured about 1.5x on average with AMP on an A100 over 163 models. Shapes that change per step (objects, points) cause recompiles: pad them or use dynamic=True.
+- [x] torch.compile: fuses small elementwise ops (norms, GEGLU, RoPE, normalize). The PyTorch 2.0 release measured about 1.5x on average with AMP on an A100 over 163 models. Shapes that change per step (objects, points) cause recompiles: pad them or use dynamic=True. Ours, done (173fd39): each block compiled with dynamic=True; it only paid off after raising the recompile limit (the default 8 was hit by views of different strides, and past it the block silently runs uncompiled). A step 500 -> 263 ms. Check a compiled model by its score, not by output diffs: sharp masks turn bf16 rounding into large diffs at a few edge cells (one clip: 0.9363 compiled, 0.9386 plain).
 
 ```python
-model = torch.compile(model, dynamic=True)
+torch._dynamo.config.recompile_limit = 64
+for block in model.blocks:
+    block.compile(dynamic=True)
 ```
 
 - [ ] CUDA graphs, to cut kernel launch overhead on a small model. Needs fixed shapes.
