@@ -15,6 +15,7 @@ NEAR_M = 0.05
 OUTSIDE = -20.0
 BOX_LOW, BOX_HIGH = -1.0, 2.0
 RECENT = 6
+torch._dynamo.config.recompile_limit = 64
 
 
 def exact(x):
@@ -120,6 +121,8 @@ class Tracker(nn.Module):
         self.move, self.turn = zero_init(nn.Linear(dim, 3)), zero_init(nn.Linear(dim, 6))
         self.object_key, self.cell_key = nn.Linear(dim, dim), nn.Linear(dim, dim)
         self.register_buffer("identity_6d", torch.tensor(IDENTITY_6D))
+        for block in (*self.object_blocks, *self.wide_blocks, *self.memory_blocks, *self.read_blocks, *self.time_blocks, self.cell_place_code, self.place_code):
+            block.compile(dynamic=True)
 
     def maps(self, cnn, context, xyz_map):
         T, side = context.shape[0], int(context.shape[1] ** 0.5)
