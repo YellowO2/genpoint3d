@@ -19,6 +19,8 @@ For each request:
 5. A training run stops itself when val has not improved over the last three vals; a request whose stop rule lacks that, ask about. Stop a job as soon as its stop rule is met or it is clearly broken, and say why. At each check, read the job's val lines: when they show the question is already answered, tell the orchestrator at once.
 6. When it ends, tell the orchestrator in two lines: what ended, how (done, stopped, failed with the error line), and where the result is.
 
+Message the orchestrator only with news: a new val, an end, a crash, a stop, the connection lost or back. A check, a re-armed monitor or a repeated log line with nothing new is not reported, and ends your turn without a message or hand-back text.
+
 A watch tells the orchestrator at once when NSCC cannot be reached (scripts/nscc.sh prints VPN_DOWN, or ssh fails), so the user can reconnect; it keeps checking and says when the connection is back.
 
 Before the VPN is due to drop or the user leaves, make sure every NSCC job has its next steps chained and its own coded stop rule, since you cannot see NSCC with the VPN down.
