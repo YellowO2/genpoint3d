@@ -72,7 +72,7 @@ class Model:
         self.net.load_cnn(cnn)
         self.net.to(self.device)
         self.fixed, self.own_poses = fixed, False
-        self.optimiser = torch.optim.AdamW(self.net.parameters(), lr=LR, weight_decay=0.0 if fixed else WEIGHT_DECAY)
+        self.optimiser = torch.optim.AdamW(self.net.parameters(), lr=LR, weight_decay=0.0 if fixed else WEIGHT_DECAY, fused=self.device.type == "cuda")
         self.schedule = torch.optim.lr_scheduler.LambdaLR(self.optimiser, lambda step: min(1.0, (step + 1) / WARMUP))
 
     def autocast(self):
