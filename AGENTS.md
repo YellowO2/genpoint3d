@@ -25,6 +25,7 @@ The standard test, once for a kept design. Every row names its inputs and its mo
 - Mode: tracking (the whole video given) or forecasting (the last 25% held back). For now, tracking only.
 - The reference: TAPIP3D for tracking, 3D-Fixer at step 5,000 for shape, run by us on the same clips and inputs.
 - Day to day a change is judged on val with true inputs, until the one-clip overfit passes; then with estimated.
+- The one-clip overfit passes when it reaches at least 0.95 of the ceiling (the score with true poses; 0.955 moving seen for the tracker, so about 0.91) and stays there, its training loss still falling. Short of that, or a peak that falls back, is a bug to find before any full run.
 - For a design we would publish: TAPVid-3D minival (150 clips), adding AJ and OA.
 
 Shape is scored by never-seen-side chamfer (all, over 60 px, 20 to 60 px). Tracking is scored by APD by TAPVid-3D, reported as:

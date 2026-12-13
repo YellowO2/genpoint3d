@@ -18,7 +18,8 @@ from genpoint3d.model.tracker.network import Tracker, carried, membership
 INPUT, MODE = "true", "tracking"
 VAL_ON = ("moving_seen",)
 POINTS = 256
-LR, WEIGHT_DECAY, GRAD_CLIP, WARMUP = 2e-4, 1e-4, 1.0, 100
+LR, WEIGHT_DECAY, GRAD_CLIP, WARMUP = 2e-4, 1e-4, 10.0, 100
+GIOU_WEIGHT = 0.2
 WORKERS = 8
 
 
@@ -60,7 +61,7 @@ def losses(paths, member, out, target, weight, slot_of, centres, rotations, boxe
     off = {k: (out[k][0] - centres[0]).norm(dim=-1).mean() / TRAJ_SCALE_DISP for k in ("predicted", "coarse", "position")}
     right = (member[0].argmax(-1) == slot_of).float().mean()
     box, true_box = out["box"][0][boxed].float(), boxes[boxed]
-    box_loss = (box - true_box).abs().sum(-1).mean() + generalized_box_iou_loss(box, true_box, reduction="mean")
+    box_loss = (box - true_box).abs().sum(-1).mean() + GIOU_WEIGHT * generalized_box_iou_loss(box, true_box, reduction="mean")
     turn_loss = (out["rotation"][0].float() - rotations).norm(dim=(-2, -1)).mean()
     loss = path_loss + member_loss + sum(off.values()) + turn_loss + box_loss
     return loss, (path_loss.item(), member_loss.item(), right.item(), *(x.item() for x in off.values()), turn_loss.item(), box_loss.item())
@@ -183,6 +184,7 @@ def main():
         on_train = summary([scored(model, clip, truth, INPUT, False) for clip, truth in stream(train[:len(val)], INPUT, MODE)])
         entry = {"step": step, "clips_seen": step * args.clips, "loss": np.mean(parts, 0).round(4).tolist(), "summary": summary(list(per_clip.values())), "train_summary": on_train, "clips": per_clip,
                  "train_s": trained - started, "data_wait_s": waited, "val_s": time.time() - trained,
+                 "gradient_p90": float(np.percentile([x[-1] for x in parts], 90)), "clipped": float(np.mean([x[-1] > GRAD_CLIP for x in parts])),
                  "gpu_busy": float(np.mean(busy)) if busy else None, "gpu_peak_gb": torch.cuda.max_memory_allocated() / 1e9 if busy else None}
         log["evals"].append(entry)
         parts, started, waited, busy = [], time.time(), 0.0, []
@@ -198,7 +200,7 @@ def main():
         if step == steps or plateau:
             log["stopped"] = step
         (out / "log.json").write_text(json.dumps(log))
-        print(f"step {step}  clips seen {step * args.clips}  learning rate {model.schedule.get_last_lr()[0]:.2e}  loss path/member/member right/centre off pred/coarse/final/turn/box/gradient {entry['loss']}  val number {val_number(entry):.4f}  same on train clips {mean([on_train[k][0] for k in VAL_ON]):.4f}  train {entry['train_s']:.0f} s  "
+        print(f"step {step}  clips seen {step * args.clips}  learning rate {model.schedule.get_last_lr()[0]:.2e}  gradient p90 {entry['gradient_p90']:.2f}, clipped {entry['clipped']:.0%}  loss path/member/member right/centre off pred/coarse/final/turn/box/gradient {entry['loss']}  val number {val_number(entry):.4f}  same on train clips {mean([on_train[k][0] for k in VAL_ON]):.4f}  train {entry['train_s']:.0f} s  "
               f"val {entry['val_s']:.0f} s  data wait {waited:.0f} s  gpu busy {entry['gpu_busy']}%  peak {entry['gpu_peak_gb']} GB\n" + table({args.run: entry["summary"]}), flush=True)
         if "stopped" in log:
             print(f"stopped at step {step}: best val {val_number(best):.4f} at step {best['step']} kept in {out / 'model.pt'}", flush=True)
