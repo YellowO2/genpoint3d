@@ -1,5 +1,8 @@
+from functools import lru_cache
+
 import torch
 from torch import nn
+from torch.nn.attention.flex_attention import create_block_mask
 from torchvision.ops import roi_align
 
 from genpoint3d.data.traj_scale import TRAJ_SCALE_DISP
@@ -84,6 +87,14 @@ def visible(query_frames, key_frames, cells):
     return seen.repeat_interleave(cells, 0).repeat_interleave(cells, 1)
 
 
+@lru_cache
+def recent_cells(frames, cells, kept, device):
+    def allowed(b, h, q, kv):
+        age = q // cells - (kv - kept) // cells
+        return (kv - kept < cells) | ((age >= 0) & (age <= RECENT))
+    return create_block_mask(allowed, None, None, frames * cells, kept + frames * cells, device=device)
+
+
 class Tracker(nn.Module):
     def __init__(self, dim=256, wide_depth=2, narrow_depth=3, num_heads=4, mlp_mult=3, dino_dim=384, cnn_dim=128):
         super().__init__()
@@ -146,8 +157,11 @@ class Tracker(nn.Module):
         T = F // clips
         cells = cells.view(clips, T, S, N, D).transpose(1, 2).reshape(clips * S, T * N, D)
         seen_frames = torch.cat([memory_frames, frames])
-        mask = visible(frames, seen_frames, N)
-        mask = torch.cat([mask.new_ones(len(mask), shape.shape[1]), mask], 1)
+        if memory is None and T > 1:
+            mask = recent_cells(T, N, shape.shape[1], str(cells.device))
+        else:
+            mask = visible(frames, seen_frames, N)
+            mask = torch.cat([mask.new_ones(len(mask), shape.shape[1]), mask], 1)
         time_mask = visible(frames, seen_frames, 1)
         when = self.time_rope(seen_frames[None])
         inputs = []

@@ -2,7 +2,11 @@ import math
 
 import torch
 import torch.nn.functional as F
+from torch.nn.attention.flex_attention import BlockMask, flex_attention
 from torch import nn
+
+
+sparse_attention = torch.compile(flex_attention)
 
 
 def zero_init(layer, almost=True):
@@ -82,7 +86,10 @@ class Attention(nn.Module):
         q, k = F.normalize(q, dim=-1) * s, F.normalize(k, dim=-1) * s
         if theta is not None:
             q, k = apply_rope(q, theta[..., -q.shape[-2]:, :]), apply_rope(k, theta)
-        out = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, scale=1.0)
+        if isinstance(attn_mask, BlockMask):
+            out = sparse_attention(q, k, v, block_mask=attn_mask, scale=1.0)
+        else:
+            out = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, scale=1.0)
         return self.to_out(out.transpose(1, 2).flatten(2))
 
 
