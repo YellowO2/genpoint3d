@@ -1,5 +1,6 @@
 import argparse
 import json
+import math
 import time
 from pathlib import Path
 
@@ -71,8 +72,10 @@ class Model:
         self.net = Tracker()
         self.net.to(self.device)
         self.fixed, self.own_poses = fixed, False
-        self.optimiser = torch.optim.AdamW(self.net.parameters(), lr=LR, weight_decay=0.0 if fixed else WEIGHT_DECAY, fused=self.device.type == "cuda")
-        self.schedule = torch.optim.lr_scheduler.LambdaLR(self.optimiser, lambda step: min(1.0, (step + 1) / WARMUP))
+
+    def trains_for(self, steps):
+        self.optimiser = torch.optim.AdamW(self.net.parameters(), lr=LR, weight_decay=0.0 if self.fixed else WEIGHT_DECAY, fused=self.device.type == "cuda")
+        self.schedule = torch.optim.lr_scheduler.LambdaLR(self.optimiser, lambda step: min(1.0, (step + 1) / WARMUP) * (1 + math.cos(math.pi * step / steps)) / 2)
 
     def autocast(self):
         return torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.device.type == "cuda")
@@ -135,12 +138,15 @@ def main():
     p.add_argument("--train-clips", type=int)
     p.add_argument("--val-clips", type=int)
     p.add_argument("--overfit", help="one Kubric clip to train and val on, for the one-clip overfit")
-    p.add_argument("--steps", type=int, default=100000)
+    p.add_argument("--train-for", type=int, required=True, help="clips seen in all; the learning rate decays to zero over them")
     p.add_argument("--clips", type=int, default=1, help="clips per step")
     p.add_argument("--init", help="a model.pt to start from (warm start)")
-    p.add_argument("--own-from", type=int, help="the step from which each frame starts from its own poses (post-training); by default the first val plateau")
-    p.add_argument("--eval-every", type=int, default=200)
+    p.add_argument("--own-from", type=int, help="clips seen before each frame starts from its own poses (post-training); by default the first val plateau")
+    p.add_argument("--eval-every", type=int, required=True, help="clips seen between vals")
     args = p.parse_args()
+    steps, eval_every = args.train_for // args.clips, args.eval_every // args.clips
+    if steps * args.clips != args.train_for or eval_every * args.clips != args.eval_every:
+        raise SystemExit("--train-for and --eval-every must be whole numbers of steps (multiples of --clips)")
     out = OUTPUTS / args.run
     if out.exists():
         raise SystemExit(f"{out} exists: name the run anew")
@@ -149,15 +155,17 @@ def main():
     print(f"{len(train)} train clips with a cache", flush=True)
     val = train if args.overfit else split(args.data, "val")[:args.val_clips]
     model = Model(fixed=bool(args.overfit))
+    model.trains_for(steps)
     if args.init:
         model.net.load_state_dict(torch.load(args.init, map_location=model.device))
     out.mkdir(parents=True)
-    log = {"run": args.run, "steps": args.steps, "eval_every": args.eval_every, "train_clips": len(train),
-           "overfit": args.overfit, "clips_per_step": args.clips, "init": args.init, "own_from": args.own_from, "train_input": INPUT, "input": INPUT, "mode": MODE, "evals": []}
-    order = np.random.default_rng(SEED).integers(len(train), size=args.steps * args.clips).tolist()
+    own_from = None if args.own_from is None else -(-args.own_from // args.clips)
+    log = {"run": args.run, "train_for": args.train_for, "eval_every": args.eval_every, "train_clips": len(train),
+           "overfit": args.overfit, "clips_per_step": args.clips, "init": args.init, "own_from": own_from, "train_input": INPUT, "input": INPUT, "mode": MODE, "evals": []}
+    order = np.random.default_rng(SEED).integers(len(train), size=args.train_for).tolist()
     loader = torch.utils.data.DataLoader(Examples([p.name for p in train], model.fixed), batch_size=args.clips, sampler=order, collate_fn=list,
                                          num_workers=WORKERS, persistent_workers=True, pin_memory=True)
-    parts, started, best, own_from, waited, busy, ready = [], time.time(), None, args.own_from, 0.0, [], time.time()
+    parts, started, best, waited, busy, ready = [], time.time(), None, 0.0, [], time.time()
     for step, examples in enumerate(loader, 1):
         waited += time.time() - ready
         if step == own_from:
@@ -168,12 +176,12 @@ def main():
         ready = time.time()
         if step == 1:
             print(f"step 1 loss {np.round(parts[0], 4).tolist()}", flush=True)
-        if step % args.eval_every:
+        if step % eval_every:
             continue
         trained = time.time()
         per_clip = {clip.name: scored(model, clip, truth, INPUT, False) for clip, truth in stream(val, INPUT, MODE)}
         on_train = summary([scored(model, clip, truth, INPUT, False) for clip, truth in stream(train[:len(val)], INPUT, MODE)])
-        entry = {"step": step, "loss": np.mean(parts, 0).round(4).tolist(), "summary": summary(list(per_clip.values())), "train_summary": on_train, "clips": per_clip,
+        entry = {"step": step, "clips_seen": step * args.clips, "loss": np.mean(parts, 0).round(4).tolist(), "summary": summary(list(per_clip.values())), "train_summary": on_train, "clips": per_clip,
                  "train_s": trained - started, "data_wait_s": waited, "val_s": time.time() - trained,
                  "gpu_busy": float(np.mean(busy)) if busy else None, "gpu_peak_gb": torch.cuda.max_memory_allocated() / 1e9 if busy else None}
         log["evals"].append(entry)
@@ -182,15 +190,15 @@ def main():
             best = entry
             torch.save(model.net.state_dict(), out / "model.pt")
         log["best_step"] = best["step"]
-        plateau = step - max(best["step"], own_from or 0) >= 3 * args.eval_every
+        plateau = step - max(best["step"], own_from or 0) >= 3 * eval_every
         if plateau and own_from is None:
             own_from, plateau = step + 1, False
             log["own_from"] = own_from
             print(f"val plateau: post-training from step {own_from}", flush=True)
-        if step == args.steps or plateau:
+        if step == steps or plateau:
             log["stopped"] = step
         (out / "log.json").write_text(json.dumps(log))
-        print(f"step {step}  loss path/member/member right/centre off pred/coarse/final/turn/box/gradient {entry['loss']}  val number {val_number(entry):.4f}  same on train clips {mean([on_train[k][0] for k in VAL_ON]):.4f}  train {entry['train_s']:.0f} s  "
+        print(f"step {step}  clips seen {step * args.clips}  learning rate {model.schedule.get_last_lr()[0]:.2e}  loss path/member/member right/centre off pred/coarse/final/turn/box/gradient {entry['loss']}  val number {val_number(entry):.4f}  same on train clips {mean([on_train[k][0] for k in VAL_ON]):.4f}  train {entry['train_s']:.0f} s  "
               f"val {entry['val_s']:.0f} s  data wait {waited:.0f} s  gpu busy {entry['gpu_busy']}%  peak {entry['gpu_peak_gb']} GB\n" + table({args.run: entry["summary"]}), flush=True)
         if "stopped" in log:
             print(f"stopped at step {step}: best val {val_number(best):.4f} at step {best['step']} kept in {out / 'model.pt'}", flush=True)
