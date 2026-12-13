@@ -6,67 +6,40 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn.functional as F
-from scipy.optimize import linear_sum_assignment
 
 from genpoint3d.data.clips import split, stream
 from genpoint3d.data.traj_scale import TRAJ_SCALE_DISP
 from genpoint3d.evaluate.score import OUTPUTS, SEED, mean, scored, seed_everything, summary, table
 from genpoint3d.model.tracker.data import DEPTH, STRIDE, cached, cell_depth, clip_inputs, example, near, point_inputs, scene
-from genpoint3d.model.tracker.network import Slots, carried, membership
+from genpoint3d.model.tracker.network import Tracker, carried, membership
 
 INPUT, MODE = "true", "tracking"
 VAL_ON = ("moving_seen",)
 POINTS = 256
-WINDOW, OVERLAP = 16, 4
 LR, WEIGHT_DECAY, GRAD_CLIP, WARMUP = 2e-4, 1e-4, 20.0, 100
 
 
-def windows(T):
-    if not 0 <= OVERLAP < WINDOW:
-        raise ValueError(f"windows need 0 <= overlap < window, got {OVERLAP} and {WINDOW}")
-    if WINDOW >= T:
-        return [(0, T)]
-    starts = list(range(0, T - WINDOW, WINDOW - OVERLAP)) + [T - WINDOW]
-    return [(s, s + WINDOW) for s in starts]
-
-
 def run(net, batch):
-    R, c, mask, objectness = net(batch["context"], batch["patch_xyz"], windows(batch["context"].shape[1]))
-    return carried(R, c, batch["anchor"], batch["query_t"]), membership(mask, batch["query_t"], batch["grid"]), objectness
+    out = net(*(batch[k] for k in ("context", "patch_xyz", "frames", "xyz_map", "proj", "focal", "unit", "c0", "r")))
+    return carried(out["R"], out["c"], batch["anchor"], batch["query_t"]), membership(out["box"], out["mask"], out["none"], batch["query_t"], batch["uv"]), out
 
 
-def matched(paths, member, target, weight, segment):
-    objects = segment[segment > 0].unique()
-    log_member = member[0].log_softmax(-1)
-    error = ((paths[0] - target[0][:, :, None]).norm(dim=-1).mean(0) * weight[0][:, None])
-    of = segment[:, None] == objects[None]
-    count = of.sum(0).clamp_min(1)
-    cost = -(log_member[:, :-1].T @ of.float()) / count + (error.T @ of.float()) / count
-    slots, chosen = linear_sum_assignment(cost.detach().cpu().numpy())
-    return objects[torch.from_numpy(chosen).to(segment.device)], torch.from_numpy(slots).to(segment.device)
-
-
-def losses(paths, member, objectness, target, weight, segment):
-    objects, slots = matched(paths, member, target, weight, segment)
-    S = objectness.shape[1]
-    slot_of = torch.full_like(segment, S)
-    for o, s in zip(objects.tolist(), slots.tolist()):
-        slot_of[segment == o] = s
-    on = slot_of < S
+def losses(paths, member, out, target, weight, slot_of, centres):
+    S = out["c"].shape[2]
     member_loss = F.cross_entropy(member[0], slot_of)
-    i = torch.nonzero(on)[:, 0]
-    path_loss = ((paths[0, :, i, slot_of[i]] - target[0][:, i]).norm(dim=-1) * weight[0][i]).mean() if len(i) else paths.sum() * 0
-    is_object = torch.zeros(S, device=segment.device)
-    is_object[slots] = 1.0
-    object_loss = F.binary_cross_entropy_with_logits(objectness[0], is_object)
+    i = torch.nonzero(slot_of < S)[:, 0]
+    path_loss = ((paths[0, :, i, slot_of[i]] - target[0][:, i]).norm(dim=-1) * weight[0][i]).mean()
+    off = {k: (out[k][0] - centres[0]).norm(dim=-1).mean() / TRAJ_SCALE_DISP for k in ("c_pred", "c_coarse", "c")}
     right = (member[0].argmax(-1) == slot_of).float().mean()
-    return path_loss + member_loss + object_loss, (path_loss.item(), member_loss.item(), object_loss.item(), right.item())
+    return path_loss + member_loss + off["c_coarse"], (path_loss.item(), member_loss.item(), right.item(), *(x.item() for x in off.values()))
 
 
 class Model:
-    def __init__(self):
+    def __init__(self, cnn):
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        self.net = Slots().to(self.device)
+        self.net = Tracker()
+        self.net.load_cnn(cnn)
+        self.net.to(self.device)
         self.optimiser = torch.optim.AdamW(self.net.parameters(), lr=LR, weight_decay=WEIGHT_DECAY)
         self.schedule = torch.optim.lr_scheduler.LambdaLR(self.optimiser, lambda step: min(1.0, (step + 1) / WARMUP))
 
@@ -74,10 +47,10 @@ class Model:
         return torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.device.type == "cuda")
 
     def train_step(self, name):
-        batch, target, weight, segment = example(name, POINTS, self.device)
+        batch, target, weight, slot_of, centres = example(name, POINTS, self.device)
         with self.autocast():
-            paths, member, objectness = run(self.net, batch)
-        loss, parts = losses(paths, member, objectness, target, weight, segment)
+            paths, member, out = run(self.net, batch)
+        loss, parts = losses(paths, member, out, target, weight, slot_of, centres)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(self.net.parameters(), GRAD_CLIP)
         self.optimiser.step()
@@ -114,6 +87,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--run", required=True)
     p.add_argument("--data", required=True)
+    p.add_argument("--cnn", required=True, help="TAPIP3D's CNN (genpoint3d/external/tapip3d/extract_finder.py)")
     p.add_argument("--train-clips", type=int)
     p.add_argument("--val-clips", type=int)
     p.add_argument("--overfit", help="one Kubric clip to train and val on, for the one-clip overfit")
@@ -127,9 +101,9 @@ def main():
     train = [Path(args.data) / "kubric" / args.overfit] if args.overfit else [p for p in split(args.data, "train") if cached(p.name)][:args.train_clips]
     print(f"{len(train)} train clips with a cache", flush=True)
     val = train if args.overfit else split(args.data, "val")[:args.val_clips]
-    model = Model()
+    model = Model(args.cnn)
     out.mkdir(parents=True)
-    log = {"run": args.run, "window": WINDOW, "overlap": OVERLAP, "steps": args.steps, "eval_every": args.eval_every, "train_clips": len(train),
+    log = {"run": args.run, "steps": args.steps, "eval_every": args.eval_every, "train_clips": len(train),
            "overfit": args.overfit, "train_input": INPUT, "input": INPUT, "mode": MODE, "evals": []}
     order = np.random.default_rng(SEED).integers(len(train), size=args.steps)
     parts, started, best = [], time.time(), None
@@ -150,7 +124,7 @@ def main():
         if step == args.steps or step - best["step"] >= 3 * args.eval_every:
             log["stopped"] = step
         (out / "log.json").write_text(json.dumps(log))
-        print(f"step {step}  loss path/member/object/member right {entry['loss']}  val number {val_number(entry):.4f}  train {entry['train_s']:.0f} s  "
+        print(f"step {step}  loss path/member/member right/centre off pred/coarse/final {entry['loss']}  val number {val_number(entry):.4f}  train {entry['train_s']:.0f} s  "
               f"val {entry['val_s']:.0f} s\n" + table({args.run: entry["summary"]}), flush=True)
         if "stopped" in log:
             print(f"stopped at step {step}: best val {val_number(best):.4f} at step {best['step']} kept in {out / 'model.pt'}", flush=True)

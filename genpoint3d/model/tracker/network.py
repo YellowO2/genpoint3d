@@ -1,21 +1,40 @@
-import math
-
 import torch
 from torch import nn
+from torch.utils.checkpoint import checkpoint
+from torchvision.ops import roi_align
 
 from genpoint3d.data.traj_scale import TRAJ_SCALE_DISP
-from genpoint3d.model.tracker.layers import Block, CrossBlock, FourierEmbedding, RMSNorm, RoPE, zero_init
+from genpoint3d.model.tracker.layers import Block, CrossBlock, FourierEmbedding, RMSNorm, zero_init
+from genpoint3d.week14.train.model.BasicEncoder import BasicEncoder
 
 IDENTITY_6D = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+GRID = 16
+MARGIN = 1.5
+NEAR_M = 0.05
+OUTSIDE = -1e4
+
+
+def exact(x):
+    return torch.autocast(x.device.type, enabled=False)
 
 
 def rotation(six):
+    six = six.float()
     a = nn.functional.normalize(six[..., :3], dim=-1)
     b = nn.functional.normalize(six[..., 3:] - (a * six[..., 3:]).sum(-1, keepdim=True) * a, dim=-1)
     return torch.stack([a, b, torch.cross(a, b, dim=-1)], -1)
 
 
+def six_of(R):
+    return torch.cat([R[..., :, 0], R[..., :, 1]], -1)
+
+
 def carried(R, c, anchor, query_t):
+    with exact(R):
+        return carried_exact(R.float(), c.float(), anchor.float(), query_t)
+
+
+def carried_exact(R, c, anchor, query_t):
     B, T, S = R.shape[:3]
     N = anchor.shape[1]
     Rq = R.gather(1, query_t[:, :, None, None, None].expand(B, N, S, 3, 3))
@@ -25,56 +44,117 @@ def carried(R, c, anchor, query_t):
     return (world - anchor[:, None, :, None]) / TRAJ_SCALE_DISP
 
 
-def membership(mask, query_t, grid):
-    B, T, P, K = mask.shape
-    N, g = query_t.shape[1], math.isqrt(P)
-    at = mask.gather(1, query_t[:, :, None, None].expand(B, N, P, K)).permute(0, 1, 3, 2).reshape(B * N, K, g, g)
-    return nn.functional.grid_sample(at, grid.reshape(B * N, 1, 1, 2), padding_mode="border", align_corners=False).view(B, N, K)
+def membership(boxes, masks, none, query_t, uv):
+    N, S = query_t.shape[1], boxes.shape[2]
+    box, mask = boxes[0, query_t[0]], masks[0, query_t[0]]
+    lo, hi = box[..., :2], box[..., 2:]
+    inside = ((uv[0, :, None] >= lo) & (uv[0, :, None] <= hi)).all(-1)
+    at = ((uv[0, :, None] - lo) / (hi - lo) * 2 - 1).reshape(N * S, 1, 1, 2)
+    logit = nn.functional.grid_sample(mask.reshape(N * S, 1, GRID, GRID), at, align_corners=False).view(N, S)
+    logit = torch.where(inside, logit, torch.full_like(logit, OUTSIDE))
+    return torch.cat([logit, none.expand(N, 1)], -1)[None]
 
 
-class Slots(nn.Module):
-    def __init__(self, slots=24, dim=256, depth=6, num_heads=4, mlp_mult=3, feat_dim=384):
+def windows(c, r, unit, proj, focal):
+    with exact(c):
+        return windows_exact(c.float(), r, unit, proj, focal)
+
+
+def windows_exact(c, r, unit, proj, focal):
+    x = torch.einsum("ij,sj->si", proj[:, :3], c) + proj[:, 3]
+    z = x[:, 2].clamp_min(NEAR_M)
+    half = focal[None] * (MARGIN * r * unit / z)[:, None]
+    return torch.cat([x[:, :2] / z[:, None] - half, x[:, :2] / z[:, None] + half], -1)
+
+
+class Tracker(nn.Module):
+    def __init__(self, dim=256, wide_depth=2, narrow_depth=3, num_heads=4, mlp_mult=3, dino_dim=384, cnn_dim=128):
         super().__init__()
         self.dim = dim
-        self.queries = nn.Parameter(torch.randn(slots, dim) * 0.02)
-        self.frame_proj = nn.Linear(feat_dim, dim, bias=False)
+        self.cnn = BasicEncoder(cnn_dim).requires_grad_(False)
+        self.start = nn.Parameter(torch.randn(dim) * 0.02)
+        self.feedback = nn.Linear(9, dim)
+        self.predict_move, self.predict_turn = zero_init(nn.Linear(dim, 3)), zero_init(nn.Linear(dim, 6))
+        self.patch_proj = nn.Linear(dino_dim, dim, bias=False)
         self.patch_pos = FourierEmbedding(3, dim)
-        self.temporal_blocks = nn.ModuleList(Block(dim, num_heads, mlp_mult) for _ in range(depth))
-        self.spatial_blocks = nn.ModuleList(Block(dim, num_heads, mlp_mult) for _ in range(depth))
-        self.cross_blocks = nn.ModuleList(CrossBlock(dim, num_heads, mlp_mult) for _ in range(depth))
-        self.time_rope = RoPE(dim // num_heads, num_heads, n_axes=1)
+        self.slot_blocks = nn.ModuleList(Block(dim, num_heads, mlp_mult) for _ in range(wide_depth))
+        self.wide_blocks = nn.ModuleList(CrossBlock(dim, num_heads, mlp_mult) for _ in range(wide_depth))
+        self.coarse = zero_init(nn.Linear(dim, 3))
+        self.cell_proj = nn.Linear(cnn_dim + dino_dim + 1, dim, bias=False)
+        self.cell_pos = FourierEmbedding(3, dim, std=1.0)
+        self.memory_kind = nn.Parameter(torch.randn(3, dim) * 0.02)
+        self.match_blocks = nn.ModuleList(CrossBlock(dim, num_heads, mlp_mult) for _ in range(narrow_depth))
+        self.read_blocks = nn.ModuleList(CrossBlock(dim, num_heads, mlp_mult) for _ in range(narrow_depth))
         self.out_norm = RMSNorm(dim)
-        self.turn = zero_init(nn.Linear(dim, 6))
-        self.register_buffer("turn_start", torch.tensor(IDENTITY_6D))
-        self.move = zero_init(nn.Linear(dim, 3))
-        self.objectness = nn.Linear(dim, 1)
-        self.slot_key = nn.Linear(dim, dim)
-        self.patch_key = nn.Linear(dim, dim)
+        self.move, self.turn = zero_init(nn.Linear(dim, 3)), zero_init(nn.Linear(dim, 6))
+        self.slot_key, self.cell_key = nn.Linear(dim, dim), nn.Linear(dim, dim)
         self.none = nn.Parameter(torch.zeros(()))
+        self.register_buffer("identity_6d", torch.tensor(IDENTITY_6D))
 
-    def window(self, h, frames, start):
-        B, T, S, _ = h.shape
-        frames = frames.reshape(B * T, -1, self.dim)
-        theta = self.time_rope(torch.arange(start, start + T, device=h.device, dtype=h.dtype)[None, :, None].expand(B * S, T, 1) / 16)
-        for temporal, spatial, cross in zip(self.temporal_blocks, self.spatial_blocks, self.cross_blocks):
-            h = temporal(h.permute(0, 2, 1, 3).reshape(B * S, T, -1), theta)
-            h = spatial(h.view(B, S, T, -1).permute(0, 2, 1, 3).reshape(B * T, S, -1), None)
-            h = cross(h, frames).view(B, T, S, -1)
-        return h
+    def load_cnn(self, path):
+        self.cnn.load_state_dict({k[len("fnet."):]: v for k, v in torch.load(path, map_location="cpu").items() if k.startswith("fnet.")})
 
-    def forward(self, context, patch_xyz, spans):
-        B, T = context.shape[:2]
-        frames = self.frame_proj(context) + self.patch_pos(patch_xyz).to(context.dtype)
-        h = torch.empty(B, T, self.queries.shape[0], self.dim, device=context.device)
-        carry = self.queries[None].expand(B, -1, -1)
-        for start, end in spans:
-            out = self.window(carry[:, None].expand(-1, end - start, -1, -1), frames[:, start:end], start)
-            h = torch.cat([h[:, :start], out.to(h.dtype), h[:, end:]], 1)
-            carry = out[:, -1]
-        h = self.out_norm(h)
-        with torch.autocast(device_type=h.device.type, enabled=False):
-            R = rotation(self.turn(h).float() + self.turn_start)
-            c = self.move(h).float() * TRAJ_SCALE_DISP
-            mask = torch.einsum("btpd,btsd->btps", self.patch_key(frames.float()), self.slot_key(h.float())) / self.dim ** 0.5
-            mask = torch.cat([mask, self.none.expand(*mask.shape[:3], 1)], -1)
-            return R, c, mask, self.objectness(h.mean(1)).float()[..., 0]
+    @torch.no_grad()
+    def cnn_maps(self, frames):
+        return torch.stack([self.cnn(f[None].permute(0, 3, 1, 2).float() / 127.5 - 1.0)[0] for f in frames])
+
+    def cells(self, maps, box):
+        rois = torch.cat([torch.zeros_like(box[:, :1]), box], -1)
+        return [roi_align(m[None].float(), rois * rois.new_tensor([1, m.shape[-1], m.shape[-2], m.shape[-1], m.shape[-2]]), GRID,
+                          aligned=True).flatten(2).transpose(1, 2) for m in maps]
+
+    def cell_tokens(self, cnn, dino, inside, xyz, c, R, r):
+        with exact(c):
+            local = torch.einsum("sji,snj->sni", R.float(), xyz.float() - c.float()[:, None]) / r[:, None, None]
+        return self.cell_proj(torch.cat([cnn, dino, inside], -1)) + self.cell_pos(local)
+
+    def step(self, t, h, c, R, v, dR, memory, start, maps, context, patch_xyz, proj, focal, unit, r):
+        if t:
+            h = h + self.feedback(torch.cat([v / r[:, None], six_of(dR)], -1))
+            c_pred = c + v + r[:, None] * self.predict_move(h).float()
+            turn = rotation(self.predict_turn(h) + self.identity_6d)
+            with exact(c):
+                R_pred = turn @ dR @ R
+        else:
+            c_pred, R_pred = c, R
+        patches = self.patch_proj(context)[None] + self.patch_pos(patch_xyz[None] - c_pred[:, None])
+        for slot_block, wide_block in zip(self.slot_blocks, self.wide_blocks):
+            h = slot_block(h[None], None)[0]
+            h = wide_block(h[:, None], patches)[:, 0]
+        c_coarse = c_pred + r[:, None] * self.coarse(h).float()
+        box = windows(c_coarse.detach(), r, unit, proj, focal)
+        f_cnn, f_dino, f_in, f_xyz = self.cells(maps, box)
+        now = self.cell_tokens(f_cnn, f_dino, f_in, f_xyz, c_coarse.detach(), R_pred.detach(), r)
+        seen = now + self.memory_kind[2] if t == 0 else torch.cat([start + self.memory_kind[0], memory + self.memory_kind[1]], 1)
+        for match_block, read_block in zip(self.match_blocks, self.read_blocks):
+            now = match_block(now, seen)
+            h = read_block(h[:, None], now)[:, 0]
+        out = self.out_norm(h)
+        c_new = c_coarse + r[:, None] * self.move(out).float()
+        turn = rotation(self.turn(out) + self.identity_6d)
+        with exact(c):
+            R_new, dR = turn @ R_pred, turn @ R_pred @ R.transpose(1, 2)
+        mask = torch.einsum("snd,sd->sn", self.cell_key(now), self.slot_key(out)) / self.dim ** 0.5
+        held = self.cell_tokens(f_cnn, f_dino, f_in, f_xyz, c_new.detach(), R_new.detach(), r)
+        return h, c_new, R_new, c_new - c, dR, held, c_pred, c_coarse, box, mask
+
+    def forward(self, context, patch_xyz, frames, xyz_map, proj, focal, unit, c0, r):
+        context, patch_xyz, frames, xyz_map, proj, focal, c0, r = (x[0] for x in (context, patch_xyz, frames, xyz_map, proj, focal, c0, r))
+        T, S, g = context.shape[0], c0.shape[0], int(context.shape[1] ** 0.5)
+        cnn = self.cnn_maps(frames)
+        dino = context.transpose(1, 2).reshape(T, -1, g, g)
+        ones = torch.ones_like(xyz_map[:, :1])
+        h = self.start.expand(S, -1)
+        c, R = c0, torch.eye(3, device=c0.device).expand(S, 3, 3)
+        v, dR = torch.zeros_like(c0), R
+        memory = start = torch.zeros(S, GRID * GRID, self.dim, device=c0.device)
+        keep = {k: [] for k in ("c", "R", "c_pred", "c_coarse", "box", "mask")}
+        for t in range(T):
+            maps = [cnn[t], dino[t], ones[t], xyz_map[t]]
+            h, c, R, v, dR, memory, c_pred, c_coarse, box, mask = checkpoint(
+                self.step, t, h, c, R, v, dR, memory, start, maps, context[t], patch_xyz[t], proj[t], focal[t], unit, r, use_reentrant=False)
+            if t == 0:
+                start = memory
+            for k, x in zip(keep, (c, R, c_pred, c_coarse, box, mask.view(S, GRID, GRID))):
+                keep[k].append(x)
+        return {k: torch.stack(x)[None] for k, x in keep.items()} | {"none": self.none}

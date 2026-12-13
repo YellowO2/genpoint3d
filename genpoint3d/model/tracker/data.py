@@ -4,13 +4,15 @@ import numpy as np
 import torch
 
 from genpoint3d.data.traj_scale import MATCH_SPREAD, RADIUS, REACH, TRAJ_SCALE_DISP
-from genpoint3d.evaluate.score import STATIC_M, transform
+from genpoint3d.evaluate.score import transform
 
 SCRATCH = Path.home() / "scratch"
 CACHES = {SCRATCH / "cache" / "kubric_dense_own": SCRATCH / "cache" / "kubric_frames384",
           SCRATCH / "cache" / "kubric_more_dense_own": SCRATCH / "cache" / "kubric_more_frames384"}
 DEPTH = ".depth.npy"
 STRIDE = 4
+MIN_RADIUS_M = 0.25
+JITTER = 0.1
 
 
 def frame_spread(first):
@@ -66,7 +68,18 @@ def scene(name, frames=None):
     p = saved["patch_xyz"][:T].float()
     return {"name": name, "saved": saved, "unit": unit, "hw": hw, "K": K, "E": E, "frames_dir": frames_dir,
             "context": saved["context"][:T].float(),
-            "patch_xyz": p * (RADIUS / p.norm(dim=-1, keepdim=True).clamp_min(1e-6)).clamp(max=1) / unit, "proj": proj}
+            "patch_xyz": p * (RADIUS / p.norm(dim=-1, keepdim=True).clamp_min(1e-6)).clamp(max=1) / unit, "proj": proj,
+            "frames": torch.from_numpy(np.load(frames_dir / f"{name}.npy")[:T]), "xyz_map": cell_xyz(depth, proj),
+            "focal": torch.stack([K[:, 0, 0] / hw[1], K[:, 1, 1] / hw[0]], -1)} | objects(saved, T, unit)
+
+
+def objects(saved, T, unit):
+    segment, centre, traj = saved["segment"].long(), saved["centre_metric"][:T].float(), saved["traj_metric"][:T].float()
+    ids = segment[segment > 0].unique()
+    first = torch.stack([torch.nonzero(segment == k)[0, 0] for k in ids])
+    centres = centre[:, first]
+    r = torch.stack([(traj[0, segment == k] - centres[0, i]).norm(dim=-1).max() for i, k in enumerate(ids)]).clamp_min(MIN_RADIUS_M)
+    return {"ids": ids, "centres": centres / unit, "c0": centres[0] / unit, "r": r / unit}
 
 
 def near(s, anchor, query_t):
@@ -74,13 +87,13 @@ def near(s, anchor, query_t):
 
 
 def clip_inputs(s, device):
-    return {k: s[k][None].to(device) for k in ("context", "patch_xyz", "proj")}
+    return {k: s[k][None].to(device) for k in ("context", "patch_xyz", "frames", "xyz_map", "proj", "focal", "c0", "r")} | {"unit": float(s["unit"])}
 
 
 def point_inputs(s, anchor, query_t, query_uv, device):
     H, W = s["hw"]
     return {"anchor": (anchor / s["unit"])[None].to(device), "query_t": query_t[None].to(device),
-            "grid": ((query_uv.float() + 0.5) / torch.tensor([W, H]) * 2 - 1)[None].to(device)}
+            "uv": ((query_uv.float() + 0.5) / torch.tensor([W, H]))[None].to(device)}
 
 
 def example(name, points, device):
@@ -90,11 +103,14 @@ def example(name, points, device):
     query_t = saved["query_t"].long()
     i = torch.nonzero(near(s, anchor, query_t))[:, 0]
     i = i[torch.randperm(len(i))[:points]]
+    s["c0"] = s["c0"] + torch.randn_like(s["c0"]) * JITTER * s["r"][:, None]
+    s["r"] = s["r"] * torch.empty_like(s["r"]).uniform_(-JITTER, JITTER).exp()
     batch = clip_inputs(s, device) | point_inputs(s, anchor[i], query_t[i], saved["query_uv"][i], device)
     target = (traj[:, i] - anchor[i]) / s["unit"] / TRAJ_SCALE_DISP
     z = transform(anchor[i, None], s["E"][query_t[i]])[:, 0, 2].clamp_min(0.1)
     weight = (s["K"][query_t[i], 0, 0] * s["K"][query_t[i], 1, 1]).sqrt() / z
     segment = saved["segment"][i].long()
-    moves = torch.zeros(int(segment.max()) + 1, dtype=torch.bool)
-    moves[segment[(traj[:, i] - anchor[i]).norm(dim=-1).amax(0) > STATIC_M]] = True
-    return batch, target[None].to(device), (weight / weight.mean())[None].to(device), torch.where(moves[segment], segment, 0).to(device)
+    slot_of = torch.full_like(segment, len(s["ids"]))
+    for k, o in enumerate(s["ids"].tolist()):
+        slot_of[segment == o] = k
+    return batch, target[None].to(device), (weight / weight.mean())[None].to(device), slot_of.to(device), s["centres"][None].to(device)
