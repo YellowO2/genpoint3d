@@ -11,7 +11,7 @@ IDENTITY_6D = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
 GRID = 16
 MARGIN = 1.5
 NEAR_M = 0.05
-OUTSIDE = -1e4
+OUTSIDE = -20.0
 
 
 def exact(x):
@@ -111,17 +111,17 @@ class Tracker(nn.Module):
     def step(self, t, h, c, R, v, dR, memory, start, maps, context, patch_xyz, proj, focal, unit, r):
         if t:
             h = h + self.feedback(torch.cat([v / r[:, None], six_of(dR)], -1))
-            c_pred = c + v + r[:, None] * self.predict_move(h).float()
-            turn = rotation(self.predict_turn(h) + self.identity_6d)
+            c_pred = c + v + r[:, None] * self.predict_move(self.out_norm(h)).float()
+            turn = rotation(self.predict_turn(self.out_norm(h)) + self.identity_6d)
             with exact(c):
-                R_pred = turn @ dR @ R
+                R_pred = rotation(six_of(turn @ dR @ R))
         else:
             c_pred, R_pred = c, R
         patches = self.patch_proj(context)[None] + self.patch_pos(patch_xyz[None] - c_pred[:, None])
         for slot_block, wide_block in zip(self.slot_blocks, self.wide_blocks):
             h = slot_block(h[None], None)[0]
             h = wide_block(h[:, None], patches)[:, 0]
-        c_coarse = c_pred + r[:, None] * self.coarse(h).float()
+        c_coarse = c_pred + r[:, None] * self.coarse(self.out_norm(h)).float()
         box = windows(c_coarse.detach(), r, unit, proj, focal)
         f_cnn, f_dino, f_in, f_xyz = self.cells(maps, box)
         now = self.cell_tokens(f_cnn, f_dino, f_in, f_xyz, c_coarse.detach(), R_pred.detach(), r)
@@ -133,7 +133,8 @@ class Tracker(nn.Module):
         c_new = c_coarse + r[:, None] * self.move(out).float()
         turn = rotation(self.turn(out) + self.identity_6d)
         with exact(c):
-            R_new, dR = turn @ R_pred, turn @ R_pred @ R.transpose(1, 2)
+            R_new = rotation(six_of(turn @ R_pred))
+            dR = rotation(six_of(R_new @ R.transpose(1, 2)))
         mask = torch.einsum("snd,sd->sn", self.cell_key(now), self.slot_key(out)) / self.dim ** 0.5
         held = self.cell_tokens(f_cnn, f_dino, f_in, f_xyz, c_new.detach(), R_new.detach(), r)
         return h, c_new, R_new, c_new - c, dR, held, c_pred, c_coarse, box, mask
