@@ -14,7 +14,7 @@ from genpoint3d.data.kubric_models import FINE, poses, shape
 from genpoint3d.model.tracker.data import CACHES, CNN, STRIDE
 
 SURFACE, LABELS = ".surface.npy", ".labels.npy"
-SURFACE_POINTS, CHECK_POINTS = 2048, 200_000
+SURFACE_POINTS, NEAREST_TRIANGLES = 2048, 16
 PIXEL_SHIFTS, FRAME_SHIFTS = (-0.5, 0.0, 0.5), (-1, 0, 1)
 PIXEL_SHIFT = 0.0
 CENTRE_M, OFF_MESH_M = 0.001, 0.002
@@ -24,6 +24,12 @@ CENTRE_M, OFF_MESH_M = 0.001, 0.002
 def true_mesh(asset, size, gso):
     corners, walls = shape(asset, Path(gso), size, FINE)
     return trimesh.Trimesh(corners, np.array(walls), process=False)
+
+
+def mesh_distance(mesh, points):
+    near = cKDTree(mesh.triangles_center).query(points, k=min(NEAREST_TRIANGLES, len(mesh.faces)))[1].reshape(len(points), -1)
+    closest = trimesh.triangles.closest_point(mesh.triangles[near].reshape(-1, 3, 3), np.repeat(points, near.shape[1], 0))
+    return np.linalg.norm(closest.reshape(len(points), -1, 3) - points[:, None], axis=2).min(1)
 
 
 def movi_index(fraction, side, shift):
@@ -36,7 +42,7 @@ def surfaces(name, saved, twin, gso):
     K = len(twin["asset"])
     if segment.max() > K:
         raise ValueError(f"{name}: segment id {segment.max()} but the twin has {K} objects")
-    surface, on_mesh, floor = np.zeros((K, SURFACE_POINTS, 3), np.float32), {}, {}
+    surface, on_mesh = np.zeros((K, SURFACE_POINTS, 3), np.float32), {}
     for k in range(1, K + 1):
         mesh = true_mesh(str(twin["asset"][k - 1]), float(twin["scale"][k - 1]), gso)
         rotation = turn[k - 1, 0]
@@ -47,10 +53,8 @@ def surfaces(name, saved, twin, gso):
             off = np.linalg.norm(centre - place[k - 1, 0])
             if off > CENTRE_M:
                 raise ValueError(f"{name}: object {k}'s cached centre is {off * 100:.2f} cm from the twin's position at frame 0")
-            dense = trimesh.sample.sample_surface(mesh, CHECK_POINTS, seed=0)[0] @ rotation.T
-            tree = cKDTree(dense)
-            on_mesh[k], floor[k] = tree.query(traj0[own] - centre)[0], tree.query(surface[k - 1])[0]
-    return surface, on_mesh, floor
+            on_mesh[k] = mesh_distance(mesh, (traj0[own] - centre) @ rotation)
+    return surface, on_mesh
 
 
 def labels(twin, cells):
@@ -89,17 +93,17 @@ def clip_truth(job):
         return {"name": name, "skipped": "no segment"}
     twin = np.load(objects / f"{name}.npz")
     cnn = np.load(frames_dir / f"{name}{CNN}", mmap_mode="r").shape
-    surface, on_mesh, floor = surfaces(name, saved, twin, gso)
+    surface, on_mesh = surfaces(name, saved, twin, gso)
     label = labels(twin, (cnn[0], cnn[2], cnn[3]))
     agree, seen = alignment(saved, twin)
-    worst = max((float(np.median(on_mesh[k]) - np.median(floor[k])) for k in on_mesh), default=0.0)
+    worst = max((float(np.median(d)) for d in on_mesh.values()), default=0.0)
     if worst > OFF_MESH_M:
-        return {"name": name, "failed": f"an object's tracked points sit {worst * 1000:.1f} mm (median) farther off its mesh than its own samples", "on_mesh": on_mesh, "floor": floor}
+        return {"name": name, "failed": f"an object's tracked points sit {worst * 1000:.1f} mm (median) off its mesh", "on_mesh": on_mesh}
     for suffix, array in ((SURFACE, surface), (LABELS, label)):
         unfinished = frames_dir / f".{name}{suffix}"
         np.save(unfinished, array)
         unfinished.rename(frames_dir / f"{name}{suffix}")
-    return {"name": name, "on_mesh": on_mesh, "floor": floor, "agree": agree, "seen": seen, "shapes": (surface.shape, label.shape)}
+    return {"name": name, "on_mesh": on_mesh, "agree": agree, "seen": seen, "shapes": (surface.shape, label.shape)}
 
 
 def main():
@@ -113,7 +117,7 @@ def main():
             if (args.objects / f"{c.stem}.npz").exists() and not all((frames_dir / f"{c.stem}{s}").exists() for s in (SURFACE, LABELS))]
     print(f"{len(jobs)} clips with a twin to do", flush=True)
     jobs = jobs[: args.limit]
-    object_medians, floor_medians, clip_medians, points, agree, seen, failed, skipped = [], [], [], [], 0, 0, [], []
+    object_medians, clip_medians, points, agree, seen, failed, skipped = [], [], [], 0, 0, [], []
     with mp.Pool(args.workers) as pool:
         for i, r in enumerate(pool.imap_unordered(clip_truth, jobs), 1):
             if "skipped" in r:
@@ -127,17 +131,14 @@ def main():
                 if len(clip_medians) == 0:
                     print(f"  {r['name']}: surface {r['shapes'][0]} float32 m, labels {r['shapes'][1]} uint8", flush=True)
             object_medians += [float(np.median(d)) for d in r["on_mesh"].values()]
-            floor_medians += [float(np.median(d)) for d in r["floor"].values()]
             clip_medians.append(float(np.median(np.concatenate(list(r["on_mesh"].values())))) if r["on_mesh"] else 0.0)
             points.append(np.concatenate(list(r["on_mesh"].values())) if r["on_mesh"] else np.zeros(0))
             if i % 200 == 0 or i == len(jobs):
                 print(f"  {i}/{len(jobs)}", flush=True)
-    om, fm, cm, pt = np.array(object_medians) * 1000, np.array(floor_medians) * 1000, np.array(clip_medians) * 1000, np.concatenate(points) * 1000
+    om, cm, pt = np.array(object_medians) * 1000, np.array(clip_medians) * 1000, np.concatenate(points) * 1000
     print(f"{len(clip_medians)} clips checked, {len(failed)} failed, {len(skipped)} with no segment left out")
     print(f"tracked point to its placed mesh, mm. Per clip median: median {np.median(cm):.2f}, 99% {np.percentile(cm, 99):.2f}, max {cm.max():.2f}")
     print(f"  per object median: median {np.median(om):.2f}, 99% {np.percentile(om, 99):.2f}, max {om.max():.2f} ({len(om)} objects)")
-    print(f"  the same for the mesh's own samples (the floor of this check): median {np.median(fm):.2f}, 99% {np.percentile(fm, 99):.2f}, max {fm.max():.2f}")
-    print(f"  per object median minus its floor: median {np.median(om - fm):.2f}, 99% {np.percentile(om - fm, 99):.2f}, max {(om - fm).max():.2f}")
     print(f"  all points: median {np.median(pt):.2f}, 90% {np.percentile(pt, 90):.2f}, 99% {np.percentile(pt, 99):.2f}, over 1 cm {(pt > 10).mean():.3%}")
     print(f"seen points whose MOVi pixel shows their segment, of {seen}: rows frame shift {FRAME_SHIFTS}, columns pixel shift {PIXEL_SHIFTS}")
     print(np.array2string(agree / max(seen, 1), precision=4))
