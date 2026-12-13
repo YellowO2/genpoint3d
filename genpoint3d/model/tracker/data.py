@@ -112,15 +112,16 @@ def point_inputs(s, anchor, query_t, query_uv, device):
             "uv": ((query_uv.float() + 0.5) / torch.tensor([W, H]))[None].to(device)}
 
 
-def example(name, points, device):
+def example(name, points, device, fixed=False):
     s = scene(name)
     saved = s["saved"]
     traj, anchor = saved["traj_metric"].float(), saved["anchor_metric"].float()
     query_t = saved["query_t"].long()
     i = torch.nonzero(near(s, anchor, query_t))[:, 0]
-    i = i[torch.randperm(len(i))[:points]]
-    s["start_position"] = s["start_position"] + torch.randn_like(s["start_position"]) * JITTER * s["radius"][:, None]
-    s["radius"] = s["radius"] * torch.empty_like(s["radius"]).uniform_(-JITTER, JITTER).exp()
+    i = i[torch.randperm(len(i), generator=torch.Generator().manual_seed(0) if fixed else None)[:points]]
+    if not fixed:
+        s["start_position"] = s["start_position"] + torch.randn_like(s["start_position"]) * JITTER * s["radius"][:, None]
+        s["radius"] = s["radius"] * torch.empty_like(s["radius"]).uniform_(-JITTER, JITTER).exp()
     batch = clip_inputs(s, device) | point_inputs(s, anchor[i], query_t[i], saved["query_uv"][i], device)
     target = (traj[:, i] - anchor[i]) / s["unit"] / TRAJ_SCALE_DISP
     z = transform(anchor[i, None], s["E"][query_t[i]])[:, 0, 2].clamp_min(0.1)

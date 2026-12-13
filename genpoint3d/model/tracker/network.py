@@ -11,6 +11,7 @@ GRID = 16
 MARGIN = 1.3
 NEAR_M = 0.05
 OUTSIDE = -20.0
+BOX_LOW, BOX_HIGH = -1.0, 2.0
 BACKPROP_FRAMES = 8
 
 
@@ -49,7 +50,7 @@ def membership(windows, masks, none, query_t, uv):
     window, mask = windows[0, query_t[0]], masks[0, query_t[0]]
     lo, hi = window[..., :2], window[..., 2:]
     inside = ((uv[0, :, None] >= lo) & (uv[0, :, None] <= hi)).all(-1)
-    at = ((uv[0, :, None] - lo) / (hi - lo) * 2 - 1).reshape(N * S, 1, 1, 2)
+    at = ((uv[0, :, None] - lo) / (hi - lo).clamp_min(1e-6) * 2 - 1).reshape(N * S, 1, 1, 2)
     logit = nn.functional.grid_sample(mask.reshape(N * S, 1, GRID, GRID), at, align_corners=False).view(N, S)
     logit = torch.where(inside, logit, torch.full_like(logit, OUTSIDE))
     return torch.cat([logit, none.expand(N, 1)], -1)[None]
@@ -63,7 +64,7 @@ def box_around(position, radius, unit, camera, focal, change):
         change = change.float()
         centre = on_image[:, :2] / depth[:, None] + change[:, :2] * half
         half = half * change[:, 2:].exp()
-        return torch.cat([centre - half, centre + half], -1)
+        return torch.cat([centre - half, centre + half], -1).clamp(BOX_LOW, BOX_HIGH)
 
 
 def window_of(box):
