@@ -860,3 +860,7 @@ Not checked: RAFT's paper text on alt_cuda_corr speed; whether torch.compile fus
 ## Check: memory as recent frames plus keyframes (15 Dec 2026)
 
 Question: how many frames trackers with selected memory keep, how they choose when the pool is over the cap, whether recent frames stay alongside, and how such a memory is trained in parallel. Read: SAMURAI code (sam2_base.py samurai_mode, sam2.1_hiera_l.yaml), SAM2Long main.tex Sec 3.3 and 4.1, Cutie memory_manager.py and eval_config.yaml, DROID-SLAM train.py and graph_utils.py and main.tex Sec 3.4. Rows in README "Keyframes in trackers".
+
+## Search: object model with appearance (15 Dec 2026)
+
+Question: how trackers that build an unknown object online store its shape and appearance (mesh, SDF, Gaussians, feature points, latents) and measure a frame's pose against it. Three sonnet agents in parallel (Gaussian and SDF trackers; feature point clouds; feed-forward latents and streaming reconstructors), reading arXiv HTML and PDFs; arXiv API rate-limited (429). KV-Tracker checked by me (keyframe rule, protocol). Not read: GS-Pose and iG-6DoF methods, Grasp in Gaussians 2604.12929, OCH3R 2605.13018, NeuSE, DSP-SLAM++ 2606.25953, appendices of the long HTML pages. NovaSplat's cost differs between the two reads (2.6 s and 56 s a image). Table in README "Object model for tracking".
