@@ -95,9 +95,9 @@ def sampled(level, uv):
     return nn.functional.grid_sample(level.float(), uv.reshape(F, -1, 1, 2) * 2 - 1, align_corners=False).view(F, -1, S, N, *uv.shape[3:-1])
 
 
-def volume_of(fine, at_frame, feature):  # the correlation volume: each cell against every spot of its old frame, made once per round and reference and read at every look (RAFT)
+def volume_of(fine, at_frame, feature):  # the correlation volume: each cell against every spot of its old frame, made once per round and reference and read at every look, in bf16 (RAFT)
     F, S, N = feature.shape[:3]
-    top = torch.einsum("fsnc,fschw->fsnhw", feature.float(), fine[at_frame].float()).reshape(F * S * N, 1, *fine.shape[-2:])
+    top = torch.einsum("fsnc,fschw->fsnhw", feature.to(fine.dtype), fine[at_frame]).reshape(F * S * N, 1, *fine.shape[-2:])
     return [nn.functional.avg_pool2d(top, 2 ** l) if l else top for l in range(LOOK_LEVELS)]
 
 
@@ -106,7 +106,7 @@ def look_around(volume, uv):  # the where-step: each cell's look into its correl
     grid = torch.stack(torch.meshgrid(step, step, indexing="xy"), -1).reshape(-1, 2)
     width = uv.new_tensor(volume[0].shape[-1:-3:-1]).float()
     F, S, N = uv.shape[:3]
-    corr = [nn.functional.grid_sample(level, (uv[..., None, :].float() + grid * 2 ** l / width).reshape(F * S * N, -1, 1, 2) * 2 - 1, align_corners=False).view(F, S, N, -1) for l, level in enumerate(volume)]
+    corr = [nn.functional.grid_sample(level, ((uv[..., None, :].float() + grid * 2 ** l / width).reshape(F * S * N, -1, 1, 2) * 2 - 1).to(level.dtype), align_corners=False).view(F, S, N, -1).float() for l, level in enumerate(volume)]
     peaks = [torch.cat([torch.einsum("fsnk,kd->fsnd", torch.softmax(c / PEAK_TEMPERATURE, -1), grid * 2 ** l), c.amax(-1, keepdim=True)], -1) for l, c in enumerate(corr)]  # the soft peak at each level, in full-resolution pixels (LoFTR)
     return torch.cat(corr + peaks, -1)
 
@@ -380,7 +380,7 @@ class Tracker(nn.Module):
         cnn = self.features(cnn)
         radius, alive = (x.repeat_interleave(T, 0) for x in (radius, alive))
         every = torch.arange(T, device=radius.device)
-        maps, fine = self.maps(cnn, context, xyz_map), nn.functional.normalize(cnn.float(), dim=1)
+        maps, fine = self.maps(cnn, context, xyz_map), nn.functional.normalize(cnn.float(), dim=1).bfloat16()
         S, clip_at = reference_position.shape[1], torch.arange(B, device=radius.device)[:, None] * T
         before_at = (clip_at + every.sub(1).clamp(min=0)).flatten()[:, None].expand(-1, S)
         row = torch.cat([every[:1], every[2:]])
@@ -401,7 +401,7 @@ class Tracker(nn.Module):
         B, T = context.shape[:2]
         shape = self.shape_keys(shape, shape_noise, radius)
         cnn = self.features(cnn.flatten(0, 1))
-        flat_maps, flat_fine = self.maps(cnn, context.flatten(0, 1), xyz_map.flatten(0, 1)), nn.functional.normalize(cnn.float(), dim=1)
+        flat_maps, flat_fine = self.maps(cnn, context.flatten(0, 1), xyz_map.flatten(0, 1)), nn.functional.normalize(cnn.float(), dim=1).bfloat16()
         maps, fine = [m.view(B, T, *m.shape[1:]) for m in flat_maps], flat_fine.view(B, T, *flat_fine.shape[1:])
         flat = (flat_fine, flat_maps[3], flat_maps[2], camera.flatten(0, 1))
         position = start_position
