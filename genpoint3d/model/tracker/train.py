@@ -24,6 +24,7 @@ GIOU_WEIGHT = 0.2
 FOCAL_WEIGHT, DICE_WEIGHT = 20.0, 1.0
 FLOW_WEIGHT, TRUST_WEIGHT, CELL_ON, SAME_POINT, FLOW_MAX, TRUSTED_RADII = 0.1, 1.0, 0.9, 0.1, 24.0, 0.02
 ROUND_GAMMA = 0.8
+MATCH_WEIGHT, POINT_NEAR, MODEL_TRUSTED = 0.1, 0.3, 0.05
 POST_LR = 0.1
 OWN_REUSED, REPLAY_SIZE = 10, 16
 WORKERS = 8
@@ -51,7 +52,7 @@ class Examples(torch.utils.data.Dataset):
         return example(self.names[i], self.fixed, self.images)
 
 
-def losses(out, radius, camera, xyz_map, centres, rotations, boxes, boxed, everywhere):
+def losses(out, radius, camera, xyz_map, shape, centres, rotations, boxes, boxed, everywhere):
     truth = crop(everywhere.float(), out["window"][0].float(), GRID).diagonal(dim1=1, dim2=3).transpose(1, 2)
     mask = out["mask"][0].flatten(-2).float()
     focal = sigmoid_focal_loss(mask, truth, reduction="mean")
@@ -69,8 +70,25 @@ def losses(out, radius, camera, xyz_map, centres, rotations, boxes, boxed, every
     flow_loss, trust_loss = (sum(weight * x for weight, x in zip(later, parts)) for parts in zip(*(
         flow_error(where, offset, trust, xyz, window, radius, centres[0], rotations, camera, xyz_map, everywhere, out["key"][0]) for where, offset, trust, xyz, window in
         zip(*(out[k][0].unbind(2) for k in ("rounds_where", "rounds_offset", "rounds_trust", "rounds_xyz", "rounds_window"))))))
-    loss = FOCAL_WEIGHT * focal + DICE_WEIGHT * dice + sum(off) + turn_loss + box_loss + FLOW_WEIGHT * flow_loss + TRUST_WEIGHT * trust_loss
-    return loss, (focal.item(), dice.item(), mask_iou.item(), *(x.item() for x in off), turn_loss.item(), box_loss.item(), flow_loss.item(), trust_loss.item())
+    match_loss, point_loss, model_trust_loss = (sum(weight * x for weight, x in zip(later, parts)) for parts in zip(*(
+        model_error(match, point, trust, xyz, window, radius, centres[0], rotations, everywhere, shape / radius[:, None, None], out["point_seen"][0]) for match, point, trust, xyz, window in
+        zip(*(out[k][0].unbind(2) for k in ("rounds_match", "rounds_point", "rounds_model_trust", "rounds_xyz", "rounds_window"))))))
+    loss = (FOCAL_WEIGHT * focal + DICE_WEIGHT * dice + sum(off) + turn_loss + box_loss + FLOW_WEIGHT * flow_loss + TRUST_WEIGHT * trust_loss
+            + MATCH_WEIGHT * match_loss + point_loss + TRUST_WEIGHT * model_trust_loss)
+    return loss, (focal.item(), dice.item(), mask_iou.item(), *(x.item() for x in off), turn_loss.item(), box_loss.item(), flow_loss.item(), trust_loss.item(),
+                  match_loss.item(), point_loss.item(), model_trust_loss.item())
+
+
+def model_error(match, point, trust, xyz, window, radius, centres, rotations, everywhere, points, point_seen):
+    on = crop(everywhere.float(), window.float(), GRID).diagonal(dim1=1, dim2=3).transpose(1, 2) > CELL_ON
+    piece = torch.einsum("tsji,tsnj->tsni", rotations, xyz.float() - centres[:, :, None]) / radius[:, None, None]
+    distance, nearest = torch.cdist(piece, points.float().expand(len(piece), -1, -1, -1)).min(-1)
+    valid = on & (distance < POINT_NEAR) & point_seen.gather(2, nearest)
+    label = torch.where(valid, nearest, match.shape[-1] - 1)
+    miss = point.float() - piece
+    trusted = (valid & (miss.norm(dim=-1) < MODEL_TRUSTED)).float()
+    return (nn.functional.cross_entropy(match.float().flatten(0, 2), label.flatten()), miss.abs().sum(-1)[valid].sum() / valid.sum().clamp_min(1),
+            nn.functional.binary_cross_entropy_with_logits(trust.float(), trusted))
 
 
 def flow_error(where, offset, trust, xyz, window, radius, centres, rotations, camera, xyz_map, everywhere, key):
@@ -137,7 +155,7 @@ class Model:
                 batch = batch | {k: torch.where(mine.view(1, -1, *[1] * (batch[k].dim() - 2)), starts[k][None].to(batch[k].dtype), batch[k]) for k in STARTS}
             with self.autocast():
                 out = self.net(*(batch[k] for k in CLIP + STARTS))
-            loss, part = losses(out, batch["radius"][0], batch["camera"][0], batch["xyz_map"][0], *labels)
+            loss, part = losses(out, batch["radius"][0], batch["camera"][0], batch["xyz_map"][0], batch["shape"][0], *labels)
             (loss / len(examples)).backward()
             parts.append(part)
         parts = np.mean(parts, 0).tolist()
@@ -240,7 +258,7 @@ def main():
         if step == steps:
             log["stopped"] = step
         (out / "log.json").write_text(json.dumps(log))
-        print(f"step {step}  clips seen {step * args.clips}  learning rate {model.schedule.get_last_lr()[0]:.2e}  gradient p90 {entry['gradient_p90']:.2f}, clipped {entry['clipped']:.0%}  loss mask focal/dice/iou/centre off pred/coarse/each round/turn/box/flow/trust/gradient {entry['loss']}  val number {val_number(entry):.4f}  same on train clips {mean([on_train[k][0] for k in VAL_ON]):.4f}  train {entry['train_s']:.0f} s  "
+        print(f"step {step}  clips seen {step * args.clips}  learning rate {model.schedule.get_last_lr()[0]:.2e}  gradient p90 {entry['gradient_p90']:.2f}, clipped {entry['clipped']:.0%}  loss mask focal/dice/iou/centre off pred/coarse/each round/turn/box/flow/trust/match/point/model trust/gradient {entry['loss']}  val number {val_number(entry):.4f}  same on train clips {mean([on_train[k][0] for k in VAL_ON]):.4f}  train {entry['train_s']:.0f} s  "
               f"val {entry['val_s']:.0f} s  data wait {waited:.0f} s  gpu busy {entry['gpu_busy']}%  peak {entry['gpu_peak_gb']} GB\n" + table({args.run: entry["summary"]}), flush=True)
         if "stopped" in log:
             print(f"stopped at step {step}: best val {val_number(best):.4f} at step {best['step']} kept in {out / 'model.pt'}", flush=True)

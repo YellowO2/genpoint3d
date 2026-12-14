@@ -29,6 +29,7 @@ LOOKS = 4
 MOVE_SCALE = 8.0
 READER_WIDTH = 128
 KEY_DEGREES, KEY_SEEN_RADII = 10.0, 1.5
+POINT_REACH, POINT_SEEN, MATCH_TOP, MATCH_OFFSET, NOT_A_POINT = 0.15, 0.05, 4, 0.1, -1e4
 torch._dynamo.config.recompile_limit = 64
 torch._inductor.config.triton.coalesce_tiling_analysis = False
 
@@ -162,6 +163,17 @@ def fitted(found, xyz, weight, position, rotation, radius):  # the fit: one weig
     return position + radius[..., None] * step[..., 3:], torch.linalg.matrix_exp(skew(step[..., :3])) @ rotation
 
 
+def written(cnn, dino, xyz, weight, position, rotation, radius, points):  # the object model's write: each cell's frozen features onto the shape points near it in the object frame, summed (Point3R, OnePose++)
+    with exact(xyz), torch.no_grad():
+        near = torch.exp(-torch.cdist(local_of(xyz, position, rotation, radius), points.float()).square() / (2 * POINT_REACH ** 2)) * weight[..., None]
+        return torch.einsum("fsnm,fsnc->fsmc", near, torch.cat([cnn, dino], -1).float()), near.sum(2)
+
+
+def before(x, clips):
+    x = x.view(clips, -1, *x.shape[1:])
+    return (x.cumsum(1) - x).flatten(0, 1)
+
+
 def window_of(box):
     centre, half = (box[..., :2] + box[..., 2:]) / 2, MARGIN * (box[..., 2:] - box[..., :2]) / 2
     return torch.cat([centre - half, centre + half], -1)
@@ -212,7 +224,7 @@ class MoveReader(nn.Module):  # the move reader: look, add a small correction, l
 class Tracker(nn.Module):
     def __init__(self, rounds, trains_cnn=False, dim=256, wide_depth=2, narrow_depth=3, num_heads=4, mlp_mult=3, dino_dim=384, cnn_dim=128):
         super().__init__()
-        self.dim = dim
+        self.dim, self.dino_dim = dim, dino_dim
         self.encoder = BasicEncoder(cnn_dim) if trains_cnn else None
         self.first_token = nn.Parameter(torch.randn(dim) * 0.02)
         self.feedback = nn.Linear(9, dim)
@@ -238,6 +250,10 @@ class Tracker(nn.Module):
         for trust in self.cell_trust:
             for head in trust:
                 nn.init.constant_(head[-1].bias, TRUST_START)
+        self.match_q, self.match_k, self.match_none = nn.Linear(dim, dim), nn.Linear(dim, dim), nn.Linear(dim, 1)
+        self.match_offset = zero_init(nn.Linear(dim, 3))
+        self.match_trust = nn.Sequential(nn.Linear(dim + 2, dim), nn.GELU(), zero_init(nn.Linear(dim, 1), almost=False))
+        nn.init.constant_(self.match_trust[-1].bias, TRUST_START)
         self.round_code = nn.Parameter(torch.zeros(rounds, dim))
         self.object_key, self.cell_key = nn.Linear(dim, dim), nn.Linear(dim, dim)
         self.register_buffer("identity_6d", torch.tensor(IDENTITY_6D))
@@ -290,12 +306,27 @@ class Tracker(nn.Module):
             found = torch.einsum("fsji,fsnj->fsni", then_rotation.float(), X - then_position.float()[:, :, None]) / radius[..., None, None]
         return found, torch.cat([gap, inside], -1)
 
+    def point_tokens(self, features, weight, points):
+        seen = weight > POINT_SEEN
+        mean = features / weight.clamp_min(POINT_SEEN)[..., None]
+        return self.cell_tokens(mean[..., :-self.dino_dim], mean[..., -self.dino_dim:], seen[..., None].to(mean.dtype), points), seen
+
+    def matched_point(self, normed, keys, seen, points):  # the object model's read: which shape point each cell shows, or none (SAM-6D), and where on it
+        logits = torch.einsum("fsnd,fsmd->fsnm", self.match_q(normed), keys).float() / self.dim ** 0.5
+        logits = torch.cat([logits.masked_fill(~seen[:, :, None], NOT_A_POINT), self.match_none(normed).float()], -1)
+        chance = logits.softmax(-1)
+        top = chance[..., :-1].topk(MATCH_TOP, -1)
+        near = torch.gather(points.float()[:, :, None].expand(-1, -1, top.indices.shape[2], -1, -1), 3, top.indices[..., None].expand(-1, -1, -1, -1, 3))
+        point = (top.values[..., None] * near).sum(3) / top.values.sum(-1, keepdim=True).clamp_min(1e-6) + MATCH_OFFSET * self.match_offset(normed).float()
+        trust = self.match_trust(torch.cat([normed, top.values.sum(-1, keepdim=True).to(normed.dtype), chance[..., -1:].to(normed.dtype)], -1)).float()[..., 0]
+        return logits, point, trust
+
     def shape_keys(self, shape, shape_noise, radius):
         B, S, M = shape.shape[:3]
         keys = self.cell_place_code(shape / radius[..., None, None]) + self.shape_kind + self.shape_noise_code((shape_noise[..., None] + 0.005).log())[:, :, None]
         return keys.view(B * S, M, -1)
 
-    def frames_step(self, frames, position, rotation, last_move, last_turn, maps, fine, context, patch_xyz, camera, focal, unit, radius, alive, shape, memory, memory_frames, remembers, reference):
+    def frames_step(self, frames, position, rotation, last_move, last_turn, maps, fine, context, patch_xyz, camera, focal, unit, radius, alive, shape, memory, memory_frames, remembers, reference, points, write, carried):
         clips = len(position) // len(frames)
         first = (frames == 0).repeat(clips)[:, None, None]
         token = self.first_token + self.feedback(torch.cat([last_move / radius[..., None], six_of(last_turn)], -1))
@@ -331,6 +362,14 @@ class Tracker(nn.Module):
             final = by_frame.view(F, S, N, D)
             on_object = torch.sigmoid(torch.einsum("fsnd,fsd->fsn", self.cell_key(final), self.object_key(out)).float() / self.dim ** 0.5).detach() * inside[..., 0].float()
             normed = self.norm(final)
+            if r == 0:
+                round0 = (cnn, dino, xyz, on_object)
+                features, weight = written(*round0, *write, radius, points) if carried is None else carried
+                if carried is None:
+                    features, weight = before(features, clips), before(weight, clips)
+                keys, seen = self.point_tokens(features, weight, points)
+                keys = self.match_k(keys)
+            match, point, model_trust = self.matched_point(normed, keys, seen, points)
             read = [saved(reader, normed, old, where, then, feature, radius, first) for reader, old, (where, then, feature), first in zip(cell_read, reference, matched, first_looks)]
             offsets = [steps for steps, _ in read]
             with exact(position):
@@ -338,9 +377,10 @@ class Tracker(nn.Module):
             trusts = [trust(torch.cat([normed, each, check.to(each.dtype), (steps[:, :, -1] - steps[:, :, -2]).detach() / MOVE_SCALE], -1)).float()[..., 0] for trust, (steps, each), (_, check) in zip(cell_trust, read, lifts)]
             weights = [torch.sigmoid(logit) * on_object * check[..., -1] for logit, (_, check) in zip(trusts, lifts)]
             with exact(position):
-                at, fitted_rotation = fitted(torch.cat([found for found, _ in lifts], 2), xyz.float().repeat(1, 1, len(reference), 1), torch.cat(weights, 2), at.float(), turned.float(), radius.float())
+                at, fitted_rotation = fitted(torch.cat([found for found, _ in lifts] + [point], 2), xyz.float().repeat(1, 1, len(reference) + 1, 1),
+                                             torch.cat(weights + [torch.sigmoid(model_trust) * on_object], 2), at.float(), turned.float(), radius.float())
                 turned = torch.where(first[..., None], rotation, rotation_of(six_of(fitted_rotation)))
-            rounds.append((at, turned, torch.stack([where for where, _, _ in matched], 2), torch.stack(offsets, 2), xyz, window, torch.stack(trusts, 2)))
+            rounds.append((at, turned, torch.stack([where for where, _, _ in matched], 2), torch.stack(offsets, 2), xyz, window, torch.stack(trusts, 2), match, point, model_trust))
             inputs.append(layers)
         cells = by_frame.view(F, S, N, D)
         mask = torch.einsum("fsnd,fsd->fsn", self.cell_key(cells), self.object_key(out)) / self.dim ** 0.5
@@ -348,8 +388,9 @@ class Tracker(nn.Module):
                 "rounds_position": torch.stack([r[0] for r in rounds], 2), "rounds_rotation": torch.stack([r[1] for r in rounds], 2),
                 "rounds_where": torch.stack([r[2] for r in rounds], 2), "rounds_offset": torch.stack([r[3] for r in rounds], 2),
                 "rounds_xyz": torch.stack([r[4] for r in rounds], 2), "rounds_window": torch.stack([r[5] for r in rounds], 2), "rounds_trust": torch.stack([r[6] for r in rounds], 2),
-                "mask": mask.view(F, S, GRID, GRID)}
-        return kept, inputs
+                "rounds_match": torch.stack([r[7] for r in rounds], 2), "rounds_point": torch.stack([r[8] for r in rounds], 2), "rounds_model_trust": torch.stack([r[9] for r in rounds], 2),
+                "point_seen": seen, "mask": mask.view(F, S, GRID, GRID)}
+        return kept, inputs, round0
 
     def narrow(self, token, cells, clips, F, S, T, N, D, shape, memory, memory_frames, remembers, frames):
         cells = cells.view(clips, T, S, N, D).transpose(1, 2).reshape(clips * S, T * N, D)
@@ -375,6 +416,7 @@ class Tracker(nn.Module):
 
     def forward(self, context, patch_xyz, cnn, xyz_map, camera, focal, unit, radius, alive, shape, shape_noise, frame_position, frame_rotation, last_move, last_turn, reference_position, reference_rotation):
         B, T = context.shape[:2]
+        points = (shape / radius[..., None, None]).repeat_interleave(T, 0)
         shape = self.shape_keys(shape, shape_noise, radius)
         context, patch_xyz, cnn, xyz_map, camera, focal, frame_position, frame_rotation, last_move, last_turn, reference_position, reference_rotation = (
             x.flatten(0, 1) for x in (context, patch_xyz, cnn, xyz_map, camera, focal, frame_position, frame_rotation, last_move, last_turn, reference_position, reference_rotation))
@@ -394,12 +436,15 @@ class Tracker(nn.Module):
         flat = (fine, maps[3], maps[2], camera)
         reference = [(*flat, before_at, reference_position, reference_rotation),
                      (*flat, (clip_at[..., None] + key).flatten(0, 1), reference_position[key_at, objects], reference_rotation[key_at, objects])]
-        kept, _ = self.frames_step(every, frame_position, frame_rotation, last_move, last_turn, maps, fine, context, patch_xyz,
-                                   camera, focal, unit.repeat_interleave(T)[:, None], radius, alive, shape, None, every[:0], remembers, reference)
+        written_at = (clip_at + torch.cat([every[:1], every[2:], every[-1:]])).flatten()
+        kept, _, _ = self.frames_step(every, frame_position, frame_rotation, last_move, last_turn, maps, fine, context, patch_xyz,
+                                      camera, focal, unit.repeat_interleave(T)[:, None], radius, alive, shape, None, every[:0], remembers, reference,
+                                      points, (reference_position[written_at], reference_rotation[written_at]), None)
         return {k: x.view(B, T, *x.shape[1:]) for k, x in kept.items()} | {"key": key}
 
     def rollout(self, context, patch_xyz, cnn, xyz_map, camera, focal, unit, radius, alive, shape, shape_noise, start_position):
         B, T = context.shape[:2]
+        points = shape / radius[..., None, None]
         shape = self.shape_keys(shape, shape_noise, radius)
         cnn = self.features(cnn.flatten(0, 1))
         flat_maps, flat_fine = self.maps(cnn, context.flatten(0, 1), xyz_map.flatten(0, 1)), nn.functional.normalize(cnn.float(), dim=1).bfloat16()
@@ -411,6 +456,7 @@ class Tracker(nn.Module):
         clip_at, S = torch.arange(B, device=radius.device)[:, None] * T, position.shape[1]
         poses, views, kept_frames, key = [(position, rotation)], [], torch.zeros(0, B * S, dtype=torch.bool, device=radius.device), torch.zeros(B, S, dtype=torch.long, device=radius.device)
         inputs, kept = [], []
+        carried = (torch.zeros(*points.shape[:3], self.cell_proj.in_features - 1, device=radius.device), torch.zeros(points.shape[:3], device=radius.device))
         for frame in range(T):
             remembered = torch.zeros(0, B * S, dtype=torch.bool, device=radius.device)
             if frame:
@@ -425,13 +471,15 @@ class Tracker(nn.Module):
             key_rotation = torch.stack([r for _, r in poses])[key, torch.arange(B, device=radius.device)[:, None], torch.arange(S, device=radius.device)]
             reference = [(*flat, clip_at + max(frame - 1, 0), position, rotation),
                          (*flat, clip_at + key, key_position, key_rotation)]
-            out, this = self.frames_step(torch.tensor([frame], device=radius.device), position, rotation, last_move, last_turn,
+            out, this, round0 = self.frames_step(torch.tensor([frame], device=radius.device), position, rotation, last_move, last_turn,
                                          [m[:, frame] for m in maps], fine[:, frame], context[:, frame], patch_xyz[:, frame], camera[:, frame], focal[:, frame], unit[:, None],
-                                         radius, alive, shape, memory, memory_frames, remembers, reference)
+                                         radius, alive, shape, memory, memory_frames, remembers, reference, points, None, carried)
             out["key"] = key
             inputs.append(this)
             kept.append(out)
             new_position, new_rotation = out["position"], out["rotation"]
+            carried = tuple(a + b for a, b in zip(carried, written(*round0, new_position, new_rotation, radius, points)))
+            del out["rounds_match"]
             if frame:
                 with exact(position):
                     last_move, last_turn = new_position - position, rotation_of(six_of(new_rotation @ rotation.transpose(-1, -2)))
