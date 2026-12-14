@@ -16,6 +16,16 @@ These steps help keep the work clean, verifiable and fast, to ensure iterations 
 4. The compute manager runs and watches it. The request says the question and what its answer changes, which earlier result it reuses or "none, checked", the command, how long it should take, when its first log line is due and its stop rule, which names the answer and not only a broken run (e.g. "stop if sampling is under a third of the time per body"). Every training loop (a model's train.py) stops when val has not improved over the last three vals and keeps the best step, so it works with nobody watching. When the compute manager sees a run has already answered its question, it tells the orchestrator at once. A broken run it stops itself.
 5. The result goes back to whoever wrote the test, and one row goes in results.tsv, marked keep or discard (a check that trains nothing: test "check"). The row says three things, each short: why (what the run is for, and which model, by the user's name for it), result (the numbers that answer it), implies (what it means, and what we did because of it).
 
+## The ladder
+
+Before any long training, go down this list and say for each rung whether it can answer the question sooner. A rung that applies runs before the long run; a design climbs to a full run only after the rungs below it pass. From Karpathy's "A Recipe for Training Neural Networks", Google's "Deep Learning Tuning Playbook" and Ng's "Machine Learning Yearning".
+
+1. No training: give a part the true value (true poses, true owners, true inputs) and see how much the score moves. It finds which part is the gap.
+2. Overfit one clip: a bug check. Trained until its loss flattens near zero, it passes at 0.99 of the ceiling (the score with true poses).
+3. Overfit a small set (about 32 train clips): can it fit many clips at once, so it has to read the inputs instead of memorising one motion.
+4. A short run at small scale (fewer frames, lower resolution, a smaller model), against a reference at the same steps, stopped once the gap is clear.
+5. The full run, only for the winner, with variants in parallel on free GPUs.
+
 ## Training runs
 
 - A run that trains a model is named by the user: propose what it is and ask for its name; if the user is not here, do not wait, start under a plain placeholder and ask later. A check that trains nothing is named as a short clear sentence of what it asks, e.g. week14_static_low_cause.
