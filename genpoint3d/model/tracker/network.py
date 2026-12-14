@@ -29,7 +29,7 @@ TRUST_START = -10.0
 LOOKS = 4
 MOVE_SCALE = 8.0
 READER_WIDTH = 128
-KEY_DEGREES = 10.0
+KEY_DEGREES, KEY_SEEN_RADII = 10.0, 1.5
 torch._dynamo.config.recompile_limit = 64
 torch._inductor.config.triton.coalesce_tiling_analysis = False
 
@@ -105,21 +105,28 @@ def look_around(pyramid, uv, feature):  # the where-step: each cell's look again
     return torch.cat(corr + peaks, -1)
 
 
-def viewed(position, rotation, camera):  # the keyframes: where the camera sits, seen from the object
-    centre = -torch.linalg.solve(camera[..., :3].double(), camera[..., 3:].double())[..., 0].float()
-    return nn.functional.normalize(torch.einsum("fsji,fsj->fsi", rotation.float(), centre[:, None] - position.float()), dim=-1)
+def viewed(position, rotation, camera, xyz_map, radius):  # the keyframes: the object's rotation as the camera sees it, and whether its centre is in the image with nothing in front
+    with exact(position):
+        a = camera[..., :3].float()
+        back = nn.functional.normalize(a[:, 2], dim=-1)
+        down = nn.functional.normalize(a[:, 1] - (a[:, 1] * back).sum(-1, keepdim=True) * back, dim=-1)
+        seen_as = torch.stack([torch.cross(down, back, dim=-1), down, back], 1)[:, None] @ rotation.float()
+        uv = on_image_at(camera, position[:, :, None]) + CNN_PIXEL / xyz_map.new_tensor(xyz_map.shape[-1:-3:-1]).float()
+        surface = sampled(xyz_map.float(), uv).permute(0, 2, 3, 1)[:, :, 0]
+        seen = ((uv >= 0) & (uv <= 1)).all(-1)[:, :, 0] & ((surface - position.float()).norm(dim=-1) < KEY_SEEN_RADII * radius.float())
+    return seen_as.flatten(-2), seen
 
 
-def key_step(views, kept):  # the keyframes (BundleTrack): the last frame is kept when its view is over KEY_DEGREES from every kept one; the next frame compares with the kept frame nearest the last view, the last frame aside
-    near = (views[:-1] * views[-1]).sum(-1).masked_fill(~kept, -2.0)
-    kept = torch.cat([kept, (near < math.cos(math.radians(KEY_DEGREES))).all(0, keepdim=True)])
+def key_step(views, seen, kept):  # the keyframes (BundleTrack): the last frame is kept when it is seen and turned over KEY_DEGREES from every kept one; the next frame compares with the kept frame nearest the last view, the last frame aside
+    near = (views[:-1] * views[-1]).sum(-1).masked_fill(~kept, -10.0)
+    kept = torch.cat([kept, ((near < 1 + 2 * math.cos(math.radians(KEY_DEGREES))).all(0) & (seen | (len(near) == 0)))[None]])
     return kept, near.argmax(0) if len(near) else torch.zeros(views.shape[1], dtype=torch.long, device=views.device)
 
 
-def keyframes(views):
+def keyframes(views, seen):
     kept, keys = torch.zeros(0, views.shape[1], dtype=torch.bool, device=views.device), [torch.zeros(views.shape[1], dtype=torch.long, device=views.device)]
     for t in range(1, len(views) + 1):
-        kept, key = key_step(views[:t], kept)
+        kept, key = key_step(views[:t], seen[t - 1], kept)
         keys.append(key)
     return torch.stack(keys)
 
@@ -375,8 +382,9 @@ class Tracker(nn.Module):
         S, clip_at = reference_position.shape[1], torch.arange(B, device=radius.device)[:, None] * T
         before_at = (clip_at + every.sub(1).clamp(min=0)).flatten()[:, None].expand(-1, S)
         row = torch.cat([every[:1], every[2:]])
-        views = viewed(reference_position.view(B, T, S, 3)[:, row].flatten(0, 1), reference_rotation.view(B, T, S, 3, 3)[:, row].flatten(0, 1), camera.view(B, T, 3, 4)[:, :T - 1].flatten(0, 1))
-        key = keyframes(views.view(B, T - 1, S, 3).transpose(0, 1).flatten(1, 2)).view(T, B, S).transpose(0, 1)
+        earlier = (lambda x: x.view(B, T, *x.shape[1:])[:, :T - 1].flatten(0, 1))
+        views, seen = viewed(reference_position.view(B, T, S, 3)[:, row].flatten(0, 1), reference_rotation.view(B, T, S, 3, 3)[:, row].flatten(0, 1), earlier(camera), earlier(maps[3]), earlier(radius))
+        key = keyframes(views.view(B, T - 1, S, 9).transpose(0, 1).flatten(1, 2), seen.view(B, T - 1, S).transpose(0, 1).flatten(1, 2)).view(T, B, S).transpose(0, 1)
         key_at = (clip_at[..., None] + torch.where(key == 0, 0, key + 1)).flatten(0, 1)
         objects = torch.arange(S, device=radius.device)
         flat = (pyramid, maps[3], maps[2], camera)
@@ -404,8 +412,9 @@ class Tracker(nn.Module):
             remembered = [0] + list(range(max(1, frame - RECENT), frame)) if frame else []
             memory = [[tuple(torch.cat([inputs[f][r][layer][part] for f in remembered], 1) for part in range(2)) for layer in range(len(self.memory_blocks))] for r in range(len(self.round_code))] if frame else None
             if frame:
-                views.append(viewed(*poses[-1], camera[:, frame - 1]).flatten(0, 1))
-                kept_frames, key = key_step(torch.stack(views), kept_frames)
+                view, seen = viewed(*poses[-1], camera[:, frame - 1], maps[3][:, frame - 1], radius)
+                views.append(view.flatten(0, 1))
+                kept_frames, key = key_step(torch.stack(views), seen.flatten(), kept_frames)
                 key = key.view(B, S)
             key_position = torch.stack([p for p, _ in poses])[key, torch.arange(B, device=radius.device)[:, None], torch.arange(S, device=radius.device)]
             key_rotation = torch.stack([r for _, r in poses])[key, torch.arange(B, device=radius.device)[:, None], torch.arange(S, device=radius.device)]
