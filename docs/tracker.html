@@ -30,7 +30,7 @@ svg .a{stroke:currentColor;fill:none;stroke-width:1.4}
 <main>
 <h1>Tracker, one frame <small>(new in design 2: yellow)</small></h1>
 <figure>
-<svg viewBox="0 0 1040 1110" role="img" aria-label="One frame of the tracker, in code order: an object token guesses a pose from its last move; twice, an object block then a wide block reading the DINO patches; a coarse pose and a window; then in each round a window is cut, each cell looks around its carried point in the previous and first frame and the results are added, three layers of memory, read and time blocks, and a pose correction; the final pose and a mask come out side by side.">
+<svg viewBox="0 0 1040 1110" role="img" aria-label="One frame of the tracker, in code order: an object token guesses a pose from its last move; twice, an object block then a wide block reading the DINO patches; a coarse pose and a window; then in each round a window is cut, each cell looks around its carried point in the previous and first frame and the results are added, three layers of memory, read and time blocks, and each cell's object point and weight, fitted into the pose; the final pose and a mask come out side by side.">
 <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
 <text x="120" y="14" text-anchor="middle" class="t s">inputs</text>
 <text x="510" y="14" text-anchor="middle" class="t s">the network</text>
@@ -93,14 +93,14 @@ svg .a{stroke:currentColor;fill:none;stroke-width:1.4}
 <text x="120" y="648.5" text-anchor="middle" class="s">frame t−1 and frame 0,</text>
 <text x="120" y="666.5" text-anchor="middle" class="s">their xyz and poses</text>
 <line class="a" x1="230" y1="644" x2="298" y2="644" marker-end="url(#ar)"/>
-<rect class="h" x="300" y="608" width="200" height="72" rx="6"/>
-<text x="400" y="630.5" text-anchor="middle" class="t ht">where-step</text>
-<text x="400" y="648.5" text-anchor="middle" class="t ht">look around in frame t−1</text>
-<text x="400" y="666.5" text-anchor="middle" class="s ht">7×7 × 4 scales + 3D gap</text>
-<rect class="h" x="520" y="608" width="200" height="72" rx="6"/>
-<text x="620" y="630.5" text-anchor="middle" class="t ht">where-step</text>
-<text x="620" y="648.5" text-anchor="middle" class="t ht">look around in frame 0</text>
-<text x="620" y="666.5" text-anchor="middle" class="s ht">7×7 × 4 scales + 3D gap</text>
+<rect class="b" x="300" y="608" width="200" height="72" rx="6"/>
+<text x="400" y="630.5" text-anchor="middle" class="t">where-step</text>
+<text x="400" y="648.5" text-anchor="middle" class="t">look around in frame t−1</text>
+<text x="400" y="666.5" text-anchor="middle" class="s">7×7 × 4 scales + 3D gap</text>
+<rect class="b" x="520" y="608" width="200" height="72" rx="6"/>
+<text x="620" y="630.5" text-anchor="middle" class="t">where-step</text>
+<text x="620" y="648.5" text-anchor="middle" class="t">look around in frame 0</text>
+<text x="620" y="666.5" text-anchor="middle" class="s">7×7 × 4 scales + 3D gap</text>
 <text x="772" y="630.5" class="s">each cell's point carried</text>
 <text x="772" y="648.5" class="s">by the current pose into</text>
 <text x="772" y="666.5" class="s">the old frame, CNN dot product</text>
@@ -127,13 +127,13 @@ svg .a{stroke:currentColor;fill:none;stroke-width:1.4}
 <rect class="b" x="300" y="878" width="420" height="40" rx="6"/>
 <text x="510" y="902.5" text-anchor="middle" class="t">time block: token reads its past tokens</text>
 <line class="a" x1="510" y1="926" x2="510" y2="952" marker-end="url(#ar)"/>
-<rect class="b" x="300" y="954" width="420" height="48" rx="6"/>
-<text x="510" y="973.5" text-anchor="middle" class="t">pose head of round r</text>
-<text x="510" y="991.5" text-anchor="middle" class="s">correction to position and turn</text>
+<rect class="h" x="300" y="954" width="420" height="48" rx="6"/>
+<text x="510" y="973.5" text-anchor="middle" class="t ht">each cell: the object point it shows + a weight</text>
+<text x="510" y="991.5" text-anchor="middle" class="s ht">then one weighted fit of the pose to them</text>
 <line class="a" x1="720" y1="978" x2="798" y2="978" marker-end="url(#ar)"/>
 <rect class="b" x="800" y="954" width="230" height="48" rx="6"/>
 <text x="915" y="973.5" text-anchor="middle" class="t">pose after round r</text>
-<text x="915" y="991.5" text-anchor="middle" class="s">centre error + turn error</text>
+<text x="915" y="991.5" text-anchor="middle" class="s">centre, turn and cell errors</text>
 <path class="a" d="M720 968 H748 V470 H722" marker-end="url(#ar)"/>
 <text x="756" y="720" class="s" transform="rotate(90 756 720)" text-anchor="middle">next round</text>
 <path class="a" d="M410 1002 V1050" marker-end="url(#ar)"/>
