@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tracker diagram</title>
+<meta name="claude:search" content="A block diagram of an object pose tracker for video, showing how one frame's inputs flow through its parts to a pose and a mask. Boxes for each part, labelled arrows, the inputs on the left and the outputs with their training losses on the right. Like the architecture figure of a machine learning paper, followed by tables of inputs, losses and the code behind each box.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#101418);--ink:light-dark(#101418,#e8ecef);--soft:light-dark(#5a6470,#9aa5b1);--line:light-dark(#d5dade,#2c343c);--box:light-dark(#f4f6f8,#182028);--hi:#ffd84a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Manrope,system-ui,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:0 auto;padding:28px 20px 60px}
+h1{font-size:clamp(32px,5vw,48px);line-height:1.05;margin:0 0 10px;font-weight:700}
+h2{font-size:22px;margin:44px 0 12px}
+p{max-width:70ch;margin:0 0 12px}
+.lede{color:var(--soft);font-size:17px}
+figure{margin:24px 0 0}
+svg{width:100%;height:auto;display:block}
+figcaption{color:var(--soft);font-size:14px;margin-top:10px;max-width:80ch}
+svg text{font:13px Manrope,system-ui,sans-serif;fill:currentColor}
+svg .t{font-weight:700}
+svg .s{fill:var(--soft)}
+svg .b{fill:var(--box);stroke:var(--line)}
+svg .h{fill:var(--hi);stroke:#c9a400}
+svg .h + text,svg .ht{fill:#101418}
+svg .in{fill:none;stroke:var(--line);stroke-dasharray:4 3}
+svg .a{stroke:currentColor;fill:none;stroke-width:1.4}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:700}
+code{font-size:14px;overflow-wrap:anywhere}
+mark{background:var(--hi);color:#101418;padding:0 4px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:700}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<main>
+<h1>The object tracker, one frame</h1>
+<p class="lede">design_2_similarity_compare plus two rounds per frame (code 501101d). Each object has one token; every frame it guesses its pose, looks at a window cut around that guess, compares the window with earlier windows, and corrects the pose twice. The new parts of design 2 are in <mark>yellow</mark>.</p>
+
+<figure>
+<svg viewBox="0 0 1040 1010" role="img" aria-label="One frame of the tracker: an object token guesses a pose from its last move, reads the DINO patches for a coarse pose and a window, then in each of two rounds cuts a window, compares its cells with the previous and first frame's windows, reads shape, memory and its past tokens, and corrects the pose; the final pose and mask go to the next frame.">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+
+<text x="120" y="14" text-anchor="middle" class="t s">inputs</text>
+<text x="510" y="14" text-anchor="middle" class="t s">the network</text>
+<text x="915" y="14" text-anchor="middle" class="t s">outputs and their losses</text>
+
+<rect class="b" x="300" y="24" width="420" height="52" rx="6"/>
+<text x="510" y="46" text-anchor="middle" class="t">object token</text>
+<text x="510" y="64" text-anchor="middle" class="s">learned start + last move and turn</text>
+<line class="a" x1="510" y1="76" x2="510" y2="104" marker-end="url(#ar)"/>
+
+<rect class="b" x="300" y="106" width="420" height="48" rx="6"/>
+<text x="510" y="135" text-anchor="middle" class="t">predict head: guess from the last move</text>
+<line class="a" x1="720" y1="130" x2="798" y2="130" marker-end="url(#ar)"/>
+<rect class="b" x="800" y="106" width="230" height="48" rx="6"/>
+<text x="915" y="126" text-anchor="middle" class="t">predicted pose</text>
+<text x="915" y="144" text-anchor="middle" class="s">centre error</text>
+<line class="a" x1="510" y1="154" x2="510" y2="182" marker-end="url(#ar)"/>
+
+<rect class="in" x="10" y="190" width="220" height="48" rx="6"/>
+<text x="120" y="210" text-anchor="middle">DINOv3 patches 24×24</text>
+<text x="120" y="228" text-anchor="middle" class="s">each at its 3D place</text>
+<line class="a" x1="230" y1="214" x2="298" y2="214" marker-end="url(#ar)"/>
+<rect class="b" x="300" y="184" width="420" height="62" rx="6"/>
+<text x="510" y="206" text-anchor="middle" class="t">object blocks ×2: objects see each other</text>
+<text x="510" y="228" text-anchor="middle" class="t">wide blocks ×2: token reads all patches</text>
+<line class="a" x1="510" y1="246" x2="510" y2="274" marker-end="url(#ar)"/>
+
+<rect class="b" x="300" y="276" width="420" height="48" rx="6"/>
+<text x="510" y="305" text-anchor="middle" class="t">coarse head and box head</text>
+<line class="a" x1="720" y1="300" x2="798" y2="300" marker-end="url(#ar)"/>
+<rect class="b" x="800" y="276" width="230" height="48" rx="6"/>
+<text x="915" y="296" text-anchor="middle" class="t">coarse pose, window box</text>
+<text x="915" y="314" text-anchor="middle" class="s">centre error; box L1 + GIoU</text>
+<line class="a" x1="510" y1="324" x2="510" y2="386" marker-end="url(#ar)"/>
+
+<rect class="in" x="268" y="354" width="494" height="530" rx="10"/>
+<rect class="h" x="282" y="342" width="270" height="22" rx="4"/>
+<text x="292" y="358" class="t ht">each round r = 1, 2 (round code added)</text>
+
+<rect class="in" x="10" y="392" width="220" height="64" rx="6"/>
+<text x="120" y="412" text-anchor="middle">CNN map (TAPIP3D, frozen)</text>
+<text x="120" y="430" text-anchor="middle">DINO map</text>
+<text x="120" y="448" text-anchor="middle" class="s">xyz of each pixel, from depth</text>
+<line class="a" x1="230" y1="420" x2="298" y2="420" marker-end="url(#ar)"/>
+<rect class="b" x="300" y="388" width="420" height="58" rx="6"/>
+<text x="510" y="410" text-anchor="middle" class="t">cut a 16×16 window at the current pose</text>
+<text x="510" y="430" text-anchor="middle" class="s">round 1 at the box, round 2 around the corrected pose</text>
+<line class="a" x1="510" y1="446" x2="510" y2="472" marker-end="url(#ar)"/>
+
+<rect class="b" x="300" y="474" width="420" height="48" rx="6"/>
+<text x="510" y="494" text-anchor="middle" class="t">cell tokens</text>
+<text x="510" y="512" text-anchor="middle" class="s">CNN + DINO + inside, plus place in the object's frame</text>
+<line class="a" x1="510" y1="522" x2="510" y2="550" marker-end="url(#ar)"/>
+
+<rect class="in" x="10" y="556" width="220" height="62" rx="6"/>
+<text x="120" y="578" text-anchor="middle">old windows' cells</text>
+<text x="120" y="598" text-anchor="middle" class="s">frame t−1 and frame 0, at their poses</text>
+<line class="a" x1="230" y1="588" x2="298" y2="588" marker-end="url(#ar)"/>
+<rect class="h" x="300" y="552" width="420" height="72" rx="6"/>
+<text x="510" y="574" text-anchor="middle" class="t ht">where-step: each cell's CNN look vs every old cell</text>
+<text x="510" y="594" text-anchor="middle" class="ht">soft-argmax → where it was, in the object's frame</text>
+<text x="510" y="613" text-anchor="middle" class="ht">offset + confidence added to the cell</text>
+<line class="a" x1="720" y1="588" x2="798" y2="588" marker-end="url(#ar)"/>
+<rect class="b" x="800" y="564" width="230" height="48" rx="6"/>
+<text x="915" y="584" text-anchor="middle" class="t">matched points</text>
+<text x="915" y="602" text-anchor="middle" class="s">match error at true poses</text>
+<line class="a" x1="510" y1="624" x2="510" y2="652" marker-end="url(#ar)"/>
+
+<rect class="in" x="10" y="660" width="220" height="104" rx="6"/>
+<text x="120" y="684" text-anchor="middle">shape: 256 points</text>
+<text x="120" y="702" text-anchor="middle" class="s">of the true mesh, plus noise</text>
+<text x="120" y="732" text-anchor="middle">memory</text>
+<text x="120" y="750" text-anchor="middle" class="s">frame 0 + last 6 frames</text>
+<line class="a" x1="230" y1="712" x2="298" y2="712" marker-end="url(#ar)"/>
+<rect class="b" x="300" y="654" width="420" height="118" rx="6"/>
+<text x="510" y="676" text-anchor="middle" class="s">× 3 layers, in this order</text>
+<text x="510" y="700" text-anchor="middle" class="t">memory block: cells read the shape and memory cells</text>
+<text x="510" y="728" text-anchor="middle" class="t">read block: token reads its window's cells</text>
+<text x="510" y="756" text-anchor="middle" class="t">time block: token reads its own past tokens</text>
+<line class="a" x1="510" y1="772" x2="510" y2="800" marker-end="url(#ar)"/>
+
+<rect class="b" x="300" y="802" width="420" height="48" rx="6"/>
+<text x="510" y="822" text-anchor="middle" class="t">pose head of round r</text>
+<text x="510" y="840" text-anchor="middle" class="s">correction to position and turn</text>
+<line class="a" x1="720" y1="826" x2="798" y2="826" marker-end="url(#ar)"/>
+<rect class="b" x="800" y="802" width="230" height="48" rx="6"/>
+<text x="915" y="822" text-anchor="middle" class="t">pose after round r</text>
+<text x="915" y="840" text-anchor="middle" class="s">centre error + turn error</text>
+<path class="a" d="M720 816 H748 V418 H722" marker-end="url(#ar)"/>
+<text x="756" y="620" class="s" transform="rotate(90 756 620)" text-anchor="middle">round 2</text>
+<line class="a" x1="510" y1="850" x2="510" y2="912" marker-end="url(#ar)"/>
+
+<rect class="b" x="300" y="914" width="420" height="52" rx="6"/>
+<text x="510" y="936" text-anchor="middle" class="t">pose at frame t, mask over the window</text>
+<text x="510" y="954" text-anchor="middle" class="s">mask: each cell's key against the token</text>
+<line class="a" x1="720" y1="940" x2="798" y2="940" marker-end="url(#ar)"/>
+<rect class="b" x="800" y="916" width="230" height="48" rx="6"/>
+<text x="915" y="936" text-anchor="middle" class="t">mask</text>
+<text x="915" y="954" text-anchor="middle" class="s">focal ×20 + dice</text>
+<path class="a" d="M300 940 H252 V50 H298" marker-end="url(#ar)"/>
+<text x="244" y="500" class="s" transform="rotate(-90 244 500)" text-anchor="middle">move and turn → frame t+1</text>
+</svg>
+<figcaption>One frame, one object. Training runs all frames at once (each frame starts from the true pose plus noise, then from its own poses in post-training); at test time it runs frame by frame, each frame from the last.</figcaption>
+</figure>
+
+<h2>What goes in</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Input</th><th>Size</th><th>From</th></tr></thead>
+<tbody>
+<tr><td>DINOv3 patches</td><td>24×24 × 384</td><td>DINOv3 ViT-S/16, frozen, cached</td></tr>
+<tr><td>CNN map</td><td>stride 4 × 128</td><td>TAPIP3D's feature CNN, frozen, cached</td></tr>
+<tr><td>xyz map</td><td>stride 4 × 3</td><td>depth and camera (true or ViPE)</td></tr>
+<tr><td>shape</td><td>256 points</td><td>the true mesh, plus noise</td></tr>
+<tr><td>start position</td><td>3</td><td>frame 0, from its true mask</td></tr>
+</tbody></table></div>
+
+<h2>What is trained</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Output</th><th>Loss</th><th>Weight</th></tr></thead>
+<tbody>
+<tr><td>predicted, coarse, round 1, round 2 centres</td><td>distance to the true centre, over the object's radius</td><td>1 each</td></tr>
+<tr><td>round 1, round 2 turns</td><td>matrix distance to the true turn</td><td>1 each</td></tr>
+<tr><td>window box</td><td>L1 + GIoU</td><td>1, 0.2</td></tr>
+<tr><td>matched points, frame t−1 and frame 0</td><td>L1 in the object's frame at true poses</td><td>1, averaged</td></tr>
+<tr><td>mask</td><td>focal + dice</td><td>20, 1</td></tr>
+</tbody></table></div>
+<p style="margin-top:12px">AdamW, learning rate 2e-4 with 3% warmup and decay to zero, weight decay 1e-4, gradients clipped at 10. Pre-training from true poses plus noise, then post-training on its own poses at a tenth of the rate.</p>
+
+<h2>Where each box is in the code</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Box</th><th>In genpoint3d/model/tracker/network.py</th></tr></thead>
+<tbody>
+<tr><td>object token, predict head</td><td><code>frames_step</code>: <code>first_token</code>, <code>feedback</code>, <code>predict_move</code>, <code>predict_turn</code></td></tr>
+<tr><td>object and wide blocks</td><td><code>object_blocks</code>, <code>wide_blocks</code></td></tr>
+<tr><td>coarse and box heads</td><td><code>coarse_move</code>, <code>box_change</code>, <code>box_around</code></td></tr>
+<tr><td>window, cell tokens</td><td><code>window_of</code>, <code>crop</code>, <code>cell_tokens</code></td></tr>
+<tr><td>where-step</td><td><code>match</code>, <code>match_in</code></td></tr>
+<tr><td>memory, read, time blocks</td><td><code>narrow</code></td></tr>
+<tr><td>pose heads, rounds</td><td><code>move</code>, <code>turn</code>, <code>refine_move</code>, <code>refine_turn</code>, <code>round_code</code></td></tr>
+<tr><td>mask</td><td><code>cell_key</code>, <code>object_key</code></td></tr>
+<tr><td>losses</td><td><code>losses</code>, <code>match_loss</code> in train.py</td></tr>
+</tbody></table></div>
+</main>
+</body>
+</html>
