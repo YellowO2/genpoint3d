@@ -236,6 +236,19 @@ The projects above are not repeated below.
 | Duff et al. | 2011 | physics engine inside a particle filter | ICRA 2011 | old, the same idea | - |
 | Co-Fusion, MaskFusion, ClusterVO, DynaSLAM II | 2017-21 | dynamic SLAM | not read | not read | - |
 
+Keyframes in trackers: when a frame is added, which ones the current frame uses, pool size (15 Dec 2026; searches.md, "Check: keyframe rules").
+
+| tracker | added when | used for the current frame | pool |
+| --- | --- | --- | --- |
+| BundleSDF (code, config_ho3d) | frame 0 always; then object rotation at least 5 deg from every keyframe, geodesic ignoring roll about camera z; frame not failed and at least 1/10 of frame 0's depth points | t-1 as reference (fallback: keyframes by covisibility, normals within 70 deg); BA with the 10 keyframes of highest covisibility; pairs only within 90 deg | unbounded, never dropped; 5 non-keyframes in a window |
+| BundleTrack (code, config_ycbineoat) | frame 0; rotation at least 10 deg from every keyframe (full geodesic) | BA with keyframe 0 plus greedily the closest in rotation, 15 in all | unbounded; last 5 frames |
+| UA-Pose | first frame always; new at 10 deg and seen-IoU 0.5 | FoundationPose render and compare against the memory | up to 30 |
+| Point2Pose (appendix) | object rotates over 10 deg from earlier sampled frames, or under 25 visible tracked points; new points kept after 3 stable frames (rotation under 2 deg, move under 1 cm, uncertainty under 0.3) | all keypoints in the map; factor graph over all keyframes | unbounded |
+| 6DOPE-GS (Sec 3.3) | the largest-mask frame per view cluster | Gaussian model rendered against keyframes | one per cluster |
+| SAM 2 | prompted frame always; every frame enters the recent FIFO | prompted plus 6 most recent, 16 object pointers | 7 masks, FIFO |
+| DAM4SAM (Sec 3.2) | recent: every 5 frames, only when the mask is not empty; anchors: also predicted IoU over 0.8, area within 20% of the 10-frame median, and an alternative mask showing a distractor (box ratio under 0.7) | all memory slots | init frame plus 3 anchors (FIFO) plus 3 recent (FIFO) |
+| SAMURAI (Sec 3.3) | looking back from t, a frame enters only if its mask, object and motion scores pass thresholds | up to 7 selected frames | 7 |
+
 ## Video to a physics world (real to sim)
 
 | name | date | what it is | trust | verdict | link |
@@ -383,7 +396,7 @@ Training on own predictions, read on 15 Dec 2026 for a cheap post-training on th
 | se(3)-TrackNet | arXiv 2007.13866 | 6D tracker from truth plus Gaussian noise (2 cm, 15 deg), no own drift | se3tracknet/ |
 | MOTRv2, CO-MOT, MeMOTR, SambaMOTR | 2022-2024 | track queries chained over 5-frame clips with full backprop; SambaMOTR 10 frames, gradient on the last 5 | motrv2/, comot/, memotr/, sambamotr/ |
 | Track-On2, TAPNext, TAPNext++, AllTracker | 2025 | no own coordinates fed back; longer training clips instead | track_on2/, tapnext/, tapnextpp/, alltracker/ |
-| BundleSDF | arXiv 2303.14158 | pose graph, nothing learned on own drift | bundlesdf/ |
+| BundleSDF | arXiv 2303.14158 | pose graph, nothing learned on own drift; keyframe rules from its code (see the keyframe table) | bundlesdf/ |
 
 Read from their code on 13 Dec 2026 to check our tracker against the field's standard parts (searches.md, "Check: standard parts of the tracker").
 

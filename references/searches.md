@@ -842,3 +842,10 @@ Found:
 - Parallel passes: parallel scheduled sampling, 1 pass at p 0.5 enough, 25% slower; one pass from true history gives one-step error only, accumulated drift needs about as many passes as frames. Backprop through the first pass hurts (1906.07651).
 - Pose trackers (se(3)-TrackNet, FoundationPose, DeepIM) use truth plus noise; none found trains on its own drift. Point trackers (Track-On2, TAPNext, AllTracker) feed no coordinates back.
 Not checked: Self-Forcing++, Rolling Forcing, Causal Forcing, CausVid, LongLive, Self-Aligned Forcing (source only in saf/), NeuralGCM, ODTrack, AQATrack, ARTrack v1 text; exact cost ratios for Resampling Forcing, BAgger, SVI, CAT-K; no paper ablates own versus true previous inputs for a pose tracker.
+
+## Check: keyframe rules (15 Dec 2026)
+
+Question: in object trackers, when does a frame become a keyframe, which keyframes does the current frame use, and how big is the pool?
+How: read BundleSDF's BundleTrack code (Bundler.cpp, Frame.h, config_ho3d.yml) and BundleTrack's (Bundler.cpp, config_ycbineoat.yml); re-read Point2Pose appendix, DAM4SAM Sec 3, SAMURAI Sec 3 TeX; UA-Pose and 6DOPE-GS from the 14 Dec check.
+Found: view-angle keyframes are the rule. BundleSDF 5 deg, BundleTrack, UA-Pose, Point2Pose 10 deg, from every keyframe, on the object's rotation; BundleSDF ignores roll about the camera axis. Frame 0 always kept; failed frames never added. The current frame uses t-1 plus keyframes chosen by covisibility (BundleSDF, 10) or by rotation (BundleTrack, 15). Pools unbounded in BundleSDF and BundleTrack, 30 in UA-Pose; video segmenters keep 7 slots.
+Not checked: SAMURAI's threshold values (in its code); 6DOPE-GS cluster count; BundleSDF paper text; why BundleSDF reads non_neighbor_max_rot at the top level while the config has it under bundle.
