@@ -139,11 +139,11 @@ def visible(query_frames, key_frames, cells):
     return seen.repeat_interleave(cells, 0).repeat_interleave(cells, 1)
 
 
-@lru_cache
 def saved(block, *args, **kwargs):
     return checkpoint(block, *args, use_reentrant=False, **kwargs) if torch.is_grad_enabled() else block(*args, **kwargs)
 
 
+@lru_cache
 def recent_cells(frames, cells, kept, device):
     def allowed(b, h, q, kv):
         age = q // cells - (kv - kept) // cells
