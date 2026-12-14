@@ -64,7 +64,7 @@ def cell_depth(depth, res):
     return depth[:, ((2 * STRIDE * j + 1) * H) // (2 * res)][:, :, ((2 * STRIDE * j + 1) * W) // (2 * res)].astype(np.float32)
 
 
-def scene(name, frames=None, fresh=False):
+def scene(name, frames=None, fresh=False, images=False):
     path, frames_dir = source(name)
     saved = torch.load(path, weights_only=False)
     T = frames or saved["traj_metric"].shape[0]
@@ -76,7 +76,7 @@ def scene(name, frames=None, fresh=False):
     return {"name": name, "saved": saved, "unit": unit, "hw": hw, "K": K, "E": E, "frames_dir": frames_dir,
             "context": saved["context"][:T].float(),
             "patch_xyz": p * (RADIUS / p.norm(dim=-1, keepdim=True).clamp_min(1e-6)).clamp(max=1) / unit, "camera": proj,
-            "cnn": torch.from_numpy(np.load(frames_dir / f"{name}{CNN}")[:T]), "xyz_map": cell_xyz(depth, proj),
+            "cnn": torch.from_numpy(np.load(frames_dir / (f"{name}.npy" if images else f"{name}{CNN}"))[:T]), "xyz_map": cell_xyz(depth, proj),
             "focal": torch.stack([K[:, 0, 0] / hw[1], K[:, 1, 1] / hw[0]], -1)} | objects(*(torch.from_numpy(np.load(frames_dir / f"{name}{kind}")) for kind in (SURFACE, POSES, LABELS)), T, unit, None if fresh else torch.Generator().manual_seed(0))
 
 
@@ -169,8 +169,8 @@ def point_inputs(s, anchor, query_t, query_uv, device):
             "uv": ((query_uv.float() + 0.5) / torch.tensor([W, H]))[None].to(device)}
 
 
-def example(name, fixed=False):
-    s = scene(name, fresh=True)
+def example(name, fixed=False, images=False):
+    s = scene(name, fresh=True, images=images)
     if not fixed:
         s["start_position"] = s["start_position"] + torch.randn_like(s["start_position"]) * JITTER * s["radius"][:, None]
         s["radius"] = s["radius"] * torch.empty_like(s["radius"]).uniform_(-JITTER, JITTER).exp()

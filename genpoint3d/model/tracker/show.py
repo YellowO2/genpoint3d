@@ -34,9 +34,10 @@ def main():
     p.add_argument("--out", required=True)
     args = p.parse_args()
     weights = torch.load(args.model, map_location="cpu")
-    model = Model(len(weights["round_code"]))
+    trains_cnn = any(k.startswith("encoder.") for k in weights)
+    model = Model(len(weights["round_code"]), True if trains_cnn else None)
     model.net.load_state_dict(weights)
-    s = scene(args.clip)
+    s = scene(args.clip, images=trains_cnn)
     saved = s["saved"]
     anchor, query_t = saved["anchor_metric"].float(), saved["query_t"].long()
     i = torch.nonzero(near(s, anchor, query_t))[:, 0]

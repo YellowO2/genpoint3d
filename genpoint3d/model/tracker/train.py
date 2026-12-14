@@ -36,14 +36,14 @@ def on(x, device):
 
 
 class Examples(torch.utils.data.Dataset):
-    def __init__(self, names, fixed):
-        self.names, self.fixed = names, fixed
+    def __init__(self, names, fixed, images):
+        self.names, self.fixed, self.images = names, fixed, images
 
     def __len__(self):
         return len(self.names)
 
     def __getitem__(self, i):
-        return example(self.names[i], self.fixed)
+        return example(self.names[i], self.fixed, self.images)
 
 
 def losses(out, radius, centres, rotations, boxes, boxed, truth):
@@ -64,10 +64,12 @@ def losses(out, radius, centres, rotations, boxes, boxed, truth):
 
 
 class Model:
-    def __init__(self, rounds, fixed=False, compiled=False, root=None):
+    def __init__(self, rounds, cnn=None, fixed=False, compiled=False, root=None):
         self.root = root and Path(root)
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        self.net = Tracker(rounds)
+        self.net = Tracker(rounds, trains_cnn=cnn is not None)
+        if isinstance(cnn, str):
+            self.net.encoder.load_state_dict({k[len("fnet."):]: v for k, v in torch.load(cnn, map_location="cpu").items() if k.startswith("fnet.")})
         if compiled:
             self.net.compile_blocks()
         self.net.to(self.device)
@@ -111,7 +113,7 @@ class Model:
     @torch.no_grad()
     def predict(self, clip):
         T = len(clip.frames)
-        s = scene(clip.name, T)
+        s = scene(clip.name, T, images=self.net.encoder is not None)
         cells = np.load(s["frames_dir"] / f"{clip.name}{DEPTH}")[:T]
         if not np.allclose(cells, cell_depth(clip.depth, cells.shape[-1] * STRIDE), rtol=1e-5):
             raise ValueError(f"clip {clip.name}: the cache's depth is not the depth the harness gave")
@@ -139,6 +141,7 @@ def main():
     p.add_argument("--train-clips", type=int)
     p.add_argument("--val-clips", type=int)
     p.add_argument("--rounds", type=int, required=True, help="compare-and-correct rounds per frame")
+    p.add_argument("--train-cnn", help="TAPIP3D's CNN (genpoint3d/external/tapip3d/extract_finder.py), trained with the rest from the frames; without it the cached frozen CNN maps are read")
     p.add_argument("--compile", action="store_true", help="torch.compile each block (torch 2.15 on the laptop; NSCC's torch 2.11 fails in the backward pass)")
     p.add_argument("--overfit", type=int, help="this many train clips to train and val on, for the overfit checks (1, then about 32)")
     p.add_argument("--train-for", type=int, required=True, help="clips seen in pre-training (each frame from the true pose plus noise); the learning rate warms up and decays to zero over them")
@@ -158,7 +161,7 @@ def main():
     train = [p for p in split(args.data, "train") if cached(p.name)][:args.overfit or args.train_clips]
     print(f"{len(train)} train clips with a cache", flush=True)
     val = train if args.overfit else split(args.data, "val")[:args.val_clips]
-    model = Model(args.rounds, fixed=bool(args.overfit), compiled=args.compile, root=args.data)
+    model = Model(args.rounds, args.train_cnn, fixed=bool(args.overfit), compiled=args.compile, root=args.data)
     model.trains_for(pre, post)
     if args.init:
         loaded = model.net.load_state_dict({k: x for k, x in torch.load(args.init, map_location=model.device).items() if k != "none"}, strict=False)
@@ -167,9 +170,9 @@ def main():
         print(f"warm start from {args.init}; new parts start fresh: {loaded.missing_keys}", flush=True)
     out.mkdir(parents=True)
     log = {"run": args.run, "train_for": args.train_for, "post_for": args.post_for, "eval_every": args.eval_every, "train_clips": len(train),
-           "overfit": args.overfit, "rounds": args.rounds, "clips_per_step": args.clips, "init": args.init, "train_input": INPUT, "input": INPUT, "mode": MODE, "evals": []}
+           "overfit": args.overfit, "rounds": args.rounds, "train_cnn": args.train_cnn, "clips_per_step": args.clips, "init": args.init, "train_input": INPUT, "input": INPUT, "mode": MODE, "evals": []}
     order = np.random.default_rng(SEED).integers(len(train), size=steps * args.clips).tolist()
-    loader = torch.utils.data.DataLoader(Examples([p.name for p in train], model.fixed), batch_size=args.clips, sampler=order, collate_fn=list,
+    loader = torch.utils.data.DataLoader(Examples([p.name for p in train], model.fixed, args.train_cnn is not None), batch_size=args.clips, sampler=order, collate_fn=list,
                                          num_workers=WORKERS, persistent_workers=True, pin_memory=True)
     parts, started, best, waited, busy, ready = [], time.time(), None, 0.0, [], time.time()
     for step, examples in enumerate(loader, 1):
