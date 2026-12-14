@@ -28,9 +28,9 @@ svg .a{stroke:currentColor;fill:none;stroke-width:1.4}
 </head>
 <body>
 <main>
-<h1>Tracker, one frame <small>(new: keyframes, matched and remembered; yellow)</small></h1>
+<h1>Tracker, one frame <small>(new: an object model, written and read; yellow)</small></h1>
 <figure>
-<svg viewBox="0 0 1040 1358" role="img" aria-label="One frame of the tracker, in code order: an object token guesses a pose from its last move; twice, an object block then a wide block reading the DINO patches; a coarse pose and a window; then in each round a window is cut, each cell looks around its carried point in the previous frame and the nearest keyframe and the results are added, three layers of memory, read and time blocks, and each cell's move in pixels read from its look-around, lifted by depth, weighted by a trust, and fitted into the pose by one Gauss-Newton step; the final pose and a mask come out side by side.">
+<svg viewBox="0 0 1040 1426" role="img" aria-label="One frame of the tracker, in code order: an object token guesses a pose from its last move; twice, an object block then a wide block reading the DINO patches; a coarse pose and a window; then in each round a window is cut, each cell looks around its carried point in the previous frame and the nearest keyframe and the results are added, three layers of memory, read and time blocks, and each cell's move in pixels read from its look-around, lifted by depth, weighted by a trust, and fitted into the pose by one Gauss-Newton step, with each cell's matched point on the object model of past frames' features on the shape points; the final pose and a mask come out side by side.">
 <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
 <text x="120" y="14" text-anchor="middle" class="t s">inputs</text>
 <text x="510" y="14" text-anchor="middle" class="t s">the network</text>
@@ -71,7 +71,7 @@ svg .a{stroke:currentColor;fill:none;stroke-width:1.4}
 <text x="915" y="361.5" text-anchor="middle" class="t">coarse pose, window box</text>
 <text x="915" y="379.5" text-anchor="middle" class="s">centre error; box L1 + GIoU</text>
 <line class="a" x1="625" y1="390" x2="625" y2="440" marker-end="url(#ar)"/>
-<rect class="in" x="268" y="416" width="494" height="844" rx="10"/>
+<rect class="in" x="268" y="416" width="494" height="912" rx="10"/>
 <rect class="b" x="282" y="404" width="270" height="22" rx="4"/>
 <text x="292" y="420" class="t">each round r = 1, 2 (round code added)</text>
 <rect class="in" x="10" y="442" width="220" height="64" rx="6"/>
@@ -88,19 +88,19 @@ svg .a{stroke:currentColor;fill:none;stroke-width:1.4}
 <text x="510" y="561.5" text-anchor="middle" class="s">CNN + DINO + inside + place in object frame</text>
 <path class="a" d="M410 572 V606" marker-end="url(#ar)"/>
 <path class="a" d="M610 572 V606" marker-end="url(#ar)"/>
-<rect class="h" x="10" y="608" width="220" height="90" rx="6"/>
-<text x="120" y="628.5" text-anchor="middle" class="t ht">old frames' CNN maps, xyz, poses</text>
-<text x="120" y="646.5" text-anchor="middle" class="s ht">frame t−1, and the keyframe</text>
-<text x="120" y="664.5" text-anchor="middle" class="s ht">nearest its view (kept per 10°</text>
-<text x="120" y="682.5" text-anchor="middle" class="s ht">turned, centre seen; frame 0 first)</text>
+<rect class="in" x="10" y="608" width="220" height="90" rx="6"/>
+<text x="120" y="628.5" text-anchor="middle" class="t">old frames' CNN maps, xyz, poses</text>
+<text x="120" y="646.5" text-anchor="middle" class="s">frame t−1, and the keyframe</text>
+<text x="120" y="664.5" text-anchor="middle" class="s">nearest its view (kept per 10°</text>
+<text x="120" y="682.5" text-anchor="middle" class="s">turned, centre seen; frame 0 first)</text>
 <line class="a" x1="230" y1="644" x2="298" y2="644" marker-end="url(#ar)"/>
 <rect class="b" x="300" y="608" width="200" height="72" rx="6"/>
 <text x="400" y="630.5" text-anchor="middle" class="t">where-step</text>
 <text x="400" y="648.5" text-anchor="middle" class="t">look around in frame t−1</text>
 <text x="400" y="666.5" text-anchor="middle" class="s">7×7 × 4 scales, peaks, 3D gap</text>
-<rect class="h" x="520" y="608" width="200" height="72" rx="6"/>
-<text x="620" y="630.5" text-anchor="middle" class="t ht">where-step</text>
-<text x="620" y="648.5" text-anchor="middle" class="t ht">look around in the keyframe</text>
+<rect class="b" x="520" y="608" width="200" height="72" rx="6"/>
+<text x="620" y="630.5" text-anchor="middle" class="t">where-step</text>
+<text x="620" y="648.5" text-anchor="middle" class="t">look around in the keyframe</text>
 <text x="620" y="666.5" text-anchor="middle" class="s">7×7 × 4 scales, peaks, 3D gap</text>
 <text x="772" y="630.5" class="s">each cell's point carried</text>
 <text x="772" y="648.5" class="s">by the current pose into</text>
@@ -129,10 +129,10 @@ svg .a{stroke:currentColor;fill:none;stroke-width:1.4}
 <rect class="in" x="10" y="772" width="220" height="52" rx="6"/>
 <text x="120" y="793.5" text-anchor="middle" class="t">shape: 256 points</text>
 <text x="120" y="811.5" text-anchor="middle" class="s">of the true mesh, plus noise</text>
-<rect class="h" x="10" y="832" width="220" height="72" rx="6"/>
-<text x="120" y="851.5" text-anchor="middle" class="t ht">memory, per object: 6 frames</text>
-<text x="120" y="869.5" text-anchor="middle" class="s ht">frame 0, the 3 keyframes nearest</text>
-<text x="120" y="887.5" text-anchor="middle" class="s ht">its view, then the last frames</text>
+<rect class="in" x="10" y="832" width="220" height="72" rx="6"/>
+<text x="120" y="851.5" text-anchor="middle" class="t">memory, per object: 6 frames</text>
+<text x="120" y="869.5" text-anchor="middle" class="s">frame 0, the 3 keyframes nearest</text>
+<text x="120" y="887.5" text-anchor="middle" class="s">its view, then the last frames</text>
 <path class="a" d="M230 796 H298" marker-end="url(#ar)"/>
 <path class="a" d="M230 868 H262 V810 H298" marker-end="url(#ar)"/>
 <text x="446" y="984" class="s">cell tokens</text>
@@ -148,33 +148,47 @@ svg .a{stroke:currentColor;fill:none;stroke-width:1.4}
 <rect class="b" x="520" y="1062" width="200" height="48" rx="6"/>
 <text x="620.0" y="1081.5" text-anchor="middle" class="t">lift</text>
 <text x="620.0" y="1099.5" text-anchor="middle" class="s">moved spot → object frame</text>
-<path class="a" d="M440 1018 V1128" marker-end="url(#ar)"/>
-<path class="a" d="M620 1110 V1128" marker-end="url(#ar)"/>
-<rect class="b" x="350" y="1130" width="370" height="48" rx="6"/>
-<text x="535.0" y="1149.5" text-anchor="middle" class="t">trust: cell tokens + last look + lift</text>
-<text x="535.0" y="1167.5" text-anchor="middle" class="s">weight = trust × mask × in image</text>
+<rect class="h" x="10" y="1130" width="220" height="90" rx="6"/>
+<text x="120" y="1150.5" text-anchor="middle" class="t ht">object model, per object</text>
+<text x="120" y="1168.5" text-anchor="middle" class="s ht">past frames' CNN + DINO on</text>
+<text x="120" y="1186.5" text-anchor="middle" class="s ht">the 256 shape points, summed;</text>
+<text x="120" y="1204.5" text-anchor="middle" class="s ht">written after each frame</text>
+<path class="a" d="M230 1154 H348" marker-end="url(#ar)"/>
+<rect class="h" x="350" y="1130" width="370" height="48" rx="6"/>
+<text x="535.0" y="1149.5" text-anchor="middle" class="t ht">match: which shape point each cell shows</text>
+<text x="535.0" y="1167.5" text-anchor="middle" class="s ht">or none (SAM-6D); top 4 + a small offset</text>
 <path class="a" d="M720 1154 H798" marker-end="url(#ar)"/>
 <rect class="b" x="800" y="1130" width="230" height="48" rx="6"/>
-<text x="915.0" y="1149.5" text-anchor="middle" class="t">trust</text>
-<text x="915.0" y="1167.5" text-anchor="middle" class="s">BCE: lifted point within 0.02 radii</text>
+<text x="915.0" y="1149.5" text-anchor="middle" class="t">matched point</text>
+<text x="915.0" y="1167.5" text-anchor="middle" class="s">CE ×0.1 to the nearest; L1</text>
 <path class="a" d="M535 1178 V1196" marker-end="url(#ar)"/>
+<path class="a" d="M440 1018 V1128" marker-end="url(#ar)"/>
+<path class="a" d="M720 1086 H740 V1222 H722" marker-end="url(#ar)"/>
 <rect class="b" x="350" y="1198" width="370" height="48" rx="6"/>
-<text x="535.0" y="1217.5" text-anchor="middle" class="t">fit: one weighted Gauss-Newton step</text>
-<text x="535.0" y="1235.5" text-anchor="middle" class="s">lifted points of both old frames</text>
+<text x="535.0" y="1217.5" text-anchor="middle" class="t">trust, per set: cells + last look + lift</text>
+<text x="535.0" y="1235.5" text-anchor="middle" class="s">weight = trust × mask × in image</text>
 <path class="a" d="M720 1222 H798" marker-end="url(#ar)"/>
 <rect class="b" x="800" y="1198" width="230" height="48" rx="6"/>
-<text x="915.0" y="1217.5" text-anchor="middle" class="t">pose after round r</text>
-<text x="915.0" y="1235.5" text-anchor="middle" class="s">centre and turn errors</text>
-<path class="a" d="M720 1210 H754 V470 H722" marker-end="url(#ar)"/>
+<text x="915.0" y="1217.5" text-anchor="middle" class="t">trust</text>
+<text x="915.0" y="1235.5" text-anchor="middle" class="s">BCE: within 0.02 radii (matched 0.05)</text>
+<path class="a" d="M535 1246 V1264" marker-end="url(#ar)"/>
+<rect class="b" x="350" y="1266" width="370" height="48" rx="6"/>
+<text x="535.0" y="1285.5" text-anchor="middle" class="t">fit: one weighted Gauss-Newton step</text>
+<text x="535.0" y="1303.5" text-anchor="middle" class="s">lifted points of both old frames + matched</text>
+<path class="a" d="M720 1290 H798" marker-end="url(#ar)"/>
+<rect class="b" x="800" y="1266" width="230" height="48" rx="6"/>
+<text x="915.0" y="1285.5" text-anchor="middle" class="t">pose after round r</text>
+<text x="915.0" y="1303.5" text-anchor="middle" class="s">centre and turn errors</text>
+<path class="a" d="M720 1278 H754 V470 H722" marker-end="url(#ar)"/>
 <text x="762" y="560" class="s" transform="rotate(90 762 560)" text-anchor="middle">next round</text>
-<path class="a" d="M318 966 V1282" marker-end="url(#ar)"/>
-<path class="a" d="M620 1246 V1282" marker-end="url(#ar)"/>
-<rect class="b" x="300" y="1284" width="200" height="48" rx="6"/>
-<text x="400.0" y="1303.5" text-anchor="middle" class="t">mask over the window</text>
-<text x="400.0" y="1321.5" text-anchor="middle" class="s">focal ×20 + dice</text>
-<rect class="b" x="520" y="1284" width="200" height="48" rx="6"/>
-<text x="620.0" y="1312.5" text-anchor="middle" class="t">pose at frame t</text>
-<path class="a" d="M620 1332 V1348 H252 V50 H298" marker-end="url(#ar)"/>
+<path class="a" d="M318 966 V1350" marker-end="url(#ar)"/>
+<path class="a" d="M620 1314 V1350" marker-end="url(#ar)"/>
+<rect class="b" x="300" y="1352" width="200" height="48" rx="6"/>
+<text x="400.0" y="1371.5" text-anchor="middle" class="t">mask over the window</text>
+<text x="400.0" y="1389.5" text-anchor="middle" class="s">focal ×20 + dice</text>
+<rect class="b" x="520" y="1352" width="200" height="48" rx="6"/>
+<text x="620.0" y="1380.5" text-anchor="middle" class="t">pose at frame t</text>
+<path class="a" d="M620 1400 V1416 H252 V50 H298" marker-end="url(#ar)"/>
 <text x="244" y="1000" class="s" transform="rotate(-90 244 1000)" text-anchor="middle">move and turn → frame t+1</text>
 </svg>
 </figure>
