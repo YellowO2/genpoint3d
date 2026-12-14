@@ -25,18 +25,14 @@ def posenc(x, lo=-2, hi=14):
     return torch.cat([x, torch.sin(torch.cat([xb, xb + 0.5 * torch.pi], dim=-1))], dim=-1)
 
 
-def rms_norm(x, scale, eps=1e-6):
-    inv = torch.rsqrt(x.pow(2).mean(dim=-1, keepdim=True, dtype=torch.float32) + eps).to(x.dtype)
-    return x * inv * scale.to(x.dtype)
-
-
-class RMSNorm(nn.Module):
+class RMSNorm(nn.RMSNorm):  # PyTorch's fused RMSNorm; models saved before it named the weight "scale"
     def __init__(self, dim):
-        super().__init__()
-        self.scale = nn.Parameter(torch.ones(dim))
+        super().__init__(dim, eps=1e-6)
 
-    def forward(self, x):
-        return rms_norm(x, self.scale)
+    def _load_from_state_dict(self, state_dict, prefix, *args):
+        if prefix + "scale" in state_dict:
+            state_dict[prefix + "weight"] = state_dict.pop(prefix + "scale")
+        super()._load_from_state_dict(state_dict, prefix, *args)
 
 
 class GEGLU(nn.Linear):
