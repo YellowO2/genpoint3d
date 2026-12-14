@@ -83,9 +83,10 @@ def flow_error(where, offset, trust, xyz, window, radius, centres, rotations, ca
         seen = ((sampled(xyz_map[then].float(), uv).permute(0, 2, 3, 1) - X).norm(dim=-1) < SAME_POINT * radius[:, None]) & ((uv >= 0) & (uv <= 1)).all(-1)
         target = (uv - where[:, :, k].float()) * width
         valid = on & seen & (target.abs() < FLOW_MAX).all(-1)
-        miss = (offset[:, :, k].float() - target).abs()
-        errors.append(miss.sum(-1)[valid].sum() / valid.sum().clamp_min(1))
-        trusted = (valid & (miss.detach().norm(dim=-1) < TRUSTED_PX)).float()
+        miss = (offset[:, :, k].float() - target[:, :, None]).abs()
+        looks = ROUND_GAMMA ** torch.arange(miss.shape[2] - 1, -1, -1, device=miss.device)
+        errors.append(sum(weight * m.sum(-1)[valid].sum() for weight, m in zip(looks, miss.unbind(2))) / valid.sum().clamp_min(1))
+        trusted = (valid & (miss[:, :, -1].detach().norm(dim=-1) < TRUSTED_PX)).float()
         trusts.append(nn.functional.binary_cross_entropy_with_logits(trust[:, :, k].float(), trusted))
     return sum(errors), sum(trusts)
 

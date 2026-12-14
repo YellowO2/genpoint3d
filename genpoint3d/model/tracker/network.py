@@ -25,6 +25,9 @@ PEAK_TEMPERATURE = 0.1
 MATCHED = LOOK_LEVELS * ((2 * LOOK_RADIUS + 1) ** 2 + 3) + 4
 FIT_DAMPING = 0.1
 TRUST_START = -10.0
+LOOKS = 4
+MOVE_SCALE = 8.0
+READER_WIDTH = 128
 torch._dynamo.config.recompile_limit = 64
 torch._inductor.config.triton.coalesce_tiling_analysis = False
 
@@ -137,11 +140,35 @@ def visible(query_frames, key_frames, cells):
 
 
 @lru_cache
+def saved(block, *args, **kwargs):
+    return checkpoint(block, *args, use_reentrant=False, **kwargs) if torch.is_grad_enabled() else block(*args, **kwargs)
+
+
 def recent_cells(frames, cells, kept, device):
     def allowed(b, h, q, kv):
         age = q // cells - (kv - kept) // cells
         return (kv - kept < cells) | ((age >= 0) & (age <= RECENT))
     return create_block_mask(allowed, None, None, frames * cells, kept + frames * cells, device=device)
+
+
+class MoveReader(nn.Module):  # the move reader: look, add a small correction, look again from there (RAFT, CoTracker3, DPVO)
+    def __init__(self, dim):
+        super().__init__()
+        self.start = nn.Linear(dim, READER_WIDTH)
+        self.update = nn.GRUCell(MATCHED + 2, READER_WIDTH)
+        self.out = nn.Sequential(RMSNorm(READER_WIDTH), zero_init(nn.Linear(READER_WIDTH, 2), almost=False))
+
+    def forward(self, cell, old, where, then, feature, radius, first_look):
+        width = where.new_tensor(old[1].shape[-1:-3:-1]).float()
+        state, offset, each, steps = torch.tanh(self.start(cell)), torch.zeros_like(where), first_look, []
+        for look in range(LOOKS):
+            if look:
+                each = Tracker.looked(old, where + offset.detach() / width, then, feature, radius)
+            taken = torch.cat([each, offset.detach() / MOVE_SCALE], -1)
+            state = self.update(taken.flatten(0, -2), state.flatten(0, -2).to(taken.dtype)).view(*where.shape[:-1], READER_WIDTH)
+            offset = offset.detach() + self.out(state).float()
+            steps.append(offset)
+        return torch.stack(steps, 2), each
 
 
 class Tracker(nn.Module):
@@ -169,8 +196,8 @@ class Tracker(nn.Module):
         self.time_rope = RoPE(dim // num_heads)
         self.norm = RMSNorm(dim)
         matched = MATCHED
-        self.cell_read = nn.ModuleList(nn.ModuleList(nn.Sequential(nn.Linear(matched, dim), nn.GELU(), zero_init(nn.Linear(dim, 2), almost=False)) for _ in range(2)) for _ in range(rounds))
-        self.cell_trust = nn.ModuleList(nn.ModuleList(nn.Sequential(nn.Linear(dim + matched + 4, dim), nn.GELU(), zero_init(nn.Linear(dim, 1), almost=False)) for _ in range(2)) for _ in range(rounds))
+        self.cell_read = nn.ModuleList(nn.ModuleList(MoveReader(dim) for _ in range(2)) for _ in range(rounds))
+        self.cell_trust = nn.ModuleList(nn.ModuleList(nn.Sequential(nn.Linear(dim + matched + 6, dim), nn.GELU(), zero_init(nn.Linear(dim, 1), almost=False)) for _ in range(2)) for _ in range(rounds))
         for trust in self.cell_trust:
             for head in trust:
                 nn.init.constant_(head[-1].bias, TRUST_START)
@@ -199,7 +226,7 @@ class Tracker(nn.Module):
         return self.cell_proj(torch.cat([cnn, dino, inside], -1)) + self.cell_place_code(local)
 
     def match(self, xyz, at, turned, radius, camera, here, old):
-        pyramid, then_xyz, then_inside, then_camera, then_position, then_rotation = old
+        then_camera, then_position, then_rotation = old[3:]
         with exact(at):
             with torch.no_grad():
                 local = local_of(xyz, at, turned, radius) * radius[..., None, None]
@@ -207,11 +234,18 @@ class Tracker(nn.Module):
                 shift = CNN_PIXEL / here.new_tensor(here.shape[-1:-3:-1]).float()
                 here_at = on_image_at(camera, xyz) + shift
                 where = on_image_at(then_camera, then) + shift
-                inside = sampled(then_inside, where).permute(0, 2, 3, 1)
-                gap = ((sampled(then_xyz, where).permute(0, 2, 3, 1) - then) / radius[..., None, None]).clamp(-GAP_CLAMP, GAP_CLAMP) * inside
             feature = nn.functional.normalize(sampled(here, here_at).permute(0, 2, 3, 1), dim=-1)
-            corr = torch.cat([checkpoint(look_around, pyramid, where[:, s:s + 1], feature[:, s:s + 1], use_reentrant=False) for s in range(xyz.shape[1])], 1)
-            return torch.cat([corr, gap, inside], -1), where, then
+            return where, then, feature
+
+    @staticmethod
+    def looked(old, spot, then, feature, radius):
+        pyramid, then_xyz, then_inside = old[:3]
+        with exact(spot):
+            with torch.no_grad():
+                inside = sampled(then_inside, spot).permute(0, 2, 3, 1)
+                gap = ((sampled(then_xyz, spot).permute(0, 2, 3, 1) - then) / radius[..., None, None]).clamp(-GAP_CLAMP, GAP_CLAMP) * inside
+            corr = torch.cat([checkpoint(look_around, pyramid, spot[:, s:s + 1], feature[:, s:s + 1], use_reentrant=False) for s in range(spot.shape[1])], 1)
+            return torch.cat([corr, gap, inside], -1)
 
     @staticmethod
     def lifted(old, where, then, offset, radius):  # each cell's matched spot in the old frame, through that frame's depth and pose into the object frame
@@ -241,7 +275,7 @@ class Tracker(nn.Module):
         place = self.place_code(predicted)
         among = (alive[:, None, :] | torch.eye(alive.shape[1], dtype=torch.bool, device=alive.device))[:, None]
         for object_block, wide_block in zip(self.object_blocks, self.wide_blocks):
-            token = wide_block(object_block(token, None, attn_mask=among), patches, place)
+            token = saved(wide_block, saved(object_block, token, None, attn_mask=among), patches, place)
         coarse = predicted + radius[..., None] * self.coarse_move(self.norm(token)).float()
         change = self.box_change(self.norm(token))
         box = box_around(coarse.detach(), radius, unit, camera, focal, change)
@@ -256,21 +290,23 @@ class Tracker(nn.Module):
             F, S, N, D = cells.shape
             T = F // clips
             matched = [self.match(xyz, at.detach(), turned.detach(), radius, camera, pyramid[0], old) for old in reference]
-            for match_in, (each, *_) in zip(self.match_in, matched):
+            first_looks = [self.looked(old, where, then, feature, radius) for old, (where, then, feature) in zip(reference, matched)]
+            for match_in, each in zip(self.match_in, first_looks):
                 cells = cells + match_in(each)
             token, by_frame, layers = self.narrow(token, cells, clips, F, S, T, N, D, shape, memory[r] if memory else None, memory_frames, frames)
             out = self.norm(token)
             final = by_frame.view(F, S, N, D)
             on_object = torch.sigmoid(torch.einsum("fsnd,fsd->fsn", self.cell_key(final), self.object_key(out)).float() / self.dim ** 0.5).detach() * inside[..., 0].float()
-            offsets = [read(each).float() for read, (each, *_) in zip(cell_read, matched)]
+            read = [saved(reader, self.norm(final), old, where, then, feature, radius, first) for reader, old, (where, then, feature), first in zip(cell_read, reference, matched, first_looks)]
+            offsets = [steps for steps, _ in read]
             with exact(position):
-                lifts = [self.lifted(old, where, then, offset, radius.float()) for old, (_, where, then), offset in zip(reference, matched, offsets)]
-            trusts = [trust(torch.cat([self.norm(final), each, check.to(each.dtype)], -1)).float()[..., 0] for trust, (each, *_), (_, check) in zip(cell_trust, matched, lifts)]
+                lifts = [self.lifted(old, where, then, steps[:, :, -1], radius.float()) for old, (where, then, _), steps in zip(reference, matched, offsets)]
+            trusts = [trust(torch.cat([self.norm(final), each, check.to(each.dtype), (steps[:, :, -1] - steps[:, :, -2]).detach() / MOVE_SCALE], -1)).float()[..., 0] for trust, (steps, each), (_, check) in zip(cell_trust, read, lifts)]
             weights = [torch.sigmoid(logit) * on_object * check[..., -1] for logit, (_, check) in zip(trusts, lifts)]
             with exact(position):
                 at, fitted_rotation = fitted(torch.cat([found for found, _ in lifts], 2), xyz.float().repeat(1, 1, len(reference), 1), torch.cat(weights, 2), at.float(), turned.float(), radius.float())
                 turned = torch.where(first[..., None], rotation, rotation_of(six_of(fitted_rotation)))
-            rounds.append((at, turned, torch.stack([where for _, where, _ in matched], 2), torch.stack(offsets, 2), xyz, window, torch.stack(trusts, 2)))
+            rounds.append((at, turned, torch.stack([where for where, _, _ in matched], 2), torch.stack(offsets, 2), xyz, window, torch.stack(trusts, 2)))
             inputs.append(layers)
         cells = by_frame.view(F, S, N, D)
         mask = torch.einsum("fsnd,fsd->fsn", self.cell_key(cells), self.object_key(out)) / self.dim ** 0.5
@@ -295,12 +331,12 @@ class Tracker(nn.Module):
         for layer, (memory_block, read_block, time_block) in enumerate(zip(self.memory_blocks, self.read_blocks, self.time_blocks)):
             cell_memory, token_memory = memory[layer] if memory else (None, None)
             layer_cells = cells
-            cells = memory_block(cells, None, shape if cell_memory is None else torch.cat([shape, cell_memory], 1), mask)
+            cells = saved(memory_block, cells, None, shape if cell_memory is None else torch.cat([shape, cell_memory], 1), mask)
             by_frame = cells.view(clips, S, T, N, D).transpose(1, 2).reshape(F * S, N, D)
-            token = read_block(token.reshape(F * S, 1, D), by_frame).view(F, S, D)
+            token = saved(read_block, token.reshape(F * S, 1, D), by_frame).view(F, S, D)
             timeline = token.view(clips, T, S, D).transpose(1, 2).reshape(clips * S, T, D)
             layers.append((layer_cells, timeline))
-            timeline = time_block(timeline, when, token_memory, time_mask)
+            timeline = saved(time_block, timeline, when, token_memory, time_mask)
             token = timeline.view(clips, S, T, D).transpose(1, 2).reshape(F, S, D)
         return token, by_frame, layers
 
