@@ -139,8 +139,9 @@ class Model:
         pose = np.tile(np.eye(4), (T, len(objects), 1, 1))
         pose[..., :3, :3] = out["rotation"][0].double().cpu().numpy() @ poses(twin)[0][objects, 0]
         pose[..., :3, 3] = out["position"][0].double().cpu().numpy() * float(s["unit"])
+        pose = np.linalg.inv(clip.world_to_cam[0]) @ pose
         meshes = {i: true_mesh(str(twin["asset"][k]), float(twin["scale"][k]), self.root / GSO) for i, k in enumerate(objects)}
-        return objects_to_points(clip, meshes, pose[:clip.length]), np.ones((clip.length, len(clip.query_t)), bool)
+        return objects_to_points(clip, meshes, pose[:clip.length]),np.ones((clip.length, len(clip.query_t)), bool)
 
 
 def val_number(entry):
