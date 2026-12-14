@@ -273,6 +273,7 @@ The projects above are not repeated below.
 | ViPE | 2025-08 | bundle adjustment with a metric depth prior | NVIDIA; Apache-2.0 | best package; our step 1 | 2508.10934, vipe/ |
 | MapAnything, Pi3X | 2025 | feed-forward reconstruction | Meta; - | not read | - |
 | MegaSaM | 2024-12 | camera and depth from video | CVPR 2025 | TAPIP3D's camera; 5 times slower | - |
+| WAFT | 2025-06 | optical flow without a cost volume: each step samples frame 2 features at the current flow (one sample per pixel, 1/2 res), a ViT over the whole map predicts the residual; 5 steps; Spring 1st (EPE 0.304); ablation: no warp 1px 9.44 vs 1.43, CNN update 2.93, cost volume at 1/8 1.74 at 2.2x memory | ICLR 2026, code out | read 14 Dec: TeX method, ablations, waft_a1.py | 2506.21526, waft/ (no summary file; notes in searches.md) |
 | SEA-RAFT | 2024 | optical flow | ECCV 2024 | not read (clone only) | searaft/ |
 
 ## Training data and generators
