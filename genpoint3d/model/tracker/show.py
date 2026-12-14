@@ -7,9 +7,15 @@ from PIL import Image, ImageDraw
 
 from genpoint3d.data.traj_scale import TRAJ_SCALE_DISP
 from genpoint3d.model.tracker.data import clip_inputs, near, point_inputs, scene
-from genpoint3d.model.tracker.train import Model, run
+from genpoint3d.model.tracker.network import carried, membership
+from genpoint3d.model.tracker.train import CLIP, Model
 
 POINTS = 300
+
+
+def run(net, batch):
+    out = net.rollout(*(batch[k] for k in CLIP), batch["start_position"])
+    return carried(out["rotation"], out["position"], batch["anchor"], batch["query_t"]), membership(out["window"], out["mask"], batch["query_t"], batch["uv"]), out
 
 
 def colour(k, n):
@@ -36,7 +42,7 @@ def main():
     i = i[torch.randperm(len(i), generator=torch.Generator().manual_seed(0))[:POINTS]]
     batch = clip_inputs(s, model.device) | point_inputs(s, anchor[i], query_t[i], saved["query_uv"][i], model.device)
     with torch.no_grad(), model.autocast():
-        paths, member, out = run(model.net, batch, rollout=True)
+        paths, member, out = run(model.net, batch)
     S = out["position"].shape[2]
     slot = member[0].argmax(-1)
     rows = torch.arange(len(i), device=slot.device)

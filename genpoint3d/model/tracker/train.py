@@ -9,10 +9,11 @@ import torch
 from torchvision.ops import generalized_box_iou_loss, sigmoid_focal_loss
 
 from genpoint3d.data.clips import split, stream
-from genpoint3d.data.traj_scale import TRAJ_SCALE_DISP
-from genpoint3d.evaluate.score import OUTPUTS, SEED, mean, scored, seed_everything, summary, table
-from genpoint3d.model.tracker.data import DEPTH, STRIDE, cached, cell_depth, clip_inputs, collate, example, near, point_inputs, scene, starts_from
-from genpoint3d.model.tracker.network import GRID, Tracker, carried, crop, membership
+from genpoint3d.data.kubric_models import poses
+from genpoint3d.evaluate.score import OUTPUTS, SEED, mean, objects_to_points, scored, seed_everything, summary, table
+from genpoint3d.inputs.object_truth import true_mesh
+from genpoint3d.model.tracker.data import DEPTH, STRIDE, cached, cell_depth, clip_inputs, collate, example, scene, starts_from
+from genpoint3d.model.tracker.network import GRID, Tracker, crop
 
 INPUT, MODE = "true", "tracking"
 VAL_ON = ("moving_seen",)
@@ -22,19 +23,11 @@ FOCAL_WEIGHT, DICE_WEIGHT = 20.0, 1.0
 MATCH_WEIGHT = 1.0
 POST_LR = 0.1
 WORKERS = 8
+TWINS, GSO = "movi_objects", "data/gso"
 
 
 CLIP = ("context", "patch_xyz", "cnn", "xyz_map", "camera", "focal", "unit", "radius", "alive", "shape", "shape_noise")
 STARTS = ("frame_position", "frame_rotation", "last_move", "last_turn")
-
-
-def run(net, batch, rollout=False):
-    out = net.rollout(*(batch[k] for k in CLIP), batch["start_position"]) if rollout else net(*(batch[k] for k in CLIP + STARTS))
-    return read_points(out, batch) + (out,)
-
-
-def read_points(out, batch):
-    return carried(out["rotation"], out["position"], batch["anchor"], batch["query_t"]), membership(out["window"], out["mask"], batch["query_t"], batch["uv"])
 
 
 def on(x, device):
@@ -87,7 +80,8 @@ def match_loss(out, radius, centres, rotations, on_object):
 
 
 class Model:
-    def __init__(self, fixed=False, compiled=False):
+    def __init__(self, fixed=False, compiled=False, root=None):
+        self.root = root and Path(root)
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.net = Tracker()
         if compiled:
@@ -132,23 +126,21 @@ class Model:
 
     @torch.no_grad()
     def predict(self, clip):
-        net, T = self.net, len(clip.frames)
+        T = len(clip.frames)
         s = scene(clip.name, T)
         cells = np.load(s["frames_dir"] / f"{clip.name}{DEPTH}")[:T]
         if not np.allclose(cells, cell_depth(clip.depth, cells.shape[-1] * STRIDE), rtol=1e-5):
             raise ValueError(f"clip {clip.name}: the cache's depth is not the depth the harness gave")
-        anchor, query_t = torch.from_numpy(clip.query_xyz).float(), torch.from_numpy(clip.query_t).long()
-        pred = anchor[None].repeat(T, 1, 1)
-        tracked = torch.nonzero(near(s, anchor, query_t))[:, 0]
-        batch = clip_inputs(s, self.device) | point_inputs(s, anchor[tracked], query_t[tracked], torch.from_numpy(clip.query_xy).float()[tracked], self.device)
+        batch = clip_inputs(s, self.device)
         with self.autocast():
-            paths, member, _ = run(net, batch, rollout=True)
-        slot = member[0].argmax(-1)
-        on = slot < paths.shape[3]
-        path = torch.zeros(T, len(tracked), 3, device=self.device)
-        path[:, on] = paths[0, :, on, slot[on]]
-        pred[:, tracked] = ((path * TRAJ_SCALE_DISP + batch["anchor"][0][None]) * s["unit"]).cpu()
-        return pred[:clip.length].double().numpy(), np.ones((clip.length, len(anchor)), bool)
+            out = self.net.rollout(*(batch[k] for k in CLIP), batch["start_position"])
+        twin = np.load(self.root / TWINS / f"{clip.name}.npz")
+        objects = s["ids"].numpy() - 1
+        pose = np.tile(np.eye(4), (T, len(objects), 1, 1))
+        pose[..., :3, :3] = out["rotation"][0].double().cpu().numpy() @ poses(twin)[0][objects, 0]
+        pose[..., :3, 3] = out["position"][0].double().cpu().numpy() * float(s["unit"])
+        meshes = {i: true_mesh(str(twin["asset"][k]), float(twin["scale"][k]), self.root / GSO) for i, k in enumerate(objects)}
+        return objects_to_points(clip, meshes, pose[:clip.length]), np.ones((clip.length, len(clip.query_t)), bool)
 
 
 def val_number(entry):
@@ -180,7 +172,7 @@ def main():
     train = [Path(args.data) / "kubric" / args.overfit] if args.overfit else [p for p in split(args.data, "train") if cached(p.name)][:args.train_clips]
     print(f"{len(train)} train clips with a cache", flush=True)
     val = train if args.overfit else split(args.data, "val")[:args.val_clips]
-    model = Model(fixed=bool(args.overfit), compiled=args.compile)
+    model = Model(fixed=bool(args.overfit), compiled=args.compile, root=args.data)
     model.trains_for(pre, post)
     if args.init:
         loaded = model.net.load_state_dict({k: x for k, x in torch.load(args.init, map_location=model.device).items() if k != "none"}, strict=False)
