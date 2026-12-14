@@ -17,7 +17,7 @@ NEAR_M = 0.05
 OUTSIDE = -20.0
 BOX_LOW, BOX_HIGH = -1.0, 2.0
 RECENT = 6
-MATCH_GATE, MATCH_SCALE = 1.0, 10.0
+MATCH_GATE, MATCH_SCALE = 1.0, 50.0
 torch._dynamo.config.recompile_limit = 64
 torch._inductor.config.triton.coalesce_tiling_analysis = False
 
