@@ -29,3 +29,5 @@ From the code (13 Dec 2026)
 How much was read: cotracker3_offline.py, cotracker3_online.py, losses.py, train_on_kubric.py, launch scripts, blocks.py (encoder head).
 
 For us, training settings: the LR schedule and EMA here are for the final run only; the design-stage runs keep a constant LR (README, "Which training settings ... belong to which runs").
+
+Cost of the look (code read 15 Dec 2026, cotracker3_online.py forward_window l.184-205, get_correlation_feat l.130): every iteration re-samples the 128-channel feature map at each track's 7x7 support per level (bilinear_sampler over all B*T frames and all N tracks in one call, no loop over tracks), then einsum against the query support. Fine for sparse tracks (384 tracks, window 16); nothing is cached across iterations.

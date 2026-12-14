@@ -75,3 +75,5 @@ TeX source: main.tex whole (method, experiments), suppl.tex whole, tables ycbv_t
 Code paths (references/foundationpose/repo/): refiner network learning/models/refine_network.py; refiner inference, crop and update learning/training/predict_pose_refine.py; tracking loop estimater.py, FoundationPose.track_one, driven by run_demo.py.
 
 For us, training settings: the LR schedule and EMA here are for the final run only; the design-stage runs keep a constant LR (README, "Which training settings ... belong to which runs").
+
+Iterations (run_demo.py l.20-21): est_refine_iter 5 for the first frame, track_refine_iter 2 per frame in tracking (estimater.py track_one).

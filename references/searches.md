@@ -849,3 +849,10 @@ Question: in object trackers, when does a frame become a keyframe, which keyfram
 How: read BundleSDF's BundleTrack code (Bundler.cpp, Frame.h, config_ho3d.yml) and BundleTrack's (Bundler.cpp, config_ycbineoat.yml); re-read Point2Pose appendix, DAM4SAM Sec 3, SAMURAI Sec 3 TeX; UA-Pose and 6DOPE-GS from the 14 Dec check.
 Found: view-angle keyframes are the rule. BundleSDF 5 deg, BundleTrack, UA-Pose, Point2Pose 10 deg, from every keyframe, on the object's rotation; BundleSDF ignores roll about the camera axis. Frame 0 always kept; failed frames never added. The current frame uses t-1 plus keyframes chosen by covisibility (BundleSDF, 10) or by rotation (BundleTrack, 15). Pools unbounded in BundleSDF and BundleTrack, 30 in UA-Pose; video segmenters keep 7 slots.
 Not checked: SAMURAI's threshold values (in its code); 6DOPE-GS cluster count; BundleSDF paper text; why BundleSDF reads non_neighbor_max_rot at the top level while the config has it under bundle.
+
+## Check: how others make the look and the rollout cheap (15 Dec 2026)
+
+Question: for each part of the tracker (network.py, train.py at 4f21306 plus the replay buffer), the standard form and where ours is heavier.
+How: code only, from clones in references/: CoTracker3 cotracker3_online.py, SEA-RAFT core/corr.py, SAM 2 sam2_base.py, transformer.py, sam2_video_predictor.py, RELEASE_NOTES.md, FoundationPose run_demo.py, estimater.py; TAPIP3D, DPVO, DROID, AllTracker from their summaries.
+Found: dense correlation is computed once per frame pair and only indexed per iteration (RAFT family); CoTracker3 re-samples features per iteration but has few tracks and no per-track loop. SAM 2 re-concatenates memory and reprojects K/V every frame (as ours) and gets its speed from compiling every per-frame module. Counts match ours: 4 training iterations (CoTracker3, TAPIP3D, AllTracker), radius 3 and 4 levels (CoTracker3), 2 tracking refinements (FoundationPose).
+Not checked: RAFT's paper text on alt_cuda_corr speed; whether torch.compile fuses grid_sample with the following einsum; SAM 2.1's FPS gain in numbers.
