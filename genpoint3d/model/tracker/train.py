@@ -155,7 +155,7 @@ def main():
     p.add_argument("--train-clips", type=int)
     p.add_argument("--val-clips", type=int)
     p.add_argument("--compile", action="store_true", help="torch.compile each block (torch 2.15 on the laptop; NSCC's torch 2.11 fails in the backward pass)")
-    p.add_argument("--overfit", help="one Kubric clip to train and val on, for the one-clip overfit")
+    p.add_argument("--overfit", type=int, help="this many train clips to train and val on, for the overfit checks (1, then about 32)")
     p.add_argument("--train-for", type=int, required=True, help="clips seen in pre-training (each frame from the true pose plus noise); the learning rate warms up and decays to zero over them")
     p.add_argument("--post-for", type=int, required=True, help="clips seen in post-training after it: the share of frames from its own poses rises from 0 to 1, at a tenth of the learning rate, with its own warmup and decay")
     p.add_argument("--clips", type=int, default=1, help="clips per step")
@@ -170,7 +170,7 @@ def main():
     if out.exists():
         raise SystemExit(f"{out} exists: name the run anew")
     seed_everything()
-    train = [Path(args.data) / "kubric" / args.overfit] if args.overfit else [p for p in split(args.data, "train") if cached(p.name)][:args.train_clips]
+    train = [p for p in split(args.data, "train") if cached(p.name)][:args.overfit or args.train_clips]
     print(f"{len(train)} train clips with a cache", flush=True)
     val = train if args.overfit else split(args.data, "val")[:args.val_clips]
     model = Model(fixed=bool(args.overfit), compiled=args.compile, root=args.data)
@@ -199,7 +199,7 @@ def main():
             continue
         trained = time.time()
         per_clip = {clip.name: scored(model, clip, truth, INPUT, False) for clip, truth in stream(val, INPUT, MODE)}
-        on_train = summary([scored(model, clip, truth, INPUT, False) for clip, truth in stream(train[:len(val)], INPUT, MODE)])
+        on_train = summary(list(per_clip.values()) if args.overfit else [scored(model, clip, truth, INPUT, False) for clip, truth in stream(train[:len(val)], INPUT, MODE)])
         entry = {"step": step, "clips_seen": step * args.clips, "loss": np.mean(parts, 0).round(4).tolist(), "summary": summary(list(per_clip.values())), "train_summary": on_train, "clips": per_clip,
                  "train_s": trained - started, "data_wait_s": waited, "val_s": time.time() - trained,
                  "gradient_p90": float(np.percentile([x[-1] for x in parts], 90)), "clipped": float(np.mean([x[-1] > GRAD_CLIP for x in parts])),
