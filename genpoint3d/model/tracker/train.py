@@ -127,23 +127,20 @@ class Model:
         elif own_share:
             examples, own = random.choice(self.replay)
         examples = [on(x, self.device) for x in examples]
-        together = collate([batch for batch, *_ in examples])
-        if own_share:
-            own = on(own, self.device)
-            starts = [starts_from(own["position"][b].float(), own["rotation"][b].float(), together["start_position"][b]) for b in range(len(examples))]
-            mine = torch.rand(together["frame_position"].shape[:2], device=self.device) < own_share
-            for k in STARTS:
-                x = together[k]
-                together[k] = torch.where(mine.view(*mine.shape, *[1] * (x.dim() - 2)), torch.stack([s[k] for s in starts]).to(x.dtype), x)
-        with self.autocast():
-            out = self.net(*(together[k] for k in CLIP + STARTS))
-        each = []
-        for b, (batch, *labels) in enumerate(examples):
-            S = batch["radius"].shape[1]
-            each.append(losses({k: x[b:b + 1, :, :S] for k, x in out.items()}, batch["radius"][0], batch["camera"][0], batch["xyz_map"][0], *labels))
-        loss = sum(loss for loss, _ in each) / len(each)
-        parts = np.mean([parts for _, parts in each], 0).tolist()
-        loss.backward()
+        own = on(own, self.device) if own_share else None
+        parts = []
+        for b, (batch, *labels) in enumerate(examples):  # one clip at a time, the gradients summed: no padding (gradient accumulation)
+            if own_share:
+                S = batch["radius"].shape[1]
+                starts = starts_from(own["position"][b, :, :S].float(), own["rotation"][b, :, :S].float(), batch["start_position"][0])
+                mine = torch.rand(batch["frame_position"].shape[1], device=self.device) < own_share
+                batch = batch | {k: torch.where(mine.view(1, -1, *[1] * (batch[k].dim() - 2)), starts[k][None].to(batch[k].dtype), batch[k]) for k in STARTS}
+            with self.autocast():
+                out = self.net(*(batch[k] for k in CLIP + STARTS))
+            loss, part = losses(out, batch["radius"][0], batch["camera"][0], batch["xyz_map"][0], *labels)
+            (loss / len(examples)).backward()
+            parts.append(part)
+        parts = np.mean(parts, 0).tolist()
         gradient = torch.nn.utils.clip_grad_norm_(self.net.parameters(), GRAD_CLIP).item()
         self.optimiser.step()
         self.optimiser.zero_grad(set_to_none=True)

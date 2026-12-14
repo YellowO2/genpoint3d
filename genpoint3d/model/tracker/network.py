@@ -83,7 +83,7 @@ def box_around(position, radius, unit, camera, focal, change):
 
 
 def on_image_at(camera, xyz):
-    camera = camera if camera.dim() == 4 else camera[:, None].expand(-1, xyz.shape[1], -1, -1)
+    camera = (camera if camera.dim() == 4 else camera[:, None]).expand(-1, xyz.shape[1], -1, -1)
     seen = torch.einsum("fsij,fsnj->fsni", camera[..., :3].float(), xyz.float()) + camera[..., 3].float()[:, :, None]
     return seen[..., :2] / seen[..., 2:].clamp_min(NEAR_M)
 
@@ -91,13 +91,13 @@ def on_image_at(camera, xyz):
 def sampled(level, uv):
     F, S, N = uv.shape[:3]
     if level.dim() == 5:
-        return sampled(level.flatten(0, 1), uv.flatten(0, 1)[:, None]).unflatten(0, (F, S)).squeeze(3).transpose(1, 2)
+        return sampled(level.expand(F, S, *level.shape[2:]).flatten(0, 1), uv.flatten(0, 1)[:, None]).unflatten(0, (F, S)).squeeze(3).transpose(1, 2)
     return nn.functional.grid_sample(level.float(), uv.reshape(F, -1, 1, 2) * 2 - 1, align_corners=False).view(F, -1, S, N, *uv.shape[3:-1])
 
 
 def volume_of(fine, at_frame, feature):  # the correlation volume: each cell against every spot of its old frame, made once per round and reference and read at every look, in bf16 (RAFT)
     F, S, N = feature.shape[:3]
-    top = torch.einsum("fsnc,fschw->fsnhw", feature.to(fine.dtype), fine[at_frame]).reshape(F * S * N, 1, *fine.shape[-2:])
+    top = torch.matmul(feature.to(fine.dtype), fine[at_frame].flatten(-2)).reshape(F * S * N, 1, *fine.shape[-2:])
     return [nn.functional.avg_pool2d(top, 2 ** l) if l else top for l in range(LOOK_LEVELS)]
 
 
@@ -330,11 +330,12 @@ class Tracker(nn.Module):
             out = self.norm(token)
             final = by_frame.view(F, S, N, D)
             on_object = torch.sigmoid(torch.einsum("fsnd,fsd->fsn", self.cell_key(final), self.object_key(out)).float() / self.dim ** 0.5).detach() * inside[..., 0].float()
-            read = [saved(reader, self.norm(final), old, where, then, feature, radius, first) for reader, old, (where, then, feature), first in zip(cell_read, reference, matched, first_looks)]
+            normed = self.norm(final)
+            read = [saved(reader, normed, old, where, then, feature, radius, first) for reader, old, (where, then, feature), first in zip(cell_read, reference, matched, first_looks)]
             offsets = [steps for steps, _ in read]
             with exact(position):
                 lifts = [self.lifted(old, where, then, steps[:, :, -1], radius.float()) for old, (where, then, _), steps in zip(reference, matched, offsets)]
-            trusts = [trust(torch.cat([self.norm(final), each, check.to(each.dtype), (steps[:, :, -1] - steps[:, :, -2]).detach() / MOVE_SCALE], -1)).float()[..., 0] for trust, (steps, each), (_, check) in zip(cell_trust, read, lifts)]
+            trusts = [trust(torch.cat([normed, each, check.to(each.dtype), (steps[:, :, -1] - steps[:, :, -2]).detach() / MOVE_SCALE], -1)).float()[..., 0] for trust, (steps, each), (_, check) in zip(cell_trust, read, lifts)]
             weights = [torch.sigmoid(logit) * on_object * check[..., -1] for logit, (_, check) in zip(trusts, lifts)]
             with exact(position):
                 at, fitted_rotation = fitted(torch.cat([found for found, _ in lifts], 2), xyz.float().repeat(1, 1, len(reference), 1), torch.cat(weights, 2), at.float(), turned.float(), radius.float())
@@ -382,7 +383,7 @@ class Tracker(nn.Module):
         every = torch.arange(T, device=radius.device)
         maps, fine = self.maps(cnn, context, xyz_map), nn.functional.normalize(cnn.float(), dim=1).bfloat16()
         S, clip_at = reference_position.shape[1], torch.arange(B, device=radius.device)[:, None] * T
-        before_at = (clip_at + every.sub(1).clamp(min=0)).flatten()[:, None].expand(-1, S)
+        before_at = (clip_at + every.sub(1).clamp(min=0)).flatten()[:, None]
         row = torch.cat([every[:1], every[2:]])
         earlier = (lambda x: x.view(B, T, *x.shape[1:])[:, :T - 1].flatten(0, 1))
         views, seen = viewed(reference_position.view(B, T, S, 3)[:, row].flatten(0, 1), reference_rotation.view(B, T, S, 3, 3)[:, row].flatten(0, 1), earlier(camera), earlier(maps[3]), earlier(radius))
@@ -422,7 +423,7 @@ class Tracker(nn.Module):
             memory = [[tuple(torch.cat([inputs[f][r][layer][part] for f in memory_frames.tolist()], 1) for part in range(2)) for layer in range(len(self.memory_blocks))] for r in range(len(self.round_code))] if frame else None
             key_position = torch.stack([p for p, _ in poses])[key, torch.arange(B, device=radius.device)[:, None], torch.arange(S, device=radius.device)]
             key_rotation = torch.stack([r for _, r in poses])[key, torch.arange(B, device=radius.device)[:, None], torch.arange(S, device=radius.device)]
-            reference = [(*flat, (clip_at + max(frame - 1, 0)).expand(-1, S), position, rotation),
+            reference = [(*flat, clip_at + max(frame - 1, 0), position, rotation),
                          (*flat, clip_at + key, key_position, key_rotation)]
             out, this = self.frames_step(torch.tensor([frame], device=radius.device), position, rotation, last_move, last_turn,
                                          [m[:, frame] for m in maps], fine[:, frame], context[:, frame], patch_xyz[:, frame], camera[:, frame], focal[:, frame], unit[:, None],

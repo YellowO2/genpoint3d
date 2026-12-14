@@ -78,8 +78,7 @@ class Attention(nn.Module):
     def forward(self, x, context, theta=None, attn_mask=None):
         q = self._split(self.to_q(x))
         k, v = (self._split(t) for t in self.to_kv(context).chunk(2, dim=-1))
-        s = self.scale[None, :, None, None].sqrt()
-        q, k = F.normalize(q, dim=-1) * s, F.normalize(k, dim=-1) * s
+        q, k = F.normalize(q, dim=-1) * self.scale[None, :, None, None], F.normalize(k, dim=-1)
         if theta is not None:
             q, k = apply_rope(q, theta[..., -q.shape[-2]:, :]), apply_rope(k, theta)
         if isinstance(attn_mask, BlockMask):
@@ -100,7 +99,7 @@ class Block(nn.Module):
 
     def forward(self, x, theta, earlier=None, attn_mask=None):
         h = self.norm_attn(x)
-        context = h if earlier is None else self.norm_attn(torch.cat([earlier, x], 1))
+        context = h if earlier is None else torch.cat([self.norm_attn(earlier), h], 1)
         x = x + self.attn(h, context, theta=theta, attn_mask=attn_mask)
         return x + self.ff_down(self.ff_up(self.norm_ff(x)))
 
