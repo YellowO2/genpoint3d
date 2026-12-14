@@ -86,9 +86,11 @@ def match_loss(out, radius, centres, rotations, on_object):
 
 
 class Model:
-    def __init__(self, fixed=False):
+    def __init__(self, fixed=False, compiled=False):
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.net = Tracker()
+        if compiled:
+            self.net.compile_blocks()
         self.net.to(self.device)
         self.fixed = fixed
 
@@ -158,6 +160,7 @@ def main():
     p.add_argument("--data", required=True)
     p.add_argument("--train-clips", type=int)
     p.add_argument("--val-clips", type=int)
+    p.add_argument("--compile", action="store_true", help="torch.compile each block (torch 2.15 on the laptop; NSCC's torch 2.11 fails in the backward pass)")
     p.add_argument("--overfit", help="one Kubric clip to train and val on, for the one-clip overfit")
     p.add_argument("--train-for", type=int, required=True, help="clips seen in pre-training (each frame from the true pose plus noise); the learning rate warms up and decays to zero over them")
     p.add_argument("--post-for", type=int, required=True, help="clips seen in post-training after it: the share of frames from its own poses rises from 0 to 1, at a tenth of the learning rate, with its own warmup and decay")
@@ -176,7 +179,7 @@ def main():
     train = [Path(args.data) / "kubric" / args.overfit] if args.overfit else [p for p in split(args.data, "train") if cached(p.name)][:args.train_clips]
     print(f"{len(train)} train clips with a cache", flush=True)
     val = train if args.overfit else split(args.data, "val")[:args.val_clips]
-    model = Model(fixed=bool(args.overfit))
+    model = Model(fixed=bool(args.overfit), compiled=args.compile)
     model.trains_for(pre, post)
     if args.init:
         loaded = model.net.load_state_dict({k: x for k, x in torch.load(args.init, map_location=model.device).items() if k != "none"}, strict=False)

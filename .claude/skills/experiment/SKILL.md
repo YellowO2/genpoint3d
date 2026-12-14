@@ -33,7 +33,7 @@ Each is in results.tsv with its evidence.
 
 - A network ignores an input unless that input beats its own guess in the training data: a learned trust needs clips where each side is the better one.
 - A memory or reference refreshed at the model's own estimate learns its own error. Weight by freshness, keep an anchor.
-- Frame-to-frame chaining drifts without an anchor: train on the model's own rollouts.
+- Frame-to-frame chaining drifts without an anchor: post-train on its own rollouts mixed with noisy true poses, at a tenth of the learning rate. Its own poses alone at the full rate fall back.
 - A pose fitted to few seen points (under about 16) is worse than a guess: give the network the fit's uncertainty.
 - A part that starts at zero can only grow about learning rate x steps: check that against the size it needs before launching.
 - To test whether a network reads the image, swap in another clip's video. Deleting layers is a bad control.

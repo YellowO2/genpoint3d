@@ -61,7 +61,7 @@ The verifier (model "fable"), read-only, gets only the user's intent, in their w
 ```
 genpoint3d/data/      — the train/val/test splits and loading the clips (shared, fixed)
 genpoint3d/evaluate/  — the metric, the standard test, the dumb baselines (shared, fixed)
-genpoint3d/model/     — the model we build now (FoundationPose and imagined shapes), with its train.py
+genpoint3d/model/     — the model we build now: the tracker (model/tracker), and FoundationPose with imagined shapes as its reference, each with its train.py
 genpoint3d/week14/    — the old tracker, kept to score against (model/ still borrows a few of its helpers)
 genpoint3d/external/  — installing and running other people's models (FoundationPose, TAPIP3D)
 genpoint3d/inputs/    — making the inputs and the training data

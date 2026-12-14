@@ -134,6 +134,8 @@ class Tracker(nn.Module):
         self.move, self.turn = zero_init(nn.Linear(dim, 3)), zero_init(nn.Linear(dim, 6))
         self.object_key, self.cell_key = nn.Linear(dim, dim), nn.Linear(dim, dim)
         self.register_buffer("identity_6d", torch.tensor(IDENTITY_6D))
+
+    def compile_blocks(self):
         for block in (*self.object_blocks, *self.wide_blocks, *self.memory_blocks, *self.read_blocks, *self.time_blocks, self.cell_place_code, self.place_code):
             block.compile(dynamic=True)
 
