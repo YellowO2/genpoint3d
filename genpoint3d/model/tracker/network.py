@@ -17,7 +17,7 @@ MARGIN = 1.3
 NEAR_M = 0.05
 OUTSIDE = -20.0
 BOX_LOW, BOX_HIGH = -1.0, 2.0
-RECENT, MEMORY_KEYS, MEMORY = 2, 5, 6
+RECENT, MEMORY = 2, 6
 LOOK_RADIUS, LOOK_LEVELS = 3, 4
 CNN_PIXEL = 0.375
 GAP_CLAMP = 2.0
@@ -123,13 +123,13 @@ def viewed(position, rotation, camera, xyz_map, radius):  # the keyframes: the o
     return seen_as.flatten(-2), seen
 
 
-def key_step(views, seen, kept):  # the keyframes (BundleTrack): the last frame is kept when it is seen and turned over KEY_DEGREES from every kept one; the next frame compares with the kept frame nearest the last view, the last frame aside, and remembers the MEMORY_KEYS kept frames nearest that view and the last frames, at least RECENT, up to MEMORY in all (SAM 3, BundleTrack)
+def key_step(views, seen, kept):  # the keyframes (BundleTrack): the last frame is kept when it is seen and turned over KEY_DEGREES from every kept one; the next frame compares with the kept frame nearest the last view, the last frame aside, and remembers frame 0, the kept frames nearest that view, and the last frames, at least RECENT, MEMORY in all (SAM 3, BundleTrack)
     near = (views[:-1] * views[-1]).sum(-1).masked_fill(~kept, -10.0)
     kept = torch.cat([kept, ((near < 1 + 2 * math.cos(math.radians(KEY_DEGREES))).all(0) & (seen | (len(near) == 0)))[None]])
-    top = near.topk(min(MEMORY_KEYS, len(near)), 0)
-    keys = torch.zeros_like(kept[:-1]).scatter_(0, top.indices, top.values > -10.0)
-    recent = MEMORY - keys.sum(0).clamp(max=MEMORY - RECENT)
-    remembered = torch.cat([keys, torch.zeros_like(kept[:1])]) | (torch.arange(len(views), device=views.device)[:, None] >= len(views) - recent)
+    top = torch.cat([near[:1].clamp(min=10.0), near[1:]]).topk(min(MEMORY - RECENT, len(near)), 0)
+    keys = torch.cat([torch.zeros_like(kept[:-1]).scatter_(0, top.indices, top.values > -10.0), torch.zeros_like(kept[:1])])
+    later = (~keys).flip(0).cumsum(0).flip(0)
+    remembered = keys | (~keys & (later <= MEMORY - keys.sum(0)))
     return kept, near.argmax(0) if len(near) else torch.zeros(views.shape[1], dtype=torch.long, device=views.device), remembered
 
 
