@@ -43,10 +43,8 @@ def main():
     padded = torch.cat([paths[0], torch.zeros_like(paths[0][:, :, :1])], 2)
     predicted = (padded[:, rows, slot] * TRAJ_SCALE_DISP + batch["anchor"][0]).float().cpu().numpy()
     truth = (saved["traj_metric"][:, i].float() / s["unit"]).numpy()
-    true_slot = {int(o): k for k, o in enumerate(s["ids"])}
-    owner = [true_slot.get(int(o), S) for o in saved["segment"][i]]
     frames, camera = np.load(s["frames_dir"] / f"{args.clip}.npy"), s["camera"].numpy()
-    windows, masks = out["window"][0].float().cpu().numpy(), out["mask"][0].float().cpu().numpy()
+    windows, masks, boxes = out["window"][0].float().cpu().numpy(), out["mask"][0].float().cpu().numpy(), s["boxes"].numpy()
     size = frames.shape[1]
     images = []
     for t in range(len(frames)):
@@ -61,10 +59,12 @@ def main():
                 for c in range(masks.shape[-1]):
                     draw.rectangle([x0 + c * w, y0 + r * h, x0 + (c + 1) * w, y0 + (r + 1) * h], fill=colour(k, S) + (int(90 * on[r, c]),))
             draw.rectangle([x0, y0, x1, y1], outline=colour(k, S) + (255,), width=2)
+            if s["boxed"][t, k]:
+                draw.rectangle((boxes[t, k] * size).tolist(), outline=(255, 255, 255, 200), width=1)
         guess, seen_guess = on_image(predicted[t], camera[t], size)
         real, seen_real = on_image(truth[t], camera[t], size)
         for n in range(len(i)):
-            if not (seen_guess[n] and seen_real[n]) or owner[n] == S:
+            if not (seen_guess[n] and seen_real[n]):
                 continue
             draw.line([*real[n], *guess[n]], fill=(255, 255, 255, 160), width=1)
             draw.ellipse([*(real[n] - 2), *(real[n] + 2)], fill=(255, 255, 255, 255))
