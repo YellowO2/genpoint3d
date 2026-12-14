@@ -361,7 +361,7 @@ Read from their code on 13 Dec 2026 to check our tracker against the field's sta
 
 | model | paper | what we read it for | summary |
 | --- | --- | --- | --- |
-| SAM 3 | arXiv 2511.16719 | tracker as SAM 2 at 1008 px; memory frames filtered by object score; detector losses | sam3/ |
+| SAM 3 | arXiv 2511.16719 | tracker as SAM 2 at 1008 px: spatial memory of up to 4 prompted + 6 recent frames, 16 object pointers; recent frames picked among those where object score x IoU > 0.01; 3.1 Multiplex shares one memory per 16 objects and adds past image features as keys; detector losses | sam3/ |
 | Mask2Former | arXiv 2112.01527 | per-query mask = query . pixel embedding; per-mask BCE 5 + dice 5 on 12544 sampled points, class 2, no-object 0.1, every layer (config only) | mask2former/ |
 | SAM 2 | arXiv 2408.00714 | memory of the prompted frame plus 6 recent, RoPE, object score, focal 20 dice 1, 8-frame clips, grad clip 0.1 | sam2/ |
 | YOLO26 | arXiv 2606.03748 | box as 4 edge distances, CIoU 7.5, grad clip 10, linear lr decay, EMA | yolo26/ |
