@@ -139,8 +139,11 @@ def visible(query_frames, key_frames, cells):
     return seen.repeat_interleave(cells, 0).repeat_interleave(cells, 1)
 
 
+SAVES_MEMORY = [False]
+
+
 def saved(block, *args, **kwargs):
-    return checkpoint(block, *args, use_reentrant=False, **kwargs) if torch.is_grad_enabled() else block(*args, **kwargs)
+    return checkpoint(block, *args, use_reentrant=False, **kwargs) if SAVES_MEMORY[0] and torch.is_grad_enabled() else block(*args, **kwargs)
 
 
 @lru_cache

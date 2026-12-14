@@ -14,7 +14,7 @@ from genpoint3d.data.kubric_models import poses
 from genpoint3d.evaluate.score import OUTPUTS, SEED, mean, objects_to_points, scored, seed_everything, summary, table
 from genpoint3d.inputs.object_truth import true_mesh
 from genpoint3d.model.tracker.data import DEPTH, STRIDE, cached, cell_depth, clip_inputs, collate, example, scene, starts_from
-from genpoint3d.model.tracker.network import CNN_PIXEL, GRID, Tracker, crop, on_image_at, sampled
+from genpoint3d.model.tracker.network import CNN_PIXEL, GRID, SAVES_MEMORY, Tracker, crop, on_image_at, sampled
 
 INPUT, MODE = "true", "tracking"
 VAL_ON = ("moving_seen",)
@@ -170,6 +170,7 @@ def main():
     p.add_argument("--val-clips", type=int)
     p.add_argument("--rounds", type=int, required=True, help="compare-and-correct rounds per frame")
     p.add_argument("--train-cnn", help="TAPIP3D's CNN (genpoint3d/external/tapip3d/extract_finder.py), trained with the rest from the frames; without it the cached frozen CNN maps are read")
+    p.add_argument("--save-memory", action="store_true", help="gradient checkpointing of the blocks and the move reader: less memory, slower; for the laptop")
     p.add_argument("--compile", action="store_true", help="torch.compile each block (torch 2.15 on the laptop; NSCC's torch 2.11 fails in the backward pass)")
     p.add_argument("--overfit", type=int, help="this many train clips to train and val on, for the overfit checks (1, then about 32)")
     p.add_argument("--train-for", type=int, required=True, help="clips seen in pre-training (each frame from the true pose plus noise); the learning rate warms up and decays to zero over them")
@@ -178,6 +179,7 @@ def main():
     p.add_argument("--init", help="a model.pt to start from (warm start)")
     p.add_argument("--eval-every", type=int, required=True, help="clips seen between vals")
     args = p.parse_args()
+    SAVES_MEMORY[0] = args.save_memory
     pre, post, eval_every = args.train_for // args.clips, args.post_for // args.clips, args.eval_every // args.clips
     if (pre * args.clips, post * args.clips, eval_every * args.clips) != (args.train_for, args.post_for, args.eval_every):
         raise SystemExit("--train-for, --post-for and --eval-every must be whole numbers of steps (multiples of --clips)")
