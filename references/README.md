@@ -361,6 +361,30 @@ World models read on 13 Dec 2026 for how a guess (prior) is trained to run witho
 | DreamerV3 | arXiv 2301.04104 | one-step prior trained by KL to the posterior (dynamics 1.0, representation 0.1, 1 free nat); 45 open-loop frames | dreamerv3/ |
 | PlaNet | arXiv 1811.04551 | RSSM prior and posterior; latent overshooting did not help the RSSM | planet/ |
 
+Training on own predictions, read on 15 Dec 2026 for a cheap post-training on the tracker's own poses (searches.md, "Search: training on own predictions cheaply").
+
+| model | paper | what we read it for | summary |
+| --- | --- | --- | --- |
+| Aurora | arXiv 2405.13063 | roll-out fine-tuning by a replay buffer: each step takes a start from the buffer, predicts one step with gradient, writes the prediction back; fresh data every 10 steps, 4000 starts; "without extra memory or speed penalties" | aurora/ |
+| Stable Video Infinity | arXiv 2510.09212 | a bank of the model's own errors (up to 500 per timestep), injected into clean inputs with p 0.5; no rollout in the step | svi/ |
+| Resampling Forcing | 2025 | history made by the online model under no_grad, frame by frame, then one parallel step; sequential resampling beats parallel (90.46 vs 88.01) | resforce/ |
+| BAgger | 2025 | DAgger rounds for video models: roll out once per round, aggregate, retrain | bagger/ |
+| CAT-K | CVPR 2025 | traffic sim agents: one sequential rollout picking the closest of top-K tokens, then a parallel step to the truth | catk/ |
+| PRA | 2025 | image AR: a second parallel pass from perturbed states, stop-gradient; exact rollout over 100 times slower | pra/ |
+| Parallel scheduled sampling | arXiv 1906.04331 | K parallel passes, mix gold and own outputs per position, loss on the last; 1 pass at p 0.5 enough, 25% slower than teacher forcing, sequential 360 times slower | sst/ |
+| Scheduled sampling for transformers | arXiv 1906.07651 | two-pass decoder; backprop through the first pass much worse | sst_transf/ |
+| DART | arXiv 1703.09327 | noise on the expert's actions fitted to the learner's own error; matches DAgger at 3 times less compute | dart/ |
+| Stochastic PushForward | arXiv 2508.18565 | offline rollout from true states, Bernoulli mix of true and own inputs in one-step training | spf/ |
+| GenCast | 2023-12 | diffusion, no own predictions in training; GraphCast backprops 12 steps | gencast/ |
+| AReaL | arXiv 2505.24298 | async LLM RL: rollouts up to 8 policy versions stale do no harm with the decoupled PPO loss (AIME24 41.0 to 42.2 vs 42.0), 16 drops to 38.7 | areal/ |
+| PipelineRL | arXiv 2509.19128 | up to 16 optimizer steps per rollout batch indistinguishable; 32 unstable | pipelinerl/ |
+| ARTrack, ARTrackV2 | CVPR 2023, 2024 | SOT sequence-level training: whole clip under no_grad in eval mode, own boxes as the previous-box window, then a parallel step; the same as our post-training | artrack/ |
+| DeepIM | arXiv 1804.00175 | pose refiner from truth plus noise (15 deg, 1/1/5 cm); predicted pose becomes the next training input, detached | deepim/ |
+| se(3)-TrackNet | arXiv 2007.13866 | 6D tracker from truth plus Gaussian noise (2 cm, 15 deg), no own drift | se3tracknet/ |
+| MOTRv2, CO-MOT, MeMOTR, SambaMOTR | 2022-2024 | track queries chained over 5-frame clips with full backprop; SambaMOTR 10 frames, gradient on the last 5 | motrv2/, comot/, memotr/, sambamotr/ |
+| Track-On2, TAPNext, TAPNext++, AllTracker | 2025 | no own coordinates fed back; longer training clips instead | track_on2/, tapnext/, tapnextpp/, alltracker/ |
+| BundleSDF | arXiv 2303.14158 | pose graph, nothing learned on own drift | bundlesdf/ |
+
 Read from their code on 13 Dec 2026 to check our tracker against the field's standard parts (searches.md, "Check: standard parts of the tracker").
 
 | model | paper | what we read it for | summary |
