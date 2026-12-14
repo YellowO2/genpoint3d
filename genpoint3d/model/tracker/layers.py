@@ -34,6 +34,9 @@ class RMSNorm(nn.RMSNorm):  # PyTorch's fused RMSNorm; models saved before it na
             state_dict[prefix + "weight"] = state_dict.pop(prefix + "scale")
         super()._load_from_state_dict(state_dict, prefix, *args)
 
+    def forward(self, x):
+        return F.rms_norm(x, self.normalized_shape, self.weight.to(x.dtype), self.eps)
+
 
 class GEGLU(nn.Linear):
     def __init__(self, in_dim, out_dim):

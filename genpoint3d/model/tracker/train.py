@@ -204,9 +204,8 @@ def main():
     model.trains_for(pre, post)
     if args.init:
         weights = torch.load(args.init, map_location=model.device)
-        kept = model.net.state_dict()
-        print(f"--init weights this model no longer has, dropped: {[k for k in weights if k not in kept]}", flush=True)
-        loaded = model.net.load_state_dict({k: x for k, x in weights.items() if k in kept}, strict=False)
+        loaded = model.net.load_state_dict(weights, strict=False)
+        print(f"--init weights this model no longer has, dropped: {loaded.unexpected_keys}", flush=True)
         print(f"warm start from {args.init}; new parts start fresh: {loaded.missing_keys}", flush=True)
     out.mkdir(parents=True)
     log = {"run": args.run, "train_for": args.train_for, "post_for": args.post_for, "eval_every": args.eval_every, "train_clips": len(train),
