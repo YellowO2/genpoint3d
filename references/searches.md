@@ -856,3 +856,7 @@ Question: for each part of the tracker (network.py, train.py at 4f21306 plus the
 How: code only, from clones in references/: CoTracker3 cotracker3_online.py, SEA-RAFT core/corr.py, SAM 2 sam2_base.py, transformer.py, sam2_video_predictor.py, RELEASE_NOTES.md, FoundationPose run_demo.py, estimater.py; TAPIP3D, DPVO, DROID, AllTracker from their summaries.
 Found: dense correlation is computed once per frame pair and only indexed per iteration (RAFT family); CoTracker3 re-samples features per iteration but has few tracks and no per-track loop. SAM 2 re-concatenates memory and reprojects K/V every frame (as ours) and gets its speed from compiling every per-frame module. Counts match ours: 4 training iterations (CoTracker3, TAPIP3D, AllTracker), radius 3 and 4 levels (CoTracker3), 2 tracking refinements (FoundationPose).
 Not checked: RAFT's paper text on alt_cuda_corr speed; whether torch.compile fuses grid_sample with the following einsum; SAM 2.1's FPS gain in numbers.
+
+## Check: memory as recent frames plus keyframes (15 Dec 2026)
+
+Question: how many frames trackers with selected memory keep, how they choose when the pool is over the cap, whether recent frames stay alongside, and how such a memory is trained in parallel. Read: SAMURAI code (sam2_base.py samurai_mode, sam2.1_hiera_l.yaml), SAM2Long main.tex Sec 3.3 and 4.1, Cutie memory_manager.py and eval_config.yaml, DROID-SLAM train.py and graph_utils.py and main.tex Sec 3.4. Rows in README "Keyframes in trackers".

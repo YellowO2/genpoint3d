@@ -247,7 +247,11 @@ Keyframes in trackers: when a frame is added, which ones the current frame uses,
 | 6DOPE-GS (Sec 3.3) | the largest-mask frame per view cluster | Gaussian model rendered against keyframes | one per cluster |
 | SAM 2 | prompted frame always; every frame enters the recent FIFO | prompted plus 6 most recent, 16 object pointers | 7 masks, FIFO |
 | DAM4SAM (Sec 3.2) | recent: every 5 frames, only when the mask is not empty; anchors: also predicted IoU over 0.8, area within 20% of the 10-frame median, and an alternative mask showing a distractor (box ratio under 0.7) | all memory slots | init frame plus 3 anchors (FIFO) plus 3 recent (FIFO) |
-| SAMURAI (Sec 3.3) | looking back from t, a frame enters only if its mask, object and motion scores pass thresholds | up to 7 selected frames | 7 |
+| SAMURAI (Sec 3.3; code sam2_base.py, sam2.1_hiera_l.yaml) | looking back from t-1, a frame enters if best IoU over 0.5, object score over 0, motion (KF) score over 0; the look-back stops at 15 valid frames; t-1 is always added | prompted frame plus the 6 most recent valid frames (training-free, SAM 2 weights) | 7 |
+| SAM2Long (Sec 3.3, 4.1) | per pathway, looking back from t-1, a frame enters if predicted IoU over 0.3 and object present; attention to each memory frame weighted 0.95 to 1.05 by its object score | the prompted frame plus the N nearest valid frames (N as SAM 2, 6) | 7 per pathway, 3 pathways; training-free |
+| SAM 3 (sam3_tracker_base.py) | past frames kept if object score times predicted IoU over 0.01 | prompted frame, t-1 always, plus the most recent passing frames | 7 |
+| Cutie / XMem (code, eval_config.yaml) | every 5th frame (mem_every 5) into working memory; frame 0 permanent | working memory: 5 frames (long-term off, the default) FIFO; with long-term on, working memory 5 to 10 frames, then the oldest are compressed to 128 prototypes by most-read (usage counted from attention), long-term capped at 10000 tokens dropping the least used | 5 frames, or 10 plus 10000 tokens |
+| DROID-SLAM (train.py, graph_utils.py, Sec 3.4) | training: 7-frame clips sampled so adjacent frames move 8 to 96 px of flow; the frame graph built from ground-truth poses and depth half the time (neighbours within 2 frames plus pairs under 24 px of mean flow, 24 edges), else neighbours within 2 | every edge of the graph in one parallel step | 7 frames |
 
 ## Video to a physics world (real to sim)
 
