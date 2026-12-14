@@ -127,14 +127,16 @@ def noisy_starts(centres, rotations, radius, start_position):
     angle = torch.rand(T, S, 1) * np.deg2rad(NOISE_DEGREES)
     rotation = axis_angle(direction * angle) @ rotations
     rotation[0] = torch.eye(3)
-    return starts_from(position, rotation, start_position)
+    true = starts_from(centres, rotations, centres[0])
+    return starts_from(position, rotation, start_position) | {"reference_position": true["frame_position"], "reference_rotation": true["frame_rotation"]}
 
 
 def starts_from(position, rotation, start_position):
     still, eye = position[:1] * 0, torch.eye(3, device=position.device).expand(1, *position.shape[1:2], 3, 3)
     return {"frame_position": torch.cat([start_position[None], position[:-1]]), "frame_rotation": torch.cat([eye, rotation[:-1]]),
             "last_move": torch.cat([still, still, position[1:-1] - position[:-2]]),
-            "last_turn": torch.cat([eye, eye, rotation[1:-1] @ rotation[:-2].transpose(-1, -2)])}
+            "last_turn": torch.cat([eye, eye, rotation[1:-1] @ rotation[:-2].transpose(-1, -2)]),
+            "reference_position": torch.cat([start_position[None], position[:-1]]), "reference_rotation": torch.cat([eye, rotation[:-1]])}
 
 
 def near(s, anchor, query_t):
@@ -146,13 +148,13 @@ def clip_inputs(s, device):
         "unit": s["unit"].reshape(1).to(device), "alive": torch.ones(1, len(s["radius"]), dtype=torch.bool, device=device)}
 
 
-OBJECT_AXIS = {"radius": 1, "alive": 1, "shape": 1, "shape_noise": 1, "start_position": 1, "frame_position": 2, "last_move": 2, "frame_rotation": 2, "last_turn": 2}
+OBJECT_AXIS = {"radius": 1, "alive": 1, "shape": 1, "shape_noise": 1, "start_position": 1, "frame_position": 2, "last_move": 2, "frame_rotation": 2, "last_turn": 2, "reference_position": 2, "reference_rotation": 2}
 CLIP_KEYS = ("context", "patch_xyz", "cnn", "xyz_map", "camera", "focal", "unit") + tuple(OBJECT_AXIS)
 
 
 def collate(batches):
     S = max(b["radius"].shape[1] for b in batches)
-    fill = {"radius": torch.tensor(1.0), "alive": torch.tensor(False), "shape_noise": torch.tensor(1.0), "frame_rotation": torch.eye(3), "last_turn": torch.eye(3)}
+    fill = {"radius": torch.tensor(1.0), "alive": torch.tensor(False), "shape_noise": torch.tensor(1.0), "frame_rotation": torch.eye(3), "last_turn": torch.eye(3), "reference_rotation": torch.eye(3)}
 
     def padded(k, x):
         if k not in OBJECT_AXIS:

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from torch import nn
 from torchvision.ops import generalized_box_iou_loss, sigmoid_focal_loss
 
 from genpoint3d.data.clips import split, stream
@@ -20,7 +21,7 @@ VAL_ON = ("moving_seen",)
 LR, WEIGHT_DECAY, GRAD_CLIP, WARMUP = 2e-4, 1e-4, 10.0, 0.03
 GIOU_WEIGHT = 0.2
 FOCAL_WEIGHT, DICE_WEIGHT = 20.0, 1.0
-FLOW_WEIGHT, CELL_ON, SAME_POINT, FLOW_MAX = 0.1, 0.9, 0.1, 64.0
+FLOW_WEIGHT, TRUST_WEIGHT, CELL_ON, SAME_POINT, FLOW_MAX, TRUSTED_PX = 0.1, 1.0, 0.9, 0.1, 24.0, 2.0
 ROUND_GAMMA = 0.8
 POST_LR = 0.1
 WORKERS = 8
@@ -28,7 +29,7 @@ TWINS, GSO = "movi_objects", "data/gso"
 
 
 CLIP = ("context", "patch_xyz", "cnn", "xyz_map", "camera", "focal", "unit", "radius", "alive", "shape", "shape_noise")
-STARTS = ("frame_position", "frame_rotation", "last_move", "last_turn")
+STARTS = ("frame_position", "frame_rotation", "last_move", "last_turn", "reference_position", "reference_rotation")
 
 
 def on(x, device):
@@ -63,26 +64,30 @@ def losses(out, radius, camera, xyz_map, centres, rotations, boxes, boxed, every
     box, true_box = out["box"][0][boxed].float(), boxes[boxed]
     box_loss = (box - true_box).abs().sum(-1).mean() + GIOU_WEIGHT * generalized_box_iou_loss(box, true_box, reduction="mean")
     turn_loss = ((out["rounds_rotation"][0].float() - rotations[:, :, None]).norm(dim=(-2, -1)).mean((0, 1)) * later).sum()
-    flow_loss = sum(weight * flow_error(where, offset, xyz, window, radius, centres[0], rotations, camera, xyz_map, everywhere) for weight, where, offset, xyz, window in
-                    zip(later, *(out[k][0].unbind(2) for k in ("rounds_where", "rounds_offset", "rounds_xyz", "rounds_window"))))
-    loss = FOCAL_WEIGHT * focal + DICE_WEIGHT * dice + sum(off) + turn_loss + box_loss + FLOW_WEIGHT * flow_loss
-    return loss, (focal.item(), dice.item(), mask_iou.item(), *(x.item() for x in off), turn_loss.item(), box_loss.item(), flow_loss.item())
+    flow_loss, trust_loss = (sum(weight * x for weight, x in zip(later, parts)) for parts in zip(*(
+        flow_error(where, offset, trust, xyz, window, radius, centres[0], rotations, camera, xyz_map, everywhere) for where, offset, trust, xyz, window in
+        zip(*(out[k][0].unbind(2) for k in ("rounds_where", "rounds_offset", "rounds_trust", "rounds_xyz", "rounds_window"))))))
+    loss = FOCAL_WEIGHT * focal + DICE_WEIGHT * dice + sum(off) + turn_loss + box_loss + FLOW_WEIGHT * flow_loss + TRUST_WEIGHT * trust_loss
+    return loss, (focal.item(), dice.item(), mask_iou.item(), *(x.item() for x in off), turn_loss.item(), box_loss.item(), flow_loss.item(), trust_loss.item())
 
 
-def flow_error(where, offset, xyz, window, radius, centres, rotations, camera, xyz_map, everywhere):
+def flow_error(where, offset, trust, xyz, window, radius, centres, rotations, camera, xyz_map, everywhere):
     T = len(xyz)
     on = crop(everywhere.float(), window.float(), GRID).diagonal(dim1=1, dim2=3).transpose(1, 2) > CELL_ON
     piece = torch.einsum("tsji,tsnj->tsni", rotations, xyz.float() - centres[:, :, None])
     width = xyz_map.new_tensor(xyz_map.shape[-1:-3:-1]).float()
-    errors = []
+    errors, trusts = [], []
     for k, then in enumerate((torch.arange(T, device=xyz.device).sub(1).clamp(min=0), torch.zeros(T, dtype=torch.long, device=xyz.device))):
         X = torch.einsum("tsij,tsnj->tsni", rotations[then], piece) + centres[then][:, :, None]
         uv = on_image_at(camera[then].float(), X) + CNN_PIXEL / width
         seen = ((sampled(xyz_map[then].float(), uv).permute(0, 2, 3, 1) - X).norm(dim=-1) < SAME_POINT * radius[:, None]) & ((uv >= 0) & (uv <= 1)).all(-1)
         target = (uv - where[:, :, k].float()) * width
         valid = on & seen & (target.abs() < FLOW_MAX).all(-1)
-        errors.append((offset[:, :, k] - target).abs().sum(-1)[valid].sum() / valid.sum().clamp_min(1))
-    return sum(errors)
+        miss = (offset[:, :, k].float() - target).abs()
+        errors.append(miss.sum(-1)[valid].sum() / valid.sum().clamp_min(1))
+        trusted = (valid & (miss.detach().norm(dim=-1) < TRUSTED_PX)).float()
+        trusts.append(nn.functional.binary_cross_entropy_with_logits(trust[:, :, k].float()[on], trusted[on]) if on.any() else trust.sum() * 0)
+    return sum(errors), sum(trusts)
 
 
 class Model:
@@ -224,7 +229,7 @@ def main():
         if step == steps:
             log["stopped"] = step
         (out / "log.json").write_text(json.dumps(log))
-        print(f"step {step}  clips seen {step * args.clips}  learning rate {model.schedule.get_last_lr()[0]:.2e}  gradient p90 {entry['gradient_p90']:.2f}, clipped {entry['clipped']:.0%}  loss mask focal/dice/iou/centre off pred/coarse/each round/turn/box/flow/gradient {entry['loss']}  val number {val_number(entry):.4f}  same on train clips {mean([on_train[k][0] for k in VAL_ON]):.4f}  train {entry['train_s']:.0f} s  "
+        print(f"step {step}  clips seen {step * args.clips}  learning rate {model.schedule.get_last_lr()[0]:.2e}  gradient p90 {entry['gradient_p90']:.2f}, clipped {entry['clipped']:.0%}  loss mask focal/dice/iou/centre off pred/coarse/each round/turn/box/flow/trust/gradient {entry['loss']}  val number {val_number(entry):.4f}  same on train clips {mean([on_train[k][0] for k in VAL_ON]):.4f}  train {entry['train_s']:.0f} s  "
               f"val {entry['val_s']:.0f} s  data wait {waited:.0f} s  gpu busy {entry['gpu_busy']}%  peak {entry['gpu_peak_gb']} GB\n" + table({args.run: entry["summary"]}), flush=True)
         if "stopped" in log:
             print(f"stopped at step {step}: best val {val_number(best):.4f} at step {best['step']} kept in {out / 'model.pt'}", flush=True)
