@@ -1,3 +1,4 @@
+import math
 from functools import lru_cache
 
 import torch
@@ -28,6 +29,7 @@ TRUST_START = -10.0
 LOOKS = 4
 MOVE_SCALE = 8.0
 READER_WIDTH = 128
+KEY_DEGREES = 10.0
 torch._dynamo.config.recompile_limit = 64
 torch._inductor.config.triton.coalesce_tiling_analysis = False
 
@@ -48,18 +50,15 @@ def six_of(rotation):
 
 
 def carried(rotation, position, anchor, query_t):
-    with exact(rotation):
-        return carried_exact(rotation.float(), position.float(), anchor.float(), query_t)
-
-
-def carried_exact(rotation, position, anchor, query_t):
+    rotation, position, anchor = rotation.float(), position.float(), anchor.float()
     B, T, S = rotation.shape[:3]
     N = anchor.shape[1]
-    rotation_at_query = rotation.gather(1, query_t[:, :, None, None, None].expand(B, N, S, 3, 3))
-    position_at_query = position.gather(1, query_t[:, :, None, None].expand(B, N, S, 3))
-    local = torch.einsum("bnsji,bnsj->bnsi", rotation_at_query, anchor[:, :, None] - position_at_query)
-    world = torch.einsum("btsij,bnsj->btnsi", rotation, local) + position[:, :, None]
-    return (world - anchor[:, None, :, None]) / TRAJ_SCALE_DISP
+    with exact(rotation):
+        rotation_at_query = rotation.gather(1, query_t[:, :, None, None, None].expand(B, N, S, 3, 3))
+        position_at_query = position.gather(1, query_t[:, :, None, None].expand(B, N, S, 3))
+        local = torch.einsum("bnsji,bnsj->bnsi", rotation_at_query, anchor[:, :, None] - position_at_query)
+        world = torch.einsum("btsij,bnsj->btnsi", rotation, local) + position[:, :, None]
+        return (world - anchor[:, None, :, None]) / TRAJ_SCALE_DISP
 
 
 def membership(windows, masks, query_t, uv):
@@ -85,12 +84,15 @@ def box_around(position, radius, unit, camera, focal, change):
 
 
 def on_image_at(camera, xyz):
-    seen = torch.einsum("fij,fsnj->fsni", camera[..., :3].float(), xyz.float()) + camera[:, None, None, :, 3].float()
+    camera = camera if camera.dim() == 4 else camera[:, None].expand(-1, xyz.shape[1], -1, -1)
+    seen = torch.einsum("fsij,fsnj->fsni", camera[..., :3].float(), xyz.float()) + camera[..., 3].float()[:, :, None]
     return seen[..., :2] / seen[..., 2:].clamp_min(NEAR_M)
 
 
 def sampled(level, uv):
     F, S, N = uv.shape[:3]
+    if level.dim() == 5:
+        return sampled(level.flatten(0, 1), uv.flatten(0, 1)[:, None]).unflatten(0, (F, S)).squeeze(3).transpose(1, 2)
     return nn.functional.grid_sample(level.float(), uv.reshape(F, -1, 1, 2) * 2 - 1, align_corners=False).view(F, -1, S, N, *uv.shape[3:-1])
 
 
@@ -101,6 +103,25 @@ def look_around(pyramid, uv, feature):  # the where-step: each cell's look again
     corr = [torch.einsum("fcsnk,fsnc->fsnk", sampled(level, uv[..., None, :] + grid * 2 ** l / width), feature) for l, level in enumerate(pyramid)]
     peaks = [torch.cat([torch.einsum("fsnk,kd->fsnd", torch.softmax(c / PEAK_TEMPERATURE, -1), grid * 2 ** l), c.amax(-1, keepdim=True)], -1) for l, c in enumerate(corr)]  # the soft peak at each level, in full-resolution pixels (LoFTR)
     return torch.cat(corr + peaks, -1)
+
+
+def viewed(position, rotation, camera):  # the keyframes: where the camera sits, seen from the object
+    centre = -torch.linalg.solve(camera[..., :3].double(), camera[..., 3:].double())[..., 0].float()
+    return nn.functional.normalize(torch.einsum("fsji,fsj->fsi", rotation.float(), centre[:, None] - position.float()), dim=-1)
+
+
+def key_step(views, kept):  # the keyframes (BundleTrack): the last frame is kept when its view is over KEY_DEGREES from every kept one; the next frame compares with the kept frame nearest the last view, the last frame aside
+    near = (views[:-1] * views[-1]).sum(-1).masked_fill(~kept, -2.0)
+    kept = torch.cat([kept, (near < math.cos(math.radians(KEY_DEGREES))).all(0, keepdim=True)])
+    return kept, near.argmax(0) if len(near) else torch.zeros(views.shape[1], dtype=torch.long, device=views.device)
+
+
+def keyframes(views):
+    kept, keys = torch.zeros(0, views.shape[1], dtype=torch.bool, device=views.device), [torch.zeros(views.shape[1], dtype=torch.long, device=views.device)]
+    for t in range(1, len(views) + 1):
+        kept, key = key_step(views[:t], kept)
+        keys.append(key)
+    return torch.stack(keys)
 
 
 def local_of(xyz, position, rotation, radius):
@@ -198,9 +219,8 @@ class Tracker(nn.Module):
         self.time_blocks = nn.ModuleList(Block(dim, num_heads, mlp_mult) for _ in range(narrow_depth))
         self.time_rope = RoPE(dim // num_heads)
         self.norm = RMSNorm(dim)
-        matched = MATCHED
         self.cell_read = nn.ModuleList(nn.ModuleList(MoveReader(dim) for _ in range(2)) for _ in range(rounds))
-        self.cell_trust = nn.ModuleList(nn.ModuleList(nn.Sequential(nn.Linear(dim + matched + 6, dim), nn.GELU(), zero_init(nn.Linear(dim, 1), almost=False)) for _ in range(2)) for _ in range(rounds))
+        self.cell_trust = nn.ModuleList(nn.ModuleList(nn.Sequential(nn.Linear(dim + MATCHED + 6, dim), nn.GELU(), zero_init(nn.Linear(dim, 1), almost=False)) for _ in range(2)) for _ in range(rounds))
         for trust in self.cell_trust:
             for head in trust:
                 nn.init.constant_(head[-1].bias, TRUST_START)
@@ -229,34 +249,34 @@ class Tracker(nn.Module):
         return self.cell_proj(torch.cat([cnn, dino, inside], -1)) + self.cell_place_code(local)
 
     def match(self, xyz, at, turned, radius, camera, here, old):
-        then_camera, then_position, then_rotation = old[3:]
+        then_camera, at_frame, then_position, then_rotation = old[3:]
         with exact(at):
             with torch.no_grad():
                 local = local_of(xyz, at, turned, radius) * radius[..., None, None]
                 then = torch.einsum("fsij,fsnj->fsni", then_rotation.float(), local) + then_position.float()[:, :, None]
                 shift = CNN_PIXEL / here.new_tensor(here.shape[-1:-3:-1]).float()
                 here_at = on_image_at(camera, xyz) + shift
-                where = on_image_at(then_camera, then) + shift
+                where = on_image_at(then_camera[at_frame], then) + shift
             feature = nn.functional.normalize(sampled(here, here_at).permute(0, 2, 3, 1), dim=-1)
             return where, then, feature
 
     @staticmethod
     def looked(old, spot, then, feature, radius):
-        pyramid, then_xyz, then_inside = old[:3]
+        pyramid, then_xyz, then_inside, _, at_frame = old[:5]
         with exact(spot):
             with torch.no_grad():
-                inside = sampled(then_inside, spot).permute(0, 2, 3, 1)
-                gap = ((sampled(then_xyz, spot).permute(0, 2, 3, 1) - then) / radius[..., None, None]).clamp(-GAP_CLAMP, GAP_CLAMP) * inside
-            corr = torch.cat([checkpoint(look_around, pyramid, spot[:, s:s + 1], feature[:, s:s + 1], use_reentrant=False) for s in range(spot.shape[1])], 1)
+                inside = sampled(then_inside[at_frame], spot).permute(0, 2, 3, 1)
+                gap = ((sampled(then_xyz[at_frame], spot).permute(0, 2, 3, 1) - then) / radius[..., None, None]).clamp(-GAP_CLAMP, GAP_CLAMP) * inside
+            corr = torch.cat([checkpoint(look_around, [level[at_frame[:, s]] for level in pyramid], spot[:, s:s + 1], feature[:, s:s + 1], use_reentrant=False) for s in range(spot.shape[1])], 1)
             return torch.cat([corr, gap, inside], -1)
 
     @staticmethod
     def lifted(old, where, then, offset, radius):  # each cell's matched spot in the old frame, through that frame's depth and pose into the object frame
-        _, then_xyz, then_inside, _, then_position, then_rotation = old
+        _, then_xyz, then_inside, _, at_frame, then_position, then_rotation = old
         with torch.no_grad():
             moved = where + offset / where.new_tensor(then_xyz.shape[-1:-3:-1]).float()
-            X = sampled(then_xyz, moved).permute(0, 2, 3, 1)
-            inside = sampled(then_inside, moved).permute(0, 2, 3, 1)
+            X = sampled(then_xyz[at_frame], moved).permute(0, 2, 3, 1)
+            inside = sampled(then_inside[at_frame], moved).permute(0, 2, 3, 1)
             gap = ((X - then) / radius[..., None, None]).clamp(-GAP_CLAMP, GAP_CLAMP) * inside
             found = torch.einsum("fsji,fsnj->fsni", then_rotation.float(), X - then_position.float()[:, :, None]) / radius[..., None, None]
         return found, torch.cat([gap, inside], -1)
@@ -352,33 +372,49 @@ class Tracker(nn.Module):
         radius, alive = (x.repeat_interleave(T, 0) for x in (radius, alive))
         every = torch.arange(T, device=radius.device)
         maps, pyramid = self.maps(cnn, context, xyz_map), self.pyramid(cnn)
-        frame_at = torch.arange(B * T, device=radius.device)
-        first_at, before_at = frame_at - frame_at % T, torch.where(frame_at % T == 0, frame_at, frame_at - 1)
-        reference = [([level[before_at] for level in pyramid], maps[3][before_at], maps[2][before_at], camera[before_at], reference_position, reference_rotation),
-                     ([level[first_at] for level in pyramid], maps[3][first_at], maps[2][first_at], camera[first_at], reference_position[first_at], reference_rotation[first_at])]
+        S, clip_at = reference_position.shape[1], torch.arange(B, device=radius.device)[:, None] * T
+        before_at = (clip_at + every.sub(1).clamp(min=0)).flatten()[:, None].expand(-1, S)
+        row = torch.cat([every[:1], every[2:]])
+        views = viewed(reference_position.view(B, T, S, 3)[:, row].flatten(0, 1), reference_rotation.view(B, T, S, 3, 3)[:, row].flatten(0, 1), camera.view(B, T, 3, 4)[:, :T - 1].flatten(0, 1))
+        key = keyframes(views.view(B, T - 1, S, 3).transpose(0, 1).flatten(1, 2)).view(T, B, S).transpose(0, 1)
+        key_at = (clip_at[..., None] + torch.where(key == 0, 0, key + 1)).flatten(0, 1)
+        objects = torch.arange(S, device=radius.device)
+        flat = (pyramid, maps[3], maps[2], camera)
+        reference = [(*flat, before_at, reference_position, reference_rotation),
+                     (*flat, (clip_at[..., None] + key).flatten(0, 1), reference_position[key_at, objects], reference_rotation[key_at, objects])]
         kept, _ = self.frames_step(every, frame_position, frame_rotation, last_move, last_turn, maps, pyramid, context, patch_xyz,
                                    camera, focal, unit.repeat_interleave(T)[:, None], radius, alive, shape, None, every[:0], reference)
-        return {k: x.view(B, T, *x.shape[1:]) for k, x in kept.items()}
+        return {k: x.view(B, T, *x.shape[1:]) for k, x in kept.items()} | {"key": key}
 
     def rollout(self, context, patch_xyz, cnn, xyz_map, camera, focal, unit, radius, alive, shape, shape_noise, start_position):
         B, T = context.shape[:2]
         shape = self.shape_keys(shape, shape_noise, radius)
         cnn = self.features(cnn.flatten(0, 1))
-        maps = [m.view(B, T, *m.shape[1:]) for m in self.maps(cnn, context.flatten(0, 1), xyz_map.flatten(0, 1))]
-        pyramid = [level.view(B, T, *level.shape[1:]) for level in self.pyramid(cnn)]
+        flat_maps, flat_pyramid = self.maps(cnn, context.flatten(0, 1), xyz_map.flatten(0, 1)), self.pyramid(cnn)
+        maps = [m.view(B, T, *m.shape[1:]) for m in flat_maps]
+        pyramid = [level.view(B, T, *level.shape[1:]) for level in flat_pyramid]
+        flat = (flat_pyramid, flat_maps[3], flat_maps[2], camera.flatten(0, 1))
         position = start_position
-        rotation = start_rotation = torch.eye(3, device=radius.device).expand(*position.shape[:2], 3, 3)
+        rotation = torch.eye(3, device=radius.device).expand(*position.shape[:2], 3, 3)
         last_move, last_turn = torch.zeros_like(position), rotation
+        clip_at, S = torch.arange(B, device=radius.device)[:, None] * T, position.shape[1]
+        poses, views, kept_frames, key = [(position, rotation)], [], torch.zeros(0, B * S, dtype=torch.bool, device=radius.device), torch.zeros(B, S, dtype=torch.long, device=radius.device)
         inputs, kept = [], []
         for frame in range(T):
             remembered = [0] + list(range(max(1, frame - RECENT), frame)) if frame else []
             memory = [[tuple(torch.cat([inputs[f][r][layer][part] for f in remembered], 1) for part in range(2)) for layer in range(len(self.memory_blocks))] for r in range(len(self.round_code))] if frame else None
-            before = max(frame - 1, 0)
-            reference = [([level[:, before] for level in pyramid], maps[3][:, before], maps[2][:, before], camera[:, before], position, rotation),
-                         ([level[:, 0] for level in pyramid], maps[3][:, 0], maps[2][:, 0], camera[:, 0], start_position, start_rotation)]
+            if frame:
+                views.append(viewed(*poses[-1], camera[:, frame - 1]).flatten(0, 1))
+                kept_frames, key = key_step(torch.stack(views), kept_frames)
+                key = key.view(B, S)
+            key_position = torch.stack([p for p, _ in poses])[key, torch.arange(B, device=radius.device)[:, None], torch.arange(S, device=radius.device)]
+            key_rotation = torch.stack([r for _, r in poses])[key, torch.arange(B, device=radius.device)[:, None], torch.arange(S, device=radius.device)]
+            reference = [(*flat, (clip_at + max(frame - 1, 0)).expand(-1, S), position, rotation),
+                         (*flat, clip_at + key, key_position, key_rotation)]
             out, this = self.frames_step(torch.tensor([frame], device=radius.device), position, rotation, last_move, last_turn,
                                          [m[:, frame] for m in maps], [level[:, frame] for level in pyramid], context[:, frame], patch_xyz[:, frame], camera[:, frame], focal[:, frame], unit[:, None],
                                          radius, alive, shape, memory, torch.tensor(remembered, device=radius.device, dtype=torch.long), reference)
+            out["key"] = key
             inputs.append(this)
             kept.append(out)
             new_position, new_rotation = out["position"], out["rotation"]
@@ -386,4 +422,6 @@ class Tracker(nn.Module):
                 with exact(position):
                     last_move, last_turn = new_position - position, rotation_of(six_of(new_rotation @ rotation.transpose(-1, -2)))
             position, rotation = new_position, new_rotation
+            if frame:
+                poses.append((position, rotation))
         return {k: torch.stack([o[k] for o in kept], 1) for k in kept[0]}
