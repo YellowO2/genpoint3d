@@ -22,7 +22,7 @@ Before any long training, go down this list and say for each rung whether it can
 
 1. No training: give a part the true value (true poses, true owners, true inputs) and see how much the score moves. It finds which part is the gap.
 2. Overfit one clip: a bug check. Trained until its loss flattens near zero, it passes at 0.99 of the ceiling (the score with true poses).
-3. Overfit a small set (about 32 train clips): can it fit many clips at once, so it has to read the inputs instead of memorising one motion.
+3. Overfit a small set (about 32 train clips): can it fit many clips at once, so it has to read the inputs instead of memorising one motion. Same pass as one clip; below week 14's 0.912 val is clearly a design cause.
 4. A short run at small scale (fewer frames, lower resolution, a smaller model), against a reference at the same steps, stopped once the gap is clear.
 5. The full run, only for the winner, with variants in parallel on free GPUs.
 
