@@ -33,8 +33,9 @@ def main():
     p.add_argument("--clip", required=True)
     p.add_argument("--out", required=True)
     args = p.parse_args()
-    model = Model()
-    model.net.load_state_dict(torch.load(args.model, map_location=model.device))
+    weights = torch.load(args.model, map_location="cpu")
+    model = Model(len(weights["round_code"]))
+    model.net.load_state_dict(weights)
     s = scene(args.clip)
     saved = s["saved"]
     anchor, query_t = saved["anchor_metric"].float(), saved["query_t"].long()

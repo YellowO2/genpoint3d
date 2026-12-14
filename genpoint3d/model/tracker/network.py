@@ -19,7 +19,6 @@ RECENT = 6
 LOOK_RADIUS, LOOK_LEVELS = 3, 4
 CNN_PIXEL = 0.375
 GAP_CLAMP = 2.0
-ROUNDS = 2
 torch._dynamo.config.recompile_limit = 64
 torch._inductor.config.triton.coalesce_tiling_analysis = False
 
@@ -125,7 +124,7 @@ def recent_cells(frames, cells, kept, device):
 
 
 class Tracker(nn.Module):
-    def __init__(self, dim=256, wide_depth=2, narrow_depth=3, num_heads=4, mlp_mult=3, dino_dim=384, cnn_dim=128):
+    def __init__(self, rounds, dim=256, wide_depth=2, narrow_depth=3, num_heads=4, mlp_mult=3, dino_dim=384, cnn_dim=128):
         super().__init__()
         self.dim = dim
         self.first_token = nn.Parameter(torch.randn(dim) * 0.02)
@@ -148,9 +147,9 @@ class Tracker(nn.Module):
         self.time_rope = RoPE(dim // num_heads)
         self.norm = RMSNorm(dim)
         self.move, self.turn = zero_init(nn.Linear(dim, 3)), zero_init(nn.Linear(dim, 6))
-        self.refine_move = nn.ModuleList(zero_init(nn.Linear(dim, 3)) for _ in range(ROUNDS - 1))
-        self.refine_turn = nn.ModuleList(zero_init(nn.Linear(dim, 6)) for _ in range(ROUNDS - 1))
-        self.round_code = nn.Parameter(torch.zeros(ROUNDS, dim))
+        self.refine_move = nn.ModuleList(zero_init(nn.Linear(dim, 3)) for _ in range(rounds - 1))
+        self.refine_turn = nn.ModuleList(zero_init(nn.Linear(dim, 6)) for _ in range(rounds - 1))
+        self.round_code = nn.Parameter(torch.zeros(rounds, dim))
         self.object_key, self.cell_key = nn.Linear(dim, dim), nn.Linear(dim, dim)
         self.register_buffer("identity_6d", torch.tensor(IDENTITY_6D))
 
@@ -282,7 +281,7 @@ class Tracker(nn.Module):
         inputs, kept = [], []
         for frame in range(T):
             remembered = [0] + list(range(max(1, frame - RECENT), frame)) if frame else []
-            memory = [[tuple(torch.cat([inputs[f][r][layer][part] for f in remembered], 1) for part in range(2)) for layer in range(len(self.memory_blocks))] for r in range(ROUNDS)] if frame else None
+            memory = [[tuple(torch.cat([inputs[f][r][layer][part] for f in remembered], 1) for part in range(2)) for layer in range(len(self.memory_blocks))] for r in range(len(self.round_code))] if frame else None
             reference = [([level[:, frame - 1] for level in pyramid], maps[3][:, frame - 1], maps[2][:, frame - 1], camera[:, frame - 1], position, rotation),
                          ([level[:, 0] for level in pyramid], maps[3][:, 0], maps[2][:, 0], camera[:, 0], start_position, start_rotation)] if frame else None
             out, this = self.frames_step(torch.tensor([frame], device=radius.device), position, rotation, last_move, last_turn,

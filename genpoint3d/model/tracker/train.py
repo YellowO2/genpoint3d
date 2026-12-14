@@ -64,10 +64,10 @@ def losses(out, radius, centres, rotations, boxes, boxed, truth):
 
 
 class Model:
-    def __init__(self, fixed=False, compiled=False, root=None):
+    def __init__(self, rounds, fixed=False, compiled=False, root=None):
         self.root = root and Path(root)
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        self.net = Tracker()
+        self.net = Tracker(rounds)
         if compiled:
             self.net.compile_blocks()
         self.net.to(self.device)
@@ -138,6 +138,7 @@ def main():
     p.add_argument("--data", required=True)
     p.add_argument("--train-clips", type=int)
     p.add_argument("--val-clips", type=int)
+    p.add_argument("--rounds", type=int, required=True, help="compare-and-correct rounds per frame")
     p.add_argument("--compile", action="store_true", help="torch.compile each block (torch 2.15 on the laptop; NSCC's torch 2.11 fails in the backward pass)")
     p.add_argument("--overfit", type=int, help="this many train clips to train and val on, for the overfit checks (1, then about 32)")
     p.add_argument("--train-for", type=int, required=True, help="clips seen in pre-training (each frame from the true pose plus noise); the learning rate warms up and decays to zero over them")
@@ -157,7 +158,7 @@ def main():
     train = [p for p in split(args.data, "train") if cached(p.name)][:args.overfit or args.train_clips]
     print(f"{len(train)} train clips with a cache", flush=True)
     val = train if args.overfit else split(args.data, "val")[:args.val_clips]
-    model = Model(fixed=bool(args.overfit), compiled=args.compile, root=args.data)
+    model = Model(args.rounds, fixed=bool(args.overfit), compiled=args.compile, root=args.data)
     model.trains_for(pre, post)
     if args.init:
         loaded = model.net.load_state_dict({k: x for k, x in torch.load(args.init, map_location=model.device).items() if k != "none"}, strict=False)
@@ -166,7 +167,7 @@ def main():
         print(f"warm start from {args.init}; new parts start fresh: {loaded.missing_keys}", flush=True)
     out.mkdir(parents=True)
     log = {"run": args.run, "train_for": args.train_for, "post_for": args.post_for, "eval_every": args.eval_every, "train_clips": len(train),
-           "overfit": args.overfit, "clips_per_step": args.clips, "init": args.init, "train_input": INPUT, "input": INPUT, "mode": MODE, "evals": []}
+           "overfit": args.overfit, "rounds": args.rounds, "clips_per_step": args.clips, "init": args.init, "train_input": INPUT, "input": INPUT, "mode": MODE, "evals": []}
     order = np.random.default_rng(SEED).integers(len(train), size=steps * args.clips).tolist()
     loader = torch.utils.data.DataLoader(Examples([p.name for p in train], model.fixed), batch_size=args.clips, sampler=order, collate_fn=list,
                                          num_workers=WORKERS, persistent_workers=True, pin_memory=True)
