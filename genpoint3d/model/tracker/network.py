@@ -1,3 +1,4 @@
+import math
 from functools import lru_cache
 
 import torch
@@ -16,6 +17,7 @@ NEAR_M = 0.05
 OUTSIDE = -20.0
 BOX_LOW, BOX_HIGH = -1.0, 2.0
 RECENT = 6
+MATCH_GATE, MATCH_SCALE = 1.0, 10.0
 torch._dynamo.config.recompile_limit = 64
 torch._inductor.config.triton.coalesce_tiling_analysis = False
 
@@ -72,6 +74,10 @@ def box_around(position, radius, unit, camera, focal, change):
         return torch.cat([centre - half, centre + half], -1).clamp(BOX_LOW, BOX_HIGH)
 
 
+def local_of(xyz, position, rotation, radius):
+    return torch.einsum("fsji,fsnj->fsni", rotation.float(), xyz.float() - position.float()[:, :, None]) / radius[..., None, None]
+
+
 def window_of(box):
     centre, half = (box[..., :2] + box[..., 2:]) / 2, MARGIN * (box[..., 2:] - box[..., :2]) / 2
     return torch.cat([centre - half, centre + half], -1)
@@ -114,6 +120,11 @@ class Tracker(nn.Module):
         self.cell_proj = nn.Linear(cnn_dim + dino_dim + 1, dim, bias=False)
         self.cell_place_code = FourierEmbedding(3, dim, std=1.0)
         self.shape_kind = nn.Parameter(torch.randn(dim) * 0.02)
+        self.match_proj = nn.Linear(cnn_dim, cnn_dim, bias=False)
+        nn.init.eye_(self.match_proj.weight)
+        self.match_scale = nn.Parameter(torch.tensor(math.log(MATCH_SCALE)))
+        self.match_code = FourierEmbedding(3, dim, std=1.0)
+        self.match_in = nn.ModuleList(zero_init(nn.Linear(dim + 2, dim)) for _ in range(2))
         self.shape_noise_code = FourierEmbedding(1, dim, std=1.0)
         self.memory_blocks = nn.ModuleList(Block(dim, num_heads, mlp_mult) for _ in range(narrow_depth))
         self.read_blocks = nn.ModuleList(CrossBlock(dim, num_heads, mlp_mult) for _ in range(narrow_depth))
@@ -131,17 +142,28 @@ class Tracker(nn.Module):
         dino = context.transpose(1, 2).reshape(T, -1, side, side)
         return cnn, dino, torch.ones_like(xyz_map[:, :1]), xyz_map
 
-    def cell_tokens(self, cnn, dino, inside, xyz, position, rotation, radius):
-        with exact(position):
-            local = torch.einsum("fsji,fsnj->fsni", rotation.float(), xyz.float() - position.float()[:, :, None]) / radius[..., None, None]
+    def cell_tokens(self, cnn, dino, inside, local):
         return self.cell_proj(torch.cat([cnn, dino, inside], -1)) + self.cell_place_code(local)
+
+    def match(self, cnn, local, old, position, rotation, radius):  # the where-step: each new cell finds its look among the old window's cells
+        old_cnn, old_inside, old_xyz = old
+        with exact(position):
+            old_local = local_of(old_xyz, position, rotation, radius)
+            valid = (old_inside[..., 0] > 0.5) & (old_local.norm(dim=-1) <= MATCH_GATE)
+            new, before = (nn.functional.normalize(self.match_proj(x.float()), dim=-1) for x in (cnn, old_cnn))
+            similar = torch.einsum("fsnc,fsmc->fsnm", new, before).masked_fill(~valid[:, :, None], -1e4)
+            weight = (self.match_scale.exp() * similar).softmax(-1)
+            found = valid.any(-1)[:, :, None]
+            offset = (weight @ old_local - local) * found[..., None]
+            confidence = torch.stack([weight.amax(-1), similar.amax(-1)], -1) * found[..., None]
+            return offset, confidence, weight @ old_xyz.float(), found.expand(local.shape[:3])
 
     def shape_keys(self, shape, shape_noise, radius):
         B, S, M = shape.shape[:3]
         keys = self.cell_place_code(shape / radius[..., None, None]) + self.shape_kind + self.shape_noise_code((shape_noise[..., None] + 0.005).log())[:, :, None]
         return keys.view(B * S, M, -1)
 
-    def frames_step(self, frames, position, rotation, last_move, last_turn, maps, context, patch_xyz, camera, focal, unit, radius, alive, shape, memory, memory_frames):
+    def frames_step(self, frames, position, rotation, last_move, last_turn, maps, context, patch_xyz, camera, focal, unit, radius, alive, shape, memory, memory_frames, reference=None):
         clips = len(position) // len(frames)
         first = (frames == 0).repeat(clips)[:, None, None]
         token = self.first_token + self.feedback(torch.cat([last_move / radius[..., None], six_of(last_turn)], -1))
@@ -157,9 +179,22 @@ class Tracker(nn.Module):
         coarse = predicted + radius[..., None] * self.coarse_move(self.norm(token)).float()
         box = box_around(coarse.detach(), radius, unit, camera, focal, self.box_change(self.norm(token)))
         window = window_of(box.detach())
-        cells = self.cell_tokens(*(crop(m, window, GRID) for m in maps), coarse.detach(), predicted_rotation.detach(), radius)
+        cnn, dino, inside, xyz = (crop(m, window, GRID) for m in maps)
+        local = local_of(xyz, coarse.detach(), predicted_rotation.detach(), radius)
+        cells = self.cell_tokens(cnn, dino, inside, local)
         F, S, N, D = cells.shape
         T = F // clips
+        if reference is None:
+            at = torch.arange(F, device=cells.device)
+            first_at, before_at = at - at % T, torch.where(at % T == 0, at, at - 1)
+            reference = ((cnn[before_at], inside[before_at], xyz[before_at]), (cnn[first_at], inside[first_at], xyz[first_at]), position[first_at], rotation[first_at])
+        before, first_crop, first_position, first_rotation = reference
+        matched, found = [], []
+        for match_in, old, at, turned in zip(self.match_in, (before, first_crop), (position, first_position), (rotation, first_rotation)):
+            offset, confidence, point, ok = self.match(cnn, local, old, at, turned, radius)
+            cells = cells + match_in(torch.cat([self.match_code(offset), confidence], -1))
+            matched.append(point)
+            found.append(ok)
         cells = cells.view(clips, T, S, N, D).transpose(1, 2).reshape(clips * S, T * N, D)
         seen_frames = torch.cat([memory_frames, frames])
         if memory is None and T > 1:
@@ -187,8 +222,8 @@ class Tracker(nn.Module):
         cells = by_frame.view(F, S, N, D)
         mask = torch.einsum("fsnd,fsd->fsn", self.cell_key(cells), self.object_key(out)) / self.dim ** 0.5
         kept = {"position": new_position, "rotation": new_rotation, "predicted": predicted, "coarse": coarse, "box": box, "window": window,
-                "mask": mask.view(F, S, GRID, GRID)}
-        return kept, inputs
+                "mask": mask.view(F, S, GRID, GRID), "cell_xyz": xyz, "matched": torch.stack(matched, 2), "matched_found": torch.stack(found, 2)}
+        return kept, inputs, (cnn, inside, xyz)
 
     def forward(self, context, patch_xyz, cnn, xyz_map, camera, focal, unit, radius, alive, shape, shape_noise, frame_position, frame_rotation, last_move, last_turn):
         B, T = context.shape[:2]
@@ -197,7 +232,7 @@ class Tracker(nn.Module):
             x.flatten(0, 1) for x in (context, patch_xyz, cnn, xyz_map, camera, focal, frame_position, frame_rotation, last_move, last_turn))
         radius, alive = (x.repeat_interleave(T, 0) for x in (radius, alive))
         every = torch.arange(T, device=radius.device)
-        kept, _ = self.frames_step(every, frame_position, frame_rotation, last_move, last_turn, self.maps(cnn, context, xyz_map), context, patch_xyz,
+        kept, _, _ = self.frames_step(every, frame_position, frame_rotation, last_move, last_turn, self.maps(cnn, context, xyz_map), context, patch_xyz,
                                    camera, focal, unit.repeat_interleave(T)[:, None], radius, alive, shape, None, every[:0])
         return {k: x.view(B, T, *x.shape[1:]) for k, x in kept.items()}
 
@@ -208,13 +243,15 @@ class Tracker(nn.Module):
         position = start_position
         rotation = torch.eye(3, device=radius.device).expand(*position.shape[:2], 3, 3)
         last_move, last_turn = torch.zeros_like(position), rotation
-        inputs, kept = [], []
+        inputs, kept, reference = [], [], None
         for frame in range(T):
             remembered = [0] + list(range(max(1, frame - RECENT), frame)) if frame else []
             memory = [tuple(torch.cat([inputs[f][layer][part] for f in remembered], 1) for part in range(2)) for layer in range(len(self.memory_blocks))] if frame else None
-            out, this = self.frames_step(torch.tensor([frame], device=radius.device), position, rotation, last_move, last_turn,
-                                         [m[:, frame] for m in maps], context[:, frame], patch_xyz[:, frame], camera[:, frame], focal[:, frame], unit[:, None],
-                                         radius, alive, shape, memory, torch.tensor(remembered, device=radius.device, dtype=torch.long))
+            out, this, seen = self.frames_step(torch.tensor([frame], device=radius.device), position, rotation, last_move, last_turn,
+                                               [m[:, frame] for m in maps], context[:, frame], patch_xyz[:, frame], camera[:, frame], focal[:, frame], unit[:, None],
+                                               radius, alive, shape, memory, torch.tensor(remembered, device=radius.device, dtype=torch.long), reference)
+            first = reference[1:] if frame else (seen, position, rotation)
+            reference = (seen, *first)
             inputs.append(this)
             kept.append(out)
             new_position, new_rotation = out["position"], out["rotation"]
