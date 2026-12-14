@@ -21,7 +21,7 @@ VAL_ON = ("moving_seen",)
 LR, WEIGHT_DECAY, GRAD_CLIP, WARMUP = 2e-4, 1e-4, 10.0, 0.03
 GIOU_WEIGHT = 0.2
 FOCAL_WEIGHT, DICE_WEIGHT = 20.0, 1.0
-FLOW_WEIGHT, TRUST_WEIGHT, CELL_ON, SAME_POINT, FLOW_MAX, TRUSTED_PX = 0.1, 1.0, 0.9, 0.1, 24.0, 2.0
+FLOW_WEIGHT, TRUST_WEIGHT, CELL_ON, SAME_POINT, FLOW_MAX, TRUSTED_PX = 0.1, 1.0, 0.9, 0.1, 24.0, 0.5
 ROUND_GAMMA = 0.8
 POST_LR = 0.1
 WORKERS = 8
@@ -86,7 +86,7 @@ def flow_error(where, offset, trust, xyz, window, radius, centres, rotations, ca
         miss = (offset[:, :, k].float() - target).abs()
         errors.append(miss.sum(-1)[valid].sum() / valid.sum().clamp_min(1))
         trusted = (valid & (miss.detach().norm(dim=-1) < TRUSTED_PX)).float()
-        trusts.append(nn.functional.binary_cross_entropy_with_logits(trust[:, :, k].float()[on], trusted[on]) if on.any() else trust.sum() * 0)
+        trusts.append(nn.functional.binary_cross_entropy_with_logits(trust[:, :, k].float(), trusted))
     return sum(errors), sum(trusts)
 
 

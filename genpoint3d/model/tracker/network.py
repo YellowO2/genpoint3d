@@ -21,6 +21,8 @@ RECENT = 6
 LOOK_RADIUS, LOOK_LEVELS = 3, 4
 CNN_PIXEL = 0.375
 GAP_CLAMP = 2.0
+PEAK_TEMPERATURE = 0.1
+MATCHED = LOOK_LEVELS * ((2 * LOOK_RADIUS + 1) ** 2 + 3) + 4
 FIT_DAMPING = 0.1
 TRUST_START = -10.0
 torch._dynamo.config.recompile_limit = 64
@@ -94,7 +96,8 @@ def look_around(pyramid, uv, feature):  # the where-step: each cell's look again
     grid = torch.stack(torch.meshgrid(step, step, indexing="xy"), -1).reshape(-1, 2)
     width = pyramid[0].new_tensor(pyramid[0].shape[-1:-3:-1]).float()
     corr = [torch.einsum("fcsnk,fsnc->fsnk", sampled(level, uv[..., None, :] + grid * 2 ** l / width), feature) for l, level in enumerate(pyramid)]
-    return torch.cat(corr, -1)
+    peaks = [torch.cat([torch.einsum("fsnk,kd->fsnd", torch.softmax(c / PEAK_TEMPERATURE, -1), grid * 2 ** l), c.amax(-1, keepdim=True)], -1) for l, c in enumerate(corr)]  # the soft peak at each level, in full-resolution pixels (LoFTR)
+    return torch.cat(corr + peaks, -1)
 
 
 def local_of(xyz, position, rotation, radius):
@@ -158,14 +161,14 @@ class Tracker(nn.Module):
         self.cell_proj = nn.Linear(cnn_dim + dino_dim + 1, dim, bias=False)
         self.cell_place_code = FourierEmbedding(3, dim, std=1.0)
         self.shape_kind = nn.Parameter(torch.randn(dim) * 0.02)
-        self.match_in = nn.ModuleList(zero_init(nn.Linear(LOOK_LEVELS * (2 * LOOK_RADIUS + 1) ** 2 + 4, dim)) for _ in range(2))
+        self.match_in = nn.ModuleList(zero_init(nn.Linear(MATCHED, dim)) for _ in range(2))
         self.shape_noise_code = FourierEmbedding(1, dim, std=1.0)
         self.memory_blocks = nn.ModuleList(Block(dim, num_heads, mlp_mult) for _ in range(narrow_depth))
         self.read_blocks = nn.ModuleList(CrossBlock(dim, num_heads, mlp_mult) for _ in range(narrow_depth))
         self.time_blocks = nn.ModuleList(Block(dim, num_heads, mlp_mult) for _ in range(narrow_depth))
         self.time_rope = RoPE(dim // num_heads)
         self.norm = RMSNorm(dim)
-        matched = LOOK_LEVELS * (2 * LOOK_RADIUS + 1) ** 2 + 4
+        matched = MATCHED
         self.cell_read = nn.ModuleList(nn.ModuleList(nn.Sequential(nn.Linear(matched, dim), nn.GELU(), zero_init(nn.Linear(dim, 2), almost=False)) for _ in range(2)) for _ in range(rounds))
         self.cell_trust = nn.ModuleList(nn.ModuleList(nn.Sequential(nn.Linear(dim + matched + 4, dim), nn.GELU(), zero_init(nn.Linear(dim, 1), almost=False)) for _ in range(2)) for _ in range(rounds))
         for trust in self.cell_trust:
