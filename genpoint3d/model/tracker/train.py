@@ -1,6 +1,7 @@
 import argparse
 import json
 import math
+import random
 import time
 from pathlib import Path
 
@@ -24,7 +25,7 @@ FOCAL_WEIGHT, DICE_WEIGHT = 20.0, 1.0
 FLOW_WEIGHT, TRUST_WEIGHT, CELL_ON, SAME_POINT, FLOW_MAX, TRUSTED_RADII = 0.1, 1.0, 0.9, 0.1, 24.0, 0.02
 ROUND_GAMMA = 0.8
 POST_LR = 0.1
-OWN_REUSED = 10
+OWN_REUSED, REPLAY_SIZE = 10, 16
 WORKERS = 8
 TWINS, GSO = "movi_objects", "data/gso"
 
@@ -106,7 +107,7 @@ class Model:
             self.net.compile_blocks()
         self.net.to(self.device)
         self.fixed = fixed
-        self.one_clip, self.own, self.own_age = False, None, 0
+        self.replay = []
 
     def trains_for(self, pre, post):
         def stage(step, steps):
@@ -118,14 +119,17 @@ class Model:
         return torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.device.type == "cuda")
 
     def train_step(self, examples, own_share):
+        if own_share and (not self.replay or random.random() < 1 / OWN_REUSED):  # own poses from a replay of past rollouts, a tenth fresh each step (Aurora)
+            fresh = collate([on(batch, self.device) for batch, *_ in examples])
+            with torch.no_grad(), self.autocast():
+                own = self.net.rollout(*(fresh[k] for k in CLIP), fresh["start_position"])
+            self.replay = self.replay[1 - REPLAY_SIZE:] + [(examples, on(own, "cpu"))]
+        elif own_share:
+            examples, own = random.choice(self.replay)
         examples = [on(x, self.device) for x in examples]
         together = collate([batch for batch, *_ in examples])
         if own_share:
-            if self.own is None or not self.one_clip or self.own_age % OWN_REUSED == 0:
-                with torch.no_grad(), self.autocast():
-                    self.own = self.net.rollout(*(together[k] for k in CLIP), together["start_position"])
-            self.own_age += 1
-            own = self.own
+            own = on(own, self.device)
             starts = [starts_from(own["position"][b].float(), own["rotation"][b].float(), together["start_position"][b]) for b in range(len(examples))]
             mine = torch.rand(together["frame_position"].shape[:2], device=self.device) < own_share
             for k in STARTS:
@@ -200,7 +204,6 @@ def main():
     print(f"{len(train)} train clips with a cache", flush=True)
     val = train if args.overfit else split(args.data, "val")[:args.val_clips]
     model = Model(args.rounds, args.train_cnn, fixed=bool(args.overfit), compiled=args.compile, root=args.data)
-    model.one_clip = len(train) == 1
     model.trains_for(pre, post)
     if args.init:
         weights = torch.load(args.init, map_location=model.device)
