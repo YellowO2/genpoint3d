@@ -135,6 +135,7 @@ class Tracker(nn.Module):
         self.move, self.turn = zero_init(nn.Linear(dim, 3)), zero_init(nn.Linear(dim, 6))
         self.refine_move = nn.ModuleList(zero_init(nn.Linear(dim, 3)) for _ in range(ROUNDS - 1))
         self.refine_turn = nn.ModuleList(zero_init(nn.Linear(dim, 6)) for _ in range(ROUNDS - 1))
+        self.round_code = nn.Parameter(torch.zeros(ROUNDS, dim))
         self.object_key, self.cell_key = nn.Linear(dim, dim), nn.Linear(dim, dim)
         self.register_buffer("identity_6d", torch.tensor(IDENTITY_6D))
 
@@ -188,6 +189,7 @@ class Tracker(nn.Module):
         rounds, inputs, seen = [], [], []
         for r, (move, turn) in enumerate(zip((self.move, *self.refine_move), (self.turn, *self.refine_turn))):  # compare, correct, compare again from the corrected pose
             window = window_of(box.detach() if r == 0 else box_around(at.detach(), radius, unit, camera, focal, change.detach()))
+            token = token + self.round_code[r]
             cnn, dino, inside, xyz = (crop(m, window, GRID) for m in maps)
             local = local_of(xyz, at.detach(), turned.detach(), radius)
             cells = self.cell_tokens(cnn, dino, inside, local)

@@ -66,7 +66,7 @@ def losses(out, radius, centres, rotations, boxes, boxed, truth):
     off = [((p.float() - centres[0]).norm(dim=-1) / radius).mean() for p in stages]
     box, true_box = out["box"][0][boxed].float(), boxes[boxed]
     box_loss = (box - true_box).abs().sum(-1).mean() + GIOU_WEIGHT * generalized_box_iou_loss(box, true_box, reduction="mean")
-    turn_loss = (out["rounds_rotation"][0].float() - rotations[:, :, None]).norm(dim=(-2, -1)).mean()
+    turn_loss = (out["rounds_rotation"][0].float() - rotations[:, :, None]).norm(dim=(-2, -1)).mean((0, 1)).sum()
     match = match_loss(out, radius, centres[0], rotations, true)
     loss = FOCAL_WEIGHT * focal + DICE_WEIGHT * dice + sum(off) + turn_loss + box_loss + MATCH_WEIGHT * sum(match) / len(match)
     return loss, (focal.item(), dice.item(), mask_iou.item(), *(x.item() for x in off), turn_loss.item(), box_loss.item(), *(x.item() for x in match))
