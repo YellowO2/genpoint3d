@@ -163,8 +163,9 @@ def fitted(found, xyz, weight, position, rotation, radius):  # the fit: one weig
     return position + radius[..., None] * step[..., 3:], torch.linalg.matrix_exp(skew(step[..., :3])) @ rotation
 
 
-def written(cnn, dino, xyz, weight, position, rotation, radius, points):  # the object model's write: each cell's frozen features onto the shape points near it in the object frame, summed (Point3R, OnePose++)
+def written(cnn, dino, xyz, weight, camera, xyz_map, position, rotation, radius, points):  # the object model's write: each cell's frozen features onto the shape points near it in the object frame, summed, from frames whose object is seen (Point3R, OnePose++, BundleSDF)
     with exact(xyz), torch.no_grad():
+        weight = weight * viewed(position, rotation, camera, xyz_map, radius)[1][..., None]
         near = torch.exp(-torch.cdist(local_of(xyz, position, rotation, radius), points.float()).square() / (2 * POINT_REACH ** 2)) * weight[..., None]
         return torch.einsum("fsnm,fsnc->fsmc", near, torch.cat([cnn, dino], -1).float()), near.sum(2)
 
@@ -251,7 +252,7 @@ class Tracker(nn.Module):
             for head in trust:
                 nn.init.constant_(head[-1].bias, TRUST_START)
         self.match_q, self.match_k, self.match_none = nn.Linear(dim, dim), nn.Linear(dim, dim), nn.Linear(dim, 1)
-        self.match_offset = zero_init(nn.Linear(dim, 3))
+        self.match_offset, self.match_norm = zero_init(nn.Linear(dim, 3)), RMSNorm(dim)
         self.match_trust = nn.Sequential(nn.Linear(dim + 2, dim), nn.GELU(), zero_init(nn.Linear(dim, 1), almost=False))
         nn.init.constant_(self.match_trust[-1].bias, TRUST_START)
         self.round_code = nn.Parameter(torch.zeros(rounds, dim))
@@ -271,8 +272,8 @@ class Tracker(nn.Module):
         return cnn, dino, torch.ones_like(xyz_map[:, :1]), xyz_map
 
 
-    def cell_tokens(self, cnn, dino, inside, local):
-        return self.cell_proj(torch.cat([cnn, dino, inside], -1)) + self.cell_place_code(local)
+    def looks(self, cnn, dino, inside):
+        return self.cell_proj(torch.cat([cnn, dino, inside], -1))
 
     def match(self, xyz, at, turned, radius, camera, here, old):
         then_camera, at_frame, then_position, then_rotation = old[3:]
@@ -306,19 +307,22 @@ class Tracker(nn.Module):
             found = torch.einsum("fsji,fsnj->fsni", then_rotation.float(), X - then_position.float()[:, :, None]) / radius[..., None, None]
         return found, torch.cat([gap, inside], -1)
 
-    def point_tokens(self, features, weight, points):
+    def point_keys(self, features, weight):
         seen = weight > POINT_SEEN
         mean = features / weight.clamp_min(POINT_SEEN)[..., None]
-        return self.cell_tokens(mean[..., :-self.dino_dim], mean[..., -self.dino_dim:], seen[..., None].to(mean.dtype), points), seen
+        return self.match_k(self.match_norm(self.looks(mean[..., :-self.dino_dim], mean[..., -self.dino_dim:], seen[..., None].to(mean.dtype)))), seen
 
-    def matched_point(self, normed, keys, seen, points):  # the object model's read: which shape point each cell shows, or none (SAM-6D), and where on it
-        logits = torch.einsum("fsnd,fsmd->fsnm", self.match_q(normed), keys).float() / self.dim ** 0.5
-        logits = torch.cat([logits.masked_fill(~seen[:, :, None], NOT_A_POINT), self.match_none(normed).float()], -1)
+    def matched_point(self, looks, keys, seen, points, neighbours):  # the object model's read, by appearance only: which shape point each cell shows, or none (SAM-6D), and where on it around the best (EPOS)
+        looks = self.match_norm(looks)
+        logits = torch.einsum("fsnd,fsmd->fsnm", self.match_q(looks), keys).float() / self.dim ** 0.5
+        logits = torch.cat([logits.masked_fill(~seen[:, :, None], NOT_A_POINT), self.match_none(looks).float()], -1)
         chance = logits.softmax(-1)
-        top = chance[..., :-1].topk(MATCH_TOP, -1)
-        near = torch.gather(points.float()[:, :, None].expand(-1, -1, top.indices.shape[2], -1, -1), 3, top.indices[..., None].expand(-1, -1, -1, -1, 3))
-        point = (top.values[..., None] * near).sum(3) / top.values.sum(-1, keepdim=True).clamp_min(1e-6) + MATCH_OFFSET * self.match_offset(normed).float()
-        trust = self.match_trust(torch.cat([normed, top.values.sum(-1, keepdim=True).to(normed.dtype), chance[..., -1:].to(normed.dtype)], -1)).float()[..., 0]
+        best = chance[..., :-1].argmax(-1)
+        around = neighbours[:, :, None].expand(-1, -1, best.shape[2], -1, -1).gather(3, best[..., None, None].expand(-1, -1, -1, 1, MATCH_TOP))[:, :, :, 0]
+        mass = chance.gather(3, around)
+        near = points.float()[:, :, None].expand(-1, -1, best.shape[2], -1, -1).gather(3, around[..., None].expand(-1, -1, -1, -1, 3))
+        point = (mass[..., None] * near).sum(3) / mass.sum(-1, keepdim=True).clamp_min(1e-6) + MATCH_OFFSET * self.match_offset(looks).float()
+        trust = self.match_trust(torch.cat([looks, mass.sum(-1, keepdim=True).to(looks.dtype), chance[..., -1:].to(looks.dtype)], -1)).float()[..., 0]
         return logits, point, trust
 
     def shape_keys(self, shape, shape_noise, radius):
@@ -349,7 +353,8 @@ class Tracker(nn.Module):
             token = token + self.round_code[r]
             cnn, dino, inside, xyz = (crop(m, window, GRID) for m in maps)
             local = local_of(xyz, at.detach(), turned.detach(), radius)
-            cells = self.cell_tokens(cnn, dino, inside, local)
+            looks = self.looks(cnn, dino, inside)
+            cells = looks + self.cell_place_code(local)
             F, S, N, D = cells.shape
             T = F // clips
             matched = [self.match(xyz, at.detach(), turned.detach(), radius, camera, fine, old) for old in reference]
@@ -363,13 +368,13 @@ class Tracker(nn.Module):
             on_object = torch.sigmoid(torch.einsum("fsnd,fsd->fsn", self.cell_key(final), self.object_key(out)).float() / self.dim ** 0.5).detach() * inside[..., 0].float()
             normed = self.norm(final)
             if r == 0:
-                round0 = (cnn, dino, xyz, on_object)
+                round0 = (cnn, dino, xyz, on_object, camera, maps[3])
                 features, weight = written(*round0, *write, radius, points) if carried is None else carried
                 if carried is None:
                     features, weight = before(features, clips), before(weight, clips)
-                keys, seen = self.point_tokens(features, weight, points)
-                keys = self.match_k(keys)
-            match, point, model_trust = self.matched_point(normed, keys, seen, points)
+                keys, seen = self.point_keys(features, weight)
+                neighbours = torch.cdist(points.float(), points.float()).topk(MATCH_TOP, -1, largest=False).indices
+            match, point, model_trust = self.matched_point(looks, keys, seen, points, neighbours)
             read = [saved(reader, normed, old, where, then, feature, radius, first) for reader, old, (where, then, feature), first in zip(cell_read, reference, matched, first_looks)]
             offsets = [steps for steps, _ in read]
             with exact(position):
