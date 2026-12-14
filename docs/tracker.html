@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tracker diagram</title>
-<meta name="claude:search" content="A block diagram of an object pose tracker for video, showing how one frame's inputs flow through its parts to a pose and a mask. Boxes for each part, labelled arrows, the inputs on the left and the outputs with their training losses on the right. Like the architecture figure of a machine learning paper, followed by tables of inputs, losses and the code behind each box.">
+<meta name="claude:search" content="A block diagram of an object pose tracker for video, showing how one frame's inputs flow through its parts to a pose and a mask. Boxes for each part, labelled arrows, the inputs on the left and the outputs with their training losses on the right. Like the architecture figure of a machine learning paper.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -13,13 +13,9 @@
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Manrope,system-ui,sans-serif;overflow-x:clip}
 main{max-width:1240px;margin:0 auto;padding:28px 20px 60px}
-h1{font-size:clamp(32px,5vw,48px);line-height:1.05;margin:0 0 10px;font-weight:700}
-h2{font-size:22px;margin:44px 0 12px}
-p{max-width:70ch;margin:0 0 12px}
-.lede{color:var(--soft);font-size:17px}
+h1{font-size:28px;line-height:1.1;margin:0;font-weight:700}h1 small{font-size:15px;font-weight:400;color:var(--soft)}
 figure{margin:24px 0 0}
 svg{width:100%;height:auto;display:block}
-figcaption{color:var(--soft);font-size:14px;margin-top:10px;max-width:80ch}
 svg text{font:13px Manrope,system-ui,sans-serif;fill:currentColor}
 svg .t{font-weight:700}
 svg .s{fill:var(--soft)}
@@ -28,21 +24,11 @@ svg .h{fill:var(--hi);stroke:#c9a400}
 svg .h + text,svg .ht{fill:#101418}
 svg .in{fill:none;stroke:var(--line);stroke-dasharray:4 3}
 svg .a{stroke:currentColor;fill:none;stroke-width:1.4}
-.scroll{overflow-x:auto}
-table{border-collapse:collapse;width:100%;font-size:15px}
-th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
-th{font-weight:700}
-code{font-size:14px;overflow-wrap:anywhere}
-mark{background:var(--hi);color:#101418;padding:0 4px}
-@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:700}.stack td:empty{display:none}}
 </style>
-<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
 <body>
 <main>
-<h1>The object tracker, one frame</h1>
-<p class="lede">design_2_similarity_compare plus two rounds per frame (code 501101d). Each object has one token; every frame it guesses its pose, looks at a window cut around that guess, compares the window with earlier windows, and corrects the pose twice. The new parts of design 2 are in <mark>yellow</mark>.</p>
-
+<h1>Tracker, one frame <small>(new in design 2: yellow)</small></h1>
 <figure>
 <svg viewBox="0 0 1040 1010" role="img" aria-label="One frame of the tracker: an object token guesses a pose from its last move, reads the DINO patches for a coarse pose and a window, then in each of two rounds cuts a window, compares its cells with the previous and first frame's windows, reads shape, memory and its past tokens, and corrects the pose; the final pose and mask go to the next frame.">
 <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
@@ -148,46 +134,7 @@ mark{background:var(--hi);color:#101418;padding:0 4px}
 <path class="a" d="M300 940 H252 V50 H298" marker-end="url(#ar)"/>
 <text x="244" y="500" class="s" transform="rotate(-90 244 500)" text-anchor="middle">move and turn → frame t+1</text>
 </svg>
-<figcaption>One frame, one object. Training runs all frames at once (each frame starts from the true pose plus noise, then from its own poses in post-training); at test time it runs frame by frame, each frame from the last.</figcaption>
 </figure>
-
-<h2>What goes in</h2>
-<div class="scroll"><table class="stack">
-<thead><tr><th>Input</th><th>Size</th><th>From</th></tr></thead>
-<tbody>
-<tr><td>DINOv3 patches</td><td>24×24 × 384</td><td>DINOv3 ViT-S/16, frozen, cached</td></tr>
-<tr><td>CNN map</td><td>stride 4 × 128</td><td>TAPIP3D's feature CNN, frozen, cached</td></tr>
-<tr><td>xyz map</td><td>stride 4 × 3</td><td>depth and camera (true or ViPE)</td></tr>
-<tr><td>shape</td><td>256 points</td><td>the true mesh, plus noise</td></tr>
-<tr><td>start position</td><td>3</td><td>frame 0, from its true mask</td></tr>
-</tbody></table></div>
-
-<h2>What is trained</h2>
-<div class="scroll"><table class="stack">
-<thead><tr><th>Output</th><th>Loss</th><th>Weight</th></tr></thead>
-<tbody>
-<tr><td>predicted, coarse, round 1, round 2 centres</td><td>distance to the true centre, over the object's radius</td><td>1 each</td></tr>
-<tr><td>round 1, round 2 turns</td><td>matrix distance to the true turn</td><td>1 each</td></tr>
-<tr><td>window box</td><td>L1 + GIoU</td><td>1, 0.2</td></tr>
-<tr><td>matched points, frame t−1 and frame 0</td><td>L1 in the object's frame at true poses</td><td>1, averaged</td></tr>
-<tr><td>mask</td><td>focal + dice</td><td>20, 1</td></tr>
-</tbody></table></div>
-<p style="margin-top:12px">AdamW, learning rate 2e-4 with 3% warmup and decay to zero, weight decay 1e-4, gradients clipped at 10. Pre-training from true poses plus noise, then post-training on its own poses at a tenth of the rate.</p>
-
-<h2>Where each box is in the code</h2>
-<div class="scroll"><table class="stack">
-<thead><tr><th>Box</th><th>In genpoint3d/model/tracker/network.py</th></tr></thead>
-<tbody>
-<tr><td>object token, predict head</td><td><code>frames_step</code>: <code>first_token</code>, <code>feedback</code>, <code>predict_move</code>, <code>predict_turn</code></td></tr>
-<tr><td>object and wide blocks</td><td><code>object_blocks</code>, <code>wide_blocks</code></td></tr>
-<tr><td>coarse and box heads</td><td><code>coarse_move</code>, <code>box_change</code>, <code>box_around</code></td></tr>
-<tr><td>window, cell tokens</td><td><code>window_of</code>, <code>crop</code>, <code>cell_tokens</code></td></tr>
-<tr><td>where-step</td><td><code>match</code>, <code>match_in</code></td></tr>
-<tr><td>memory, read, time blocks</td><td><code>narrow</code></td></tr>
-<tr><td>pose heads, rounds</td><td><code>move</code>, <code>turn</code>, <code>refine_move</code>, <code>refine_turn</code>, <code>round_code</code></td></tr>
-<tr><td>mask</td><td><code>cell_key</code>, <code>object_key</code></td></tr>
-<tr><td>losses</td><td><code>losses</code>, <code>match_loss</code> in train.py</td></tr>
-</tbody></table></div>
 </main>
 </body>
 </html>
