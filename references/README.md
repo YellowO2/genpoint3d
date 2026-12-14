@@ -367,6 +367,8 @@ Read from their code on 13 Dec 2026 to check our tracker against the field's sta
 | SAM 2 | arXiv 2408.00714 | memory of the prompted frame plus 6 recent, RoPE, object score, focal 20 dice 1, 8-frame clips, grad clip 0.1 | sam2/ |
 | YOLO26 | arXiv 2606.03748 | box as 4 edge distances, CIoU 7.5, grad clip 10, linear lr decay, EMA | yolo26/ |
 | D-FINE | arXiv 2410.13842 | box refined per decoder layer with the reference detached, L1 5 GIoU 2, box MLP position code, grad clip 0.1 | dfine/ |
+| RF-DETR | arXiv 2511.09554 | COCO real-time leader by AP (N 48.0 to 2XL 60.1, Max 61.8); LW-DETR on DINOv2, two-stage; box as shift and log-scale on the reference box (bbox_reparam: cxcy = d*ref_wh + ref_cxcy, wh = exp(d)*ref_wh), L1 5 GIoU 2; code rfdetr/models/lwdetr.py read by an agent | not cloned |
+| DEIMv2 | arXiv 2509.20787 | D-FINE decoder, per-edge distributions (FDR); X 57.8 AP; MAL 1, FGL 0.15, DDF 1.5, L1 5, GIoU 2 | not cloned |
 | MOTIP | CVPR 2025 | ID prediction over past embeddings, no recurrence, 30-frame clips with 4 frames trained | motip/ |
 | MOTR | arXiv 2105.03247 | track queries carried undetached, reference detached, clips grown 2 to 5, grad clip 0.1 | motr/ |
 | CoTracker3 | arXiv 2410.11831 | CNN on the full frame then 7x7 correlation, coords detached per iteration, OneCycle, grad clip 1 | cotracker3/ |
