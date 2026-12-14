@@ -30,109 +30,120 @@ svg .a{stroke:currentColor;fill:none;stroke-width:1.4}
 <main>
 <h1>Tracker, one frame <small>(new in design 2: yellow)</small></h1>
 <figure>
-<svg viewBox="0 0 1040 1010" role="img" aria-label="One frame of the tracker: an object token guesses a pose from its last move, reads the DINO patches for a coarse pose and a window, then in each of two rounds cuts a window, compares its cells with the previous and first frame's windows, reads shape, memory and its past tokens, and corrects the pose; the final pose and mask go to the next frame.">
+<svg viewBox="0 0 1040 1110" role="img" aria-label="One frame of the tracker, in code order: an object token guesses a pose from its last move; twice, an object block then a wide block reading the DINO patches; a coarse pose and a window; then in each of two rounds a window is cut, its cells compared in parallel with the previous and first frame's cells and the results added, three layers of memory, read and time blocks, and a pose correction; the final pose and a mask come out side by side.">
 <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
-
 <text x="120" y="14" text-anchor="middle" class="t s">inputs</text>
 <text x="510" y="14" text-anchor="middle" class="t s">the network</text>
 <text x="915" y="14" text-anchor="middle" class="t s">outputs and their losses</text>
-
 <rect class="b" x="300" y="24" width="420" height="52" rx="6"/>
-<text x="510" y="46" text-anchor="middle" class="t">object token</text>
-<text x="510" y="64" text-anchor="middle" class="s">learned start + last move and turn</text>
+<text x="510" y="45.5" text-anchor="middle" class="t">object token</text>
+<text x="510" y="63.5" text-anchor="middle" class="s">learned start + last move and turn</text>
 <line class="a" x1="510" y1="76" x2="510" y2="104" marker-end="url(#ar)"/>
-
 <rect class="b" x="300" y="106" width="420" height="48" rx="6"/>
-<text x="510" y="135" text-anchor="middle" class="t">predict head: guess from the last move</text>
+<text x="510" y="134.5" text-anchor="middle" class="t">predict head: guess from the last move</text>
 <line class="a" x1="720" y1="130" x2="798" y2="130" marker-end="url(#ar)"/>
 <rect class="b" x="800" y="106" width="230" height="48" rx="6"/>
-<text x="915" y="126" text-anchor="middle" class="t">predicted pose</text>
-<text x="915" y="144" text-anchor="middle" class="s">centre error</text>
-<line class="a" x1="510" y1="154" x2="510" y2="182" marker-end="url(#ar)"/>
-
-<rect class="in" x="10" y="190" width="220" height="48" rx="6"/>
-<text x="120" y="210" text-anchor="middle">DINOv3 patches 24×24</text>
-<text x="120" y="228" text-anchor="middle" class="s">each at its 3D place</text>
-<line class="a" x1="230" y1="214" x2="298" y2="214" marker-end="url(#ar)"/>
-<rect class="b" x="300" y="184" width="420" height="62" rx="6"/>
-<text x="510" y="206" text-anchor="middle" class="t">object blocks ×2: objects see each other</text>
-<text x="510" y="228" text-anchor="middle" class="t">wide blocks ×2: token reads all patches</text>
-<line class="a" x1="510" y1="246" x2="510" y2="274" marker-end="url(#ar)"/>
-
-<rect class="b" x="300" y="276" width="420" height="48" rx="6"/>
-<text x="510" y="305" text-anchor="middle" class="t">coarse head and box head</text>
-<line class="a" x1="720" y1="300" x2="798" y2="300" marker-end="url(#ar)"/>
-<rect class="b" x="800" y="276" width="230" height="48" rx="6"/>
-<text x="915" y="296" text-anchor="middle" class="t">coarse pose, window box</text>
-<text x="915" y="314" text-anchor="middle" class="s">centre error; box L1 + GIoU</text>
-<line class="a" x1="510" y1="324" x2="510" y2="386" marker-end="url(#ar)"/>
-
-<rect class="in" x="268" y="354" width="494" height="530" rx="10"/>
-<rect class="h" x="282" y="342" width="270" height="22" rx="4"/>
-<text x="292" y="358" class="t ht">each round r = 1, 2 (round code added)</text>
-
-<rect class="in" x="10" y="392" width="220" height="64" rx="6"/>
-<text x="120" y="412" text-anchor="middle">CNN map (TAPIP3D, frozen)</text>
-<text x="120" y="430" text-anchor="middle">DINO map</text>
-<text x="120" y="448" text-anchor="middle" class="s">xyz of each pixel, from depth</text>
-<line class="a" x1="230" y1="420" x2="298" y2="420" marker-end="url(#ar)"/>
-<rect class="b" x="300" y="388" width="420" height="58" rx="6"/>
-<text x="510" y="410" text-anchor="middle" class="t">cut a 16×16 window at the current pose</text>
-<text x="510" y="430" text-anchor="middle" class="s">round 1 at the box, round 2 around the corrected pose</text>
-<line class="a" x1="510" y1="446" x2="510" y2="472" marker-end="url(#ar)"/>
-
-<rect class="b" x="300" y="474" width="420" height="48" rx="6"/>
-<text x="510" y="494" text-anchor="middle" class="t">cell tokens</text>
-<text x="510" y="512" text-anchor="middle" class="s">CNN + DINO + inside, plus place in the object's frame</text>
-<line class="a" x1="510" y1="522" x2="510" y2="550" marker-end="url(#ar)"/>
-
-<rect class="in" x="10" y="556" width="220" height="62" rx="6"/>
-<text x="120" y="578" text-anchor="middle">old windows' cells</text>
-<text x="120" y="598" text-anchor="middle" class="s">frame t−1 and frame 0, at their poses</text>
-<line class="a" x1="230" y1="588" x2="298" y2="588" marker-end="url(#ar)"/>
-<rect class="h" x="300" y="552" width="420" height="72" rx="6"/>
-<text x="510" y="574" text-anchor="middle" class="t ht">where-step: each cell's CNN look vs every old cell</text>
-<text x="510" y="594" text-anchor="middle" class="ht">soft-argmax → where it was, in the object's frame</text>
-<text x="510" y="613" text-anchor="middle" class="ht">offset + confidence added to the cell</text>
-<line class="a" x1="720" y1="588" x2="798" y2="588" marker-end="url(#ar)"/>
-<rect class="b" x="800" y="564" width="230" height="48" rx="6"/>
-<text x="915" y="584" text-anchor="middle" class="t">matched points</text>
-<text x="915" y="602" text-anchor="middle" class="s">match error at true poses</text>
-<line class="a" x1="510" y1="624" x2="510" y2="652" marker-end="url(#ar)"/>
-
-<rect class="in" x="10" y="660" width="220" height="104" rx="6"/>
-<text x="120" y="684" text-anchor="middle">shape: 256 points</text>
-<text x="120" y="702" text-anchor="middle" class="s">of the true mesh, plus noise</text>
-<text x="120" y="732" text-anchor="middle">memory</text>
-<text x="120" y="750" text-anchor="middle" class="s">frame 0 + last 6 frames</text>
-<line class="a" x1="230" y1="712" x2="298" y2="712" marker-end="url(#ar)"/>
-<rect class="b" x="300" y="654" width="420" height="118" rx="6"/>
-<text x="510" y="676" text-anchor="middle" class="s">× 3 layers, in this order</text>
-<text x="510" y="700" text-anchor="middle" class="t">memory block: cells read the shape and memory cells</text>
-<text x="510" y="728" text-anchor="middle" class="t">read block: token reads its window's cells</text>
-<text x="510" y="756" text-anchor="middle" class="t">time block: token reads its own past tokens</text>
-<line class="a" x1="510" y1="772" x2="510" y2="800" marker-end="url(#ar)"/>
-
-<rect class="b" x="300" y="802" width="420" height="48" rx="6"/>
-<text x="510" y="822" text-anchor="middle" class="t">pose head of round r</text>
-<text x="510" y="840" text-anchor="middle" class="s">correction to position and turn</text>
-<line class="a" x1="720" y1="826" x2="798" y2="826" marker-end="url(#ar)"/>
-<rect class="b" x="800" y="802" width="230" height="48" rx="6"/>
-<text x="915" y="822" text-anchor="middle" class="t">pose after round r</text>
-<text x="915" y="840" text-anchor="middle" class="s">centre error + turn error</text>
-<path class="a" d="M720 816 H748 V418 H722" marker-end="url(#ar)"/>
-<text x="756" y="620" class="s" transform="rotate(90 756 620)" text-anchor="middle">round 2</text>
-<line class="a" x1="510" y1="850" x2="510" y2="912" marker-end="url(#ar)"/>
-
-<rect class="b" x="300" y="914" width="420" height="52" rx="6"/>
-<text x="510" y="936" text-anchor="middle" class="t">pose at frame t, mask over the window</text>
-<text x="510" y="954" text-anchor="middle" class="s">mask: each cell's key against the token</text>
-<line class="a" x1="720" y1="940" x2="798" y2="940" marker-end="url(#ar)"/>
-<rect class="b" x="800" y="916" width="230" height="48" rx="6"/>
-<text x="915" y="936" text-anchor="middle" class="t">mask</text>
-<text x="915" y="954" text-anchor="middle" class="s">focal ×20 + dice</text>
-<path class="a" d="M300 940 H252 V50 H298" marker-end="url(#ar)"/>
-<text x="244" y="500" class="s" transform="rotate(-90 244 500)" text-anchor="middle">move and turn → frame t+1</text>
+<text x="915" y="125.5" text-anchor="middle" class="t">predicted pose</text>
+<text x="915" y="143.5" text-anchor="middle" class="s">centre error</text>
+<line class="a" x1="510" y1="154" x2="510" y2="186" marker-end="url(#ar)"/>
+<rect class="in" x="286" y="172" width="448" height="142" rx="8"/>
+<text x="734" y="166" text-anchor="end" class="t">×2</text>
+<rect class="b" x="300" y="188" width="420" height="44" rx="6"/>
+<text x="510" y="214.5" text-anchor="middle" class="t">object block: objects see each other</text>
+<line class="a" x1="510" y1="232" x2="510" y2="254" marker-end="url(#ar)"/>
+<rect class="b" x="300" y="256" width="420" height="44" rx="6"/>
+<text x="510" y="282.5" text-anchor="middle" class="t">wide block: token reads all patches</text>
+<rect class="in" x="10" y="254" width="220" height="48" rx="6"/>
+<text x="120" y="273.5" text-anchor="middle" class="t">DINOv3 patches 24×24</text>
+<text x="120" y="291.5" text-anchor="middle" class="s">each at its 3D place</text>
+<line class="a" x1="230" y1="278" x2="298" y2="278" marker-end="url(#ar)"/>
+<line class="a" x1="510" y1="314" x2="510" y2="340" marker-end="url(#ar)"/>
+<rect class="b" x="300" y="342" width="420" height="48" rx="6"/>
+<text x="510" y="370.5" text-anchor="middle" class="t">coarse head and box head</text>
+<line class="a" x1="720" y1="366" x2="798" y2="366" marker-end="url(#ar)"/>
+<rect class="b" x="800" y="342" width="230" height="48" rx="6"/>
+<text x="915" y="361.5" text-anchor="middle" class="t">coarse pose, window box</text>
+<text x="915" y="379.5" text-anchor="middle" class="s">centre error; box L1 + GIoU</text>
+<line class="a" x1="510" y1="390" x2="510" y2="440" marker-end="url(#ar)"/>
+<rect class="in" x="268" y="416" width="494" height="604" rx="10"/>
+<rect class="h" x="282" y="404" width="270" height="22" rx="4"/>
+<text x="292" y="420" class="t ht">each round r = 1, 2 (round code added)</text>
+<rect class="in" x="10" y="442" width="220" height="64" rx="6"/>
+<text x="120" y="460.5" text-anchor="middle" class="t">CNN map (TAPIP3D, frozen)</text>
+<text x="120" y="478.5" text-anchor="middle" class="t">DINO map</text>
+<text x="120" y="496.5" text-anchor="middle" class="s">xyz of each pixel, from depth</text>
+<line class="a" x1="230" y1="470" x2="298" y2="470" marker-end="url(#ar)"/>
+<rect class="b" x="300" y="442" width="420" height="56" rx="6"/>
+<text x="510" y="465.5" text-anchor="middle" class="t">cut a 16×16 window at the current pose</text>
+<text x="510" y="483.5" text-anchor="middle" class="s">round 1 at the box, round 2 at the corrected pose</text>
+<line class="a" x1="510" y1="498" x2="510" y2="522" marker-end="url(#ar)"/>
+<rect class="b" x="300" y="524" width="420" height="48" rx="6"/>
+<text x="510" y="543.5" text-anchor="middle" class="t">cell tokens</text>
+<text x="510" y="561.5" text-anchor="middle" class="s">CNN + DINO + inside + place in object frame</text>
+<path class="a" d="M410 572 V606" marker-end="url(#ar)"/>
+<path class="a" d="M610 572 V606" marker-end="url(#ar)"/>
+<rect class="in" x="10" y="608" width="220" height="72" rx="6"/>
+<text x="120" y="630.5" text-anchor="middle" class="t">old windows' cells</text>
+<text x="120" y="648.5" text-anchor="middle" class="s">frame t−1 and frame 0,</text>
+<text x="120" y="666.5" text-anchor="middle" class="s">at their poses</text>
+<line class="a" x1="230" y1="644" x2="298" y2="644" marker-end="url(#ar)"/>
+<rect class="h" x="300" y="608" width="200" height="72" rx="6"/>
+<text x="400" y="630.5" text-anchor="middle" class="t ht">where-step</text>
+<text x="400" y="648.5" text-anchor="middle" class="t ht">vs frame t−1's cells</text>
+<text x="400" y="666.5" text-anchor="middle" class="s ht">→ offset + confidence</text>
+<rect class="h" x="520" y="608" width="200" height="72" rx="6"/>
+<text x="620" y="630.5" text-anchor="middle" class="t ht">where-step</text>
+<text x="620" y="648.5" text-anchor="middle" class="t ht">vs frame 0's cells</text>
+<text x="620" y="666.5" text-anchor="middle" class="s ht">→ offset + confidence</text>
+<line class="a" x1="720" y1="644" x2="798" y2="644" marker-end="url(#ar)"/>
+<rect class="b" x="800" y="620" width="230" height="48" rx="6"/>
+<text x="915" y="639.5" text-anchor="middle" class="t">matched points</text>
+<text x="915" y="657.5" text-anchor="middle" class="s">match error at true poses</text>
+<path class="a" d="M400 680 V698 H496" marker-end="url(#ar)"/>
+<path class="a" d="M620 680 V698 H524" marker-end="url(#ar)"/>
+<circle cx="510" cy="698" r="12" class="b"/>
+<text x="510" y="703" text-anchor="middle" class="t">+</text>
+<text x="530" y="724" class="s">added to the cells</text>
+<line class="a" x1="510" y1="710" x2="510" y2="748" marker-end="url(#ar)"/>
+<rect class="in" x="286" y="734" width="448" height="192" rx="8"/>
+<text x="734" y="728" text-anchor="end" class="t">×3</text>
+<rect class="b" x="300" y="750" width="420" height="44" rx="6"/>
+<text x="510" y="776.5" text-anchor="middle" class="t">memory block: cells read the shape and memory</text>
+<rect class="in" x="10" y="748" width="220" height="104" rx="6"/>
+<text x="120" y="777.5" text-anchor="middle" class="t">shape: 256 points</text>
+<text x="120" y="795.5" text-anchor="middle" class="s">of the true mesh, plus noise</text>
+<text x="120" y="813.5" text-anchor="middle" class="t">memory cells</text>
+<text x="120" y="831.5" text-anchor="middle" class="s">frame 0 + last 6 frames</text>
+<line class="a" x1="230" y1="772" x2="298" y2="772" marker-end="url(#ar)"/>
+<line class="a" x1="510" y1="794" x2="510" y2="812" marker-end="url(#ar)"/>
+<rect class="b" x="300" y="814" width="420" height="44" rx="6"/>
+<text x="510" y="840.5" text-anchor="middle" class="t">read block: token reads its window's cells</text>
+<line class="a" x1="510" y1="858" x2="510" y2="876" marker-end="url(#ar)"/>
+<rect class="b" x="300" y="878" width="420" height="40" rx="6"/>
+<text x="510" y="902.5" text-anchor="middle" class="t">time block: token reads its past tokens</text>
+<line class="a" x1="510" y1="926" x2="510" y2="952" marker-end="url(#ar)"/>
+<rect class="b" x="300" y="954" width="420" height="48" rx="6"/>
+<text x="510" y="973.5" text-anchor="middle" class="t">pose head of round r</text>
+<text x="510" y="991.5" text-anchor="middle" class="s">correction to position and turn</text>
+<line class="a" x1="720" y1="978" x2="798" y2="978" marker-end="url(#ar)"/>
+<rect class="b" x="800" y="954" width="230" height="48" rx="6"/>
+<text x="915" y="973.5" text-anchor="middle" class="t">pose after round r</text>
+<text x="915" y="991.5" text-anchor="middle" class="s">centre error + turn error</text>
+<path class="a" d="M720 968 H748 V470 H722" marker-end="url(#ar)"/>
+<text x="756" y="720" class="s" transform="rotate(90 756 720)" text-anchor="middle">round 2</text>
+<path class="a" d="M410 1002 V1050" marker-end="url(#ar)"/>
+<path class="a" d="M610 1002 V1050" marker-end="url(#ar)"/>
+<rect class="b" x="300" y="1052" width="200" height="48" rx="6"/>
+<text x="400" y="1080.5" text-anchor="middle" class="t">pose at frame t</text>
+<rect class="b" x="520" y="1052" width="200" height="48" rx="6"/>
+<text x="620" y="1071.5" text-anchor="middle" class="t">mask over the window</text>
+<text x="620" y="1089.5" text-anchor="middle" class="s">each cell's key vs the token</text>
+<line class="a" x1="720" y1="1076" x2="798" y2="1076" marker-end="url(#ar)"/>
+<rect class="b" x="800" y="1052" width="230" height="48" rx="6"/>
+<text x="915" y="1071.5" text-anchor="middle" class="t">mask</text>
+<text x="915" y="1089.5" text-anchor="middle" class="s">focal ×20 + dice</text>
+<path class="a" d="M300 1076 H252 V50 H298" marker-end="url(#ar)"/>
+<text x="244" y="920" class="s" transform="rotate(-90 244 920)" text-anchor="middle">move and turn → frame t+1</text>
 </svg>
 </figure>
 </main>
