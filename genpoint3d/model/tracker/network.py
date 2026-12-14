@@ -124,7 +124,7 @@ class Tracker(nn.Module):
         nn.init.eye_(self.match_proj.weight)
         self.match_scale = nn.Parameter(torch.tensor(math.log(MATCH_SCALE)))
         self.match_code = FourierEmbedding(3, dim, std=1.0)
-        self.match_in = nn.ModuleList(zero_init(nn.Linear(dim + 2, dim)) for _ in range(2))
+        self.match_in = nn.ModuleList(zero_init(nn.Linear(dim + 5, dim)) for _ in range(2))
         self.shape_noise_code = FourierEmbedding(1, dim, std=1.0)
         self.memory_blocks = nn.ModuleList(Block(dim, num_heads, mlp_mult) for _ in range(narrow_depth))
         self.read_blocks = nn.ModuleList(CrossBlock(dim, num_heads, mlp_mult) for _ in range(narrow_depth))
@@ -192,7 +192,7 @@ class Tracker(nn.Module):
         matched, found = [], []
         for match_in, old, at, turned in zip(self.match_in, (before, first_crop), (position, first_position), (rotation, first_rotation)):
             offset, confidence, point, ok = self.match(cnn, local, old, at, turned, radius)
-            cells = cells + match_in(torch.cat([self.match_code(offset), confidence], -1))
+            cells = cells + match_in(torch.cat([self.match_code(offset), offset, confidence], -1))
             matched.append(point)
             found.append(ok)
         cells = cells.view(clips, T, S, N, D).transpose(1, 2).reshape(clips * S, T * N, D)

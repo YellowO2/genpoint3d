@@ -67,8 +67,8 @@ def losses(out, radius, centres, rotations, boxes, boxed, truth):
     box_loss = (box - true_box).abs().sum(-1).mean() + GIOU_WEIGHT * generalized_box_iou_loss(box, true_box, reduction="mean")
     turn_loss = (out["rotation"][0].float() - rotations).norm(dim=(-2, -1)).mean()
     match = match_loss(out, radius, centres[0], rotations, true)
-    loss = FOCAL_WEIGHT * focal + DICE_WEIGHT * dice + sum(off.values()) + turn_loss + box_loss + MATCH_WEIGHT * match
-    return loss, (focal.item(), dice.item(), mask_iou.item(), *(x.item() for x in off.values()), turn_loss.item(), box_loss.item(), match.item())
+    loss = FOCAL_WEIGHT * focal + DICE_WEIGHT * dice + sum(off.values()) + turn_loss + box_loss + MATCH_WEIGHT * sum(match) / len(match)
+    return loss, (focal.item(), dice.item(), mask_iou.item(), *(x.item() for x in off.values()), turn_loss.item(), box_loss.item(), *(x.item() for x in match))
 
 
 def match_loss(out, radius, centres, rotations, on_object):
@@ -80,9 +80,9 @@ def match_loss(out, radius, centres, rotations, on_object):
     now = in_object(out["cell_xyz"][0], at)
     errors = []
     for r, then in enumerate(((at - 1).clamp_min(0), torch.zeros_like(at))):
-        use = on_object & out["matched_found"][0][:, :, r]
+        use = on_object & out["matched_found"][0][:, :, r] & (at > 0)[:, None, None]
         errors.append(((in_object(out["matched"][0][:, :, r], then) - now).abs().sum(-1) * use).sum() / use.sum().clamp_min(1))
-    return sum(errors) / len(errors)
+    return errors
 
 
 class Model:
@@ -216,7 +216,7 @@ def main():
         if step == steps:
             log["stopped"] = step
         (out / "log.json").write_text(json.dumps(log))
-        print(f"step {step}  clips seen {step * args.clips}  learning rate {model.schedule.get_last_lr()[0]:.2e}  gradient p90 {entry['gradient_p90']:.2f}, clipped {entry['clipped']:.0%}  loss mask focal/dice/iou/centre off pred/coarse/final/turn/box/match/gradient {entry['loss']}  val number {val_number(entry):.4f}  same on train clips {mean([on_train[k][0] for k in VAL_ON]):.4f}  train {entry['train_s']:.0f} s  "
+        print(f"step {step}  clips seen {step * args.clips}  learning rate {model.schedule.get_last_lr()[0]:.2e}  gradient p90 {entry['gradient_p90']:.2f}, clipped {entry['clipped']:.0%}  loss mask focal/dice/iou/centre off pred/coarse/final/turn/box/match before/match first/gradient {entry['loss']}  val number {val_number(entry):.4f}  same on train clips {mean([on_train[k][0] for k in VAL_ON]):.4f}  train {entry['train_s']:.0f} s  "
               f"val {entry['val_s']:.0f} s  data wait {waited:.0f} s  gpu busy {entry['gpu_busy']}%  peak {entry['gpu_peak_gb']} GB\n" + table({args.run: entry["summary"]}), flush=True)
         if "stopped" in log:
             print(f"stopped at step {step}: best val {val_number(best):.4f} at step {best['step']} kept in {out / 'model.pt'}", flush=True)
