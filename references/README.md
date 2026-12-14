@@ -196,6 +196,9 @@ The projects above are not repeated below.
 | PoET | 2022-11 | single-image 6D pose, queries from a detector's boxes | CoRL 2022; code out | not slots, no video | 2211.14125, poet/ |
 | UniSlot | 2026-06 | recurrent slots with an active flag, 2D position and scale, masks; MOVi-C and MOVi-E | arXiv; code out (AmauryWEI/unislot) | objectness flag on slots; no 3D pose | 2606.23436, unislot/ |
 | SAVi++ | 2022-06 | slots over video with depth as target; MOVi-E mIoU 47.1; needs first-frame boxes | Google, Apache-2.0 | masks only | 2206.07764, savipp/ |
+| DINO-VO | 2026-04 | DPVO with DINO features: 7x7 correlation, flow correction plus weight into sparse BA; 10 L_pose + 0.1 L_flow | arXiv | read by an agent | 2604.04055, dinovo/source |
+| DPVO | 2022-08 | patch correlation (7x7, 2 levels) to a flow revision plus weight per edge, 2 Gauss-Newton steps in a differentiable BA; loss 10 L_pose + 0.1 L_flow; poses fixed to truth for the first 1000 steps | NeurIPS 2023, code out | the standard learned-VO loop | 2208.04726, dpvo/source |
+| DROID-SLAM | 2021-08 | 4D correlation lookup to a dense flow revision plus confidence, a dense BA layer (Gauss-Newton) gives pose and depth; L_pose plus L_flow every iteration; "unstable and prone to failure if the DBA is not used during training" (supp) | NeurIPS 2021, code out | base of MegaSaM and ViPE | 2108.10869, droid/source |
 | RAFT-3D | 2020-12 | two RGB-D frames to a dense SE(3) field with rigid-motion embeddings; FlyingThings3D EPE 0.062 | BSD-3, code out | two frames only | 2012.00726, raft3d/ |
 | DynMF2, 4D Primitive-Mache, OVOW, PRC4D | 2025-26 | per-video fits that give rigid motions with membership or per-object 6-DoF paths | arXiv | per video, not learned; abstracts only | 2611.34931, 2512.16564, 2606.31388, 2611.32396 |
 | OPPLE, DynaVol, SegAnyMo | 2023-25 | yaw-only objects; per-scene volumes; motion masks | various | no | 2403.03730, 2305.00393, 2503.22268 |
@@ -388,7 +391,10 @@ Does each object read the whole image or a crop around it (14 Dec 2026, searches
 | DVIS++, DVIS-DAQ, CAVIS, OMG-Seg | arXiv 2312.13305, 2404.00086, 2407.03010, 2401.10229 | Mask2Former segmenter per frame; tracker reads only queries (CAVIS adds mask-boundary pooling) | dvispp/, dvis_daq/, cavis/, omgseg/ |
 | Cutie | arXiv 2310.12982, CVPR 2024 | whole stride-16 map at 480p, fg/bg masked attention, decoder up to stride 4 with skips; objects batched, 36.4 to 29.9 fps at 5 objects | cutie/ |
 | OSTrack, ODTrack, LoRAT, ZoomTrack | arXiv 2203.11991, 2401.01686, 2403.05231, 2310.10071 | single-object crop: search 4x to 5x the box side, 256 to 384 px; ZoomTrack's non-uniform zoom beats a bigger uniform input | ostrack/, odtrack/, lorat/, zoomtrack/ |
-| GenFlow | arXiv 2403.11510 | 6D pose refiner on a crop around the object, 224 / 256 | genflow/ |
+| SCFlow | CVPR 2023 | 6D refiner: RAFT correlation looked up at the pose-induced flow, a pose regressor (3 conv + 2 FC) on the GRU state plus supervised flow, L = sum gamma^(N-k)(L_pose + alpha L_flow); Table 5 YCB-V ADD 0.1d: PnP 61.9, regressor 63.6, lookup 67.6, both 70.5 | scflow/source (PDF text) |
+| SCFlow2, Co-op | CVPR 2025, arXiv 2503.17731 | SCFlow2 adds a RAFT-3D Dense-SE3 layer on RGB-D; Co-op cross-attention flow plus probability into a differentiable PnP; both flow plus pose loss | scflow2/, coop/ (read by an agent) |
+| ReCoVEr | arXiv 2510.13317 | flow nets lean less on the cost volume when a context branch gives an initial estimate; no cost volume from the start is far worse, cutting it late costs little (tab:cost_fade) | nocostvol/source |
+| GenFlow | arXiv 2403.11510 | 6D pose refiner on a crop around the object, 224 / 256; flow plus confidence into a differentiable PnP, L_flow plus L_pose; table:ablation_genflow BOP AR flow plus RANSAC-PnP 66.3, with pose loss through the solver 69.8, full 70.7 | genflow/ |
 | DETR3D, MUTR3D, PF-Track, StreamPETR, Sparse4Dv3 | arXiv 2110.06922 and others | camera 3D MOT: whole image encoded once, each query samples points projected from its 3D reference (StreamPETR: global attention) | detr3d/, mutr3d/, pftrack/, streampetr/, sparse4dv3/ |
 
 Training guides (how to run design-stage runs against the final run):
