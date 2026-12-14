@@ -20,6 +20,7 @@ VAL_ON = ("moving_seen",)
 LR, WEIGHT_DECAY, GRAD_CLIP, WARMUP = 2e-4, 1e-4, 10.0, 0.03
 GIOU_WEIGHT = 0.2
 FOCAL_WEIGHT, DICE_WEIGHT = 20.0, 1.0
+CELL_WEIGHT, CELL_ON = 1.0, 0.9
 POST_LR = 0.1
 WORKERS = 8
 TWINS, GSO = "movi_objects", "data/gso"
@@ -46,8 +47,8 @@ class Examples(torch.utils.data.Dataset):
         return example(self.names[i], self.fixed, self.images)
 
 
-def losses(out, radius, centres, rotations, boxes, boxed, truth):
-    truth = crop(truth.float(), out["window"][0].float(), GRID).diagonal(dim1=1, dim2=3).transpose(1, 2)
+def losses(out, radius, centres, rotations, boxes, boxed, everywhere):
+    truth = crop(everywhere.float(), out["window"][0].float(), GRID).diagonal(dim1=1, dim2=3).transpose(1, 2)
     mask = out["mask"][0].flatten(-2).float()
     focal = sigmoid_focal_loss(mask, truth, reduction="mean")
     p = mask.sigmoid()
@@ -59,8 +60,16 @@ def losses(out, radius, centres, rotations, boxes, boxed, truth):
     box, true_box = out["box"][0][boxed].float(), boxes[boxed]
     box_loss = (box - true_box).abs().sum(-1).mean() + GIOU_WEIGHT * generalized_box_iou_loss(box, true_box, reduction="mean")
     turn_loss = (out["rounds_rotation"][0].float() - rotations[:, :, None]).norm(dim=(-2, -1)).mean((0, 1)).sum()
-    loss = FOCAL_WEIGHT * focal + DICE_WEIGHT * dice + sum(off) + turn_loss + box_loss
-    return loss, (focal.item(), dice.item(), mask_iou.item(), *(x.item() for x in off), turn_loss.item(), box_loss.item())
+    cell_loss = sum(cell_error(found, xyz, window, radius, centres[0], rotations, everywhere) for found, xyz, window in
+                    zip(*(out[k][0].unbind(2) for k in ("rounds_found", "rounds_xyz", "rounds_window"))))
+    loss = FOCAL_WEIGHT * focal + DICE_WEIGHT * dice + sum(off) + turn_loss + box_loss + CELL_WEIGHT * cell_loss
+    return loss, (focal.item(), dice.item(), mask_iou.item(), *(x.item() for x in off), turn_loss.item(), box_loss.item(), cell_loss.item())
+
+
+def cell_error(found, xyz, window, radius, centres, rotations, everywhere):
+    on = crop(everywhere.float(), window.float(), GRID).diagonal(dim1=1, dim2=3).transpose(1, 2) > CELL_ON
+    true = torch.einsum("tsji,tsnj->tsni", rotations, xyz.float() - centres[:, :, None]) / radius[:, None, None]
+    return (found - true).norm(dim=-1)[on].sum() / on.sum().clamp_min(1)
 
 
 class Model:
@@ -164,9 +173,10 @@ def main():
     model = Model(args.rounds, args.train_cnn, fixed=bool(args.overfit), compiled=args.compile, root=args.data)
     model.trains_for(pre, post)
     if args.init:
-        loaded = model.net.load_state_dict({k: x for k, x in torch.load(args.init, map_location=model.device).items() if k != "none"}, strict=False)
-        if loaded.unexpected_keys:
-            raise SystemExit(f"--init has weights this model does not: {loaded.unexpected_keys}")
+        weights = torch.load(args.init, map_location=model.device)
+        kept = model.net.state_dict()
+        print(f"--init weights this model no longer has, dropped: {[k for k in weights if k not in kept]}", flush=True)
+        loaded = model.net.load_state_dict({k: x for k, x in weights.items() if k in kept}, strict=False)
         print(f"warm start from {args.init}; new parts start fresh: {loaded.missing_keys}", flush=True)
     out.mkdir(parents=True)
     log = {"run": args.run, "train_for": args.train_for, "post_for": args.post_for, "eval_every": args.eval_every, "train_clips": len(train),
@@ -201,7 +211,7 @@ def main():
         if step == steps:
             log["stopped"] = step
         (out / "log.json").write_text(json.dumps(log))
-        print(f"step {step}  clips seen {step * args.clips}  learning rate {model.schedule.get_last_lr()[0]:.2e}  gradient p90 {entry['gradient_p90']:.2f}, clipped {entry['clipped']:.0%}  loss mask focal/dice/iou/centre off pred/coarse/round 1/round 2/turn/box/gradient {entry['loss']}  val number {val_number(entry):.4f}  same on train clips {mean([on_train[k][0] for k in VAL_ON]):.4f}  train {entry['train_s']:.0f} s  "
+        print(f"step {step}  clips seen {step * args.clips}  learning rate {model.schedule.get_last_lr()[0]:.2e}  gradient p90 {entry['gradient_p90']:.2f}, clipped {entry['clipped']:.0%}  loss mask focal/dice/iou/centre off pred/coarse/each round/turn/box/cell/gradient {entry['loss']}  val number {val_number(entry):.4f}  same on train clips {mean([on_train[k][0] for k in VAL_ON]):.4f}  train {entry['train_s']:.0f} s  "
               f"val {entry['val_s']:.0f} s  data wait {waited:.0f} s  gpu busy {entry['gpu_busy']}%  peak {entry['gpu_peak_gb']} GB\n" + table({args.run: entry["summary"]}), flush=True)
         if "stopped" in log:
             print(f"stopped at step {step}: best val {val_number(best):.4f} at step {best['step']} kept in {out / 'model.pt'}", flush=True)
