@@ -17,6 +17,8 @@ OUTSIDE = -20.0
 BOX_LOW, BOX_HIGH = -1.0, 2.0
 RECENT = 6
 LOOK_RADIUS, LOOK_LEVELS = 3, 4
+CNN_PIXEL = 0.375
+GAP_CLAMP = 2.0
 ROUNDS = 2
 torch._dynamo.config.recompile_limit = 64
 torch._inductor.config.triton.coalesce_tiling_analysis = False
@@ -89,7 +91,7 @@ def look_around(pyramid, uv, feature):  # the where-step: each cell's look again
     grid = torch.stack(torch.meshgrid(step, step, indexing="xy"), -1).reshape(-1, 2)
     width = pyramid[0].new_tensor(pyramid[0].shape[-1:-3:-1]).float()
     corr = [torch.einsum("fcsnk,fsnc->fsnk", sampled(level, uv[..., None, :] + grid * 2 ** l / width), feature) for l, level in enumerate(pyramid)]
-    return torch.cat(corr, -1) / feature.shape[-1] ** 0.5
+    return torch.cat(corr, -1)
 
 
 def local_of(xyz, position, rotation, radius):
@@ -138,7 +140,7 @@ class Tracker(nn.Module):
         self.cell_proj = nn.Linear(cnn_dim + dino_dim + 1, dim, bias=False)
         self.cell_place_code = FourierEmbedding(3, dim, std=1.0)
         self.shape_kind = nn.Parameter(torch.randn(dim) * 0.02)
-        self.match_in = nn.ModuleList(zero_init(nn.Linear(LOOK_LEVELS * (2 * LOOK_RADIUS + 1) ** 2, dim)) for _ in range(2))
+        self.match_in = nn.ModuleList(zero_init(nn.Linear(LOOK_LEVELS * (2 * LOOK_RADIUS + 1) ** 2 + 4, dim)) for _ in range(2))
         self.shape_noise_code = FourierEmbedding(1, dim, std=1.0)
         self.memory_blocks = nn.ModuleList(Block(dim, num_heads, mlp_mult) for _ in range(narrow_depth))
         self.read_blocks = nn.ModuleList(CrossBlock(dim, num_heads, mlp_mult) for _ in range(narrow_depth))
@@ -163,19 +165,24 @@ class Tracker(nn.Module):
 
     @staticmethod
     def pyramid(cnn):
-        return [nn.functional.avg_pool2d(cnn.float(), 2 ** l) if l else cnn.float() for l in range(LOOK_LEVELS)]
+        cnn = nn.functional.normalize(cnn.float(), dim=1)
+        return [nn.functional.avg_pool2d(cnn, 2 ** l) if l else cnn for l in range(LOOK_LEVELS)]
 
     def cell_tokens(self, cnn, dino, inside, local):
         return self.cell_proj(torch.cat([cnn, dino, inside], -1)) + self.cell_place_code(local)
 
     def match(self, xyz, at, turned, radius, camera, here, old):
-        pyramid, then_camera, then_position, then_rotation = old
+        pyramid, then_xyz, then_inside, then_camera, then_position, then_rotation = old
         with torch.no_grad(), exact(at):
             local = local_of(xyz, at, turned, radius) * radius[..., None, None]
             then = torch.einsum("fsij,fsnj->fsni", then_rotation.float(), local) + then_position.float()[:, :, None]
-            feature = sampled(here, on_image_at(camera, xyz)).permute(0, 2, 3, 1)
-            where = on_image_at(then_camera, then)
-            return torch.cat([look_around(pyramid, where[:, s:s + 1], feature[:, s:s + 1]) for s in range(xyz.shape[1])], 1)
+            shift = CNN_PIXEL / here.new_tensor(here.shape[-1:-3:-1]).float()
+            feature = nn.functional.normalize(sampled(here, on_image_at(camera, xyz) + shift).permute(0, 2, 3, 1), dim=-1)
+            where = on_image_at(then_camera, then) + shift
+            inside = sampled(then_inside, where).permute(0, 2, 3, 1)
+            gap = ((sampled(then_xyz, where).permute(0, 2, 3, 1) - then) / radius[..., None, None]).clamp(-GAP_CLAMP, GAP_CLAMP) * inside
+            corr = torch.cat([look_around(pyramid, where[:, s:s + 1], feature[:, s:s + 1]) for s in range(xyz.shape[1])], 1)
+            return torch.cat([corr, gap, inside], -1)
 
     def shape_keys(self, shape, shape_noise, radius):
         B, S, M = shape.shape[:3]
@@ -203,8 +210,8 @@ class Tracker(nn.Module):
             T = len(frames)
             frame_at = torch.arange(len(position), device=position.device)
             first_at, before_at = frame_at - frame_at % T, torch.where(frame_at % T == 0, frame_at, frame_at - 1)
-            reference = [([level[before_at] for level in pyramid], camera[before_at], position, rotation),
-                         ([level[first_at] for level in pyramid], camera[first_at], position[first_at], rotation[first_at])]
+            reference = [([level[before_at] for level in pyramid], maps[3][before_at], maps[2][before_at], camera[before_at], position, rotation),
+                         ([level[first_at] for level in pyramid], maps[3][first_at], maps[2][first_at], camera[first_at], position[first_at], rotation[first_at])]
         rounds, inputs = [], []
         for r, (move, turn) in enumerate(zip((self.move, *self.refine_move), (self.turn, *self.refine_turn))):  # compare, correct, compare again from the corrected pose
             window = window_of(box.detach() if r == 0 else box_around(at.detach(), radius, unit, camera, focal, change.detach()))
@@ -276,8 +283,8 @@ class Tracker(nn.Module):
         for frame in range(T):
             remembered = [0] + list(range(max(1, frame - RECENT), frame)) if frame else []
             memory = [[tuple(torch.cat([inputs[f][r][layer][part] for f in remembered], 1) for part in range(2)) for layer in range(len(self.memory_blocks))] for r in range(ROUNDS)] if frame else None
-            reference = [([level[:, frame - 1] for level in pyramid], camera[:, frame - 1], position, rotation),
-                         ([level[:, 0] for level in pyramid], camera[:, 0], start_position, start_rotation)] if frame else None
+            reference = [([level[:, frame - 1] for level in pyramid], maps[3][:, frame - 1], maps[2][:, frame - 1], camera[:, frame - 1], position, rotation),
+                         ([level[:, 0] for level in pyramid], maps[3][:, 0], maps[2][:, 0], camera[:, 0], start_position, start_rotation)] if frame else None
             out, this = self.frames_step(torch.tensor([frame], device=radius.device), position, rotation, last_move, last_turn,
                                          [m[:, frame] for m in maps], [level[:, frame] for level in pyramid], context[:, frame], patch_xyz[:, frame], camera[:, frame], focal[:, frame], unit[:, None],
                                          radius, alive, shape, memory, torch.tensor(remembered, device=radius.device, dtype=torch.long), reference)

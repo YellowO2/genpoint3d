@@ -40,18 +40,19 @@ for path in split(root, "val")[:10]:
     T = centres.shape[0]
     for t in range(1, T):
         for r, then in enumerate((t - 1, 0)):
-            xyz, at, turned, camera, here, (pyramid, then_camera, then_position, then_rotation) = calls[2 * t + r]
+            xyz, at, turned, camera, here, (pyramid, _, _, then_camera, then_position, then_rotation) = calls[2 * t + r]
             with torch.no_grad():
                 local = network.local_of(xyz, at, turned, radius) * radius[..., None, None]
-                where = network.on_image_at(then_camera, torch.einsum("fsij,fsnj->fsni", then_rotation.float(), local) + then_position.float()[:, :, None])
-                feature = network.sampled(here, network.on_image_at(camera, xyz)).permute(0, 2, 3, 1)
+                shift = network.CNN_PIXEL / here.new_tensor(here.shape[-1:-3:-1]).float()
+                where = network.on_image_at(then_camera, torch.einsum("fsij,fsnj->fsni", then_rotation.float(), local) + then_position.float()[:, :, None]) + shift
+                feature = torch.nn.functional.normalize(network.sampled(here, network.on_image_at(camera, xyz) + shift).permute(0, 2, 3, 1), dim=-1)
                 step = torch.arange(-network.LOOK_RADIUS, network.LOOK_RADIUS + 1, device=where.device, dtype=torch.float32)
                 grid = torch.stack(torch.meshgrid(step, step, indexing="xy"), -1).reshape(-1, 2)
                 width = pyramid[0].new_tensor(pyramid[0].shape[-1:-3:-1]).float()
                 spots = where[..., None, :] + grid / width
                 look = network.sampled(pyramid[0], spots)
                 corr = torch.einsum("fcsnk,fsnc->fsnk", look, feature)[0]
-                old_xyz = network.sampled(xyz_map[then][None], spots + 0.375 / width).permute(0, 2, 3, 4, 1)[0]
+                old_xyz = network.sampled(xyz_map[then][None], spots).permute(0, 2, 3, 4, 1)[0]
             now = in_object(xyz[0], t)
             old = in_object(old_xyz, then)
             gap = (old - now[:, :, None]).abs().sum(-1)
