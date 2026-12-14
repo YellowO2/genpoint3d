@@ -9,7 +9,7 @@ How to use each machine (getting in, the NSCC login-node rule, queues, checking 
 
 ## The laptop
 
-Code at ~/genpoint3d, synced from the Mac with rsync; run python from there. Venvs: fyp (ours), tapip3d (TAPIP3D; knn swapped for torch, no nvcc), aria (makes the ADT clips), kubric (renders Kubric). Data in ~/data: kubric, kubric_real, kubric_test_present, adt, adt_tapip3d, gso, true_world. At most 5 PyBullet workers (2.2 GB each). ~/scratch mirrors NSCC's layout for the tracker's val clips 000000-09 (kubric/, cache/kubric_dense_own, cache/kubric_frames384, movi_objects, gso), so test-time checks of a tracker run there with `--data ~/scratch` instead of waiting in the NSCC queue: about 16 s a clip scored.
+Code at ~/genpoint3d, synced from the Mac with rsync; run python from there. Venvs: fyp (ours), tapip3d (TAPIP3D; knn swapped for torch, no nvcc), aria (makes the ADT clips), kubric (renders Kubric). Data in ~/data: kubric, kubric_real, kubric_test_present, adt, adt_tapip3d, gso, true_world. At most 5 PyBullet workers (2.2 GB each). ~/scratch mirrors NSCC's layout for the tracker's val clips 000000-09 and the one-clip overfit's train clip 000700 (kubric/, cache/kubric_dense_own, cache/kubric_frames384, movi_objects, gso), so test-time checks of a tracker run there with `--data ~/scratch` instead of waiting in the NSCC queue: about 16 s a clip scored.
 
 ## NSCC
 
