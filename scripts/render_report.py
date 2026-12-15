@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-import markdown
+from markdown_it import MarkdownIt
 
 STYLE = """
 body { font-family: -apple-system, Helvetica, Arial, sans-serif; font-size: 14px;
@@ -25,7 +25,7 @@ td:not(:first-child), th:not(:first-child) { text-align: right; }
 """
 
 src = Path(sys.argv[1])
-body = markdown.markdown(src.read_text(), extensions=["tables", "fenced_code"])
+body = MarkdownIt("commonmark").enable("table").render(src.read_text())
 out = src.with_suffix(".html")
 out.write_text(f"<!doctype html><meta charset='utf-8'><title>{src.stem}</title>"
                f"<style>{STYLE}</style>{body}\n")
