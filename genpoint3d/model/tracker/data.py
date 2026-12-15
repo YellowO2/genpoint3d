@@ -90,7 +90,7 @@ def objects(surface, poses, labels, T, unit, draw):
     drawn = torch.randint(surface.shape[1], (len(ids), SHAPE_POINTS), generator=draw)
     shape = surface.gather(1, drawn[..., None].expand(-1, -1, 3)) / unit
     return {"ids": ids, "centres": centres, "rotations": poses[..., :3, :3], "start_position": centres[0],
-            "radius": r / unit, "boxes": boxes, "boxed": boxed, "labels": labels, "shape": shape, "shape_noise": torch.zeros(len(ids))}
+            "radius": r / unit, "boxes": boxes, "boxed": boxed, "labels": labels, "shape": shape, "shape_noise": torch.zeros(len(ids)), "surface": surface / unit}
 
 
 def mask_boxes(labels, ids):
@@ -144,11 +144,11 @@ def near(s, anchor, query_t):
 
 
 def clip_inputs(s, device):
-    return {k: s[k][None].to(device) for k in ("context", "patch_xyz", "cnn", "xyz_map", "camera", "focal", "start_position", "radius", "shape", "shape_noise")} | {
+    return {k: s[k][None].to(device) for k in ("context", "patch_xyz", "cnn", "xyz_map", "camera", "focal", "start_position", "radius", "shape", "shape_noise", "surface")} | {
         "unit": s["unit"].reshape(1).to(device), "alive": torch.ones(1, len(s["radius"]), dtype=torch.bool, device=device)}
 
 
-OBJECT_AXIS = {"radius": 1, "alive": 1, "shape": 1, "shape_noise": 1, "start_position": 1, "frame_position": 2, "last_move": 2, "frame_rotation": 2, "last_turn": 2, "reference_position": 2, "reference_rotation": 2}
+OBJECT_AXIS = {"radius": 1, "alive": 1, "shape": 1, "shape_noise": 1, "surface": 1, "start_position": 1, "frame_position": 2, "last_move": 2, "frame_rotation": 2, "last_turn": 2, "reference_position": 2, "reference_rotation": 2}
 CLIP_KEYS = ("context", "patch_xyz", "cnn", "xyz_map", "camera", "focal", "unit") + tuple(OBJECT_AXIS)
 
 
