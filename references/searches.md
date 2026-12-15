@@ -878,3 +878,13 @@ How: four sonnet agents in parallel. arXiv API listings until rate-limited (429)
 Found: counts and leaders in README, "3D tracking benchmarks used in 2026", subsection "Wider". Point tracking and 4D is the largest family (TAPVid-3D 24 papers, WorldTrack 15). 3D MOT is nuScenes (8) and KITTI (4), boxes with yaw only, none by points. Scene flow is Argoverse 2 (6). The only paper with point trackers beside pose trackers on the same clips is ProxyPose 2607.06555 (HO3D, YCBInEOAT); Point2Pose, SPOT and Real2Sem2Real are partial.
 
 Not checked: CVPR, ECCV, NeurIPS proceedings pages directly (venue counts are lower bounds); Waymo and Argoverse 2 tracking leaderboards; SemanticKITTI 4D panoptic leaderboard; indoor 3D MOT beyond a search; KITTI scene flow and FlyingThings3D result tables; method details of NEMOT, DINO-MOT, SCCTrack, BindTrack (leaderboard rows only); SPOT's bar values; non-rigid surface tracking.
+
+## Render-and-compare refiner details, 2025-26 (15 Dec 2026)
+
+Question: how the 2025-26 leaders compare an object model with the image (what is rendered, crop, renderer, features, iterations, training, model-free gaps), to make our dense compare step use a render of the object model.
+
+How: read WAPR repo (recipe.py, ogl.py), RoPT ablation, FoundationPose code as background; Co-op, GenFlow, ICG+ texture (2607.23468), compact pose graph (2610.11815) from TeX; one sonnet agent read GoTrack (TeX and repo) and UA-Pose (TeX).
+
+Found: summaries in coop/, genflow/ (Refiner in detail), gotrack/, uapose/, icgplus/, cpgraph/. Only WAPR has its own render-and-compare refiner among 2026 leaders, and its compare step is FoundationPose's; the flow refiners are GenFlow (correlation volume, ConvGRU), Co-op and GoTrack (cross-attention, PnP).
+
+Not found: GoTrack training lr, batch, steps; render times per object for GoTrack and Co-op; UA-Pose code; CIPE-6D++ paper.
