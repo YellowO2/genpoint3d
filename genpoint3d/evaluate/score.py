@@ -11,7 +11,7 @@ THRESHOLDS = (1, 2, 4, 8, 16)
 SHORT_SIDE = 256
 STATIC_M = 0.02
 SHORT_S = 1.0
-MASKS = ("static", "moving_seen", "moving_hidden", "moving_hidden_short", "moving_hidden_long", "hidden_pooled")
+MASKS = ("static", "moving_seen", "moving_hidden", "hidden_pooled")
 OFFICIAL = ("hidden_pooled",)
 FULL = ("aj", "oa", "apd_official")
 INPUTS = ("true", "estimated")
@@ -181,7 +181,7 @@ def score(pred, pred_visible, cameras, truth, setting, with_official):
     reach = np.where(truth.visible & given_frames(truth), z, np.linalg.norm(truth.tracks, axis=-1))
     unscored = before_body_seen(truth)
     out = {"unscored_n": None if truth.segment is None else int(unscored.sum())}
-    for name, mask in masks(truth, world).items():
+    for name, mask in ((n, m) for n, m in masks(truth, world).items() if n in MASKS):
         out[name] = apd(pred * scale, world, mask & ~unscored, z if name in OFFICIAL else reach, truth)
         out[f"{name}_n"] = int((mask & ~unscored).sum())
     return {**out, **official(cam_pred * scale, pred_visible, truth, ~unscored)} if with_official else out
