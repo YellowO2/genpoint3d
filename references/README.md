@@ -217,7 +217,7 @@ The projects above are not repeated below.
 | UniPR | 2026-03 | stereo, all objects in one pass with object queries: pose, scale and shape, about 100x faster | CVPR 2026 | does (a), (b), (c), single frame | 2603.19616 |
 | TwinTrack | 2026 | contact physics of a real-to-sim twin fused with a visual tracker, unknown objects, real time | ICRA 2026 | physics through hiding, not read | - |
 | WAPR | 2026-10 | its own refiner (trained to 90 deg off) plus small-angle refiner and scorer, not FoundationPose's; has a tracking loop from the last pose, mask-free, several objects batched; BOP Classic-Core unseen AR 0.806 at 0.72 s (v2.1, MUSE), 0.845 at 50 s (ensemble); its README: YCBInEOAT stride 32 ADD recall 100 vs 68.2 | ECCV 2026; code LGPL, weights CC-BY-ND but still 401 (2026-12-13), no training code seen | the fast strong rival to FoundationPose; still needs a mesh and RGB-D | 2610.09535, wapr/summary.md |
-| BOP leaderboards | 2026-12 | no tracking task (BOP 2025 has no video task; BOP 2026 adds BOP-Refer, grounding by text); Classic-Core unseen top SHARP-test 0.871 and CIPE-6D++ 0.852, BOP-H3 top X0 0.508 | leaderboard entries, no paper or code | count little | bop.felk.cvut.cz |
+| BOP leaderboards | 2026-12 | no tracking task (BOP 2025 has no video task; BOP 2026 adds BOP-Refer, grounding by text); leaders and FoundationPose's rank in 'Object pose benchmarks used in 2026' | top entries mostly without paper | plain FoundationPose row 30 of 92 on Classic-Core unseen | bop.felk.cvut.cz |
 | Event6D | 2026 | event camera 6D tracking, over 120 FPS | CVPR 2026 | not for us | - |
 | Any6D, UA-Pose | 2025 | Any6D: one anchor image plus an InstantMesh shape, never updated, single-image estimation. UA-Pose: memory of up to 30 posed RGB-D frames (first always kept, new one at 10 deg and seen-IoU 0.5), FoundationPose render and compare; the InstantMesh mesh is replaced by an SDF model trained on tracked frames after 45 deg (Sec 3.5); YCBInEOAT 89.99 vs FoundationPose 68.52 | CVPR 2025, Any6D code out; read by an agent | does (c), masks given | 2503.18673, 2506.07996 |
 | 6DOPE-GS | 2024-12 | online model-free tracking: 2D Gaussian surfel model built while tracking, rendered against keyframes (largest-mask frame per view cluster, Sec 3.3); HO3D ADD-S 95.07, YCBInEOAT ADD-S 93.79 / ADD 87.82 vs BundleSDF 92.82 / 84.28; 0.2 s a frame | arXiv, read by an agent | no generator | 2412.01543 |
@@ -282,6 +282,74 @@ What the papers show, for a feed-forward network that already carries per-object
 - Learned 2D-3D matching to object-frame points with features is OnePose++ and SAM-6D.
 - Decoding a per-object latent to Gaussians with colour is Object-X and TRELLIS (one shot); updating such a state online and decoding Gaussians is tttLRM (scenes, cameras given).
 - Read first: Point3R (its pointer memory is points with features in a fixed frame, the closest to our 256 points), KV-Tracker (the object case, keyframes as the memory), then Object-X or TRELLIS for the decoder to Gaussians and colour.
+
+## Object pose benchmarks used in 2026, and who leads them (15 Dec 2026)
+
+Benchmarks used, counted in 76 papers from 2026 (arXiv listings and full text; venue as written on arXiv; searches.md, "Search: object pose benchmarks 2026"). 15 papers are tracking papers; about 10 of them use only their own data (event cameras, drones, in-hand).
+
+| benchmark | single-image papers | tracking papers | metric |
+| --- | --- | --- | --- |
+| BOP Classic-Core sets (LM-O 16, YCB-V 14, TUD-L 12, T-LESS 11, IC-BIN 8, ITODD 8, HB 6) | up to 16 | 0 | BOP AR |
+| LINEMOD | 10 | 1 | ADD(-S) 0.1d |
+| REAL275 / CAMERA25 / HouseCat6D / Wild6D (category level) | 17 / 8 / 13 / 3 | 0 | IoU, 5 deg 2 cm |
+| YCBInEOAT | 0 | 6 | ADD, ADD-S AUC |
+| HO3D | 1 | 4 | ADD, ADD-S AUC, chamfer |
+| YCB-Video tracking | - | 4 | ADD, ADD-S AUC |
+| Fast-YCB, HOPE-Video | 0 | 2, 2 | ADD-S AUC |
+| HOT3D / HOPEv2 / HANDAL (BOP-H3) | 1 / 2 / 2 | 1 / 0 / 0 | BOP AP |
+| Toyota-Light, OnePose-LowTexture, DexYCB, ADT | 4, 1, 0, 0 | 0, 0, 1, 0 | |
+
+So the used tracking sets are YCBInEOAT, HO3D and YCB-Video; the used single-image set is BOP Classic-Core. No HOT3D tracking leaderboard or challenge exists, and BOP has no tracking task.
+
+YCBInEOAT, CAD given unless model-free, RGB-D, true first pose (ADD-S / ADD AUC).
+
+| # | method | ADD-S / ADD | compares each frame against | source |
+| --- | --- | --- | --- | --- |
+| 1 | ICG+ with texture and recovery (2607.23468, RA-L) | 96.57 / 93.14 | up to 10 keyframes (SuperPoint) and the CAD; Tukey fit, no network; 57.6 Hz | its Table II |
+| 2 | FoundationPose | 96.42 / 93.09 | a render of the mesh at the last pose | FP Table 3 |
+| 3 | se(3)-TrackNet | 95.53 / 92.66 | a render at the last pose, trained per object | FP Table 3 |
+| 4 | RoPT (2610.28962) | 95.14 / 92.02 | FoundationPose renders at forecast poses, factor graph | its table, original rate |
+| 5 | ICG+ | 96.35 / 90.79 | the CAD (region and depth) | 2607.23468 Table II |
+| 6 | Compact pose graph (2610.11815), model-free | 94.4 / 88.8 | t-1 and keyframes (RoMa v2), iSAM2, no object model; 10 fps | its Table 1, own length |
+| 7 | UA-Pose, model-free | 93.82 / 88.38 | the completed SDF model by FoundationPose render and compare | its Table 5 |
+| 8 | 6DOPE-GS, model-free | 93.79 / 87.82 | keyframes, then the Gaussians | its Table 1 |
+
+YCBInEOAT with frames skipped (RoPT's protocol, 2610.28962), ADD at 23.2 mm per frame: RoPT 90.85, FoundationPose++ 67.37, FoundationPose 38.87, se(3)-TrackNet 23.39, RGBTrack 12.05. FoundationPose leads at the original rate and falls fastest with speed.
+
+HO3D, 13 BundleSDF clips, RGB-D (ADD-S / ADD, chamfer cm). The order depends on who ran it: FoundationPose ADD 93.40 in Point2Pose's run, 88.9 in 2610.11815's; BundleSDF reruns range 87.4 to 92.6.
+
+| # | method | ADD-S / ADD (CD) | against | source |
+| --- | --- | --- | --- | --- |
+| 1 | FoundationPose (CAD) | 97.16 / 93.40 | render of the mesh | Point2Pose Table 1 |
+| 2 | BundleSDF | 96.52 / 92.62 (0.57) | t-1 and keyframes, then the SDF | its table |
+| 3 | Compact pose graph (2610.11815) | 96.4 / 92.2 | t-1 and keyframes | its Table 1 |
+| 4 | 6DOPE-GS | 95.07 / 84.33 (0.41) | keyframes, then Gaussians | its Table 2 |
+| 5 | Point2Pose | 94.63 / 80.79 (1.02) | point tracks, online TSDF | its Table 1 |
+
+YCB-Video tracking, RGB-D (ADD-S / ADD): 2610.11815 (model-free) 98.2 / 96.5 (own length); FoundationPose 97.9 / 96.0; 2607.23468 98.1 / 95.0; ICG+ 97.9 / 94.3; BundleSDF rerun 97.6 / 93.8; se(3)-TrackNet 95.7 / 93.0 (FP Table 4, 2607.23468 Table II, 2610.11815 Table 1). RGB only: GoTrack 69.3 ADD (2506.07155), FoundationPose not listed.
+
+HOT3D tracking: only GRC-Pose (2609.39116, own protocol, RGB, generated mesh) compares, AR GRC-Pose 34.0, Dynhor 31.9, GigaPose 31.4, FoundationPose 3.4; FoundationPose's 3.4 next to its 88.7 on YCBInEOAT in the same paper looks like a setup failure.
+
+BOP Classic-Core, unseen objects, 6D localization (AR_Core, 92 rows, read 15 Dec 2026 from bop.felk.cvut.cz/leaderboards/pose-estimation-unseen-bop23/bop-classic-core/). All top 9 are RGB-D.
+
+| row | entry | AR_Core | s / image | what it does |
+| --- | --- | --- | --- | --- |
+| 1 | SHARP-test (2026-11) | 0.871 | 3.5 | no description, no paper |
+| 2 | CIPE-6D++ (2026-12) | 0.854 | 35.8 | detections pooled, WAPR's 24 starts, then FoundationPose refiner and scorer |
+| 4 | WAPR.v2 (ECCV 2026) | 0.845 | 50.8 | its own wide-angle render-and-compare refiner, FoundationPose scorer |
+| 5 to 8 | FRTPose-WAPR | 0.834 to 0.844 | 117 to 230 | WAPR plus FoundationPose refiner |
+| 9 | FreeZeV2.2 | 0.833 | 21.7 | DINOv2 plus GeDi features matched to the model, RANSAC, ICP; no render |
+| 10 | SRTP-FoundationPose | 0.829 | 125.8 | FoundationPose weights, 252 starts, more detections |
+| 30 | FoundationPose (NVIDIA, 2024-08) | 0.734 | 29.3 | render and compare |
+
+Best RGB-only: Co-op 0.682 (templates, then a render-to-image flow refiner). Seen objects (143 rows): HACKPose 0.877 (0.18 s, no paper), Flose 0.865 (2602.19719, flow matching), SCFlow 0.860, GPose2023 0.856; HccePose plus FoundationPose refiner 0.847.
+
+BOP-H3 (HOT3D, HOPEv2, HANDAL), unseen 6D detection, AP_H3. Model-based: 3PT-Pose 0.587 (multi-view RGB, no paper), 3PT-Pose-H3 0.586 (CAD-prompted transformer with templates, then a multi-view correspondence refiner), Co-op 0.464, GigaPose plus GenFlow 0.312. Model-free: X0 0.508 (no paper), NovaSplat 0.495 (3DGS render and compare), GFreeDet2 0.466 (3DGS templates, GoTrack refiner). No FoundationPose entry with an H3 average; SAM 3 plus FoundationPose on HOPEv2 alone is 0.668, the best HOPEv2 number there.
+
+What this says about FoundationPose:
+- Single image (BOP): plain FoundationPose is row 30 of 92, 0.137 below the top; the user is right. But rows 2 to 8 and 10 still run FoundationPose's refiner or scorer inside; WAPR is the one with its own refiner, FreeZeV2 the best with no render.
+- Video tracking on the sets 2026 papers use: FoundationPose is first or within 0.5 ADD of first on YCBInEOAT and YCB-Video, and first in one of two HO3D runs. The near-ties are a keyframe tracker with no network (2607.23468) and a model-free keyframe pose graph (2610.11815). It falls clearly behind only under fast motion (RoPT) and on HOT3D in one paper's own setup.
+- The common sets are near saturation (ADD-S 96 to 98), so they cannot separate the leaders.
 
 ## Video to a physics world (real to sim)
 
