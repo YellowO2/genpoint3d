@@ -868,3 +868,13 @@ Question: how trackers that build an unknown object online store its shape and a
 ## Search: object pose benchmarks 2026 (15 Dec 2026)
 
 Question (user): FoundationPose is not the state of the art; which benchmarks are still used in 2026 and who leads them. Four sonnet agents: BOP leaderboards (curl of bop.felk.cvut.cz, tables parsed and sorted), YCBInEOAT / HO3D / YCB-Video tables of 2025-26 papers, HOT3D and newer video sets, and a count of benchmarks in 76 papers from 2026 (arXiv listings and HTML; CVPR and ECCV open-access pages and Scholar not reached, venue as on arXiv). Not found: papers for SHARP, CIPE-6D++, 3PT-Pose, X0; a BOP 2025 or 2026 report; any HOT3D tracking leaderboard. Not read: RoPT supplement, category-level tracking 2025-26, DexYCB / ARCTIC / ADT object tracking. Table in README "Object pose benchmarks used in 2026".
+
+## Search: 3D tracking benchmarks of every family, 2026 (15 Dec 2026)
+
+Question: beyond object 6D pose, which benchmarks do 2026 papers report on in every family that tracks things in 3D over video (point tracking and 4D, 3D MOT and SOT, scene flow, hand-object, category level), who leads the used ones, and has any paper run point trackers and pose trackers on the same rigid-object clips.
+
+How: four sonnet agents in parallel. arXiv API listings until rate-limited (429), then web search; tables read from arXiv HTML pages, PDFs grepped, or TeX source (ProxyPose, checked by me from its TeX). Leaderboards read live: nuscenes.org tracking, cvlibs.net KITTI tracking, sceneflow.argoverse.org 2026 challenge. About 50 point tracking and 4D papers, 21 3D MOT papers, about 16 scene flow papers, 6 SOT, 5 hand-object, 6 category-level.
+
+Found: counts and leaders in README, "3D tracking benchmarks used in 2026", subsection "Wider". Point tracking and 4D is the largest family (TAPVid-3D 24 papers, WorldTrack 15). 3D MOT is nuScenes (8) and KITTI (4), boxes with yaw only, none by points. Scene flow is Argoverse 2 (6). The only paper with point trackers beside pose trackers on the same clips is ProxyPose 2607.06555 (HO3D, YCBInEOAT); Point2Pose, SPOT and Real2Sem2Real are partial.
+
+Not checked: CVPR, ECCV, NeurIPS proceedings pages directly (venue counts are lower bounds); Waymo and Argoverse 2 tracking leaderboards; SemanticKITTI 4D panoptic leaderboard; indoor 3D MOT beyond a search; KITTI scene flow and FlyingThings3D result tables; method details of NEMOT, DINO-MOT, SCCTrack, BindTrack (leaderboard rows only); SPOT's bar values; non-rigid surface tracking.

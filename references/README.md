@@ -283,7 +283,7 @@ What the papers show, for a feed-forward network that already carries per-object
 - Decoding a per-object latent to Gaussians with colour is Object-X and TRELLIS (one shot); updating such a state online and decoding Gaussians is tttLRM (scenes, cameras given).
 - Read first: Point3R (its pointer memory is points with features in a fixed frame, the closest to our 256 points), KV-Tracker (the object case, keyframes as the memory), then Object-X or TRELLIS for the decoder to Gaussians and colour.
 
-## Object pose benchmarks used in 2026, and who leads them (15 Dec 2026)
+## 3D tracking benchmarks used in 2026, and who leads them (15 Dec 2026)
 
 Benchmarks used, counted in 76 papers from 2026 (arXiv listings and full text; venue as written on arXiv; searches.md, "Search: object pose benchmarks 2026"). 15 papers are tracking papers; about 10 of them use only their own data (event cameras, drones, in-hand).
 
@@ -350,6 +350,55 @@ What this says about FoundationPose:
 - Single image (BOP): plain FoundationPose is row 30 of 92, 0.137 below the top; the user is right. But rows 2 to 8 and 10 still run FoundationPose's refiner or scorer inside; WAPR is the one with its own refiner, FreeZeV2 the best with no render.
 - Video tracking on the sets 2026 papers use: FoundationPose is first or within 0.5 ADD of first on YCBInEOAT and YCB-Video, and first in one of two HO3D runs. The near-ties are a keyframe tracker with no network (2607.23468) and a model-free keyframe pose graph (2610.11815). It falls clearly behind only under fast motion (RoPT) and on HOT3D in one paper's own setup.
 - The common sets are near saturation (ADD-S 96 to 98), so they cannot separate the leaders.
+
+### Wider: every family that tracks things in 3D over video (15 Dec 2026)
+
+2026 papers per benchmark, counted from their evaluation tables by four search agents (searches.md, "Search: 3D tracking benchmarks of every family, 2026"). Counts are lower bounds, roughly plus or minus 3; "conf." is papers with a 2026 venue seen (most ids after 2606 have none yet).
+
+| family | benchmark | 2026 papers (conf. / total) | metric | output |
+| --- | --- | --- | --- | --- |
+| 3D point tracking and 4D with tracks (about 50 papers) | TAPVid-3D (ADT, DriveTrack, PStudio) | 8 / 24 | AJ, APD, OA | points |
+| | WorldTrack (ADT, Dynamic Replica, PointOdyssey, PStudio) | 5 / 15 | APD, EPE | points, world frame |
+| | PointOdyssey, Dynamic Replica, other protocols (long video, L-16 / L-50) | 5 / 14 | APD, EPE | points |
+| | Kubric / CVO | 3 / 7 | APD, EPE | points |
+| | DyCheck iPhone | 2 / 5 | PCK, EPE, AJ | points, per-video fits |
+| | HOT3D, HO3D, DexYCB, ARCTIC | 0 / 3 | APD | points |
+| | NVIDIA Dynamic, TAPVid-MV, LSFOdyssey | 1 / 2, 1 / 2, 0 / 1 | | |
+| 3D multi-object tracking (21 papers) | nuScenes tracking | 3 / 8 | AMOTA | boxes with yaw |
+| | KITTI tracking | 3 / 4 | HOTA | boxes with yaw |
+| | Occ3D 4D panoptic occupancy (nuScenes, Waymo) | 2 / 3 | STQ | voxel ids |
+| | Waymo, AI City, V2X-Seq, JRDB, TruckScenes | 0 to 2 each | | boxes |
+| | SemanticKITTI 4D panoptic, Argoverse 2, indoor (ScanNet, SUN RGB-D) | 0 found | | |
+| 3D single-object tracking, lidar | KITTI SOT, nuScenes SOT | 1 / 6, 3 / 6 | Success, Precision | box |
+| Scene flow (about 16 papers) | Argoverse 2 (2026 challenge) | 1 / 6 | dynamic normalized EPE | per-point flow, 2 to 5 frames |
+| | nuScenes, KITTI, Waymo, FlyingThings3D | 3 / 5, 1 / 5, 1 / 4, 0 / 4 | EPE | per-point flow |
+| Object 6D pose tracking (above) | YCBInEOAT, HO3D, YCB-Video | 0 / 6, 0 / 4, 0 / 4 of 15 tracking papers | ADD, ADD-S AUC | 6D pose |
+| Hand-object | HOT3D, ARCTIC, HO3D, DexYCB | 0 / 5 each | hand pose mostly | 1 of 5 tracks the object |
+| Category-level pose | REAL275, HouseCat6D | 0 / 6 each | IoU, 5 deg 2 cm | single image; no 2026 tracking paper found |
+
+The two used families that track objects as wholes in 6D are object pose tracking and nothing else: 3D MOT and SOT output a box with yaw only (no roll, no pitch), and none track by their points. Point tracking and 4D are the largest family by count.
+
+Leaders on the used benchmarks beyond those above (each method's own or one paper's table; protocols do not mix):
+
+- TAPVid-3D: see "Numbers to beat" (SparTrack3D 38.1 APD full split; ARROW 34.1 minival). One more table, 2612.04828 Table 1 (minival, true intrinsics), AJ / APD: CoTracker3 + MegaSaM + refiner 23.7 / 33.1, SpatialTrackerV2 + refiner 20.9 / 32.3, OmniX 19.7 / 28.0, TrackEverything 18.7 / 27.2, 4RC 18.2 / 26.0.
+- WorldTrack, ARROW Table 1 (2610.01314), APD on ADT / DR / PO / PStudio: ARROW 93.6 / 88.0 / 85.3 / 85.8 (query decoder over a video latent), UniQuery4R 87.2 / 79.3 / 83.8 / 84.8, SM4RT 86.9 / 82.8 / 81.1 / 78.8 (global point map plus motion field), OmniX 91.1 / 79.9 / 78.7 / 77.2, 4RC 83.2 / 84.4 / 83.2 / 68.2; SpatialTrackerV2 91.8 on ADT, 67 to 73 elsewhere. Fix4D Table 1 (2611.41273, 48 frames), average APD: 4RC + Fix4D 84.8, V-DPM 82.8, STv2 + Fix4D 81.8, 4RC 81.5, STv2 80.3, Point4D 79.0, TAPIP3D 76.9, D4RT 76.5.
+- PointOdyssey / Dynamic Replica / PStudio long video, Point4D Table 1 (2609.09145), APD: SpatialTrackerV2 0.611 / 0.772 / 0.719, Point4D 0.585 / 0.856 / 0.731, 4RC 0.559 / 0.733 / 0.613, V-DPM 0.559 / 0.666 / 0.719, TAPIP3D 0.417 / 0.806 / 0.741. Track4World Table 2 (2603.02573, ECCV 2026), world frame APD L-16: Track4World 0.564, V-DPM 0.514, Any4D 0.504.
+- Kubric dense (Track4D Table 5, Sim(3)), APD all: Track4D 0.336, TraceAnything 0.288, Any4D 0.224, V-DPM 0.173. DyCheck tracking (DynMF2 Table 1, per-video fits), PCK: DynMF2 53.2, MoSca 51.2, Shape of Motion 47.0.
+- nuScenes tracking test leaderboard (nuscenes.org, read 15 Dec 2026), AMOTA. All: NEMOT 0.779, OptiPMB 0.767, Fusion-Poly 0.765 (2603.08199, the only 2026 entry in the top 5), DINO-MOT 0.763, MCTrack 0.763. Lidar only: NEMOT 0.756, NEBP-V3 0.746. Camera only: DualViewDistill 0.669, LiAuto-Track 0.663, StreamPETR-Large 0.653. Each frame's detections are matched to tracks predicted by a motion model (Kalman, Poisson multi-Bernoulli, belief propagation), or carried as track queries.
+- KITTI tracking leaderboard (cvlibs.net, car), HOTA: udeer-trackgla 85.43, SCCTrack 84.11, BindTrack 83.62, PB-MOT++ 83.16, Offline-Poly 83.00.
+- Argoverse 2 scene flow, 2026 challenge board, mean dynamic normalized EPE over 5 sets (lower is better): SynFlow-4k with real data 0.220, UniFlow-DeltaFlow 0.242, SynFlow-4k unsupervised 0.257, UniFlow-Flow4D 0.264, DeltaFlow 0.269. All take a 5-frame window and output one flow step.
+- KITTI SOT, Success / Precision: ChronoTrack 71.8 / 90.1 (long memory), P2P-voxel 71.7 / 89.4, CompTrack 71.4 / 89.3. nuScenes SOT: TrajTrack 62.25 / 75.15, FocusTrack 61.72 / 74.35, CompTrack 61.04 / 73.68.
+
+### Point trackers against pose trackers on rigid objects
+
+No paper runs a 2026 point tracker (SparTrack3D, TrackEverything, ARROW, Aion) or TAPIP3D as an object pose tracker, and no one has scored both kinds on ADT, HOT3D or Kubric, which carry both truths. What exists:
+
+- ProxyPose (2607.06555, preprint; proxypose/summary.md) runs SpatialTrackerV2 and CoTracker 3 + DA3 depth, with a Kabsch fit per object, next to FoundationPose (CAD and true depth) and BundleSDF on HO3D and YCBInEOAT. ADD / ADD-S %, poses relative to frame 1: HO3D FoundationPose 72.5 / 88.7, BundleSDF 75.2 / 89.4, SpatialTrackerV2 71.6 / 89.0, CoTracker 3 67.5 / 85.7; YCBInEOAT FoundationPose 64.1 / 80.8, SpatialTrackerV2 59.7 / 81.0, CoTracker 3 63.5 / 78.5. Level on ADD-S, behind on rotation (ARE 15 deg FoundationPose, 22 to 24 deg SpatialTrackerV2). The point trackers get estimated depth and no mesh. ProxyPose itself (video diffusion, RGB only) beats all: 82.5 / 91.7 on HO3D.
+- Point2Pose (2604.10415, ECCV 2026), a pose tracker built on 2D point tracks: behind FoundationPose with CAD on HO3D (94.6 against 97.2 ADD-S) and YCBInEOAT, far ahead with several objects and full hiding (own YCBMultiTrack-Real 89.4 against 42.5).
+- SPOT (2411.00965, robot imitation): CoTracker + RANSAC poses against FoundationPose; FoundationPose wins precision tasks, ties simple ones (bar chart only).
+- Real2Sem2Real (2610.28880): FoundationPose with estimated depth falls to 30.3 / 22.8 ADD-S / ADD on YCBInEOAT (3.0 / 1.5 with raw monocular depth), against 95.8 / 93.5 with true depth.
+
+What the papers say, then: with a mesh and true depth, render-and-compare is equal or better, mostly on rotation; point tracks win when objects are fully hidden and come back; FoundationPose collapses with estimated depth, while point trackers were run with it. Textureless and shiny objects have no numbers on either side.
 
 ## Video to a physics world (real to sim)
 
