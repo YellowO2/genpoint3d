@@ -234,7 +234,7 @@ def main():
                  "gradient_p90": float(np.percentile([x[-1] for x in parts], 90)), "clipped": float(np.mean([x[-1] > GRAD_CLIP for x in parts])),
                  "gpu_busy": float(np.mean(busy)) if busy else None, "gpu_peak_gb": torch.cuda.max_memory_allocated() / 1e9 if busy else None}
         log["evals"].append(entry)
-        parts, started, waited, busy = [], time.time(), 0.0, []
+        parts, started, waited, busy, ready = [], time.time(), 0.0, [], time.time()
         if best is None or val_number(entry) > val_number(best):
             best = entry
             torch.save(model.net.state_dict(), out / "model.pt")
