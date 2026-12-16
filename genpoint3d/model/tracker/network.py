@@ -107,7 +107,8 @@ def key_step(views, seen, kept):  # the keyframes (BundleTrack): the last frame 
     keys = torch.cat([torch.zeros_like(kept[:-1]).scatter_(0, top.indices, top.values > -10.0), torch.zeros_like(kept[:1])])
     later = (~keys).flip(0).cumsum(0).flip(0)
     remembered = keys | (~keys & (later <= MEMORY - keys.sum(0)))
-    return kept, near.argmax(0) if len(near) else torch.zeros(views.shape[1], dtype=torch.long, device=views.device), remembered
+    later_kept = torch.cat([near[:1].clamp(max=-9.0), near[1:]])
+    return kept, later_kept.argmax(0) if len(near) else torch.zeros(views.shape[1], dtype=torch.long, device=views.device), remembered
 
 
 def keyframes(views, seen):
@@ -311,12 +312,14 @@ class Tracker(nn.Module):
             final = by_frame.view(F, S, N, D)
             on_object = torch.sigmoid(torch.einsum("fsnd,fsd->fsn", self.cell_key(final), self.object_key(out)).float() / self.dim ** 0.5).detach() * inside[..., 0].float()
             normed = self.norm(final)
-            read = [saved(reader, normed, old, where, then, feature, radius, first) for reader, old, (where, then, feature), first in zip(cell_read, olds, matched, first_looks)]
+            readers, trusters = [cell_read[0], *[cell_read[1]] * (len(olds) - 1)], [cell_trust[0], *[cell_trust[1]] * (len(olds) - 1)]
+            read = [saved(reader, normed, old, where, then, feature, radius, first) for reader, old, (where, then, feature), first in zip(readers, olds, matched, first_looks)]
             offsets = [steps for steps, _ in read]
             with exact(position):
                 lifts = [self.lifted(old, where, then, steps[:, :, -1], radius.float()) for old, (where, then, _), steps in zip(olds, matched, offsets)]
-            trusts = [trust(torch.cat([normed, each, check.to(each.dtype), (steps[:, :, -1] - steps[:, :, -2]).detach() / MOVE_SCALE], -1)).float()[..., 0] for trust, (steps, each), (_, check) in zip(cell_trust, read, lifts)]
+            trusts = [trust(torch.cat([normed, each, check.to(each.dtype), (steps[:, :, -1] - steps[:, :, -2]).detach() / MOVE_SCALE], -1)).float()[..., 0] for trust, (steps, each), (_, check) in zip(trusters, read, lifts)]
             weights = [torch.sigmoid(logit) * on_object * check[..., -1] for logit, (_, check) in zip(trusts, lifts)]
+            weights[2:] = [w * (old[4] != olds[1][4])[..., None] for w, old in zip(weights[2:], olds[2:])]
             with exact(position):
                 at, fitted_rotation = fitted(torch.cat([found for found, _ in lifts], 2), xyz.float().repeat(1, 1, len(olds), 1),
                                              torch.cat(weights, 2), at.float(), turned.float(), radius.float())
@@ -368,14 +371,20 @@ class Tracker(nn.Module):
         row = torch.cat([every[:1], every[2:]])
         earlier = (lambda x: x.view(B, T, *x.shape[1:])[:, :T - 1].flatten(0, 1))
         views, seen = viewed(reference_position.view(B, T, S, 3)[:, row].flatten(0, 1), reference_rotation.view(B, T, S, 3, 3)[:, row].flatten(0, 1), earlier(camera), earlier(maps[3]), earlier(radius))
-        _, remembers = keyframes(views.view(B, T - 1, S, 9).transpose(0, 1).flatten(1, 2), seen.view(B, T - 1, S).transpose(0, 1).flatten(1, 2))
+        keys, remembers = keyframes(views.view(B, T - 1, S, 9).transpose(0, 1).flatten(1, 2), seen.view(B, T - 1, S).transpose(0, 1).flatten(1, 2))
+        keys = keys.view(T, B, S).transpose(0, 1)
+        clips, objects = torch.arange(B, device=radius.device)[:, None, None], torch.arange(S, device=radius.device)
+        key_position = reference_position.view(B, T, S, 3)[:, row][clips, keys, objects].flatten(0, 1)
+        key_rotation = reference_rotation.view(B, T, S, 3, 3)[:, row][clips, keys, objects].flatten(0, 1)
+        key_at = (clip_at[:, :, None] + keys).flatten(0, 1)
         first_at = clip_at.expand(B, T).flatten()[:, None]
         first_position = reference_position.view(B, T, S, 3)[:, :1].expand(B, T, S, 3).flatten(0, 1)
         first_rotation = torch.eye(3, device=radius.device).expand(B * T, S, 3, 3)
-        reference = [(fine, maps[3], maps[2], camera, before_at, reference_position, reference_rotation), (fine, maps[3], maps[2], camera, first_at, first_position, first_rotation)]
+        reference = [(fine, maps[3], maps[2], camera, before_at, reference_position, reference_rotation), (fine, maps[3], maps[2], camera, first_at, first_position, first_rotation),
+                     (fine, maps[3], maps[2], camera, key_at, key_position, key_rotation)]
         kept, _ = self.frames_step(every, frame_position, frame_rotation, last_move, last_turn, maps, fine, context, patch_xyz,
                                       camera, focal, unit.repeat_interleave(T)[:, None], radius, alive, shape, None, every[:0], remembers, reference)
-        return {k: x.view(B, T, *x.shape[1:]) for k, x in kept.items()}
+        return {k: x.view(B, T, *x.shape[1:]) for k, x in kept.items()} | {"key": keys}
 
     def rollout(self, context, patch_xyz, cnn, xyz_map, camera, focal, unit, radius, alive, shape, shape_noise, start_position):
         B, T = context.shape[:2]
@@ -395,11 +404,18 @@ class Tracker(nn.Module):
             if frame:
                 view, seen = viewed(position, rotation, camera[:, frame - 1], maps[3][:, frame - 1], radius)
                 views.append(view.flatten(0, 1))
-                kept_frames, _, remembered = key_step(torch.stack(views), seen.flatten(), kept_frames)
+                kept_frames, key, remembered = key_step(torch.stack(views), seen.flatten(), kept_frames)
+                key = key.view(B, S)
+                clips, objects = torch.arange(B, device=radius.device)[:, None], torch.arange(S, device=radius.device)
+                key_position = torch.stack([o["position"] for o in kept])[key, clips, objects]
+                key_rotation = torch.stack([o["rotation"] for o in kept])[key, clips, objects]
+            else:
+                key, key_position, key_rotation = torch.zeros_like(clip_at).expand(B, S), start_position, rotation
             memory_frames = remembered.any(1).nonzero()[:, 0]
             remembers = torch.cat([remembered[memory_frames].T, remembered.new_ones(B * S, 1)], 1)[:, None]
             memory = [[tuple(torch.cat([inputs[f][r][layer][part] for f in memory_frames.tolist()], 1) for part in range(2)) for layer in range(len(self.memory_blocks))] for r in range(len(self.round_code))] if frame else None
-            reference = [(*flat, clip_at + max(frame - 1, 0), position, rotation), (*flat, clip_at + 0, start_position, torch.eye(3, device=radius.device).expand(*start_position.shape[:2], 3, 3))]
+            reference = [(*flat, clip_at + max(frame - 1, 0), position, rotation), (*flat, clip_at + 0, start_position, torch.eye(3, device=radius.device).expand(*start_position.shape[:2], 3, 3)),
+                         (*flat, clip_at + key, key_position, key_rotation)]
             out, this = self.frames_step(torch.tensor([frame], device=radius.device), position, rotation, last_move, last_turn,
                                          [m[:, frame] for m in maps], fine[:, frame], context[:, frame], patch_xyz[:, frame], camera[:, frame], focal[:, frame], unit[:, None],
                                          radius, alive, shape, memory, memory_frames, remembers, reference)

@@ -66,20 +66,21 @@ def losses(out, radius, camera, xyz_map, centres, rotations, boxes, boxed, every
     box, true_box = out["box"][0][boxed].float(), boxes[boxed]
     box_loss = (box - true_box).abs().sum(-1).mean() + GIOU_WEIGHT * generalized_box_iou_loss(box, true_box, reduction="mean")
     turn_loss = ((out["rounds_rotation"][0].float() - rotations[:, :, None]).norm(dim=(-2, -1)).mean((0, 1)) * later).sum()
-    flow_loss = sum(weight * flow_error(*each, radius, centres[0], rotations, camera, xyz_map, everywhere) for weight, each in
+    flow_loss = sum(weight * flow_error(*each, out["key"][0], radius, centres[0], rotations, camera, xyz_map, everywhere) for weight, each in
                     zip(later, zip(*(out[k][0].unbind(2) for k in ("rounds_where", "rounds_offset", "rounds_xyz", "rounds_window")))))
     loss = FOCAL_WEIGHT * focal + DICE_WEIGHT * dice + sum(off) + turn_loss + box_loss + FLOW_WEIGHT * flow_loss
     return loss, (focal.item(), dice.item(), mask_iou.item(), *(x.item() for x in off), turn_loss.item(), box_loss.item(), flow_loss.item())
 
 
-def flow_error(where, offset, xyz, window, radius, centres, rotations, camera, xyz_map, everywhere):  # each cell's true spot in the old frames (t-1 and frame 0, at their true poses)
+def flow_error(where, offset, xyz, window, key, radius, centres, rotations, camera, xyz_map, everywhere):  # each cell's true spot in the old frames (t-1, frame 0 and its keyframe, at their true poses)
     on = crop(everywhere.float(), window.float(), GRID).diagonal(dim1=1, dim2=3).transpose(1, 2) > CELL_ON
     piece = torch.einsum("tsji,tsnj->tsni", rotations, xyz.float() - centres[:, :, None])
     width = xyz_map.new_tensor(xyz_map.shape[-1:-3:-1]).float()
-    before = torch.arange(len(xyz), device=xyz.device).sub(1).clamp(min=0)
+    before = torch.arange(len(xyz), device=xyz.device).sub(1).clamp(min=0)[:, None].expand_as(key)
+    objects = torch.arange(key.shape[1], device=xyz.device)
     errors = []
-    for k, at in enumerate((before, torch.zeros_like(before))):
-        X = torch.einsum("tsij,tsnj->tsni", rotations[at].float(), piece) + centres[at].float()[:, :, None]
+    for k, at in enumerate((before, torch.zeros_like(before), key)):
+        X = torch.einsum("tsij,tsnj->tsni", rotations[at, objects].float(), piece) + centres[at, objects].float()[:, :, None]
         uv = on_image_at(camera[at].float(), X) + CNN_PIXEL / width
         seen = ((sampled(xyz_map[at].float(), uv).permute(0, 2, 3, 1) - X).norm(dim=-1) < SAME_POINT * radius[:, None]) & ((uv >= 0) & (uv <= 1)).all(-1)
         target = (uv - where[:, :, k].float()) * width
