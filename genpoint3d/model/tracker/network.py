@@ -144,11 +144,11 @@ def window_of(box):
     return torch.cat([centre - half, centre + half], -1)
 
 
-def crop(image, window, size):
+def crop(image, window, size, samples=-1):
     F, S = window.shape[:2]
     frame = torch.arange(F, device=window.device).repeat_interleave(S)[:, None].to(window.dtype)
     boxes = torch.cat([frame, window.reshape(F * S, 4) * window.new_tensor([image.shape[-1], image.shape[-2]]).repeat(2)], -1)
-    return roi_align(image.float(), boxes, size, aligned=True).view(F, S, image.shape[1], size * size).transpose(2, 3)
+    return roi_align(image.float(), boxes, size, aligned=True, sampling_ratio=samples).view(F, S, image.shape[1], size * size).transpose(2, 3)
 
 
 SAVES_MEMORY = [False]
@@ -293,7 +293,8 @@ class Tracker(nn.Module):
         for r, (cell_read, cell_trust) in enumerate(zip(self.cell_read, self.cell_trust)):  # compare, correct, compare again from the corrected pose
             window = window_of(box.detach() if r == 0 else box_around(at.detach(), radius, unit, camera, focal, change.detach()))
             token = token + self.round_code[r]
-            cnn, dino, inside, xyz = (crop(m, window, GRID) for m in maps)
+            cnn, dino, inside = (crop(m, window, GRID) for m in maps[:3])
+            xyz = crop(maps[3], window, GRID, samples=1)
             local = local_of(xyz, at.detach(), turned.detach(), radius)
             looks = self.looks(cnn, dino, inside)
             cells = looks + self.cell_place_code(local)
