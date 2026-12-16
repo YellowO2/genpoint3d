@@ -54,7 +54,7 @@ A kept agent is named by its role, kept across the session (continued with SendM
 
 An agent compacts itself at about 300k tokens. So that a compaction never breaks a task midway, the brief says what done looks like, and state is kept where it survives: jobs in ~/projects/compute/jobs.tsv, results in results.tsv.
 
-The verifier (.claude/agents/verifier.md) gets only the user's intent, in their words, and what the orchestrator did or plans, never its reasoning or doubts. Use it before something important (a design, an experiment, a big task) and on a change that matters; settle your own doubts first, as it can be a yes man or misread the user. Self-review is fine for small changes, or when tests give feedback. After code for a model piece is written, the verifier reads the code itself, and Gemini reviews the same code alongside it, as an agent that reads the repo itself (read-only commands allowed, nothing else): `agy -p "<prompt>" --settings '{"permissions":{"allow":["command(ls)","command(cat)","command(grep)","command(head)","command(wc)","command(git diff)","command(git log)","command(git show)"]}}'`.
+Use the verifier before something important and on a change that matters, giving it only the user's words and what was done; settle your own doubts first. Gemini reviews model code alongside it, as an agent that reads the repo itself (read-only commands allowed, nothing else): `agy -p "<prompt>" --settings '{"permissions":{"allow":["command(ls)","command(cat)","command(grep)","command(head)","command(wc)","command(git diff)","command(git log)","command(git show)"]}}'`.
 
 ## Project layout
 
