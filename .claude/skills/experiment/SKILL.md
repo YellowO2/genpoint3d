@@ -1,6 +1,6 @@
 ---
 name: experiment
-description: The experimentation loop - define the question, find the fastest test, warm start and its reference, run through the compute manager, val against the reference, the standard test once, the results.tsv row; who writes, checks, builds and runs it, and the shared data and scoring. Use before any training run or check.
+description: The experimentation loop - check results.tsv, define the question, find the fastest test, warm start and its reference, run through the compute manager, val against the reference, the standard test once, the results.tsv row; who writes, checks, builds and runs it, and the shared data and scoring. Use before any training run or check.
 ---
 
 # Experiment
@@ -8,7 +8,7 @@ description: The experimentation loop - define the question, find the fastest te
 For anything that has to be run to find something out. Each step is a gate: answer it in a line or two before going to the next.
 
 1. Do we already know? Search results.tsv for the question. If a row answers it, or a run with the same settings exists, use it and stop.
-2. The question: the hypothesis, what we expect, and what we do if it is right and if it is wrong. If both lead to the same next step, do not run it.
+2. The question: the hypothesis, what we expect, and what we do if it is right and if it is wrong. If both lead to the same next step, do not run it. A cause not yet tested is a guess: say so, and make it the question instead of stating it.
 3. The cheapest test. Go down the ladder and take the first rung that can answer it:
    1. No training: give a part the true value (true poses, true owners, true inputs), or read a trained model's outputs, and see how the score moves. It finds which part is the gap.
    2. Overfit one clip: a bug check. Trained until its loss flattens near zero, it passes at 0.99 of the ceiling (the score with true poses) and stays there.
@@ -16,19 +16,11 @@ For anything that has to be run to find something out. Each step is a gate: answ
    4. A short run at small scale (fewer frames, lower resolution, a smaller model), against a reference at the same steps, stopped once the gap is clear.
    5. The full run, only for the winner, and only once rung 2 passes.
 
-   Then cut it down: the fewest runs (for two add-ons, A and A+B), the smallest input, a warm start from the latest kept model, and a new reference only when no earlier run already is one. A speed-up that makes every later test faster comes first (docs/optimise.md). Think carefully with thought and creativity for a smarter way. After all, as said by a wise man, give me six hours to chop down a tree and I will spend the first four sharpening the axe.
+   Then cut it down: the fewest runs (for two add-ons, A and A+B), the smallest input, and a warm start from the latest kept model (`--init`, a new part's last layer at zero so it begins as the trained one), whose reference is the same model continued for the same steps without the change; a new reference only when no earlier run already is one. A speed-up that makes every later test faster comes first (docs/optimise.md). After all, as said by a wise man, give me six hours to chop down a tree and I will spend the first four sharpening the axe.
 4. The verifier checks steps 1 to 3, under a minute, against results.tsv: is it needed, do we already have the answer, can it be faster.
-5. Run it. The orchestrator builds it; a training run's setup is shown to the user first. The compute agent runs and watches it. The request says the question, the earlier result it reuses or "none, checked", the command, how long it should take, when its first log line is due, and a stop rule that names the answer, not only a broken run (e.g. "stop if sampling is under a third of the time per body"). Every train.py stops when val has not improved over the last three vals and keeps the best step.
-6. One row in results.tsv, marked keep or discard (a check that trains nothing: test "check"). Each short: why (what the run is for, and which model, by the user's name for it), result (the numbers that answer it, plus a training run's peak GPU memory and seconds a step, with the GPU and frames), implies (what it means, and what we did because of it).
-
-## Rules
-
-- When not sure of a cause, say so and test it (rung 1), instead of stating a guess.
-- A run that trains a model is named by the user: propose what it is and ask for its name; if the user is away, start under a plain placeholder and ask later. A check is named as a short sentence of what it asks, e.g. week14_static_low_cause.
-- Warm start: a new part's last layer at zero, so the model begins as the trained one. The reference is the same model continued for the same steps without the change. A loss does not settle it when the change cannot start as a no-op, changes how it learns (loss, data, learning rate), or its new weights barely moved; re-test that from scratch at small size.
-- Val picks between changes, never the test. The order has settled once the gap is past its +- and has not shrunk over the last three vals. A kept design gets the standard test once.
-- A loss that will not go down means a bug. Never give "more training steps" as the cause of a gap; look for the design cause.
-- genpoint3d/data and genpoint3d/evaluate are shared, so scores stay comparable; they change between experiments, never during one. Every run says its `--input` and `--mode`; compare only runs with the same two.
+5. Run it. The orchestrator builds it, changing only the model's files (genpoint3d/data and genpoint3d/evaluate change between experiments, never during one). A run that trains a model is named by the user, and its setup is shown to the user first; if the user is away, start under a plain placeholder and ask later. A check is named as a short sentence of what it asks, e.g. week14_static_low_cause. The compute agent runs and watches it. The request says the question, the earlier result it reuses or "none, checked", the command, how long it should take, when its first log line is due, and a stop rule that names the answer, not only a broken run (e.g. "stop if sampling is under a third of the time per body"). A loss that will not go down means a bug: stop and find it.
+6. Judge it on val, never the test. A gap within its +- is not a result; the order has settled once the gap is past its +- and has not shrunk over the last three vals. A loss from a warm start does not settle it when the change cannot start as a no-op, changes how it learns (loss, data, learning rate), or its new weights barely moved; re-test that from scratch at small size. Never give "more training steps" as the cause of a gap; look for the design cause. A kept design gets the standard test once.
+7. One row in results.tsv, marked keep or discard (a check that trains nothing: test "check"). Each short: why (what the run is for, and which model, by the user's name for it), result (the numbers that answer it, plus a training run's peak GPU memory and seconds a step, with the GPU and frames), implies (what it means, and what we did because of it).
 
 ## Lessons from earlier runs
 
