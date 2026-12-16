@@ -97,7 +97,7 @@ What we will keep using (a venv, weights, data), not a one-off test, is set up o
 
 Timed jobs. They live only in a session, so the orchestrator sets them again (CronCreate) when a session starts.
 
-- Every night: clean the repo, the workflow files and the machines of anything redundant or outdated by the current design. Also look for any simplification opportunities (result in net less code): avoid overly defensive validations that are already asserted ahead of time or result in acceptable errors downstream, overly generalized functions or small one-time-use helpers, and tests that are redundant or not valuable enough. There may be none; if so, just say so. Think of simplifying any design or code if possible. 
+- Every night: clean the repo, the workflow files and the machines of anything redundant or outdated by the current design. Also look for any simplification opportunities (result in net less code): avoid overly defensive validations that are already asserted ahead of time or result in acceptable errors downstream, overly generalized functions or small one-time-use helpers, and tests that are redundant or not valuable enough. There may be none; if so, just say so. Think of simplifying any design or code if possible. You may commit without asking the user. 
 - Every 3 days: a search agent adds new close projects to references/README.md.
 
 ## How to talk to the user (for the main agent)
