@@ -4,8 +4,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from genpoint3d.data.traj_scale import MATCH_SPREAD, RADIUS, REACH
-from genpoint3d.evaluate.score import transform
+from genpoint3d.data.traj_scale import MATCH_SPREAD, RADIUS
 
 SCRATCH = Path.home() / "scratch"
 CACHES = {SCRATCH / "cache" / "kubric_dense_own": SCRATCH / "cache" / "kubric_frames384",
@@ -90,7 +89,7 @@ def objects(surface, poses, labels, T, unit, draw):
     drawn = torch.randint(surface.shape[1], (len(ids), SHAPE_POINTS), generator=draw)
     shape = surface.gather(1, drawn[..., None].expand(-1, -1, 3)) / unit
     return {"ids": ids, "centres": centres, "rotations": poses[..., :3, :3], "start_position": centres[0],
-            "radius": r / unit, "boxes": boxes, "boxed": boxed, "labels": labels, "shape": shape, "shape_noise": torch.zeros(len(ids)), "surface": surface / unit}
+            "radius": r / unit, "boxes": boxes, "boxed": boxed, "labels": labels, "shape": shape, "shape_noise": torch.zeros(len(ids))}
 
 
 def mask_boxes(labels, ids):
@@ -139,16 +138,12 @@ def starts_from(position, rotation, start_position):
             "reference_position": torch.cat([start_position[None], position[:-1]]), "reference_rotation": torch.cat([eye, rotation[:-1]])}
 
 
-def near(s, anchor, query_t):
-    return transform(anchor[:, None], s["E"][query_t])[:, 0].norm(dim=-1) <= REACH
-
-
 def clip_inputs(s, device):
-    return {k: s[k][None].to(device) for k in ("context", "patch_xyz", "cnn", "xyz_map", "camera", "focal", "start_position", "radius", "shape", "shape_noise", "surface")} | {
+    return {k: s[k][None].to(device) for k in ("context", "patch_xyz", "cnn", "xyz_map", "camera", "focal", "start_position", "radius", "shape", "shape_noise")} | {
         "unit": s["unit"].reshape(1).to(device), "alive": torch.ones(1, len(s["radius"]), dtype=torch.bool, device=device)}
 
 
-OBJECT_AXIS = {"radius": 1, "alive": 1, "shape": 1, "shape_noise": 1, "surface": 1, "start_position": 1, "frame_position": 2, "last_move": 2, "frame_rotation": 2, "last_turn": 2, "reference_position": 2, "reference_rotation": 2}
+OBJECT_AXIS = {"radius": 1, "alive": 1, "shape": 1, "shape_noise": 1, "start_position": 1, "frame_position": 2, "last_move": 2, "frame_rotation": 2, "last_turn": 2, "reference_position": 2, "reference_rotation": 2}
 CLIP_KEYS = ("context", "patch_xyz", "cnn", "xyz_map", "camera", "focal", "unit") + tuple(OBJECT_AXIS)
 
 
@@ -163,12 +158,6 @@ def collate(batches):
         extra[OBJECT_AXIS[k]] = S - x.shape[OBJECT_AXIS[k]]
         return torch.cat([x, fill.get(k, torch.tensor(0.0)).to(x).expand(extra)], OBJECT_AXIS[k])
     return {k: torch.cat([padded(k, b[k]) for b in batches]) for k in CLIP_KEYS}
-
-
-def point_inputs(s, anchor, query_t, query_uv, device):
-    H, W = s["hw"]
-    return {"anchor": (anchor / s["unit"])[None].to(device), "query_t": query_t[None].to(device),
-            "uv": ((query_uv.float() + 0.5) / torch.tensor([W, H]))[None].to(device)}
 
 
 def example(name, fixed=False, images=False):

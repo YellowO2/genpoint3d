@@ -28,9 +28,9 @@ svg .a{stroke:currentColor;fill:none;stroke-width:1.4}
 </head>
 <body>
 <main>
-<h1>Tracker, one frame <small>(new: the object model, rendered at the pose and compared like an old frame; yellow)</small></h1>
+<h1>Tracker, one frame <small>(new: frame 0 at its given pose compared like an old frame, in place of the render; no trust target; yellow)</small></h1>
 <figure>
-<svg viewBox="0 0 1040 1426" role="img" aria-label="One frame of the tracker, in code order: an object token guesses a pose from its last move; twice, an object block then a wide block reading the DINO patches; a coarse pose and a window; then in each round a window is cut, each cell looks around its carried point in the previous frame and in the object model rendered at the current pose, and the results are added, three layers of memory, read and time blocks, and each cell's move in pixels read from its look-around, lifted by depth, weighted by a trust, and fitted into the pose by one Gauss-Newton step; the final pose and a mask come out side by side.">
+<svg viewBox="0 0 1040 1426" role="img" aria-label="One frame of the tracker, in code order: an object token guesses a pose from its last move; twice, an object block then a wide block reading the DINO patches; a coarse pose and a window; then in each round a window is cut, each cell looks around its carried point in the previous frame and in frame 0 at its given pose, and the results are added, three layers of memory, read and time blocks, and each cell's move in pixels read from its look-around, lifted by depth, weighted by a trust, and fitted into the pose by one Gauss-Newton step; the final pose and a mask come out side by side.">
 <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
 <text x="120" y="14" text-anchor="middle" class="t s">inputs</text>
 <text x="510" y="14" text-anchor="middle" class="t s">the network</text>
@@ -93,11 +93,9 @@ svg .a{stroke:currentColor;fill:none;stroke-width:1.4}
 <text x="120" y="644.5" text-anchor="middle" class="s">CNN map, xyz, its pose</text>
 <line class="a" x1="230" y1="630" x2="298" y2="630" marker-end="url(#ar)"/>
 <rect class="h" x="10" y="658" width="220" height="104" rx="6"/>
-<text x="120" y="677.5" text-anchor="middle" class="t ht">object model, per object</text>
-<text x="120" y="695.5" text-anchor="middle" class="s ht">past frames' CNN averaged on</text>
-<text x="120" y="713.5" text-anchor="middle" class="s ht">the 2,048 surface points, written</text>
-<text x="120" y="731.5" text-anchor="middle" class="s ht">after each frame; rendered at the</text>
-<text x="120" y="749.5" text-anchor="middle" class="s ht">round's pose (nearest point)</text>
+<text x="120" y="695.5" text-anchor="middle" class="t ht">frame 0</text>
+<text x="120" y="713.5" text-anchor="middle" class="s ht">CNN map, xyz, its given pose</text>
+<text x="120" y="731.5" text-anchor="middle" class="s ht">(exact, never drifts)</text>
 <path class="a" d="M230 691 H560 V682" marker-end="url(#ar)"/>
 <rect class="b" x="300" y="608" width="200" height="72" rx="6"/>
 <text x="400" y="630.5" text-anchor="middle" class="t">where-step</text>
@@ -105,7 +103,7 @@ svg .a{stroke:currentColor;fill:none;stroke-width:1.4}
 <text x="400" y="666.5" text-anchor="middle" class="s">7×7 × 4 scales, peaks, 3D gap</text>
 <rect class="h" x="520" y="608" width="200" height="72" rx="6"/>
 <text x="620" y="630.5" text-anchor="middle" class="t ht">where-step</text>
-<text x="620" y="648.5" text-anchor="middle" class="t ht">look around in the render</text>
+<text x="620" y="648.5" text-anchor="middle" class="t ht">look around in frame 0</text>
 <text x="620" y="666.5" text-anchor="middle" class="s ht">7×7 × 4 scales, peaks, 3D gap</text>
 <text x="772" y="630.5" class="s">each cell's point carried</text>
 <text x="772" y="648.5" class="s">by the current pose into</text>
@@ -114,7 +112,7 @@ svg .a{stroke:currentColor;fill:none;stroke-width:1.4}
 <path class="a" d="M400 680 V700" marker-end="url(#ar)"/>
 <path class="a" d="M620 680 V700" marker-end="url(#ar)"/>
 <rect class="b" x="300" y="702" width="420" height="28" rx="6"/>
-<text x="510.0" y="720.5" text-anchor="middle" class="t">look-around of t−1 and the render</text>
+<text x="510.0" y="720.5" text-anchor="middle" class="t">look-around of t−1 and frame 0</text>
 <path class="a" d="M400 730 V770" marker-end="url(#ar)"/>
 <path class="a" d="M620 730 V992" marker-end="url(#ar)"/>
 <rect class="in" x="286" y="752" width="228" height="214" rx="8"/>
@@ -158,14 +156,10 @@ svg .a{stroke:currentColor;fill:none;stroke-width:1.4}
 <rect class="b" x="350" y="1198" width="370" height="48" rx="6"/>
 <text x="535.0" y="1217.5" text-anchor="middle" class="t">trust, per set: cells + last look + lift</text>
 <text x="535.0" y="1235.5" text-anchor="middle" class="s">weight = trust × mask × in image</text>
-<path class="a" d="M720 1222 H798" marker-end="url(#ar)"/>
-<rect class="b" x="800" y="1198" width="230" height="48" rx="6"/>
-<text x="915.0" y="1217.5" text-anchor="middle" class="t">trust</text>
-<text x="915.0" y="1235.5" text-anchor="middle" class="s">BCE: within 0.02 radii</text>
 <path class="a" d="M535 1246 V1264" marker-end="url(#ar)"/>
 <rect class="b" x="350" y="1266" width="370" height="48" rx="6"/>
 <text x="535.0" y="1285.5" text-anchor="middle" class="t">fit: one weighted Gauss-Newton step</text>
-<text x="535.0" y="1303.5" text-anchor="middle" class="s">lifted points of t−1 and the render</text>
+<text x="535.0" y="1303.5" text-anchor="middle" class="s">lifted points of t−1 and frame 0</text>
 <path class="a" d="M720 1290 H798" marker-end="url(#ar)"/>
 <rect class="b" x="800" y="1266" width="230" height="48" rx="6"/>
 <text x="915.0" y="1285.5" text-anchor="middle" class="t">pose after round r</text>
