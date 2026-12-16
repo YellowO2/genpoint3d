@@ -17,7 +17,7 @@ print(p.key_averages().table(sort_by="cuda_time_total", row_limit=15))
 
 ## Shorter test cycles
 
-- [x] Overfit one clip first: it catches bugs in minutes (Karpathy's recipe). Ours: the 0.95 of ceiling rule.
+- [x] Overfit one clip first: it catches bugs in minutes (Karpathy's recipe). Ours: the 0.99 of ceiling rule.
 - [ ] Short proxy runs to compare designs before a full run, at the same budget and the same point in the schedule. "If something hurts at small scale, you can confidently rule it out"; a gain needs a longer run to confirm it (smol playbook).
 
 ```bash

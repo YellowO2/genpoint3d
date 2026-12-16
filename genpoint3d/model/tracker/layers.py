@@ -19,12 +19,6 @@ def zero_init(layer, almost=True):
     return layer
 
 
-def posenc(x, lo=-2, hi=14):
-    scales = 2.0 ** torch.arange(lo, hi, device=x.device, dtype=x.dtype)
-    xb = (x[..., None, :] * scales[:, None]).flatten(-2)
-    return torch.cat([x, torch.sin(torch.cat([xb, xb + 0.5 * torch.pi], dim=-1))], dim=-1)
-
-
 class RMSNorm(nn.RMSNorm):  # PyTorch's fused RMSNorm; models saved before it named the weight "scale"
     def __init__(self, dim):
         super().__init__(dim, eps=1e-6)
