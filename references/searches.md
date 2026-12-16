@@ -888,3 +888,19 @@ How: read WAPR repo (recipe.py, ogl.py), RoPT ablation, FoundationPose code as b
 Found: summaries in coop/, genflow/ (Refiner in detail), gotrack/, uapose/, icgplus/, cpgraph/. Only WAPR has its own render-and-compare refiner among 2026 leaders, and its compare step is FoundationPose's; the flow refiners are GenFlow (correlation volume, ConvGRU), Co-op and GoTrack (cross-attention, PnP).
 
 Not found: GoTrack training lr, batch, steps; render times per object for GoTrack and Co-op; UA-Pose code; CIPE-6D++ paper.
+
+## Search: closest projects (2026-12-16)
+
+Question: new projects close to ours since 13 Dec: object-centric 4D reconstruction or tracking from video, learned 6D object pose tracking, 3D point trackers that group points into rigid bodies, video to physics scene builders, and their priors; and code released since for listed projects.
+
+How: arXiv API sorted by date, 29 queries (3D point tracking, 6D pose tracking, 6D pose, unseen pose estimation, FoundationPose, TAPVid-3D, object-centric 4D, 4D reconstruction, 4D tracking, monocular video physics, real-to-sim, simulation-ready, rigid body video, rigid scene flow, amodal 3D, shape completion, SAM 3D, Kubric, slots, object permanence, digital twin, articulated 4D, model-free pose, forecasting 3D points, physics world models), then all cs.CV submissions 11 to 15 Dec (568) filtered by keyword; abstracts of 25 new ids; 3 web searches (little new). GitHub API for COG4D, RoboWorld4D, MoGe, TrackOpt, SM4RT, PhysCoder, iSEE, OVOW, and repo searches for Aion, WildTrack3D, MoGe-4D, 4RROW, MoCA4D, Point4Cast, VGGM-Nexus. TeX read: COG4D (method, experiments), RoboWorld4D (method, coherence and ablations), VGGM-Nexus (TAPVid-3D table).
+
+- COG4D (2612.22443): persistent objects (completed mesh, scale, pose per frame) from RGB video by frozen pi^3, SAM 3, SAM 3D, MASt3R render-to-frame matches and one track-level robust fit with a smooth-motion term; the joint fit is worth 0.677 to 0.894 scene F-score over per-frame fits. Verdict: closest new project; our anchor step and object state as a pipeline; code promised. references/cog4d/summary.md
+- RoboWorld4D (2612.23210): mask-free soft rigid groups by learned embeddings and a weighted Kabsch per point, gated; rigidity error halves, per-point error unchanged. Verdict: the standard form of a learned rigid layer on points. references/roboworld4d/summary.md
+- WildTrack3D (2612.12963): released 15 Dec with weights, training code and WildTrack3D-2M (78,400 Kubric clips with 3D box tracks, CC BY 4.0), SAM Licence. Verdict: now runnable as a learned many-object reference.
+- VGGM-Nexus (2612.22103): ADT APD 35.4 (minival, 48 frames); its table puts CoTracker3 plus VGGT-Omega depth at 40.3. Verdict: no; the lifted 2D tracker is a cheap baseline. references/vggm_nexus/summary.md
+- VPT (2612.16380), FORGE3D (2612.18731), AHa-3D (2612.15487), 4DCodeArena (2612.22564), GeoReact (2612.20925), StreamST-WM (2612.20875), Track Action Model (2612.22942): rows only, abstracts.
+- Seen and dropped: CHASER, Mono4D, Mosaic4D, CROSSBOW, GenMap, Construct3R, Dr.Agent, Twin-in-the-Loop, WorldScape 3.0, EvolveWM, Bri4Dge, ScaleMore, SurgForecast, EgoHOIR, EgoReal2Sim (people, robots, rendering or agents; not our task).
+- Code: still none for Aion (project page only), MoGe-4D (microsoft/MoGe unchanged), 4RROW, MoCA4D, Point4Cast; TrackOpt still page only.
+
+Not checked: COG4D V2X-Real and protocol appendix; VPT and StreamST-WM beyond abstracts; CVPR 2027 submissions not on arXiv; cs.RO listings beyond the keyword queries.
