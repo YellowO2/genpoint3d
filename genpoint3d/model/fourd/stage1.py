@@ -158,6 +158,15 @@ def body_poses(anchor, T, reference, pairs, shape, motions):
     return np.stack([poses.get(t, np.eye(4)) for t in range(T)])
 
 
+def body_shape(kind, body, anchor, surface, true_poses, labels, clip):
+    if body == 0:
+        return None
+    if kind == "true":
+        return transform(surface[body - 1], true_poses[body - 1, anchor])
+    seen = observed(body, anchor, labels, clip)
+    return seen if len(seen) >= MIN_POINTS else None
+
+
 def clip_setup(clip, truth):
     body = truth.segment[truth.points]
     return body, np.unique(body), {b: int(clip.query_t[body == b].min()) for b in np.unique(body)}
@@ -186,7 +195,7 @@ def fitted_clip(job):
     flows = SavedFlows(args.cache / f"{clip.name}.flows{args.max_size}all.npz")
     pairs = {b: body_pairs(b, anchors[b], T, flows, labels, clip, W0 / W) for b in bodies}
     starts = transform(clip.query_xyz, np.linalg.inv(clip.world_to_cam[0]))
-    shapes = {b: transform(surface[b - 1], true_poses[b - 1, anchors[b]]) if b > 0 else None for b in bodies}
+    shapes = {b: body_shape(args.shape, b, anchors[b], surface, true_poses, labels, clip) for b in bodies}
     motions = {b: true_poses[b - 1] @ np.linalg.inv(true_poses[b - 1, anchors[b]]) if b > 0 else np.broadcast_to(np.eye(4), (T, 4, 4)) for b in bodies}
     lines = []
     for r in args.only or REFERENCES[args.inputs]:
@@ -223,10 +232,11 @@ def main():
     p.add_argument("--inputs", choices=tuple(REFERENCES), default="true")
     p.add_argument("--only", nargs="+")
     p.add_argument("--workers", type=int, default=5)
+    p.add_argument("--shape", choices=("true", "seen"), default="true")
     args = p.parse_args()
     for r in args.only or REFERENCES[args.inputs]:
         (args.out / r).mkdir(parents=True, exist_ok=True)
-    keep_settings(args.out, f"stage 1: Pi4 (released) flow at max side {args.max_size}, {args.inputs} depth and camera, true masks eroded by one cell; "
+    keep_settings(args.out, f"stage 1: Pi4 (released) flow at max side {args.max_size}, {args.inputs} depth and camera, true masks eroded by one cell; shape {args.shape} (the true surface, or the depth points seen at the first-seen frame); "
                             f"each body's pose by Kabsch on flow matches from its first-seen frame (anchor), then ICP of the seen depth points "
                             f"to the body's true surface from that guess (shape), or from that guess and constant speed, closer fit kept (two_starts), the constant-speed fit unless its gap is over {CLEARLY_BETTER}x the flow fit's (temporal), then a joint solve of depth and flow pairs, each kind weighted equally, Huber at 3x median (joint), or with weights 1 where the true pose puts the pair within {ORACLE_GAP} radius (oracle); select is ICP from the flow fit, constant speed and the last pose, the one with the least median depth gap plus flow gap kept, select_oracle the one closest to the true pose; chained is ICP from the t-1 flow fit after the last pose, chained_select picks between it and the anchor fit by the same gap, chained_oracle by the true pose; flows from every frame; true_start is ICP started from the true pose; true_seen is the true pose whenever {MIN_POINTS} depth points are seen, "
                             f"constant speed under {MIN_POINTS} matches; tracking mode")
