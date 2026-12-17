@@ -953,3 +953,7 @@ Question: which papers take a pretrained multi-frame geometry backbone and train
 ## 17 Dec 2026: a per-object memory over a video, decoded into the whole shape
 
 Three sonnet readers in parallel: slots to 3D on MOVi (OSRT, DORSal, SlotLifter, ObSuRF, uOCF, Neural Assets); video to object latent to shape (SAM 3D-Video, Stream3D, MV-SAM3D, ShapeR, ReconViaGen, Amodal3R, 4DAnything, COG4D, tttLRM, LaCT); shape VAEs and shape codes in tracking (3DShape2VecSet, Hunyuan3D ShapeVAE, TRELLIS, TRELLIS.2, Direct3D-S2, Dora, TripoSG, DeepSDF tracking, DSP-SLAM, FroDO, NodeSLAM, Mesh4D). TeX checked for SAM 3D-Video, Stream3D, MV-SAM3D, ShapeR, Mesh4D, Hunyuan3D 2 table, 4DAnything. A reader said SAM 3D-Video fine-tunes SAM 3D; the TeX says it does not. Not read: Scene-SAM3D in full, Motion2VecSets, LoG3D, ShapeGen, 2504.17812, 2507.20855, Dual-State Slot Attention 2606.12601.
+
+## 18 Dec 2026: which shape autoencoder holds each object's code
+
+Three sonnet readers (vecset, sparse voxel, newest), TeX via arxiv.org/src: Hunyuan3D 2 recon table, Dora table_compare, 3DShape2VecSet, TRELLIS, TRELLIS.2 Tab 1 and ablation (checked by me), Direct3D-S2, SAM 3D Objects, LoG3D, ShapeGen, LiTo. Hunyuan3D-2mini configs and TripoSG README read directly. TripoSG arXiv source download truncated. Not read: Sparc3D, UniLat3D, Ultra3D, TripoSF, LaGeM, COD-VAE, FlashVDM, Step1X-3D, Hunyuan3D 2.5/3.

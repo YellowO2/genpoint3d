@@ -177,6 +177,23 @@ Older optimisation route: a DeepSDF code re-fitted every k frames (2209.12009, A
 
 Not found: a learned recurrent per-object latent, trained to decode into the whole shape, on MOVi or anywhere else. Slot papers on MOVi stay 2D or render-only.
 
+### Which shape autoencoder holds each object's code (18 Dec 2026)
+
+Ranked by size and speed first, among those still near the top. Code size is tokens x channels.
+
+| VAE | Code | Recon, shared table | Generator | Weights, licence | Pose |
+|---|---|---|---|---|---|
+| Hunyuan3D-2mini ShapeVAE | 512 x 64, fixed, unordered | none for the 512 mini; Hunyuan3D-2.1-Shape: Toys4K CD 4.37 (ShapeGen 2511.20624, VAE table), CD 0.54 x1e5 (LoG3D 2511.10040, Sec 4 table) | 0.6B, trained on 512 tokens; Turbo and Fast versions | out; Tencent Hunyuan Community | canonical |
+| TripoSG VAE | 2048 x 64 | Toys4K CD 4.68 (ShapeGen) | 1.5B, 8 GB VRAM; TripoSG-scribble 512 tokens, CFG-distilled | out; MIT | canonical |
+| Dora-VAE 1.1 | 256 to 1280 (2.0K/4.1K in TRELLIS.2 table) | Toys4K CD 4.52 (ShapeGen); CD 0.39 (LoG3D); decode 37.7 s (TRELLIS.2 2512.14692 Tab 1) | none of its own | out; Apache | canonical |
+| TRELLIS.2 SC-VAE | 2.2K x 32 sparse at 512; 9.6K at 1024 | best in TRELLIS.2 Tab 1 (Toys4K MD 0.0323, F1 0.888), decode 0.077 s A100 | 4B total, about 3 s H100 at 512 | out; MIT | canonical |
+| TRELLIS SLAT (SAM 3D) | 64^3 sparse x 8, about 20K; SAM 3D shape 16^3 x 8 = 4096 tokens | CD 0.39 (LoG3D); decode 0.108 s | 2B; SAM 3D geometry 1.2B, 1 and 4 step distilled | out; MIT; SAM 3D gated | canonical; SAM 3D keeps R, t, s as one separate token |
+
+- Hunyuan3D 2 (2501.12202) sections/method/geometry.tex: "the specific latent token of our ShapeVAE in the sequence does not correspond to a fixed location in the 3D grid". 2mini sizes are from its Hugging Face configs (num_latents 512, embed_dim 64) and card ("a 0.6B shape generator").
+- Dora (2412.17808) table_compare.tex: 256 codes lose detail on complex shapes, L4 CD x1e4 24.527 against 5.265 at 1280.
+- No vecset decode time read: it queries an occupancy grid (2mini default octree_resolution 380), far slower than TRELLIS.2's 0.077 s. FlashVDM (Hunyuan's fast decoder) not read.
+- Not read: Sparc3D, UniLat3D, Ultra3D, TripoSF, LaGeM, COD-VAE, Step1X-3D, Hunyuan3D 2.5/3, 1D shape tokenizers of 32 to 256 tokens. No pose-carrying shape latent found.
+
 ## Physics: engines, learned physics, fitting through an engine
 
 | name | date | what it is | trust | verdict | link |
