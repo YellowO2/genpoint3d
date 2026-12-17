@@ -936,3 +936,9 @@ Question: which papers take a pretrained multi-frame geometry backbone and train
 - Searched: arXiv API by date (rigid motion feed-forward 4D, object-centric 4D, instance 4D, SE(3) per object, dynamic VGGT fine-tune, video to physics feed-forward, simulation-ready from video), abstracts only.
 - New: Flow4RT (2611.40995, rigidity-weighted closed-form fit, WorldTrack), PhysVerse (2612.04049, feed-forward material maps into MPM, soft bodies). Seen: Ani4D (2612.06393, one rigged asset, LBS), Gen4P (2610.22371, video generator backbone), Lucida (2608.30821, per video).
 - Not found: a learned model on a pretrained 4D backbone that outputs rigid bodies with mass, shape and contacts for an engine; a model that outputs per-object rigid moves without boxes and also scores hidden points.
+
+## 17 Dec 2026: which released model to start from for objects with rigid moves
+
+- Read again: ARROW TeX tab/worldtrack.tex (APD all and dynamic, ADT, DR, PO, PStudio), tab/video_depth.tex, tab/3d_reconstruction.tex; Pi4 tables/tracking_evaluation_results.tex.
+- Checked repos and HF through two Sonnet agents: ARROW (weights, 1.32B, no training code yet), UniQuery4R (weights, inference only, 25.7 GB for 20 frames at 504 px), OpenD4RT (weights and full training code), OmniX and D4RT (nothing released), Pi3/Pi3X (training branch), VGGT and VGGT-Omega (training code; Omega gated), DA3 (no training code), SM4RT (train.py), MoSE3, 4RC, Flow4RT, Pi4 (inference only).
+- Not found: memory for 24 frames for ARROW, DA3, SM4RT, 4RC, MoSE3; any hidden-point score for any candidate; Pi4 and ARROW in one video depth table.
