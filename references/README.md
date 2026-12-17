@@ -663,6 +663,24 @@ Does each object read the whole image or a crop around it (14 Dec 2026, searches
 | GenFlow | arXiv 2403.11510 | 6D pose refiner on a crop around the object, 224 / 256; flow plus confidence into a differentiable PnP, L_flow plus L_pose; table:ablation_genflow BOP AR flow plus RANSAC-PnP 66.3, with pose loss through the solver 69.8, full 70.7 | genflow/ |
 | DETR3D, MUTR3D, PF-Track, StreamPETR, Sparse4Dv3 | arXiv 2110.06922 and others | camera 3D MOT: whole image encoded once, each query samples points projected from its 3D reference (StreamPETR: global attention) | detr3d/, mutr3d/, pftrack/, streampetr/, sparse4dv3/ |
 
+Sparse point-track heads, read on 18 Dec 2026 for a light head of a few query points on a pretrained multi-frame backbone (searches.md, "Search: sparse point-track heads on a feature map").
+
+| model | paper | query feature; head; output | speed | summary |
+| --- | --- | --- | --- | --- |
+| Fast Spatial Tracking (VGGTracker) | CVPR 2026, no arXiv | Pi3 features bilinear at the query from layers 4, 11, 17, FFN; dual-branch decoder (global cross-attention to all frames, frame branch to its own frame, track self-attention), width 768, one pass, no correlation; 2D by TAPNext-style bin classification, 3D xyz in log-depth, visibility; backbone frozen in the baseline, then tuned at low LR | 26.1 ms backbone + 2.2 ms decoder per frame, 50 tracks x 150 frames at 512x294 | fst/ |
+| D4RT | arXiv 2512.08924 | Fourier(u,v) + time embeddings + 9x9 RGB patch; 8 cross-attention layers, no self-attention between queries, one pass; 3D point, visibility | tab:fps A100, whole model: 550 tracks 60 FPS, 3,890 tracks 10 FPS; RGB patch: Sintel ATE 0.173 to 0.091 | d4rt/ |
+| ARROW | arXiv 2610.01314 | 9x9 RGB crop + Fourier(u,v) + camera ID tokens; 8 cross-attention layers on DA3-Giant tokens, width 1280; 3D, (u,v), visibility | tab:ablation-paper-design: sampled patch feature as query instead of RGB crop -1.39 APD average (ADT -0.59), "converges faster initially" | arrow/ |
+| VGGM-Nexus | arXiv 2612.22103 | sampled coarsest feature, camera tokens by AdaLN; attends only to the target frame, grows a 15x15 point patch per query; 3D | 230K points over 64 frames in 4.3 s, 966 T FLOPs with the encoder | vggm_nexus/ |
+| Aion, 4RROW | arXiv 2612.15409, 2612.01686 | D4RT-style query (RGB patch, Fourier, time), 8 cross-attention blocks; Aion RoPE in (t, u, v) helps (tab:architecture_ablation) | not given | aion/, 4rrow/ |
+| VGGT track head | arXiv 2503.11651 | bilinear sample of the DPT track features, then CoTracker2 correlation and attention; 2D + visibility | not given; VGGT features lift CoTracker DAVIS AJ 61.8 to 64.7 | vggt/ |
+| TAPNext | arXiv 2504.05579 | query token is the positional embedding of (x, y), no sampled feature; joined to the image tokens in each ViT block, SSM over time, one pass; 256-bin classification + Huber (regression head alone 55.0 to 44.7 AJ) | tab:speed H100, 256 / 1024 points: 197 / 187 FPS, 5 ms latency | tapnext/ |
+| Track-On, Track-On2 | arXiv 2501.18487, 2509.19115 | bilinear at the query; 3-layer decoder to frame and memory, patch classification, re-rank, 3-layer offset head, one pass per frame; 2D + visibility | Track-On2 A100: over 35 FPS at 64 to 256 points, about 20 FPS at 1024; no offset head -5.7 AJ | track_on/, track_on2/ |
+| LocoTrack | arXiv 2407.15420 | bilinear at 3 levels; global correlation then 4 iterations of 7x7x7x7 local 4D correlation, 3 transformer layers; 2D + occlusion; offline | RTX 3090, 24 frames: 7,244 points/s (S), CoTracker 1,147 | locotrack/ |
+| CoTracker3 | arXiv 2410.11831 | bilinear at 4 levels; 7x7 correlation, 3+3-layer updater, 4 to 6 iterations; 2D + visibility | TAPNext tab:speed: 102 FPS, 80 ms latency at 256 points | cotracker3/ |
+| TAPIP3D | arXiv 2504.14717 | kNN 3D correlation, CoTracker3 updater, 6 iterations; 3D | | tapip3d/ |
+| AllTracker | arXiv 2506.07310 | dense: low-res correlation, 4 shared refinement iterations, 3 blocks; 2D + visibility | 57.9 FPS at 512 (realtime setting) | alltracker/ |
+| CoWTracker (Pi4's head) | arXiv 2602.04877 | dense, every pixel of the query frame; warp + video ViT, 5 iterations, no correlation | H100 336x560: 0.17 s tracker for 10 frames; iterations 71.4 to 78.0 DAVIS | cowtracker/ |
+
 Training guides (how to run design-stage runs against the final run):
 
 | guide | source | point | summary |

@@ -965,3 +965,13 @@ Three sonnet readers, TeX: Sparc3D, TripoSF, Ultra3D, UniLat3D, Step1X-3D, Hunyu
 ## 18 Dec 2026: TRELLIS.2 and Hunyuan3D 2.1 architectures, for docs/image_to_3d.html
 
 Read by me: TRELLIS.2 TeX (2512.14692) and HF microsoft/TRELLIS.2-4B pipeline.json and ckpts configs; Hunyuan3D 2.1 TeX (2506.15442 doc/Train.tex) and HF config; Hunyuan3D 2.0 TeX and HF config. Written in trellis2/summary.md and hunyuan3d2/summary.md.
+
+## 18 Dec 2026: sparse point-track heads on a feature map
+
+Question: how the fastest 2025-2026 point trackers turn a few query points into tracks from a feature map (query feature, head, iterations, output, speed), and which head to copy on top of a pretrained multi-frame backbone's tokens (Pi4's motion decoder).
+
+How: local TeX of TAPNext, AllTracker, CoTracker3, TAPIP3D and the Pi4 code (pi4/models/heads/tracking.py); two sonnet agents on arxiv.org/src TeX for LocoTrack 2407.15420, Track-On 2501.18487, Track-On2 2509.19115, CoWTracker 2602.04877, D4RT 2512.08924, ARROW 2610.01314, VGGM-Nexus 2612.22103, Aion 2612.15409, 4RROW 2612.01686, VGGT 2503.11651, SpatialTrackerV2 2507.12462; Fast Spatial Tracking (CVPR 2026) from the CVF PDF.
+
+Found: two families of one-pass heads on a backbone. Sampled-feature queries with cross-attention into the frame tokens (Fast Spatial Tracking on Pi3: 2.2 ms decoder per frame for 50 tracks; VGGM-Nexus), and D4RT-style queries of 9x9 RGB crop + Fourier(u,v) + time (D4RT, ARROW, Aion, 4RROW), which ARROW finds better than the sampled feature by 1.39 APD (tab:ablation-paper-design). Iterative correlation heads (CoTracker3, LocoTrack, TAPIP3D, SpatialTrackerV2) and dense warp heads (CoWTracker, AllTracker) cost more per point. TAPNext: coordinate classification beats regression, 55.0 against 44.7 AJ. Table in README.md, "Sparse point-track heads".
+
+Not checked: code of every paper; head-only parameters and per-point cost for Fast Spatial Tracking, D4RT, ARROW, Aion, 4RROW; how Fast Spatial Tracking's 2.2 ms scales past 50 tracks; Fast Spatial Tracking's stage count and its Table 3 values (PDF text scrambled); TAPNext++ speed; LocoTrack's iteration figure; Track-On-R and K-Track (ids not found).
