@@ -25,6 +25,8 @@ svg .in{fill:none;stroke:var(--line);stroke-dasharray:4 3}
 svg .a{stroke:currentColor;fill:none;stroke-width:1.4}
 svg .d{stroke-dasharray:5 4}
 svg .df{stroke:#8e44ad;stroke-width:2.4}
+svg .dm{fill:light-dark(#edf3fc,#14202e);stroke:#4a7fc1;stroke-width:1.3}
+svg .fm{fill:light-dark(#fff3e6,#2a1d12);stroke:#d8893a;stroke-width:1.3}
 svg .fr{fill:none;stroke:currentColor;stroke-width:1.3}
 svg .h{fill:var(--hi);stroke:#c9a400}
 svg .ht{fill:#101418}
@@ -45,9 +47,9 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <linearGradient id="depth" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#440154"/><stop offset=".35" stop-color="#3b528b"/><stop offset=".6" stop-color="#21918c"/><stop offset=".8" stop-color="#5ec962"/><stop offset="1" stop-color="#fde725"/></linearGradient>
 <linearGradient id="ray" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f06fa8"/><stop offset=".5" stop-color="#c9b6e8"/><stop offset="1" stop-color="#3f7fd0"/></linearGradient>
 </defs>
-<path d="M205 28 H1232 V275 H375 V542 H205 Z" fill="none" stroke="var(--soft)" stroke-width="1.3"/>
+<path class="dm" d="M205 28 H1232 V275 H375 V542 H205 Z"/>
 <text x="215" y="50" class="t" style="font-size:15px">depth model: the same job as DA3 and Depth Pro 2 below</text>
-<path d="M392 336 H1005 V598 H1240 V764 H682 V598 H392 Z" fill="none" stroke="var(--soft)" stroke-width="1.3"/>
+<path class="fm" d="M392 336 H1005 V598 H1240 V764 H682 V598 H392 Z"/>
 <text x="995" y="360" text-anchor="end" class="t" style="font-size:15px">flow model: what the depth models don't have</text>
 
 
@@ -177,6 +179,8 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <h2>2. Depth Anything 3, a standard depth model <small>(arXiv 2511.10647)</small></h2>
 <figure>
 <svg viewBox="0 0 1500 590" role="img" aria-label="Depth Anything 3: the same frames go through a DINOv2 encoder one frame at a time; its later layers alternate frame and cross-view attention once, not looped. One DPT head gives depth and a ray map per frame; points are depth times ray, and the camera is fitted from the rays. No metric scale and no tracking.">
+<path class="dm" d="M205 28 H1232 V275 H375 V542 H205 Z"/>
+<text x="215" y="50" class="t" style="font-size:15px">depth model</text>
 
 
 <text x="95" y="100" text-anchor="middle" class="t">video frames</text>
@@ -234,6 +238,8 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <h2>3. Depth Pro 2, a video depth model <small>(arXiv 2611.26603)</small></h2>
 <figure>
 <svg viewBox="0 0 1500 590" role="img" aria-label="Depth Pro 2: frames in windows of 16 with 4 overlapping go through a DINOv3 encoder; its first third of blocks see each frame alone, the later blocks alternate frame and cross-view attention, not looped. A DPT head gives inverse depth per frame, made metric with the focal length, which is given or estimated by a small separate ViT. No camera, no scale head, no tracking.">
+<path class="dm" d="M205 28 H1232 V275 H375 V542 H205 Z"/>
+<text x="215" y="50" class="t" style="font-size:15px">depth model</text>
 
 
 <text x="95" y="100" text-anchor="middle" class="t">video frames</text>
@@ -291,9 +297,9 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <h2>4. Our plan <small>(Pi4 up to the lift to 3D, then our object fit in yellow)</small></h2>
 <figure>
 <svg viewBox="0 0 1500 640" role="img" aria-label="Our plan: Pi4 unchanged up to the lift to 3D, with its motion decoder and track head trained by us and frame 0 as the query frame. Then our new part, the object fit, takes each object's frame-0 mask and fits one rigid move per frame to its visible points; that move carries every point of the object, hidden ones too. Out come each object's move per frame and every point's 3D path.">
-<path d="M205 28 H1232 V275 H375 V542 H205 Z" fill="none" stroke="var(--soft)" stroke-width="1.3"/>
+<path class="dm" d="M205 28 H1232 V275 H375 V542 H205 Z"/>
 <text x="215" y="50" class="t" style="font-size:15px">depth model: the same job as DA3 and Depth Pro 2 below</text>
-<path d="M392 330 H1005 V548 H392 Z" fill="none" stroke="var(--soft)" stroke-width="1.3"/>
+<path class="fm" d="M392 330 H1005 V548 H392 Z"/>
 <text x="995" y="360" text-anchor="end" class="t" style="font-size:15px">flow model: what the depth models don't have</text>
 
 
