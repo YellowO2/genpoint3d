@@ -38,6 +38,8 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <body>
 <main>
 <h1>Pi4, DA3, Depth Pro 2 and our plan <small>(one video of 24 frames at 384×384)</small></h1>
+<h2>Side by side <small>left: Pi4 as released; right: our plan (yellow: what we change)</small></h2>
+<div id="sbs" style="display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start"></div>
 <h2>1. Pi4 <small>(arXiv 2611.23144)</small></h2>
 <figure>
 <svg viewBox="0 0 1500 770" role="img" aria-label="Pi4: video frames go through a DINOv3 encoder one frame at a time into patch tokens. A geometry decoder loops a frame-attention block and a cross-view attention block 16 times; point, camera and scale heads give depth and points per frame, a camera per frame and one metric scale. A motion decoder of the same design, reading the geometry, loops 8 times; a track head gives the 2D tracks of every pixel of the query frame in every frame, and these are lifted to 3D by reading each frame's depth at the track.">
@@ -454,6 +456,11 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="906" y="783" class="s">we train it</text>
 </svg>
 </figure>
+<script>
+const figs = document.querySelectorAll("figure");
+const sbs = document.getElementById("sbs");
+for (const f of [figs[0], figs[figs.length - 1]]) sbs.appendChild(f.querySelector("svg").cloneNode(true));
+</script>
 </main>
 </body>
 </html>
