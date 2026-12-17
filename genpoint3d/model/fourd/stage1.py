@@ -5,12 +5,12 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from PIL import Image
 from pi4 import Pi4
 
 from genpoint3d.data.clips import keep_settings, split, stream
 from genpoint3d.evaluate.score import score, transform
-from genpoint3d.external.pi4.score_on_harness import padded, pi4_flows, pi4_size
+from genpoint3d.external.pi4.score_on_harness import padded, pi4_size
+from genpoint3d.model.fourd.flows import measured_flows, read_flows
 from genpoint3d.week14.train.tools.kabsch import kabsch
 
 MIN_POINTS = 16
@@ -53,6 +53,13 @@ def matches(body, a, t, flow, seen, labels, clip, scale):
     return a_world[ok], t_world[ok]
 
 
+def interior(labels):
+    edged = np.pad(labels, ((0, 0), (1, 1), (1, 1)), mode="edge")
+    same = ((edged[:, :-2, 1:-1] == labels) & (edged[:, 2:, 1:-1] == labels)
+            & (edged[:, 1:-1, :-2] == labels) & (edged[:, 1:-1, 2:] == labels))
+    return np.where(same, labels, np.iinfo(labels.dtype).max)
+
+
 def observed(body, t, labels, clip):
     H, W = clip.frames.shape[1:3]
     v, u = np.mgrid[0:H:2 * STRIDE, 0:W:2 * STRIDE].reshape(2, -1)
@@ -61,12 +68,12 @@ def observed(body, t, labels, clip):
     return points[ok]
 
 
-def fitted_to_shape(shape, seen, guess, src, dst):
+def fitted_to_shape(shape, seen, guess):
     pose = guess
     for _ in range(ICP_STEPS):
         distance, nearest = torch.cdist(torch.from_numpy(seen), torch.from_numpy(transform(shape, pose))).min(1)
         close = (distance <= OUTLIER * distance.median().clamp_min(1e-3)).numpy()
-        pose = move(np.concatenate([shape[nearest.numpy()[close]], src]), np.concatenate([seen[close], dst]))
+        pose = move(shape[nearest.numpy()[close]], seen[close])
     return pose
 
 
@@ -79,7 +86,7 @@ def body_poses(body, anchor, T, reference, flows, labels, clip, scale, shape):
         if reference == "shape" and shape is not None:
             seen = observed(body, t, labels, clip)
             if len(seen) >= MIN_POINTS:
-                guess = fitted_to_shape(shape, seen, guess, src, dst)
+                guess = fitted_to_shape(shape, seen, guess)
         poses[t] = guess
         step = poses[t] @ np.linalg.inv(poses[t - 1])
     return np.stack([poses.get(t, np.eye(4)) for t in range(T)])
@@ -96,12 +103,12 @@ def main():
     model = None
     for r in REFERENCES:
         (args.out / r).mkdir(parents=True, exist_ok=True)
-    keep_settings(args.out, f"stage 1: Pi4 (released) flow at max side {args.max_size}, true depth and camera, true masks; "
-                            f"each body's pose by Kabsch on flow matches from its first-seen frame (anchor), or the anchor matches "
-                            f"plus ICP of the seen depth points to the body's true surface (shape), "
+    keep_settings(args.out, f"stage 1: Pi4 (released) flow at max side {args.max_size}, true depth and camera, true masks eroded by one cell; "
+                            f"each body's pose by Kabsch on flow matches from its first-seen frame (anchor), then ICP of the seen depth points "
+                            f"to the body's true surface from that guess (shape), "
                             f"constant speed under {MIN_POINTS} matches; tracking mode")
     for clip, truth in stream(split(args.data, "val")[: args.clips], "true", "tracking"):
-        labels = np.load(args.cache / f"{clip.name}.labels.npy")
+        labels = interior(np.load(args.cache / f"{clip.name}.labels.npy"))
         surface = np.load(args.cache / f"{clip.name}.surface.npy").astype(np.float64)
         true_poses = np.linalg.inv(clip.world_to_cam[0]) @ np.load(args.cache / f"{clip.name}.poses.npy").astype(np.float64)
         T = len(clip.frames)
@@ -113,16 +120,8 @@ def main():
         saved = args.cache / f"{clip.name}.flows{args.max_size}.npz"
         if not saved.exists():
             model = model or Pi4.from_pretrained("yyfz233/Pi4").cuda()
-            video = np.stack([np.asarray(Image.fromarray(f).resize((W, H), Image.Resampling.LANCZOS)) for f in clip.frames])
-            images = torch.from_numpy(video).permute(0, 3, 1, 2).float().div(255).unsqueeze(0).cuda()
-            flows = {}
-            for a, tracks_2d, visibility in pi4_flows(model, images, sorted(set(anchors.values()))):
-                dense = tracks_2d[0].float().cpu().numpy()
-                seen = visibility[0].float().cpu().numpy()
-                for t in range(a + 1, T):
-                    flows[f"{a}_{t}"] = np.stack([dense[t, ..., 0], dense[t, ..., 1], seen[t]]).astype(np.float16)
-            np.savez(saved, **flows)
-        flows = {tuple(map(int, k.split("_"))): (v[:2].transpose(1, 2, 0).astype(np.float32), v[2].astype(np.float32)) for k, v in np.load(saved).items()}
+            np.savez(saved, **measured_flows(model, clip.frames, anchors.values(), args.max_size))
+        flows = read_flows(saved)
         scale = W0 / W
         starts = transform(clip.query_xyz, np.linalg.inv(clip.world_to_cam[0]))
         shapes = {b: transform(surface[b - 1], true_poses[b - 1, anchors[b]]) if b > 0 else None for b in bodies}
