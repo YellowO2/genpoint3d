@@ -38,7 +38,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <body>
 <main>
 <h1>Pi4, DA3, Depth Pro 2 and our plan <small>(one video of 24 frames at 384×384)</small></h1>
-<h2>Our plan, before and after <small>left: before (Pi4's dense track head, every pixel, once per start frame); right: after (a light point head, 256 points per object, all objects in one pass)</small></h2>
+<h2>Our plan, before and after <small>left: before (Pi4's dense track head, every pixel, once per start frame); right: after (a light one-pass point head, as Fast Spatial Tracking: 256 points per object, each in 3D, no depth lift)</small></h2>
 <div id="sbs" style="display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start">
 <svg viewBox="0 0 1500 800" role="img" aria-label="Our plan: Pi4 up to the lift to 3D, with its motion decoder and track head trained by us. Our object fit takes each object's mask and fits one rigid move per frame to its visible points, giving each object's moves and every point's 3D path. Below, each object's mask picks its tokens from the motion decoder; they update one object code per object every frame, and a frozen shape decoder, TRELLIS.2's (picked), turns it into the full shape, back included, compared with the true full mesh from Kubric.">
 <path class="dm" d="M205 28 H1232 V275 H375 V542 H205 Z"/>
@@ -454,7 +454,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 </figure>
 <h2>4. Our plan <small>(proposed: the dense track head swapped for a light point head, all objects in one pass; one code per object gives its full shape; ours in yellow)</small></h2>
 <figure>
-<svg viewBox="0 0 1500 800" role="img" aria-label="Our plan: Pi4 up to the lift to 3D, with its motion decoder trained by us; its dense track head is replaced by a light point head that tracks 256 points per object, sampled from its mask in its first-seen frame, all objects in one pass. Our object fit takes each object's mask and fits one rigid move per frame to its visible points, giving each object's moves and every point's 3D path. Below, each object's mask picks its tokens from the motion decoder; they update one object code per object every frame, and a frozen shape decoder, TRELLIS.2's (picked), turns it into the full shape, back included, compared with the true full mesh from Kubric.">
+<svg viewBox="0 0 1500 800" role="img" aria-label="Our plan: Pi4 up to the lift to 3D, with its motion decoder trained by us; its dense track head is replaced by a light one-pass point head, as Fast Spatial Tracking, that gives each of 256 points per object in 3D in every frame, hidden ones too, so no depth lift is needed, sampled from its mask in its first-seen frame, all objects in one pass. Our object fit takes each object's mask and fits one rigid move per frame to its visible points, giving each object's moves and every point's 3D path. Below, each object's mask picks its tokens from the motion decoder; they update one object code per object every frame, and a frozen shape decoder, TRELLIS.2's (picked), turns it into the full shape, back included, compared with the true full mesh from Kubric.">
 <path class="dm" d="M205 28 H1232 V275 H375 V542 H205 Z"/>
 <text x="215" y="50" class="t" style="font-size:15px">depth model: the same job as DA3 and Depth Pro 2 below</text>
 <path class="fm" d="M392 330 H1005 V548 H392 Z"/>
@@ -537,27 +537,27 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <line class="a" x1="660" y1="440" x2="708" y2="440" marker-end="url(#ar)"/>
 <rect class="h" x="700" y="405" width="150" height="70" rx="6"/>
 <text x="775" y="430" text-anchor="middle" class="t ht">point head</text>
-<text x="775" y="448" text-anchor="middle" class="ht" style="font-size:13px">finds each point</text>
-<text x="775" y="464" text-anchor="middle" class="ht" style="font-size:13px">in every frame</text>
+<text x="775" y="448" text-anchor="middle" class="ht" style="font-size:13px">one pass, as FST:</text>
+<text x="775" y="464" text-anchor="middle" class="ht" style="font-size:13px">each point in 3D</text>
 <line class="a" x1="775" y1="505" x2="775" y2="477" marker-end="url(#ar)"/>
 <text x="775" y="522" text-anchor="middle">256 points per object</text>
-<text x="775" y="538" text-anchor="middle" class="s">from its mask, first-seen frame</text>
+<text x="775" y="538" text-anchor="middle" class="s">first-seen, from its mask</text>
 <line class="a" x1="840" y1="440" x2="878" y2="440" marker-end="url(#ar)"/>
 
 <rect class="b" x="880" y="405" width="110" height="70" rx="3"/>
 <g fill="none" stroke-width="2">
 <path d="M895 460 C915 440 930 450 950 425" stroke="#e6194b"/><path d="M905 468 C925 462 950 470 975 448" stroke="#3cb44b"/><path d="M930 420 C945 432 955 420 978 430" stroke="#4363d8"/>
 </g>
-<text x="935" y="497" text-anchor="middle" class="t">2D tracks</text>
-<text x="935" y="515" text-anchor="middle" class="s">256 points per object,</text>
-<text x="935" y="531" text-anchor="middle" class="s">in every frame</text>
+<text x="935" y="497" text-anchor="middle" class="t">3D tracks</text>
+<text x="935" y="515" text-anchor="middle" class="s">each point,</text>
+<text x="935" y="531" text-anchor="middle" class="s">every frame, hidden too</text>
 <line class="a" x1="990" y1="440" x2="1048" y2="440" marker-end="url(#ar)"/>
 
 <path class="a" d="M1125 268 V408" marker-end="url(#ar)"/>
-<text x="1135" y="340" class="s">depth, camera, scale</text>
+<text x="1135" y="340" class="s">camera, scale</text>
 <rect class="b" x="1050" y="410" width="150" height="60" rx="6"/>
-<text x="1125" y="435" text-anchor="middle" class="t">lift to 3D</text>
-<text x="1125" y="456" text-anchor="middle" class="s">read depth at the track</text>
+<text x="1125" y="435" text-anchor="middle" class="t">to the world</text>
+<text x="1125" y="456" text-anchor="middle" class="s">with Pi4's camera</text>
 <line class="a" x1="1200" y1="440" x2="1248" y2="440" marker-end="url(#ar)"/>
 
 <text x="1360" y="362" text-anchor="middle">object masks</text>
