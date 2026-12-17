@@ -5,11 +5,15 @@ from pathlib import Path
 import numpy as np
 import torch
 from PIL import Image
+from pi4 import Pi4
+from pi4.models.layers import patch_positions
 
 from genpoint3d.data.clips import MODES, is_tapvid3d, keep_settings, settings_of, split, stream
 from genpoint3d.evaluate.score import score, summary, table, transform
+from genpoint3d.model.fourd.fit import rigid_tracks
 
 VISIBLE = 0.5
+VARIANTS = ("raw", "rigid")
 
 
 def pi4_size(height, width, max_size):
@@ -34,6 +38,25 @@ def held(tracks):
     return np.take_along_axis(tracks, np.where(last >= 0, last, next_valid)[..., None], 0)
 
 
+@torch.inference_mode()
+def pi4_tracks(model, images, query_frames):
+    B, T, _, H, W = images.shape
+    geometry = model(images)
+    mean = images.new_tensor((0.485, 0.456, 0.406)).reshape(1, 1, 3, 1, 1)
+    deviation = images.new_tensor((0.229, 0.224, 0.225)).reshape(1, 1, 3, 1, 1)
+    normalized = (images - mean) / deviation
+    positions = patch_positions(B * T, H // 16, W // 16, images.device)
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        tokens, initial = model.geometry_decoder(model.encoder(normalized.flatten(0, 1)), positions, B, T)
+        motion = model.motion_decoder(initial, tokens, positions, B, T)[:, 5:]
+    del tokens, initial
+    for t in query_frames:
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            tracks, visibility, _ = model.tracker(motion, normalized, torch.tensor([t], device=images.device))
+        yield t, geometry, model.lift_tracks(tracks, geometry["local_points"], geometry["camera_poses"],
+                                             geometry["metric_scale"]), visibility.sigmoid()
+
+
 def pi4_prediction(model, clip, max_size):
     given = len(clip.frames)
     H0, W0 = clip.frames.shape[1:3]
@@ -42,20 +65,26 @@ def pi4_prediction(model, clip, max_size):
     images = torch.from_numpy(video).permute(0, 3, 1, 2).float().div(255).unsqueeze(0).cuda()
     px = torch.from_numpy(np.floor(clip.query_xy * [W / W0, H / H0]).astype(np.int64)).cuda()
     tracks = np.empty((given, len(clip.query_t), 3))
-    visible = np.empty((given, len(clip.query_t)), bool)
-    cameras = None
-    for t in np.unique(clip.query_t):
-        out = model(images, query_frame=int(t))
-        w2c = metric_world_to_cam(out["camera_poses"][0].double().cpu().numpy(), out["metric_scale"][0].item())
-        cameras = w2c if cameras is None else cameras
+    probability = np.empty((given, len(clip.query_t)))
+    for t, geometry, tracks_3d, visibility in pi4_tracks(model, images, np.unique(clip.query_t).tolist()):
+        cameras = metric_world_to_cam(geometry["camera_poses"][0].double().cpu().numpy(), geometry["metric_scale"][0].item())
         q = np.nonzero(clip.query_t == t)[0]
         u, v = px[q, 0], px[q, 1]
-        world = out["tracks_3d"][0][:, v, u].double().cpu().numpy()
-        tracks[:, q] = transform(world, w2c[0])
-        visible[:, q] = (out["visibility"][0][:, v, u].float().cpu().numpy() >= VISIBLE) & np.isfinite(world).all(-1)
-    tracks = held(tracks)
-    return (np.concatenate([tracks, np.repeat(tracks[-1:], clip.length - given, 0)]),
-            np.concatenate([visible, np.zeros((clip.length - given, visible.shape[1]), bool)]), cameras)
+        tracks[:, q] = transform(tracks_3d[0][:, v, u].double().cpu().numpy(), cameras[0])
+        probability[:, q] = visibility[0][:, v, u].float().cpu().numpy()
+    probability *= np.isfinite(tracks).all(-1)
+    return held(tracks), probability, cameras
+
+
+def rigid_fit(tracks, probability, clip, truth):
+    f = lambda x: torch.from_numpy(np.ascontiguousarray(x)).cuda()
+    return rigid_tracks(f(tracks), f(probability), f(clip.query_t), f(truth.segment[truth.points])).cpu().numpy()
+
+
+def padded(tracks, visible, length):
+    extra = length - len(tracks)
+    return (np.concatenate([tracks, np.repeat(tracks[-1:], extra, 0)]),
+            np.concatenate([visible, np.zeros((extra, visible.shape[1]), bool)]))
 
 
 def main():
@@ -73,24 +102,26 @@ def main():
     p.add_argument("--max-size", type=int, default=512)
     args = p.parse_args()
     if args.merge:
-        per = [json.loads(f.read_text()) for f in sorted(args.out.glob("*.json"))]
-        print(len(per), "clips,", settings_of(args.out))
-        print(table({"Pi4": summary(per)}))
+        per = {v: [json.loads(f.read_text()) for f in sorted((args.out / v).glob("*.json"))] for v in VARIANTS}
+        print({v: len(p) for v, p in per.items()}, "clips,", settings_of(args.out))
+        print(table({f"Pi4 {v}": summary(p) for v, p in per.items() if p}))
         return
-    from pi4 import Pi4
-
     model = Pi4.from_pretrained(args.weights).cuda()
-    args.out.mkdir(parents=True, exist_ok=True)
+    for v in VARIANTS:
+        (args.out / v).mkdir(parents=True, exist_ok=True)
     keep_settings(args.out, f"Pi4's own depth and camera at max side {args.max_size}, scored as estimated inputs, "
                             f"{args.mode} mode, official {args.official}")
     paths = split(args.data, args.split)[: args.clips][args.shard :: args.shards]
     loaded = "estimated" if is_tapvid3d(paths[0]) else "true"
     for clip, truth in stream(paths, loaded, args.mode):
-        pred, visible, cameras = pi4_prediction(model, clip, args.max_size)
-        np.savez(args.out / f"{clip.name}.npz", tracks=pred, visible=visible, world_to_cam=cameras)
-        s = score(pred, visible, cameras, truth, "estimated", args.official)
-        (args.out / f"{clip.name}.json").write_text(json.dumps(s))
-        print(clip.name, {k: round(v, 3) for k, v in s.items() if not k.endswith("_n")}, flush=True)
+        tracks, probability, cameras = pi4_prediction(model, clip, args.max_size)
+        variants = {"raw": tracks, "rigid": rigid_fit(tracks, probability, clip, truth)} if truth.segment is not None else {"raw": tracks}
+        for v, fitted in variants.items():
+            pred, visible = padded(fitted, probability >= VISIBLE, clip.length)
+            np.savez(args.out / v / f"{clip.name}.npz", tracks=pred, visible=visible, world_to_cam=cameras)
+            s = score(pred, visible, cameras, truth, "estimated", args.official)
+            (args.out / v / f"{clip.name}.json").write_text(json.dumps(s))
+            print(clip.name, v, {k: round(x, 3) for k, x in s.items() if not k.endswith("_n")}, flush=True)
 
 
 if __name__ == "__main__":
