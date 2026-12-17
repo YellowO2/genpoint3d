@@ -294,9 +294,9 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="590" y="633" class="s">across all frames</text>
 </svg>
 </figure>
-<h2>4. Our plan <small>(Pi4 with its flow kept; one code per object gives its full shape, and the fit matches the tracks to that shape for its pose; ours in yellow)</small></h2>
+<h2>4. Our plan <small>(proposed: the dense track head swapped for a light point head, all objects in one pass; one code per object gives its full shape; ours in yellow)</small></h2>
 <figure>
-<svg viewBox="0 0 1500 800" role="img" aria-label="Our plan: Pi4 up to the lift to 3D, with its motion decoder and track head trained by us. Our object fit takes each object's mask and fits one rigid move per frame to its visible points, giving each object's moves and every point's 3D path. Below, each object's mask picks its tokens from the motion decoder; they update one object code per object every frame, and a frozen shape decoder, TRELLIS.2's (picked), turns it into the full shape, back included, compared with the true full mesh from Kubric.">
+<svg viewBox="0 0 1500 800" role="img" aria-label="Our plan: Pi4 up to the lift to 3D, with its motion decoder trained by us; its dense track head is replaced by a light point head that tracks 256 points per object, sampled from its mask in its first-seen frame, all objects in one pass. Our object fit takes each object's mask and fits one rigid move per frame to its visible points, giving each object's moves and every point's 3D path. Below, each object's mask picks its tokens from the motion decoder; they update one object code per object every frame, and a frozen shape decoder, TRELLIS.2's (picked), turns it into the full shape, back included, compared with the true full mesh from Kubric.">
 <path class="dm" d="M205 28 H1232 V275 H375 V542 H205 Z"/>
 <text x="215" y="50" class="t" style="font-size:15px">depth model: the same job as DA3 and Depth Pro 2 below</text>
 <path class="fm" d="M392 330 H1005 V548 H392 Z"/>
@@ -377,11 +377,13 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="530" y="510" text-anchor="middle" class="s">the same two blocks, looped</text>
 
 <line class="a" x1="660" y1="440" x2="708" y2="440" marker-end="url(#ar)"/>
-<rect class="b" x="710" y="420" width="130" height="40" rx="6"/>
-<text x="775" y="445" text-anchor="middle" class="t">track head</text>
-<rect class="tag" x="796" y="410" width="58" height="20" rx="10"/><text x="825" y="424" text-anchor="middle" class="tagt">trained</text>
-<line class="a" x1="775" y1="505" x2="775" y2="462" marker-end="url(#ar)"/>
-<text x="775" y="522" text-anchor="middle">first-seen frame</text>
+<rect class="h" x="700" y="405" width="150" height="70" rx="6"/>
+<text x="775" y="430" text-anchor="middle" class="t ht">point head</text>
+<text x="775" y="448" text-anchor="middle" class="ht" style="font-size:13px">finds each point</text>
+<text x="775" y="464" text-anchor="middle" class="ht" style="font-size:13px">in every frame</text>
+<line class="a" x1="775" y1="505" x2="775" y2="477" marker-end="url(#ar)"/>
+<text x="775" y="522" text-anchor="middle">256 points per object</text>
+<text x="775" y="538" text-anchor="middle" class="s">from its mask, first-seen frame</text>
 <line class="a" x1="840" y1="440" x2="878" y2="440" marker-end="url(#ar)"/>
 
 <rect class="b" x="880" y="405" width="110" height="70" rx="3"/>
@@ -389,7 +391,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <path d="M895 460 C915 440 930 450 950 425" stroke="#e6194b"/><path d="M905 468 C925 462 950 470 975 448" stroke="#3cb44b"/><path d="M930 420 C945 432 955 420 978 430" stroke="#4363d8"/>
 </g>
 <text x="935" y="497" text-anchor="middle" class="t">2D tracks</text>
-<text x="935" y="515" text-anchor="middle" class="s">every pixel of the object,</text>
+<text x="935" y="515" text-anchor="middle" class="s">256 points per object,</text>
 <text x="935" y="531" text-anchor="middle" class="s">in every frame</text>
 <line class="a" x1="990" y1="440" x2="1048" y2="440" marker-end="url(#ar)"/>
 
