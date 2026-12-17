@@ -957,3 +957,7 @@ Three sonnet readers in parallel: slots to 3D on MOVi (OSRT, DORSal, SlotLifter,
 ## 18 Dec 2026: which shape autoencoder holds each object's code
 
 Three sonnet readers (vecset, sparse voxel, newest), TeX via arxiv.org/src: Hunyuan3D 2 recon table, Dora table_compare, 3DShape2VecSet, TRELLIS, TRELLIS.2 Tab 1 and ablation (checked by me), Direct3D-S2, SAM 3D Objects, LoG3D, ShapeGen, LiTo. Hunyuan3D-2mini configs and TripoSG README read directly. TripoSG arXiv source download truncated. Not read: Sparc3D, UniLat3D, Ultra3D, TripoSF, LaGeM, COD-VAE, FlashVDM, Step1X-3D, Hunyuan3D 2.5/3.
+
+## 18 Dec 2026: shape VAEs not read before (follow-up)
+
+Three sonnet readers, TeX: Sparc3D, TripoSF, Ultra3D, UniLat3D, Step1X-3D, Hunyuan3D 2.5, LaGeM, COD-VAE, ZipTok3D, LoST (2603.17995, partly), variable-length 3D compression (2611.21802, not read). ZipTok3D table and COD-VAE README checked by me. Not opened: OAT 2504.02817, VAT 2412.02202, Hunyuan3D-Buffalo beyond a grep.

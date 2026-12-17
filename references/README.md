@@ -192,7 +192,17 @@ Ranked by size and speed first, among those still near the top. Code size is tok
 - Hunyuan3D 2 (2501.12202) sections/method/geometry.tex: "the specific latent token of our ShapeVAE in the sequence does not correspond to a fixed location in the 3D grid". 2mini sizes are from its Hugging Face configs (num_latents 512, embed_dim 64) and card ("a 0.6B shape generator").
 - Dora (2412.17808) table_compare.tex: 256 codes lose detail on complex shapes, L4 CD x1e4 24.527 against 5.265 at 1280.
 - No vecset decode time read: it queries an occupancy grid (2mini default octree_resolution 380), far slower than TRELLIS.2's 0.077 s. FlashVDM (Hunyuan's fast decoder) not read.
-- Not read: Sparc3D, UniLat3D, Ultra3D, TripoSF, LaGeM, COD-VAE, Step1X-3D, Hunyuan3D 2.5/3, 1D shape tokenizers of 32 to 256 tokens. No pose-carrying shape latent found.
+- Checked 18 Dec, TeX: none of these has released weights and beats Hunyuan3D-2.1, TripoSG and TRELLIS.2 in a table that compares them.
+  - TripoSF (2503.21732): MIT VAE weights, sparse 256^3 x 8. LoG3D's table has CD x1e5 0.07 against Hunyuan3D-2.1 0.54, but at 1024^3 against 256^3. TRELLIS.2 Tab 1 has SparseFlex 512 at 56K tokens, MD 1.303 against TRELLIS.2 512's 0.0323.
+  - Sparc3D (2505.14521): no weights. Its tab:vae_compare is against TRELLIS, Craftsman, Dora and XCube only.
+  - Ultra3D (2507.17745): reuses the Sparc3D and Hunyuan3D 2 VAEs. No weights.
+  - UniLat3D (2509.25079): MIT weights, 16^3 x 8. tb:ablation_vae compares rendered PSNR against TRELLIS only (Mesh 32.35 against 31.91).
+  - Step1X-3D (2505.07747): Apache weights, vecset 2048 x 64. "we scale the latent set size to 2048". No VAE recon table.
+  - Hunyuan3D 2.5 (2506.16504): VAE comparison commented out of the TeX, no shape weights. No Hunyuan3D 3.0 paper found.
+  - LaGeM (2410.01295): MIT, compared only with VecSet on ShapeNet.
+  - COD-VAE (2503.08737): 64 x 32. table:objaverse has "Ours (M=64)" IoU 79.9 CD 0.046 against VecSet M=1024 79.8 0.051. README: "Currently, we provide the weights of VAE trained on Shapenet."
+  - ZipTok3D (2609.01740): 1 to 4 tokens match COD-VAE 64 in tab:reconstruction-main (TRELLIS data, 4 tok: IoU 75.31, CD 0.0166, F1 95.92; COD-VAE 64: 75.75, 0.0168, 95.98). Code only, no checkpoint.
+  - None compares against Hunyuan3D-2.1, TripoSG or TRELLIS.2.
 
 ## Physics: engines, learned physics, fitting through an engine
 
