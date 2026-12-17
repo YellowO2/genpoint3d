@@ -927,3 +927,12 @@ Not checked: COG4D V2X-Real and protocol appendix; VPT and StreamST-WM beyond ab
 
 - Read: Pi4 (2611.23144) TeX, tables/geometry_results.tex and sections; Depth Pro 2 Tables 1, 13; DA3 Tables 2, 3, 8 and README; VGGT-Omega README memory table and Sec 4.1; Pi3 README licence; VGGT-mu (2611.36151) Tables 1, 2.
 - Searched for small multi-frame models from June 2026 on: only VGGT-mu (camera only), X-Lens (2607.12993, 0.04B, fisheye multi-view metric depth, no video depth) and PVGT (2612.03790, adds to VGGT-Omega). DVLT (Deja View, 117M) is in Pi4's Table 2 (video depth Sintel 0.211, Bonn 0.045, KITTI 0.060); its weights and licence not checked.
+
+## 17 Dec 2026: papers that already do our idea
+
+Question: which papers take a pretrained multi-frame geometry backbone and train it to output a connected 4D scene (each pixel at every time), then objects with a rigid move per frame, then bodies for a physics engine; how close is each.
+
+- Read: 4RC (2602.10094) HTML v2 Sec 3, 4, Tables 1, 5, 7, App A.1 and README, through a Sonnet agent; Pi4 (2611.23144) TeX method, limitations and tables/tracking_evaluation_results.tex. Summaries rewritten: 4rc/, pi4/.
+- Searched: arXiv API by date (rigid motion feed-forward 4D, object-centric 4D, instance 4D, SE(3) per object, dynamic VGGT fine-tune, video to physics feed-forward, simulation-ready from video), abstracts only.
+- New: Flow4RT (2611.40995, rigidity-weighted closed-form fit, WorldTrack), PhysVerse (2612.04049, feed-forward material maps into MPM, soft bodies). Seen: Ani4D (2612.06393, one rigged asset, LBS), Gen4P (2610.22371, video generator backbone), Lucida (2608.30821, per video).
+- Not found: a learned model on a pretrained 4D backbone that outputs rigid bodies with mass, shape and contacts for an engine; a model that outputs per-object rigid moves without boxes and also scores hidden points.
