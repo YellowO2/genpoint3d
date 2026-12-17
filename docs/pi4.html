@@ -36,16 +36,6 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <body>
 <main>
 <h1>Pi4, DA3, Depth Pro 2 and our plan <small>(one video of 24 frames at 384×384)</small></h1>
-<figure>
-<svg viewBox="0 0 1500 44" role="img" aria-label="Three column headings shared by all rows: 1 look at each frame, over the encoders; 2 compare all frames, over the decoders; 3 write depth and camera, over the heads.">
-<text x="265" y="22" text-anchor="middle" class="t">1 look at each frame</text>
-<line x1="200" y1="34" x2="340" y2="34" stroke="var(--soft)"/>
-<text x="530" y="22" text-anchor="middle" class="t">2 compare all frames</text>
-<line x1="400" y1="34" x2="660" y2="34" stroke="var(--soft)"/>
-<text x="775" y="22" text-anchor="middle" class="t">3 write depth and camera</text>
-<line x1="700" y1="34" x2="850" y2="34" stroke="var(--soft)"/>
-</svg>
-</figure>
 <h2>1. Pi4 <small>(arXiv 2611.23144)</small></h2>
 <figure>
 <svg viewBox="0 0 1500 770" role="img" aria-label="Pi4: video frames go through a DINOv3 encoder one frame at a time into patch tokens. A geometry decoder loops a frame-attention block and a cross-view attention block 16 times; point, camera and scale heads give depth and points per frame, a camera per frame and one metric scale. A motion decoder of the same design, reading the geometry, loops 8 times; a track head gives the 2D tracks of every pixel of the query frame in every frame, and these are lifted to 3D by reading each frame's depth at the track.">
@@ -55,6 +45,11 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <linearGradient id="depth" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#440154"/><stop offset=".35" stop-color="#3b528b"/><stop offset=".6" stop-color="#21918c"/><stop offset=".8" stop-color="#5ec962"/><stop offset="1" stop-color="#fde725"/></linearGradient>
 <linearGradient id="ray" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f06fa8"/><stop offset=".5" stop-color="#c9b6e8"/><stop offset="1" stop-color="#3f7fd0"/></linearGradient>
 </defs>
+<path d="M205 28 H1232 V275 H375 V542 H205 Z" fill="none" stroke="var(--soft)" stroke-width="1.3"/>
+<text x="215" y="50" class="t" style="font-size:15px">depth model: the same job as DA3 and Depth Pro 2 below</text>
+<path d="M392 336 H1005 V598 H1240 V764 H682 V598 H392 Z" fill="none" stroke="var(--soft)" stroke-width="1.3"/>
+<text x="995" y="360" text-anchor="end" class="t" style="font-size:15px">flow model: what the depth models don't have</text>
+
 
 <text x="95" y="100" text-anchor="middle" class="t">video frames</text>
 <image x="20" y="116" width="150" height="84" href="data:image/jpeg;base64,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"/><rect x="20" y="116" width="150" height="84" fill="none" stroke="var(--line)"/>
@@ -157,10 +152,10 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="1310" y="497" text-anchor="middle" class="t">3D tracks</text>
 <text x="1310" y="515" text-anchor="middle" class="s">in the world, metric</text>
 
-<rect class="b" x="400" y="560" width="22" height="16" rx="3"/>
-<text x="430" y="573" class="s">within each frame</text>
-<rect class="x" x="560" y="560" width="22" height="16" rx="3"/>
-<text x="590" y="573" class="s">across all frames</text>
+<rect class="b" x="215" y="745" width="22" height="16" rx="3"/>
+<text x="245" y="758" class="s">within each frame</text>
+<rect class="x" x="375" y="745" width="22" height="16" rx="3"/>
+<text x="405" y="758" class="s">across all frames</text>
 <line x1="725" y1="460" x2="725" y2="608" stroke="var(--soft)" stroke-dasharray="3 3"/>
 <rect class="in" x="690" y="608" width="540" height="146" rx="10"/>
 <text x="706" y="634" class="t" style="font-size:14px">inside the track head: WAFT, a flow model</text>
@@ -296,6 +291,11 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <h2>4. Our plan <small>(Pi4 up to the lift to 3D, then our object fit in yellow)</small></h2>
 <figure>
 <svg viewBox="0 0 1500 640" role="img" aria-label="Our plan: Pi4 unchanged up to the lift to 3D, with its motion decoder and track head trained by us and frame 0 as the query frame. Then our new part, the object fit, takes each object's frame-0 mask and fits one rigid move per frame to its visible points; that move carries every point of the object, hidden ones too. Out come each object's move per frame and every point's 3D path.">
+<path d="M205 28 H1232 V275 H375 V542 H205 Z" fill="none" stroke="var(--soft)" stroke-width="1.3"/>
+<text x="215" y="50" class="t" style="font-size:15px">depth model: the same job as DA3 and Depth Pro 2 below</text>
+<path d="M392 330 H1005 V548 H392 Z" fill="none" stroke="var(--soft)" stroke-width="1.3"/>
+<text x="995" y="360" text-anchor="end" class="t" style="font-size:15px">flow model: what the depth models don't have</text>
+
 
 
 <text x="95" y="100" text-anchor="middle" class="t">video frames</text>
@@ -361,7 +361,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 
 <rect class="b" x="400" y="350" width="260" height="180" rx="12"/>
 <text x="530" y="378" text-anchor="middle" class="t">Motion decoder</text>
-<rect class="tag" x="616" y="340" width="58" height="20" rx="10"/><text x="645" y="354" text-anchor="middle" class="tagt">trained</text>
+<rect class="tag" x="598" y="364" width="58" height="20" rx="10"/><text x="627" y="378" text-anchor="middle" class="tagt">trained</text>
 <rect class="b" x="425" y="395" width="180" height="34" rx="5"/>
 <text x="515" y="417" text-anchor="middle">frame attention</text>
 <rect class="x" x="425" y="443" width="180" height="34" rx="5"/>
