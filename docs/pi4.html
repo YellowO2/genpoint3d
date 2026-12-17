@@ -454,7 +454,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 </figure>
 <h2>4. Our plan <small>(proposed: the dense track head swapped for a light point head, all objects in one pass; one code per object gives its full shape; ours in yellow)</small></h2>
 <figure>
-<svg viewBox="0 0 1500 800" role="img" aria-label="Our plan: Pi4 up to the lift to 3D, with its motion decoder trained by us; its dense track head is replaced by a light one-pass point head, as Fast Spatial Tracking, that gives each of 256 points per object in 3D in every frame, hidden ones too, so no depth lift is needed, sampled from its mask in its first-seen frame, all objects in one pass. Our object fit takes each object's mask and fits one rigid move per frame to its visible points, giving each object's moves and every point's 3D path. Below, each object's mask picks its tokens from the motion decoder; they update one object code per object every frame, and a frozen shape decoder, TRELLIS.2's (picked), turns it into the full shape, back included, compared with the true full mesh from Kubric.">
+<svg viewBox="0 0 1500 960" role="img" aria-label="Our plan: Pi4 up to the lift to 3D, with its motion decoder trained by us; its dense track head is replaced by a light one-pass point head, as Fast Spatial Tracking, that gives each of 256 points per object in 3D in every frame, hidden ones too, so no depth lift is needed, sampled from its mask in its first-seen frame, all objects in one pass. Our object fit takes each object's mask and fits one rigid move per frame to its visible points, giving each object's moves and every point's 3D path. Below, each object's mask picks its tokens from the motion decoder; they update one object code per object every frame, and a frozen shape decoder, TRELLIS.2's (picked), turns it into the full shape, back included, compared with the true full mesh from Kubric.">
 <path class="dm" d="M205 28 H1232 V275 H375 V542 H205 Z"/>
 <text x="215" y="50" class="t" style="font-size:15px">depth model: the same job as DA3 and Depth Pro 2 below</text>
 <path class="fm" d="M392 330 H1005 V548 H392 Z"/>
@@ -610,6 +610,24 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="750" y="783" class="s">new, ours</text>
 <rect class="tag" x="840" y="768" width="58" height="20" rx="10"/><text x="869" y="782" text-anchor="middle" class="tagt">trained</text>
 <text x="906" y="783" class="s">we train it</text>
+<circle cx="700" cy="405" r="13" fill="#e6194b"/><text x="700" y="410" text-anchor="middle" class="tagt" style="font-size:14px">1</text><circle cx="1250" cy="400" r="13" fill="#e6194b"/><text x="1250" y="405" text-anchor="middle" class="tagt" style="font-size:14px">2</text><circle cx="830" cy="602" r="13" fill="#e6194b"/><text x="830" y="607" text-anchor="middle" class="tagt" style="font-size:14px">3</text><circle cx="1360" cy="560" r="13" fill="#e6194b"/><text x="1360" y="565" text-anchor="middle" class="tagt" style="font-size:14px">4</text>
+<text x="20" y="835" class="t" style="font-size:18px">Build order</text>
+<circle cx="33" cy="868" r="13" fill="#e6194b"/><text x="33" y="873" text-anchor="middle" class="tagt" style="font-size:14px">1</text>
+<text x="54" y="873" class="t">point head</text>
+<text x="54" y="893" class="s">256 points per object, each in 3D</text>
+<text x="54" y="911" class="s">check: one clip, near the true tracks, faster than Pi4's</text>
+<circle cx="403" cy="868" r="13" fill="#e6194b"/><text x="403" y="873" text-anchor="middle" class="tagt" style="font-size:14px">2</text>
+<text x="424" y="873" class="t">object fit</text>
+<text x="424" y="893" class="s">each object's pose from its points</text>
+<text x="424" y="911" class="s">check: against the true pose</text>
+<circle cx="773" cy="868" r="13" fill="#e6194b"/><text x="773" y="873" text-anchor="middle" class="tagt" style="font-size:14px">3</text>
+<text x="794" y="873" class="t">object code + TRELLIS.2 decoder</text>
+<text x="794" y="893" class="s">each object's full shape, back included</text>
+<text x="794" y="911" class="s">check: against the true full mesh</text>
+<circle cx="1143" cy="868" r="13" fill="#e6194b"/><text x="1143" y="873" text-anchor="middle" class="tagt" style="font-size:14px">4</text>
+<text x="1164" y="873" class="t">fit to the full shape</text>
+<text x="1164" y="893" class="s">the pose holds when it turns or hides</text>
+<text x="1164" y="911" class="s">check: the hidden-points score</text>
 </svg>
 </figure>
 <script>
