@@ -17,9 +17,10 @@ MIN_POINTS = 16
 STRIDE = 2
 VISIBLE = 0.5
 DEPTH_SLACK = 1.03
-REFERENCES = {"true": ("anchor", "shape"), "estimated": ("anchor",)}
+REFERENCES = {"true": ("anchor", "shape", "two_starts", "joint", "oracle", "true_seen"), "estimated": ("anchor",)}
 ICP_STEPS = 10
 OUTLIER = 3.0
+ORACLE_GAP = 0.05
 DRIFT_FRAMES = (1, 6, 12, 23)
 
 
@@ -29,8 +30,9 @@ def lift(xy, t, clip):
     return transform(cam, np.linalg.inv(clip.world_to_cam[t])), np.isfinite(z) & (z > 0)
 
 
-def move(src, dst):
-    R, ms, md, _ = kabsch(torch.ones(1, len(src), dtype=torch.float64), torch.from_numpy(src)[None], torch.from_numpy(dst)[None])
+def move(src, dst, weight=None):
+    weight = torch.ones(1, len(src), dtype=torch.float64) if weight is None else torch.from_numpy(weight)[None]
+    R, ms, md, _ = kabsch(weight, torch.from_numpy(src)[None], torch.from_numpy(dst)[None])
     out = np.eye(4)
     out[:3, :3] = R[0].numpy()
     out[:3, 3] = md[0].numpy() - out[:3, :3] @ ms[0].numpy()
@@ -77,16 +79,57 @@ def fitted_to_shape(shape, seen, guess):
     return pose
 
 
-def body_poses(body, anchor, T, reference, flows, labels, clip, scale, shape):
+def shape_gap(shape, seen, pose):
+    return torch.cdist(torch.from_numpy(seen), torch.from_numpy(transform(shape, pose))).min(1)
+
+
+def solved_jointly(shape, seen, src, dst, guess, seen_weight, flow_weight):
+    pose = guess
+    for _ in range(ICP_STEPS):
+        distance, nearest = shape_gap(shape, seen, pose)
+        w_seen = seen_weight(distance.numpy())
+        w_flow = flow_weight(np.linalg.norm(transform(src, pose) - dst, axis=1))
+        w = np.concatenate([w_seen / max(w_seen.sum(), 1e-9), w_flow / max(w_flow.sum(), 1e-9)])
+        if w.sum() == 0:
+            return pose
+        pose = move(np.concatenate([shape[nearest.numpy()], src]), np.concatenate([seen, dst]), w)
+    return pose
+
+
+def huber(residual):
+    c = OUTLIER * max(np.median(residual), 1e-3) if len(residual) else 1.0
+    return np.minimum(1.0, c / np.maximum(residual, 1e-9))
+
+
+def corrected(reference, shape, seen, src, dst, guess, motion):
+    if reference == "shape":
+        return fitted_to_shape(shape, seen, guess)
+    if reference == "two_starts":
+        fits = [fitted_to_shape(shape, seen, g) for g in guess]
+        return min(fits, key=lambda pose: float(shape_gap(shape, seen, pose).values.median()))
+    start = fitted_to_shape(shape, seen, guess)
+    if reference == "joint":
+        return solved_jointly(shape, seen, src, dst, start, huber, huber)
+    radius = np.linalg.norm(shape - shape.mean(0), axis=1).max()
+    inside = (shape_gap(shape, seen, motion).values.numpy() < ORACLE_GAP * radius).astype(np.float64)
+    agrees = (np.linalg.norm(transform(src, motion) - dst, axis=1) < ORACLE_GAP * radius).astype(np.float64)
+    return solved_jointly(shape, seen, src, dst, start, lambda _: inside, lambda _: agrees)
+
+
+def body_poses(body, anchor, T, reference, flows, labels, clip, scale, shape, motions):
     poses = {anchor: np.eye(4)}
     step = np.eye(4)
     for t in range(anchor + 1, T):
         src, dst = matches(body, anchor, t, *flows[(anchor, t)], labels, clip, scale)
-        guess = move(src, dst) if len(src) >= MIN_POINTS else step @ poses[t - 1]
-        if reference == "shape" and shape is not None:
+        coasting = step @ poses[t - 1]
+        guess = move(src, dst) if len(src) >= MIN_POINTS else coasting
+        if reference != "anchor":
             seen = observed(body, t, labels, clip)
-            if len(seen) >= MIN_POINTS:
-                guess = fitted_to_shape(shape, seen, guess)
+            if reference == "true_seen":
+                guess = motions[t] if len(seen) >= MIN_POINTS else coasting
+            elif shape is not None and len(seen) >= MIN_POINTS:
+                start = (guess, coasting) if reference == "two_starts" else guess
+                guess = corrected(reference, shape, seen, src, dst, start, motions[t])
         poses[t] = guess
         step = poses[t] @ np.linalg.inv(poses[t - 1])
     return np.stack([poses.get(t, np.eye(4)) for t in range(T)])
@@ -106,7 +149,7 @@ def main():
         (args.out / r).mkdir(parents=True, exist_ok=True)
     keep_settings(args.out, f"stage 1: Pi4 (released) flow at max side {args.max_size}, {args.inputs} depth and camera, true masks eroded by one cell; "
                             f"each body's pose by Kabsch on flow matches from its first-seen frame (anchor), then ICP of the seen depth points "
-                            f"to the body's true surface from that guess (shape), "
+                            f"to the body's true surface from that guess (shape), or from that guess and constant speed, closer fit kept (two_starts), then a joint solve of depth and flow pairs, each kind weighted equally, Huber at 3x median (joint), or with weights 1 where the true pose puts the pair within {ORACLE_GAP} radius (oracle); true_seen is the true pose whenever {MIN_POINTS} depth points are seen, "
                             f"constant speed under {MIN_POINTS} matches; tracking mode")
     for clip, truth in stream(split(args.data, "val")[: args.clips], args.inputs, "tracking"):
         labels = interior(np.load(args.cache / f"{clip.name}.labels.npy"))
@@ -126,8 +169,9 @@ def main():
         scale = W0 / W
         starts = transform(clip.query_xyz, np.linalg.inv(clip.world_to_cam[0]))
         shapes = {b: transform(surface[b - 1], true_poses[b - 1, anchors[b]]) if b > 0 else None for b in bodies}
+        motions = {b: true_poses[b - 1] @ np.linalg.inv(true_poses[b - 1, anchors[b]]) if b > 0 else np.broadcast_to(np.eye(4), (T, 4, 4)) for b in bodies}
         for r in REFERENCES[args.inputs]:
-            poses = {b: body_poses(b, anchors[b], T, r, flows, labels, clip, scale, shapes[b]) for b in bodies}
+            poses = {b: body_poses(b, anchors[b], T, r, flows, labels, clip, scale, shapes[b], motions[b]) for b in bodies}
             world = np.empty((T, len(body), 3))
             for b in bodies:
                 n = body == b
