@@ -16,6 +16,8 @@ from genpoint3d.data.kubric_models import FLIP
 OBJECT_HEIGHT = 0.05
 SCENE_RADIUS = 10.0
 EDGE_PX = 3
+MOVING_M = 0.05
+MIN_MOVING_POINT_FRAMES = 100
 PICTURE_CLIPS = ("000000", "000001", "000002")
 MODELS = Path("~/models").expanduser()
 
@@ -178,8 +180,8 @@ def pi4_runner():
             out = model(images)
         points = out["local_points"][0].float().cpu().numpy()
         focal = pinhole_focal(points, h, w) * W / w
-        centres = out["camera_poses"][0].double().cpu().numpy()[:, :3, 3]
-        return {"pi4_512": resize(points[..., 2], H, W)}, {"own_focal_over_true": focal / ((fx + fy) / 2), "centres": centres}
+        cam_to_world = out["camera_poses"][0].double().cpu().numpy()
+        return {"pi4_512": resize(points[..., 2], H, W)}, {"own_focal_over_true": focal / ((fx + fy) / 2), "cam_to_world": cam_to_world}
     return run
 
 
@@ -214,8 +216,8 @@ def arrow_runner(stride):
             raise ValueError(f"ARROW pose fit failed on {(~poses.valid).sum()} frames")
         K = poses.intrinsics[0].double().numpy()
         focal = np.nanmean(K[:, 0, 0] * W / w + K[:, 1, 1] * H / h) / 2
-        centres = poses.camera_to_reference[0].double().numpy()[:, :3, 3]
-        return {f"arrow_504_stride{stride}": strided_resize(depth, stride, (h, w), H, W)}, {"own_focal_over_true": focal / ((fx + fy) / 2), "centres": centres}
+        cam_to_world = poses.camera_to_reference[0].double().numpy()
+        return {f"arrow_504_stride{stride}": strided_resize(depth, stride, (h, w), H, W)}, {"own_focal_over_true": focal / ((fx + fy) / 2), "cam_to_world": cam_to_world}
     return run
 
 
@@ -240,9 +242,8 @@ def evaluate(args):
         torch.cuda.synchronize()
         seconds = time.perf_counter() - start
         memory = torch.cuda.max_memory_allocated() / 2**30
-        if "centres" in extra:
-            centres = extra.pop("centres")
-            extra["ate"] = similarity_ate(centres, true_centres)
+        if "cam_to_world" in extra:
+            extra["ate"] = similarity_ate(extra.pop("cam_to_world")[:, :3, 3], true_centres)
             extra["true_path"] = float(np.linalg.norm(np.diff(true_centres, axis=0), axis=1).sum())
         for name, pred in preds.items():
             if pred.shape != true.shape:
@@ -260,20 +261,85 @@ def evaluate(args):
     print("COMPARE DEPTH DONE", flush=True)
 
 
+def adt_clip(path, frames):
+    c = np.load(path)
+    images = np.stack([cv2.imdecode(np.frombuffer(b, np.uint8), cv2.IMREAD_COLOR)[..., ::-1] for b in c["images_jpeg_bytes"][:frames]])
+    w2c = np.load(path.parent.parent / "queries" / path.name)["extrinsics_w2c"][:frames].astype(np.float64)
+    return images, c["fx_fy_cx_cy"], c["tracks_XYZ"][:frames].astype(np.float64), c["visibility"][:frames], w2c
+
+
+def point_scores(pred, fx_fy_cx_cy, xyz, visible, w2c):
+    fx, fy, cx, cy = fx_fy_cx_cy
+    T, H, W = pred.shape
+    u = np.floor(fx * xyz[..., 0] / xyz[..., 2] + cx).astype(int)
+    v = np.floor(fy * xyz[..., 1] / xyz[..., 2] + cy).astype(int)
+    seen = visible & (xyz[..., 2] > 0) & (u >= 0) & (u < W) & (v >= 0) & (v < H)
+    t = np.broadcast_to(np.arange(T)[:, None], seen.shape)
+    true = xyz[..., 2][seen]
+    depth = pred[t[seen], v[seen], u[seen]]
+    world = np.einsum("tij,tnj->tni", np.linalg.inv(w2c)[:, :3], np.concatenate([xyz, np.ones_like(xyz[..., :1])], -1))
+    centre = np.array([np.median(world[seen[:, n], n], 0) if seen[:, n].any() else np.zeros(3) for n in range(xyz.shape[1])])
+    moving = (np.where(seen, np.linalg.norm(world - centre, axis=-1), 0).max(0) > MOVING_M)[None].repeat(T, 0)[seen]
+    size = float(np.median(depth / true))
+    scaled = depth / size
+    return {"size_ratio": size, "point_frames": int(seen.sum()), "moving_share": float(moving.mean()),
+            "all_scaled": errors(scaled, true, np.ones_like(moving)), "moving_scaled": errors(scaled, true, moving),
+            "still_scaled": errors(scaled, true, ~moving)}
+
+
+def evaluate_adt(args):
+    out_dir = Path(args.out).expanduser()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    data = Path(args.adt).expanduser()
+    run = None if args.model == "dp2_saved" else RUNNERS[args.model]()
+    paths = sorted((data / "clips").glob("*.npz"))
+    log = None
+    for i, path in enumerate(paths):
+        frames, intrinsics, xyz, visible, w2c = adt_clip(path, args.frames)
+        true_centres = np.linalg.inv(w2c)[:, :3, 3]
+        if run is None:
+            preds, extra, seconds, memory = {"dp2_h_saved_true_focal": np.load(data / "depth_pro_2" / f"{path.stem}.npy")[: len(frames)]}, {}, float("nan"), float("nan")
+        else:
+            torch.cuda.synchronize()
+            torch.cuda.reset_peak_memory_stats()
+            start = time.perf_counter()
+            preds, extra = run(frames, *intrinsics[:2])
+            torch.cuda.synchronize()
+            seconds, memory = time.perf_counter() - start, torch.cuda.max_memory_allocated() / 2**30
+        (name, pred), = preds.items()
+        if "cam_to_world" in extra:
+            cam_to_world = extra.pop("cam_to_world")
+            np.savez_compressed(out_dir / f"{name}_{path.stem}.npz", depth=pred.astype(np.float16), cam_to_world=cam_to_world,
+                                focal=extra["own_focal_over_true"] * intrinsics[0])
+            extra["ate"] = similarity_ate(cam_to_world[:, :3, 3], true_centres)
+            extra["true_path"] = float(np.linalg.norm(np.diff(true_centres, axis=0), axis=1).sum())
+        if pred.shape != frames.shape[:3]:
+            raise ValueError(f"{name} gave {pred.shape} for {path.stem}, frames are {frames.shape[:3]}")
+        row = {"clip": path.stem, "frames": len(frames), "seconds_per_frame": seconds / len(frames), "seconds_per_clip": seconds,
+               "peak_gb": memory, **extra, **point_scores(pred, intrinsics, xyz, visible, w2c)}
+        log = log or open(out_dir / f"{name}.jsonl", "w")
+        log.write(json.dumps(row) + "\n")
+        log.flush()
+        print(f"{i + 1}/{len(paths)} {path.stem} {name} all absrel {row['all_scaled']['absrel']:.3f} {seconds:.1f} s {memory:.2f} GB", flush=True)
+    print("COMPARE DEPTH DONE", flush=True)
+
+
 def summary(args):
     out_dir = Path(args.out).expanduser()
     for path in sorted(out_dir.glob("*.jsonl")):
         rows = [json.loads(line) for line in path.read_text().splitlines()][: args.clips]
-        mean = lambda key, sub=None: np.mean([r[key] if sub is None else r[key][sub] for r in rows])
+        mean = lambda key, sub=None: np.nanmean([r[key] if sub is None else r[key][sub] for r in rows])
         size = np.array([r["size_ratio"] for r in rows])
-        print(f"== {path.stem}  ({len(rows)} clips, scene {mean('scene_share'):.2f} of pixels)")
-        for region in ("all", "scene", "objects", "edges"):
-            print(f"  {region:8s} metric absrel {mean(region + '_metric', 'absrel'):.3f} delta1 {mean(region + '_metric', 'delta1'):.3f}"
-                  f" | scaled absrel {mean(region + '_scaled', 'absrel'):.3f} delta1 {mean(region + '_scaled', 'delta1'):.3f}")
+        print(f"== {path.stem}  ({len(rows)} clips)")
+        for key in (k for k in rows[0] if k.endswith("_scaled")):
+            kept = [r for r in rows if key != "moving_scaled" or r["moving_share"] * r["point_frames"] >= MIN_MOVING_POINT_FRAMES]
+            scores = [np.mean([r[key][m] for r in kept]) for m in ("absrel", "delta1")]
+            print(f"  {key[:-7]:8s} scaled absrel {scores[0]:.3f} delta1 {scores[1]:.3f} ({len(kept)} clips)")
         print(f"  size ratio median {np.median(size):.3f}, clips 10-90% {np.quantile(size, 0.1):.3f}-{np.quantile(size, 0.9):.3f},"
               f" spread of log {np.log(size).std():.3f}")
-        print(f"  flicker: frame scale spread {mean('frame_scale_spread'):.4f}, frame-to-frame error change scene"
-              f" {mean('scene_frame_change'):.4f} objects {mean('objects_frame_change'):.4f}")
+        if "frame_scale_spread" in rows[0]:
+            print(f"  flicker: frame scale spread {mean('frame_scale_spread'):.4f}, frame-to-frame error change scene"
+                  f" {mean('scene_frame_change'):.4f} objects {mean('objects_frame_change'):.4f}")
         speed = np.median([r["seconds_per_frame"] for r in rows[1:]])
         own = (f", own focal / true median {np.median([r['own_focal_over_true'] for r in rows]):.3f},"
                f" focal error mean {np.mean([abs(r['own_focal_over_true'] - 1) for r in rows]):.3f}") if "own_focal_over_true" in rows[0] else ""
@@ -283,10 +349,12 @@ def summary(args):
 
 
 p = argparse.ArgumentParser()
-p.add_argument("--model", choices=list(RUNNERS))
+p.add_argument("--model", choices=[*RUNNERS, "dp2_saved"])
 p.add_argument("--root", default="~/data/kubric")
 p.add_argument("--clips", type=int, default=50)
 p.add_argument("--out", default="~/depth_check")
 p.add_argument("--summary", action="store_true")
+p.add_argument("--adt", help="the folder with clips/, queries/ and depth_pro_2/ of the TAPVid-3D ADT clips")
+p.add_argument("--frames", type=int, default=64)
 args = p.parse_args()
-summary(args) if args.summary else evaluate(args)
+summary(args) if args.summary else evaluate_adt(args) if args.adt else evaluate(args)
