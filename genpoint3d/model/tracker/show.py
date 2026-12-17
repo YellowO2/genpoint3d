@@ -19,17 +19,24 @@ p.add_argument("--data", required=True)
 p.add_argument("--model", required=True)
 p.add_argument("--clip", required=True)
 p.add_argument("--out", required=True)
-p.add_argument("--steps-out", help="also draw one still object's outputs at the key steps, as PREFIX_A.png to PREFIX_D.png (docs/tracker.html)")
+p.add_argument("--steps-out", help="also draw one still object's outputs at the key steps, as PREFIX_A.png to PREFIX_E.png (docs/tracker.html)")
 p.add_argument("--frame", type=int, default=12)
 args = p.parse_args()
 target = args.frame
-state = {"frame": -1, "lifted": [], "fitted": []}
-frames_step, lifted, fitted = net.Tracker.frames_step, net.Tracker.lifted, net.fitted
+state = {"frame": -1, "looked": [], "lifted": [], "fitted": []}
+frames_step, looked, lifted, fitted = net.Tracker.frames_step, net.Tracker.looked, net.Tracker.lifted, net.fitted
 
 
 def kept_frames_step(self, frames, *rest, **kwargs):
     state["frame"] = int(frames.flatten()[0])
     return frames_step(self, frames, *rest, **kwargs)
+
+
+def kept_looked(old, spot, then, volume, radius):
+    out = looked(old, spot, then, volume, radius)
+    if state["frame"] == target:
+        state["looked"].append(out[..., :(2 * net.LOOK_RADIUS + 1) ** 2].detach().float().cpu())
+    return out
 
 
 def kept_lifted(old, where, then, offset, radius):
@@ -45,7 +52,7 @@ def kept_fitted(found, xyz, weight, position, rotation, radius):
     return new_position, new_rotation
 
 
-net.Tracker.frames_step, net.Tracker.lifted, net.fitted = kept_frames_step, staticmethod(kept_lifted), kept_fitted
+net.Tracker.frames_step, net.Tracker.looked, net.Tracker.lifted, net.fitted = kept_frames_step, staticmethod(kept_looked), staticmethod(kept_lifted), kept_fitted
 model = Model(2, root=Path(args.data))
 model.net.load_state_dict(torch.load(args.model, map_location=model.device))
 model.net.eval()
@@ -92,10 +99,22 @@ if args.steps_out:
     examples = np.argsort(-w.numpy())[:40][[0, 13, 26, 39]]
     colours = ["#e6194b", "#3cb44b", "#4363d8", "#f58231"]
 
-    figures = {letter: plt.subplots(figsize=shape) for letter, shape in (("A", (4, 4)), ("B", (4, 4)), ("C", (4, 4.9)), ("D", (4.6, 3)))}
-    axes = [figures[letter][1] for letter in "ABCD"]
+    figures = {letter: plt.subplots(figsize=shape) for letter, shape in (("A", (4, 4)), ("C", (4, 4)), ("D", (4, 4.9)), ("E", (4.6, 3)))}
+    figures["B"] = plt.subplots(2, 2, figsize=(4, 4))
+    axes = [figures[letter][1] for letter in "ACDE"]
     for ax in axes[:2]:
         ax.axis("off")
+    L = 2 * net.LOOK_RADIUS + 1
+    similarity = state["looked"][-1][0, k]
+    for ax, colour, n in zip(figures["B"][1].flat, colours, examples):
+        ax.imshow(similarity[n].view(L, L).numpy(), cmap="magma")
+        ax.add_patch(plt.Rectangle((net.LOOK_RADIUS - 0.5, net.LOOK_RADIUS - 0.5), 1, 1, fill=False, ec="white", lw=1.5))
+        ax.set_xticks([])
+        ax.set_yticks([])
+        for side in ax.spines.values():
+            side.set_edgecolor(colour)
+            side.set_linewidth(3)
+    figures["B"][0].suptitle("similarity in frame 0, 7x7 around where\nthe pose puts each square (white box)", fontsize=10)
 
 
     def show_crop(ax, image, window, pad=0.35):
@@ -159,7 +178,7 @@ if args.steps_out:
     twin.plot(turn, color="#4363d8", label="rotation (deg)")
     twin.set_ylabel("rotation error (deg)", color="#4363d8")
     axes[3].set_title("this still object's error (should be 0)", fontsize=10)
-    for letter, (fig, _) in figures.items():
+    for letter, (fig, _) in sorted(figures.items()):
         fig.tight_layout()
         fig.savefig(f"{args.steps_out}_{letter}.png", dpi=110)
-    print("saved", args.steps_out, "A to D, still object", k, flush=True)
+    print("saved", args.steps_out, "A to E, still object", k, flush=True)
