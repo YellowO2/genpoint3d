@@ -614,6 +614,8 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <figure id="stage2" class="stage"></figure>
 <figure id="stage3" class="stage"></figure>
 <figure id="stage4" class="stage"></figure>
+<h2>6. Idea: objects correct the scale <small>(red: the proposed arrow; drawn to check it, not part of the plan)</small></h2>
+<figure id="scaleidea"></figure>
 <script>
 document.getElementById("sbs").appendChild(document.querySelector("#plan svg").cloneNode(true));
 
@@ -665,6 +667,20 @@ document.getElementById("back").onclick = () => show(step - 1);
 document.getElementById("next").onclick = () => show(step + 1);
 document.addEventListener("keydown", e => { if (e.key === "ArrowRight") show(step + 1); if (e.key === "ArrowLeft") show(step - 1); });
 show(0);
+
+{
+  const svg = plan.cloneNode(true);
+  const NS = "http://www.w3.org/2000/svg";
+  const path = document.createElementNS(NS, "path");
+  path.setAttribute("d", "M1040 390 V360 H1300 V250 H970 V240");
+  path.setAttribute("fill", "none"); path.setAttribute("stroke", "#e6194b"); path.setAttribute("stroke-width", "3"); path.setAttribute("stroke-dasharray", "8 5");
+  path.setAttribute("marker-end", "url(#ar)");
+  const label = document.createElementNS(NS, "text");
+  label.setAttribute("x", "1150"); label.setAttribute("y", "352"); label.setAttribute("style", "fill:#e6194b;font-weight:700;font-size:14px");
+  label.textContent = "object sizes vote on the scale";
+  svg.append(path, label);
+  document.getElementById("scaleidea").appendChild(svg);
+}
 </script>
 </main>
 </body>
