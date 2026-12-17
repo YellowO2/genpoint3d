@@ -296,7 +296,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 </figure>
 <h2>4. Our plan <small>(Pi4 with its flow kept; one code per object gives its full shape, and the fit matches the tracks to that shape for its pose; ours in yellow)</small></h2>
 <figure>
-<svg viewBox="0 0 1500 800" role="img" aria-label="Our plan: Pi4 up to the lift to 3D, with its motion decoder and track head trained by us. Our object fit takes each object's mask and fits one rigid move per frame to its visible points, giving each object's moves and every point's 3D path. Below, each object's mask picks its tokens from the motion decoder; they update one object code per object every frame, and a frozen shape decoder, Hunyuan's or TRELLIS.2's, turns it into the full shape, back included, compared with the true full mesh from Kubric.">
+<svg viewBox="0 0 1500 800" role="img" aria-label="Our plan: Pi4 up to the lift to 3D, with its motion decoder and track head trained by us. Our object fit takes each object's mask and fits one rigid move per frame to its visible points, giving each object's moves and every point's 3D path. Below, each object's mask picks its tokens from the motion decoder; they update one object code per object every frame, and a frozen shape decoder, TRELLIS.2's (picked), turns it into the full shape, back included, compared with the true full mesh from Kubric.">
 <path class="dm" d="M205 28 H1232 V275 H375 V542 H205 Z"/>
 <text x="215" y="50" class="t" style="font-size:15px">depth model: the same job as DA3 and Depth Pro 2 below</text>
 <path class="fm" d="M392 330 H1005 V548 H392 Z"/>
@@ -432,7 +432,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <line class="a" x1="910" y1="650" x2="958" y2="650" marker-end="url(#ar)"/>
 <rect class="b" x="960" y="610" width="190" height="80" rx="8"/>
 <text x="1055" y="640" text-anchor="middle" class="t">shape decoder, frozen</text>
-<text x="1055" y="662" text-anchor="middle" class="s">Hunyuan's or TRELLIS.2's</text>
+<text x="1055" y="662" text-anchor="middle" class="s">TRELLIS.2's (picked)</text>
 <text x="1055" y="710" text-anchor="middle" class="s">compared with the true</text>
 <text x="1055" y="726" text-anchor="middle" class="s">full mesh (Kubric)</text>
 <line class="a" x1="1150" y1="650" x2="1208" y2="650" marker-end="url(#ar)"/>
