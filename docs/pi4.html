@@ -36,6 +36,16 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <body>
 <main>
 <h1>Pi4, DA3, Depth Pro 2 and our plan <small>(one video of 24 frames at 384×384)</small></h1>
+<figure>
+<svg viewBox="0 0 1500 44" role="img" aria-label="Three column headings shared by all rows: 1 look at each frame, over the encoders; 2 compare all frames, over the decoders; 3 write depth and camera, over the heads.">
+<text x="265" y="22" text-anchor="middle" class="t">1 look at each frame</text>
+<line x1="200" y1="34" x2="340" y2="34" stroke="var(--soft)"/>
+<text x="530" y="22" text-anchor="middle" class="t">2 compare all frames</text>
+<line x1="400" y1="34" x2="660" y2="34" stroke="var(--soft)"/>
+<text x="775" y="22" text-anchor="middle" class="t">3 write depth and camera</text>
+<line x1="700" y1="34" x2="850" y2="34" stroke="var(--soft)"/>
+</svg>
+</figure>
 <h2>1. Pi4 <small>(arXiv 2611.23144)</small></h2>
 <figure>
 <svg viewBox="0 0 1500 770" role="img" aria-label="Pi4: video frames go through a DINOv3 encoder one frame at a time into patch tokens. A geometry decoder loops a frame-attention block and a cross-view attention block 16 times; point, camera and scale heads give depth and points per frame, a camera per frame and one metric scale. A motion decoder of the same design, reading the geometry, loops 8 times; a track head gives the 2D tracks of every pixel of the query frame in every frame, and these are lifted to 3D by reading each frame's depth at the track.">
