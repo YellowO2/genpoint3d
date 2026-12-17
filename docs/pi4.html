@@ -452,9 +452,9 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="590" y="633" class="s">across all frames</text>
 </svg>
 </figure>
-<h2>4. Our plan <small>(Pi4 to see; one state per object, predict then correct every frame; ours in yellow)</small></h2>
+<h2>4. Our plan <small>(Pi4 to see and to measure flow; one state per object, predict then correct every frame by the flow; ours in yellow)</small></h2>
 <figure>
-<svg viewBox="0 0 1500 780" role="img" aria-label="Our plan: Pi4 to see, its motion decoder trained by us. Each object has one state, started from its mask, holding its shape code, pose and motion. Every frame a predict step guesses where each object goes next from its state alone (later physics), then a correct step reads Pi4's features of the frame and fixes the guess. From the state, the frozen TRELLIS.2 decoder gives the full shape, back included; the pose, put in the world with Pi4's camera, gives each object's pose per frame; any point of the shape moved by the pose gives point tracks, hidden ones too.">
+<svg viewBox="0 0 1500 780" role="img" aria-label="Our plan: Pi4 to see, its motion decoder trained by us. Each object has one state, started from its mask, holding its shape code, pose and motion. Every frame a predict step guesses where each object goes next from its state alone (later physics), then a correct step compares the flow the guess implies with the flow Pi4's track head measures from frame t−1 to t, and fixes the guess. From the state, the frozen TRELLIS.2 decoder gives the full shape, back included; the pose, put in the world with Pi4's camera, gives each object's pose per frame; any point of the shape moved by the pose gives point tracks, hidden ones too.">
 <path class="dm" d="M205 28 H1232 V275 H375 V542 H205 Z"/>
 <text x="215" y="50" class="t" style="font-size:15px">depth model: the same job as DA3 and Depth Pro 2 below</text>
 <path class="fm" d="M392 330 H676 V548 H392 Z"/>
@@ -533,11 +533,11 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <path class="a" d="M605 460 H622 V412 H607" marker-end="url(#ar)"/>
 <text x="628" y="441" class="t">×8</text>
 <text x="530" y="510" text-anchor="middle" class="s">the same two blocks, looped</text>
-<line class="a" x1="660" y1="440" x2="718" y2="440" marker-end="url(#ar)"/>
-<text x="689" y="430" text-anchor="middle" class="s">frame t</text>
+<line class="a" x1="660" y1="425" x2="718" y2="425" marker-end="url(#ar)"/>
+<text x="689" y="416" text-anchor="middle" class="s">features</text>
 <rect class="h" x="720" y="405" width="150" height="70" rx="8"/>
 <text x="795" y="432" text-anchor="middle" class="t ht">correct</text>
-<text x="795" y="452" text-anchor="middle" class="ht" style="font-size:13px">read frame t,</text>
+<text x="795" y="452" text-anchor="middle" class="ht" style="font-size:13px">guess's flow vs seen,</text>
 <text x="795" y="467" text-anchor="middle" class="ht" style="font-size:13px">fix the guess</text>
 <line class="a" x1="870" y1="440" x2="928" y2="440" marker-end="url(#ar)"/>
 <rect class="h" x="930" y="390" width="140" height="100" rx="8"/>
@@ -556,7 +556,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="795" y="632" text-anchor="middle" class="ht" style="font-size:13px">(later: physics)</text>
 <line class="a" x1="795" y1="570" x2="795" y2="477" marker-end="url(#ar)"/>
 <text x="803" y="525" text-anchor="start" class="s">the guess</text>
-<text x="795" y="662" text-anchor="middle" class="s">every frame: predict, then correct</text>
+<text x="740" y="662" text-anchor="start" class="s">every frame: predict, then correct</text>
 <line class="a" x1="1070" y1="420" x2="1118" y2="420" marker-end="url(#ar)"/>
 <rect class="b" x="1120" y="385" width="190" height="70" rx="8"/>
 <text x="1215" y="413" text-anchor="middle" class="t">shape decoder, frozen</text>
@@ -575,6 +575,18 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="1200" y="672" text-anchor="start" class="t">point tracks</text>
 <text x="1200" y="690" text-anchor="start" class="s">any point of the shape, moved by its pose,</text>
 <text x="1200" y="706" text-anchor="start" class="s">hidden too; against the true tracks</text>
+<line class="a" x1="530" y1="530" x2="530" y2="578" marker-end="url(#ar)"/>
+<rect class="b" x="430" y="580" width="140" height="50" rx="6"/>
+<text x="500" y="602" text-anchor="middle" class="t">track head</text>
+<text x="500" y="620" text-anchor="middle" class="s">frame t−1 to t</text>
+<rect class="tag" x="530" y="568" width="58" height="20" rx="10"/><text x="559" y="582" text-anchor="middle" class="tagt">trained</text>
+<line class="a" x1="570" y1="605" x2="598" y2="605" marker-end="url(#ar)"/>
+<rect class="b" x="600" y="580" width="70" height="50" rx="3"/>
+<g fill="none" stroke="currentColor" stroke-width="1.4"><path d="M610 595 l12 -6 M610 607 l14 -4 M610 619 l14 -2 M640 595 l12 -6 M640 607 l14 -4 M640 619 l14 -2"/></g>
+<text x="635" y="652" text-anchor="middle" class="t">flow map</text>
+<text x="635" y="670" text-anchor="middle" class="s">how each pixel moved;</text>
+<text x="635" y="686" text-anchor="middle" class="s">against the true flow</text>
+<path class="a" d="M670 605 H695 V462 H718" marker-end="url(#ar)"/>
 <rect class="b" x="400" y="740" width="22" height="16" rx="3"/>
 <text x="430" y="753" text-anchor="start" class="s">within each frame</text>
 <rect class="x" x="560" y="740" width="22" height="16" rx="3"/>
