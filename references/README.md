@@ -460,6 +460,17 @@ What the papers say, then: with a mesh and true depth, render-and-compare is equ
 | WAFT | 2025-06 | optical flow without a cost volume: each step samples frame 2 features at the current flow (one sample per pixel, 1/2 res), a ViT over the whole map predicts the residual; 5 steps; Spring 1st (EPE 0.304); ablation: no warp 1px 9.44 vs 1.43, CNN update 2.93, cost volume at 1/8 1.74 at 2.2x memory | ICLR 2026, code out | read 14 Dec: TeX method, ablations, waft_a1.py | 2506.21526, waft/ (no summary file; notes in searches.md) |
 | SEA-RAFT | 2024 | optical flow | ECCV 2024 | correlation code only: all-pairs volume once per pair, sampled per iteration | searaft/ |
 
+### Do depth and 3D encoders know objects, against the DINO they start from (17 Dec 2026)
+
+| name | date | what it is | trust | verdict | link |
+| --- | --- | --- | --- | --- | --- |
+| Depth Anything v1 | 2024-01 | Table 11, encoder fine-tuned per task: ADE20K mIoU DINOv2 58.8, DA 59.4; kept by a feature alignment loss to frozen DINOv2 | CVPR 2024 | depth training with that loss keeps semantics | 2401.10891, depth_anything_v1/ |
+| PanSt3R | 2025-06 | Table 4, frozen features, trained mask decoder, ScanNet++ panoptic PQ: MUSt3R 46.4, DINOv2 35.7, both 50.4 | ICCV 2025 | the one test of a multi-view 3D model's features against DINOv2 on instances: 3D wins, both best | 2506.21348, panst3r/ |
+| Multi-View Foundation Models | 2025-12 | Table recon_vs_lift: ImageNet KNN top-1 DINOv2 62.50%, VGGT encoder 8.39% | arXiv | VGGT's encoder loses class semantics | 2512.15708, multiview_fm/ |
+| FiT3D | 2024-07 | DINOv2 fine-tuned through 3D Gaussians, concatenated with the original: ADE20K 44.28 to 45.93, VOC 81.14 to 82.35 (ViT-S) | ECCV 2024 | 3D-aware fine-tuning adds a little | 2407.20229, fit3d/ |
+| Splat and Distill | 2026-02 | same idea, ViT-B: ADE20K mIoU DINOv2 40.78, FiT3D 48.29, MEF 45.14, SnD 50.01; VOC 83.00, 85.08, 80.82, 85.75 | ICLR 2026 | adds; correspondence-only fine-tuning (MEF) loses VOC | 2602.06032, splat_distill/ |
+| Lexicon3D, Probing3D, Feat2GS | 2024 | probes of 2D encoders; no DUSt3R, VGGT or depth model on a segmentation task | NeurIPS, CVPR 2024 | do not answer it | 2409.03757, 2404.08636, 2412.09606 |
+
 ## Training data and generators
 
 | name | date | what it is | trust | verdict | link |

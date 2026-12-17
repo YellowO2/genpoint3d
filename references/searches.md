@@ -942,3 +942,10 @@ Question: which papers take a pretrained multi-frame geometry backbone and train
 - Read again: ARROW TeX tab/worldtrack.tex (APD all and dynamic, ADT, DR, PO, PStudio), tab/video_depth.tex, tab/3d_reconstruction.tex; Pi4 tables/tracking_evaluation_results.tex.
 - Checked repos and HF through two Sonnet agents: ARROW (weights, 1.32B, no training code yet), UniQuery4R (weights, inference only, 25.7 GB for 20 frames at 504 px), OpenD4RT (weights and full training code), OmniX and D4RT (nothing released), Pi3/Pi3X (training branch), VGGT and VGGT-Omega (training code; Omega gated), DA3 (no training code), SM4RT (train.py), MoSE3, 4RC, Flow4RT, Pi4 (inference only).
 - Not found: memory for 24 frames for ARROW, DA3, SM4RT, 4RC, MoSE3; any hidden-point score for any candidate; Pi4 and ARROW in one video depth table.
+
+## 17 Dec 2026: do depth and 3D encoders know objects, against DINO
+
+- Read (TeX, verbatim rows in each summary): Depth Anything v1 Table 11 and Sec 3; PanSt3R Table 4; Multi-View Foundation Models recon_vs_lift table; FiT3D out_of_domain table; Splat and Distill results_ood_datasets table; 4RROW ablation_timedino_vis and ablation_dart_to_arrow; MoCA4D supplementary.
+- Through Sonnet agents: Depth Anything v2 App. B.1 Table 8 (no DINOv2 row); DA3 and Depth Pro (no segmentation, main text); Lexicon3D, Probing3D, Feat2GS (no 3D model on segmentation); SAB3R, IGGT, Uni3R (no 3D-vs-DINO ablation); Geometry Meets Vision 2510.03104 (figures only).
+- Dropped: 2512.11574 (VGGT 0.190 vs DINOv2 0.763 mIoU was in an early version; the current TeX has VGGT commented out); MaskedVGGT 2611.32297 (withdrawn).
+- Not found: a frozen or linear probe of DA3, Pi3, Pi4, VGGT-Omega or CUT3R features for instance masks or object tracking against DINOv2 or DINOv3; any 4D model ablating a depth backbone against DINO for objects (4RROW compares VideoMAEv2 and TimeDINO only; MoCA4D and SM4RT have no backbone ablation).
