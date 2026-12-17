@@ -641,6 +641,7 @@ STAGES.forEach((edits, k) => {
   const svg = plan.cloneNode(true);
   for (const e of edits) box(svg, ...e);
   if (k < 2) svg.querySelectorAll('rect.tok[x="955"]').forEach(r => r.remove());
+  if (k === 0) { svg.querySelector('line[x1="660"][y1="425"]').remove(); svg.querySelector('text[x="689"][y="416"]').remove(); }
   if (k === 0) for (const [x, y] of [[598, 364], [530, 568]]) {
     const tag = svg.querySelector(`rect.tag[x="${x}"][y="${y}"]`);
     tag.nextElementSibling.remove(); tag.remove();
