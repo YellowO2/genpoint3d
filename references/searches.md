@@ -916,3 +916,9 @@ Not checked: COG4D V2X-Real and protocol appendix; VPT and StreamST-WM beyond ab
 - Read again: depth_pro_2, vggt_omega, vipe summaries; megasam/source 03-method.tex (DROID flow, BA, then a video depth fit with a flow term); depth_anything_3/repo README (one plain transformer, monocular or multi-view).
 - New: GemDepth (2605.10525) through a page summary: predicted poses and cross-frame attention, no flow. Search also named DVD (2603.12250), StereoDiff (2506.20756), FlashDepth; not read.
 - Not read: the DA3 paper itself; no paper found that compares mono and multi-frame depth accuracy for the same weights, except Depth Pro 2 Table 20 (jitter only).
+
+## 17 Dec 2026: 4D models against depth models on video depth
+
+- Read: arrow/source tab/video_depth.tex and tab/3d_reconstruction.tex; 4rrow/source 4_results_vis.tex (D4RT better on Sintel 4D points); 4RC (2602.10094) Table 3 through a page summary; MoDiR (2611.38529) TeX supplement: depth at moving track points, scale and shift fitted on static points (its own ablation only).
+- Search snippet only, unchecked: Uni4D (2503.21761) scores Sintel depth on dynamic masks, UniDepth 0.178 vs Uni4D 0.226; U4DR (2612.01487) whole-scene AbsRel.
+- Not found: a table scoring 4D models and VGGT, pi3 or DA3 on moving pixels apart.
