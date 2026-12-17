@@ -22,3 +22,15 @@ The best minival number found with no ground-truth intrinsics; a query-decoder m
 How much was read
 
 tab/tapvid3d.tex, the abstract, Section 4 lines on protocol (11 Dec 2026). The release was not opened.
+
+Query head (18 Dec 2026)
+
+(a) Query q = (u, v, i_src, i_tgt, i_ref); token = rgb crop MLP + Fourier(u,v) MLP + MLP of the concatenated DA3 camera tokens (ID tokens) of source, target, reference. Crop is 9x9, source-centered.
+- "combines local appearance, (u,v) coordinates, and the ID tokens of the queried observations into a latent query token" (sec 3, Query encoder)
+(b) Head: 8 cross-attention layers, width 1280, 16 heads, as OpenD4RT; one pass, no self-attention between queries; context is DA3-Giant final-layer tokens of all frames.
+- "Each latent query token independently cross-attends to F, with no self-attention between query tokens." (sec 3, Sparse decoder)
+(c) Outputs per query at the target time: 3D position in the reference frame, confidence, (u,v), visibility logit, normal, source-to-target displacement.
+(d) Cost: 1321.5M parameters whole model, 55,340 T FLOPs, 14.9 GB for 230K points over 64 frames (VGGM-Nexus tab:supp_cost, includes encoder; OpenD4RT 6,420 T, VGGM-Nexus 966 T). Query budget 1024 per input image in training.
+(e) Ablations (appendix tab:ablation-paper-design, WorldTrack avg APD, change from final S5 80.01): patch-feature query initialization (bilinear sample of encoder features instead of crop plus Fourier) -1.39; frozen encoder -8.71; multi-level context +0.28.
+- "converges faster initially, it yields lower final tracking accuracy" (appendix, additional results)
+Decoder layer count was not ablated in the files read.

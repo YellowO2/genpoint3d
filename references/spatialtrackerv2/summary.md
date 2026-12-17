@@ -27,3 +27,9 @@ Closest tracker to our correction loop: it fits the camera to believed-static po
 How much was read
 
 Code read: spatialtrackerv2/repo, models/SpaTrackV2/models/tracker3D/TrackRefiner.py. Tables 2, 3 via an HTML read (5 Dec 2026).
+
+Query head (18 Dec 2026)
+
+Not a light one-pass head. The back end (SyncFormer) is an iterative transformer on the whole track set with 2D correlation (CoTracker3 style) and 3D correlation on normalized point maps, local patch radius 3 at scales 1 to 4, time embedding and camera-projected global-position embedding. It outputs 2D tracks, 3D tracks, dynamic probability and visibility per iteration, then a bundle-adjustment step.
+- "correlation embeddings are first encoded into a compact set of 2D and 3D proxy tokens using cross-attention" (sec 3, SyncFormer)
+Iteration count, speed and head ablations were not read (only sec 3 text).

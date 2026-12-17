@@ -22,3 +22,12 @@ Closest rival in one model. Visible points only on TAPVid-3D. Its forecasting te
 How much was read
 
 tables/tracking.tex, long_horizon_tracking.tex, the TAPVid-3D paragraphs of Section 4 and the supplement (11 Dec 2026). Which split (minival or full) is not said in what was read. No code link found in the TeX.
+
+Query head (18 Dec 2026)
+
+(a) Query q = (u, v, t_src, t_tgt) with real-valued time; token = Fourier(u,v) + sinusoidal t_src and t_tgt + a 9x9 RGB patch only when t_src is an input frame (else a learned null embedding).
+- "The token combines Fourier features of (u,v), sinusoidal encodings of t_src and t_tgt, and ... a local RGB patch" (sec 3, decoder)
+(b) Head: 8 cross-attention blocks, width 1024, 16 heads, FFN ratio 4, reading only the concatenated final frame- and global-attention outputs of the encoder (VGGT-Omega init). Half the heads use RoPE in (t_src, u, v), half in t_tgt only; one pass.
+(c) Outputs via light MLP heads on the decoded token: relative-scale XYZ, image projection, visibility, future displacement, and a relative-pose head between query times.
+(d) Cost: no per-query speed or head parameter count found in the files read.
+(e) Ablation (tab:architecture_ablation, reduced recipe, 3D-AJ aligned / AbsRel aligned): no RoPE 17.8 / .129; (u,v) RoPE 19.9 / .085; t RoPE 18.5 / .096; both 20.0 / .077. The relative-pose head is said to help tracking (sec 3). No local-patch or layer-count ablation found.
