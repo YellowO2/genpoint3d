@@ -19,7 +19,7 @@ p.add_argument("--data", required=True)
 p.add_argument("--model", required=True)
 p.add_argument("--clip", required=True)
 p.add_argument("--out", required=True)
-p.add_argument("--steps-out", help="also draw one still object's outputs at the key steps (docs/tracker.html)")
+p.add_argument("--steps-out", help="also draw one still object's outputs at the key steps, as PREFIX_A.png to PREFIX_D.png (docs/tracker.html)")
 p.add_argument("--frame", type=int, default=12)
 args = p.parse_args()
 target = args.frame
@@ -92,7 +92,8 @@ if args.steps_out:
     examples = np.argsort(-w.numpy())[:40][[0, 13, 26, 39]]
     colours = ["#e6194b", "#3cb44b", "#4363d8", "#f58231"]
 
-    fig, axes = plt.subplots(1, 4, figsize=(18, 5), gridspec_kw={"width_ratios": [1, 1, 1, 1.1]})
+    figures = {letter: plt.subplots(figsize=shape) for letter, shape in (("A", (4, 4)), ("B", (4, 4)), ("C", (4, 4.9)), ("D", (4.6, 3)))}
+    axes = [figures[letter][1] for letter in "ABCD"]
     for ax in axes[:2]:
         ax.axis("off")
 
@@ -114,13 +115,13 @@ if args.steps_out:
     for colour, n in zip(colours, examples):
         cx, cy = x0 + (n % G + 0.5) * (x1 - x0) / G, y0 + (n // G + 0.5) * (y1 - y0) / G
         axes[0].add_patch(plt.Rectangle((cx - (x1 - x0) / G / 2, cy - (y1 - y0) / G / 2), (x1 - x0) / G, (y1 - y0) / G, fill=False, ec=colour, lw=2))
-    axes[0].set_title(f"A  frame {target}: cut into 16x16 squares")
+    axes[0].set_title(f"frame {target}, cut into 16x16 squares")
 
     spots = (state["lifted"][-1][0, k] - shift).numpy() * size
     show_crop(axes[1], frames[0], out["window"][0, 0, k].float().cpu().numpy() * size)
     for colour, n in zip(colours, examples):
         axes[1].plot(*spots[n], "o", ms=9, mfc="none", mec=colour, mew=2)
-    axes[1].set_title("B  frame 0: where each square is found")
+    axes[1].set_title("frame 0: where each square is found")
 
     a = batch["camera"][0, target, :, :3].float().cpu()
     back = torch.nn.functional.normalize(a[2], dim=0)
@@ -145,7 +146,7 @@ if args.steps_out:
     axes[2].set_xlabel("left - right (radii)")
     axes[2].set_ylabel("near - far (radii)")
     axes[2].invert_yaxis()
-    axes[2].set_title("C  from above: dot = square now,\nline = its frame-0 point after the fit (x10)")
+    axes[2].set_title("seen from above: dot = square now,\nline = gap to its frame-0 point (x10)", fontsize=10)
 
     error = ((out["position"][0, :, k].float().cpu() - c[:, k]).norm(dim=-1) / r_all[k]).numpy()
     Rp, Rt = out["rotation"][0, :, k].float().cpu().double(), R[:, k].double()
@@ -157,7 +158,8 @@ if args.steps_out:
     twin = axes[3].twinx()
     twin.plot(turn, color="#4363d8", label="rotation (deg)")
     twin.set_ylabel("rotation error (deg)", color="#4363d8")
-    axes[3].set_title("D  this still object's error")
-    fig.tight_layout()
-    fig.savefig(args.steps_out, dpi=130)
-    print("saved", args.steps_out, "still object", k, flush=True)
+    axes[3].set_title("this still object's error (should be 0)", fontsize=10)
+    for letter, (fig, _) in figures.items():
+        fig.tight_layout()
+        fig.savefig(f"{args.steps_out}_{letter}.png", dpi=110)
+    print("saved", args.steps_out, "A to D, still object", k, flush=True)
