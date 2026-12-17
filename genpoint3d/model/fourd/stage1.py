@@ -6,6 +6,7 @@ from multiprocessing import Pool
 from pathlib import Path
 
 import numpy as np
+from scipy.spatial import cKDTree
 import torch
 from pi4 import Pi4
 
@@ -84,17 +85,17 @@ def fitted_to_shape(shape, seen, guess):
 
 
 def fitted_many(shape, seen, starts):
-    poses = torch.from_numpy(np.stack(starts))
-    shape, seen = torch.from_numpy(shape), torch.from_numpy(seen)
+    tree = cKDTree(shape)
+    poses = np.stack(starts)
     for _ in range(ICP_STEPS):
-        placed = shape @ poses[:, :3, :3].transpose(1, 2) + poses[:, None, :3, 3]
-        distance, nearest = torch.cdist(seen.expand(len(poses), -1, -1), placed).min(2)
-        close = distance <= OUTLIER * distance.median(1, keepdim=True).values.clamp_min(1e-3)
-        R, ms, md, _ = kabsch(close.double(), shape[nearest], seen)
-        poses = torch.eye(4, dtype=torch.float64).repeat(len(poses), 1, 1)
-        poses[:, :3, :3] = R
-        poses[:, :3, 3] = md - (R @ ms[..., None])[..., 0]
-    return list(poses.numpy())
+        local = np.einsum("sji,snj->sni", poses[:, :3, :3], seen[None] - poses[:, None, :3, 3])
+        distance, nearest = tree.query(local)
+        close = distance <= OUTLIER * np.maximum(np.median(distance, 1, keepdims=True), 1e-3)
+        R, ms, md, _ = kabsch(torch.from_numpy(close.astype(np.float64)), torch.from_numpy(shape[nearest]), torch.from_numpy(seen))
+        poses = np.tile(np.eye(4), (len(poses), 1, 1))
+        poses[:, :3, :3] = R.numpy()
+        poses[:, :3, 3] = md.numpy() - (R @ ms[..., None])[..., 0].numpy()
+    return list(poses)
 
 
 def shape_gap(shape, seen, pose):
