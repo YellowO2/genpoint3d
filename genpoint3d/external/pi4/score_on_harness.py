@@ -39,9 +39,8 @@ def held(tracks):
 
 
 @torch.inference_mode()
-def pi4_tracks(model, images, query_frames):
+def pi4_flows(model, images, query_frames):
     B, T, _, H, W = images.shape
-    geometry = model(images)
     mean = images.new_tensor((0.485, 0.456, 0.406)).reshape(1, 1, 3, 1, 1)
     deviation = images.new_tensor((0.229, 0.224, 0.225)).reshape(1, 1, 3, 1, 1)
     normalized = (images - mean) / deviation
@@ -53,8 +52,15 @@ def pi4_tracks(model, images, query_frames):
     for t in query_frames:
         with torch.autocast("cuda", dtype=torch.bfloat16):
             tracks, visibility, _ = model.tracker(motion, normalized, torch.tensor([t], device=images.device))
+        yield t, tracks, visibility.sigmoid()
+
+
+@torch.inference_mode()
+def pi4_tracks(model, images, query_frames):
+    geometry = model(images)
+    for t, tracks, visibility in pi4_flows(model, images, query_frames):
         yield t, geometry, tracks, model.lift_tracks(tracks, geometry["local_points"], geometry["camera_poses"],
-                                             geometry["metric_scale"]), visibility.sigmoid()
+                                             geometry["metric_scale"]), visibility
 
 
 def pi4_prediction(model, clip, max_size):

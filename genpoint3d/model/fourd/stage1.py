@@ -10,14 +10,14 @@ from pi4 import Pi4
 
 from genpoint3d.data.clips import keep_settings, split, stream
 from genpoint3d.evaluate.score import score, transform
-from genpoint3d.external.pi4.score_on_harness import padded, pi4_size, pi4_tracks
+from genpoint3d.external.pi4.score_on_harness import padded, pi4_flows, pi4_size
 from genpoint3d.week14.train.tools.kabsch import kabsch
 
 MIN_POINTS = 16
 STRIDE = 2
 VISIBLE = 0.5
 DEPTH_SLACK = 1.03
-REFERENCES = ("t1", "anchor", "shape")
+REFERENCES = ("anchor", "shape")
 ICP_STEPS = 10
 OUTLIER = 3.0
 DRIFT_FRAMES = (1, 6, 12, 23)
@@ -74,9 +74,8 @@ def body_poses(body, anchor, T, reference, flows, labels, clip, scale, shape):
     poses = {anchor: np.eye(4)}
     step = np.eye(4)
     for t in range(anchor + 1, T):
-        a, base = (t - 1, poses[t - 1]) if reference == "t1" else (anchor, np.eye(4))
-        src, dst = matches(body, a, t, *flows[(a, t)], labels, clip, scale)
-        guess = move(src, dst) @ base if len(src) >= MIN_POINTS else step @ poses[t - 1]
+        src, dst = matches(body, anchor, t, *flows[(anchor, t)], labels, clip, scale)
+        guess = move(src, dst) if len(src) >= MIN_POINTS else step @ poses[t - 1]
         if reference == "shape" and shape is not None:
             seen = observed(body, t, labels, clip)
             if len(seen) >= MIN_POINTS:
@@ -94,11 +93,11 @@ def main():
     p.add_argument("--clips", type=int, default=3)
     p.add_argument("--max-size", type=int, default=384)
     args = p.parse_args()
-    model = Pi4.from_pretrained("yyfz233/Pi4").cuda()
+    model = None
     for r in REFERENCES:
         (args.out / r).mkdir(parents=True, exist_ok=True)
     keep_settings(args.out, f"stage 1: Pi4 (released) flow at max side {args.max_size}, true depth and camera, true masks; "
-                            f"each body's pose by Kabsch on flow matches from t-1 (t1) or from its first-seen frame (anchor), or the anchor matches "
+                            f"each body's pose by Kabsch on flow matches from its first-seen frame (anchor), or the anchor matches "
                             f"plus ICP of the seen depth points to the body's true surface (shape), "
                             f"constant speed under {MIN_POINTS} matches; tracking mode")
     for clip, truth in stream(split(args.data, "val")[: args.clips], "true", "tracking"):
@@ -108,28 +107,26 @@ def main():
         T = len(clip.frames)
         H0, W0 = clip.frames.shape[1:3]
         W, H = pi4_size(H0, W0, args.max_size)
-        video = np.stack([np.asarray(Image.fromarray(f).resize((W, H), Image.Resampling.LANCZOS)) for f in clip.frames])
-        images = torch.from_numpy(video).permute(0, 3, 1, 2).float().div(255).unsqueeze(0).cuda()
         body = truth.segment[truth.points]
         bodies = np.unique(body)
         anchors = {b: int(clip.query_t[body == b].min()) for b in bodies}
-        wanted = set(range(T - 1)) | set(anchors.values())
-        saved = args.out / "flows" / f"{clip.name}.npz"
+        saved = args.cache / f"{clip.name}.flows{args.max_size}.npz"
         if not saved.exists():
+            model = model or Pi4.from_pretrained("yyfz233/Pi4").cuda()
+            video = np.stack([np.asarray(Image.fromarray(f).resize((W, H), Image.Resampling.LANCZOS)) for f in clip.frames])
+            images = torch.from_numpy(video).permute(0, 3, 1, 2).float().div(255).unsqueeze(0).cuda()
             flows = {}
-            for a, _, tracks_2d, _, visibility in pi4_tracks(model, images, sorted(wanted)):
+            for a, tracks_2d, visibility in pi4_flows(model, images, sorted(set(anchors.values()))):
                 dense = tracks_2d[0].float().cpu().numpy()
                 seen = visibility[0].float().cpu().numpy()
                 for t in range(a + 1, T):
-                    if t == a + 1 or a in anchors.values():
-                        flows[f"{a}_{t}"] = np.stack([dense[t, ..., 0], dense[t, ..., 1], seen[t]]).astype(np.float16)
-            saved.parent.mkdir(exist_ok=True)
+                    flows[f"{a}_{t}"] = np.stack([dense[t, ..., 0], dense[t, ..., 1], seen[t]]).astype(np.float16)
             np.savez(saved, **flows)
         flows = {tuple(map(int, k.split("_"))): (v[:2].transpose(1, 2, 0).astype(np.float32), v[2].astype(np.float32)) for k, v in np.load(saved).items()}
         scale = W0 / W
         starts = transform(clip.query_xyz, np.linalg.inv(clip.world_to_cam[0]))
+        shapes = {b: transform(surface[b - 1], true_poses[b - 1, anchors[b]]) if b > 0 else None for b in bodies}
         for r in REFERENCES:
-            shapes = {b: transform(surface[b - 1], true_poses[b - 1, anchors[b]]) if b > 0 else None for b in bodies}
             poses = {b: body_poses(b, anchors[b], T, r, flows, labels, clip, scale, shapes[b]) for b in bodies}
             world = np.empty((T, len(body), 3))
             for b in bodies:
