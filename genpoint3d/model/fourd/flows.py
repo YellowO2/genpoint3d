@@ -1,4 +1,4 @@
-# Pi4's track head: the measured flow from every frame to every later one
+# Pi4's track head: the measured flow from every frame to every other frame
 import argparse
 import time
 
@@ -20,7 +20,7 @@ def measured_flows(model, frames, query_frames, max_size):
     for a, tracks_2d, visibility in pi4_flows(model, images, sorted(set(query_frames))):
         dense = tracks_2d[0].float().cpu().numpy()
         seen = visibility[0].float().cpu().numpy()
-        for t in range(a + 1, T):
+        for t in (t for t in range(T) if t != a):
             flows[f"{a}_{t}"] = np.stack([dense[t, ..., 0], dense[t, ..., 1], seen[t]]).astype(np.float16)
     return flows
 
@@ -45,7 +45,10 @@ def main():
             continue
         start = time.time()
         frames = np.load(MOVI / f"{name}.npy")
-        np.savez(saved, **measured_flows(model, frames, range(len(frames) - 1), args.max_size))
+        unfinished = saved.with_name(f".{saved.name}")
+        with open(unfinished, "wb") as f:
+            np.savez(f, **measured_flows(model, frames, range(len(frames)), args.max_size))
+        unfinished.rename(saved)
         print(name, f"{time.time() - start:.1f}s", flush=True)
 
 

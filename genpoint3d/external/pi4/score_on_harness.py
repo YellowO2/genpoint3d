@@ -63,7 +63,7 @@ def tracker_features(tracker, motion, frames):
     H, W = frames.shape[-2:]
     pyramid = torch.cat([tracker.motion_features(feature_pyramid(tracker.proj(m.float()), H, W, 4))[0] for m in motion.split(1)])
     rgb = tracker.rgb_encoder(frames)
-    return torch.cat([tracker.head.fmap_conv(x) for x in torch.cat((pyramid.to(rgb.dtype), rgb), dim=1).split(1)]).cpu()
+    return torch.cat([tracker.head.fmap_conv(x) for x in torch.cat((pyramid.to(rgb.dtype), rgb), dim=1).split(1)])
 
 
 @torch.inference_mode()
