@@ -904,3 +904,9 @@ How: arXiv API sorted by date, 29 queries (3D point tracking, 6D pose tracking, 
 - Code: still none for Aion (project page only), MoGe-4D (microsoft/MoGe unchanged), 4RROW, MoCA4D, Point4Cast; TrackOpt still page only.
 
 Not checked: COG4D V2X-Real and protocol appendix; VPT and StreamST-WM beyond abstracts; CVPR 2027 submissions not on arXiv; cs.RO listings beyond the keyword queries.
+
+## 17 Dec 2026: direct relative-pose regression against a reference, model-free
+
+- Read again: cpgraph tables (benchmark_rgbd, fm_detailed, hoi4d_auc_rot, runtime_per_dataset): UNOPose and One2Any run as pose relative to frame 0 on four tracking sets, and UNOPose frame to frame.
+- Searched: One2Any (2505.04109, ROC-map regression, CVPR 2025), UNOPose (2411.16106, correspondences with an overlap predictor, CVPR 2025), direct-regression trackers (2209.07589 chains relative poses; T6D-Direct). Abstracts only.
+- Not found: a 2025-26 model-free tracker that regresses pose from a token against frame 0 and is near the leaders on HO3D or YCBInEOAT.
