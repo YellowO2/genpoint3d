@@ -70,12 +70,12 @@ def dump(names, reference, picker_path, out, workers):
     out.mkdir(parents=True, exist_ok=True)
     start = time.time()
     with Pool(workers) as pool:
-        for name, n in pool.imap_unordered(dumped, [(name, reference, picker_path, out) for name in names]):
+        for name, n in pool.imap_unordered(dumped, [(name, reference, picker_path, out) for name in names if not (out / f"{name}.npz").exists()]):
             print(name, n, "body-frames", f"{time.time() - start:.0f}s", flush=True)
 
 
-def loaded(folders):
-    files = [f for folder in folders for f in sorted(folder.glob("*.npz"))]
+def loaded(folders, clips):
+    files = [f for folder in folders for f in sorted(folder.glob("*.npz"))[:clips]]
     return (torch.from_numpy(np.concatenate([np.load(f)["features"] for f in files])),
             torch.from_numpy(np.concatenate([np.load(f)["errors"] for f in files])).float())
 
@@ -87,8 +87,8 @@ def pick_report(model, features, errors):
     return {"regret": round(float(regret.mean()), 4), "within_0.05": round(float((regret < 0.05).float().mean()), 3)}
 
 
-def train(folders, steps, out):
-    features, errors = loaded(folders)
+def train(folders, steps, out, clips):
+    features, errors = loaded(folders, clips)
     model = Picker()
     optimizer = torch.optim.Adam(model.parameters(), 1e-3)
     target = torch.softmax(-errors / SOFTNESS, 1)
@@ -118,7 +118,7 @@ def main():
         names = [n for n in movi_clips() if (MOVI / f"{n}.flows384all.npz").exists()][: args.clips]
         dump(names, args.reference, args.picker, args.out, args.workers)
     else:
-        train(args.dumps, args.steps, args.out)
+        train(args.dumps, args.steps, args.out, args.clips)
 
 
 if __name__ == "__main__":
