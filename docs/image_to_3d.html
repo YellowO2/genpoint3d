@@ -37,25 +37,27 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 </head>
 <body>
 <main>
-<h1>Image to 3D and its shape autoencoder <small>(Hunyuan3D 2, arXiv 2501.12202)</small></h1>
+<h1>Image to 3D: Hunyuan3D 2 and TRELLIS.2, and our design</h1>
+<svg width="0" height="0" style="position:absolute"><defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs></svg>
+<h2>Hunyuan3D 2 <small>(arXiv 2501.12202; 2.1: 2506.15442)</small></h2>
 <figure>
-<svg viewBox="0 0 1500 920" role="img" aria-label="Two rows. Row 1, the shape autoencoder of Hunyuan3D 2: a mesh, points sampled on its surface, an encoder whose point queries read the points by cross-attention then self-attention, a latent code of 3072 tokens, a decoder of self-attention then grid points reading the tokens to give an SDF, marching cubes, and the 3D shape again. Row 2, image to 3D: an image, DINOv2 image tokens, a flow-matching transformer that turns noise into a latent code while reading the image tokens, then the same decoder, marching cubes and the 3D shape. A dashed line links the two decoders.">
-<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<svg viewBox="0 0 1500 580" role="img" aria-label="Hunyuan3D 2. Row 1, the shape autoencoder: a mesh, points with normals sampled on its surface, an encoder where 3072 of the points read all points by cross-attention then self-attention, a latent code of 3072 tokens (4096 in 2.1), a decoder of self-attention then grid points reading the tokens to give an SDF, marching cubes, and the 3D shape again. Row 2, image to 3D: an image, DINOv2 image tokens, a flow transformer that turns noise into a latent code while reading the image, then the same decoder, marching cubes and the 3D shape.">
 <text x="20" y="40" class="t" style="font-size:18px">1. Shape autoencoder</text><text x="222" y="40" class="s">trained first: shape in, the same shape out</text>
 <g class="fr"><path d="M55 122 L95 102 L135 122 L135 167 L95 187 L55 167 Z"/><path d="M55 122 L95 142 L135 122 M95 142 V187"/></g>
 <text x="95" y="212" text-anchor="middle" class="t">3D shape</text><text x="95" y="230" text-anchor="middle" class="s">a mesh</text>
 <line class="a" x1="170" y1="145" x2="218" y2="145" marker-end="url(#ar)"/>
 <rect class="b" x="220" y="110" width="180" height="70" rx="6"/>
-<text x="310" y="132" text-anchor="middle" class="t">sample points</text><text x="310" y="150" text-anchor="middle" class="s">on the surface,</text><text x="310" y="166" text-anchor="middle" class="s">more at edges</text>
+<text x="310" y="132" text-anchor="middle" class="t">sample points</text><text x="310" y="150" text-anchor="middle" class="s">on the surface, with normals,</text><text x="310" y="166" text-anchor="middle" class="s">more at edges</text>
 <line class="a" x1="400" y1="145" x2="448" y2="145" marker-end="url(#ar)"/>
 <rect class="b" x="450" y="100" width="250" height="90" rx="8"/>
 <text x="575" y="128" text-anchor="middle" class="t">encoder</text>
-<text x="575" y="150" text-anchor="middle" class="s">3072 query points read all points,</text>
-<text x="575" y="168" text-anchor="middle" class="s">then self-attention</text>
+<text x="575" y="150" text-anchor="middle" class="s">3072 of the points, spread out,</text>
+<text x="575" y="166" text-anchor="middle" class="s">read all points (cross-attention),</text>
+<text x="575" y="182" text-anchor="middle" class="s">then self-attention</text>
 <line class="a" x1="700" y1="145" x2="776" y2="145" marker-end="url(#ar)"/>
 
 <rect class="tok" x="780" y="102" width="40" height="11" rx="2"/><rect class="tok" x="780" y="117" width="40" height="11" rx="2"/><rect class="tok" x="780" y="132" width="40" height="11" rx="2"/><rect class="tok" x="780" y="147" width="40" height="11" rx="2"/><rect class="tok" x="780" y="162" width="40" height="11" rx="2"/><rect class="tok" x="780" y="177" width="40" height="11" rx="2"/>
-<text x="800" y="212" text-anchor="middle" class="t">latent code</text><text x="800" y="230" text-anchor="middle" class="s">3072 tokens</text>
+<text x="800" y="212" text-anchor="middle" class="t">latent code</text><text x="800" y="230" text-anchor="middle" class="s">3072 tokens (4096 in 2.1)</text>
 <line class="a" x1="822" y1="145" x2="898" y2="145" marker-end="url(#ar)"/>
 <rect class="dm" x="900" y="100" width="210" height="90" rx="8"/>
 <text x="1005" y="128" text-anchor="middle" class="t">decoder</text>
@@ -66,9 +68,6 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <line class="a" x1="1310" y1="145" x2="1338" y2="145" marker-end="url(#ar)"/>
 <g class="fr"><path d="M1355 122 L1395 102 L1435 122 L1435 167 L1395 187 L1355 167 Z"/><path d="M1355 122 L1395 142 L1435 122 M1395 142 V187"/></g>
 <text x="1395" y="212" text-anchor="middle" class="t">3D shape</text>
-
-<path class="a d" d="M1005 190 V418" marker-end="url(#ar)"/>
-<text x="1015" y="310" class="s">the same decoder</text>
 
 <text x="20" y="360" class="t" style="font-size:18px">2. Image to 3D</text><text x="160" y="360" class="s">trained second, on the codes of 1</text>
 <rect class="b" x="40" y="422" width="110" height="86" rx="3"/>
@@ -87,7 +86,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <line class="a" x1="700" y1="465" x2="776" y2="465" marker-end="url(#ar)"/>
 
 <rect class="tok" x="780" y="422" width="40" height="11" rx="2"/><rect class="tok" x="780" y="437" width="40" height="11" rx="2"/><rect class="tok" x="780" y="452" width="40" height="11" rx="2"/><rect class="tok" x="780" y="467" width="40" height="11" rx="2"/><rect class="tok" x="780" y="482" width="40" height="11" rx="2"/><rect class="tok" x="780" y="497" width="40" height="11" rx="2"/>
-<text x="800" y="532" text-anchor="middle" class="t">latent code</text><text x="800" y="550" text-anchor="middle" class="s">3072 tokens</text>
+<text x="800" y="532" text-anchor="middle" class="t">latent code</text><text x="800" y="550" text-anchor="middle" class="s">3072 tokens (4096 in 2.1)</text>
 <line class="a" x1="822" y1="465" x2="898" y2="465" marker-end="url(#ar)"/>
 <rect class="dm" x="900" y="420" width="210" height="90" rx="8"/>
 <text x="1005" y="448" text-anchor="middle" class="t">decoder</text>
@@ -98,10 +97,73 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <line class="a" x1="1310" y1="465" x2="1338" y2="465" marker-end="url(#ar)"/>
 <g class="fr"><path d="M1355 442 L1395 422 L1435 442 L1435 487 L1395 507 L1355 487 Z"/><path d="M1355 442 L1395 462 L1435 442 M1395 462 V507"/></g>
 <text x="1395" y="532" text-anchor="middle" class="t">3D shape</text>
-
-<path class="a d" d="M1005 510 V698" marker-end="url(#ar)"/>
-<text x="1015" y="610" class="s">the same decoder, frozen</text>
-<text x="20" y="640" class="t" style="font-size:18px">3. Our design</text><text x="160" y="640" class="s">video in, each object's full shape and pose out</text>
+</svg>
+</figure>
+<h2>TRELLIS.2 <small>(arXiv 2512.14692)</small></h2>
+<figure>
+<svg viewBox="0 0 1500 580" role="img" aria-label="TRELLIS.2. Row 1, the shape autoencoder: a mesh turned into O-Voxel, the filled cells of a 512 cubed grid each holding a vertex, three edge flags and a split weight; a sparse convolution encoder with no attention halves the grid four times; a latent code of about 2,200 filled cells of a 32 cubed grid with 32 numbers each; a sparse convolution decoder doubles the grid four times and drops cells it calls empty; the vertices are connected into faces to give the 3D shape. Row 2, image to 3D: an image, DINOv3-L image tokens, generator 1 makes which cells are filled, generator 2 makes a code in each filled cell, both reading the image by cross-attention, then the same decoder and the 3D shape.">
+<text x="20" y="40" class="t" style="font-size:18px">1. Shape autoencoder</text><text x="222" y="40" class="s">trained first: shape in, the same shape out</text>
+<g class="fr"><path d="M55 122 L95 102 L135 122 L135 167 L95 187 L55 167 Z"/><path d="M55 122 L95 142 L135 122 M95 142 V187"/></g>
+<text x="95" y="212" text-anchor="middle" class="t">3D shape</text>
+<text x="95" y="230" text-anchor="middle" class="s">a mesh</text>
+<line class="a" x1="170" y1="145" x2="218" y2="145" marker-end="url(#ar)"/>
+<rect class="b" x="220" y="100" width="180" height="90" rx="6"/>
+<text x="310" y="126" text-anchor="middle" class="t">O-Voxel</text>
+<text x="310" y="146" text-anchor="middle" class="s">filled cells of a 512³ grid,</text>
+<text x="310" y="162" text-anchor="middle" class="s">each: a vertex, 3 edge</text>
+<text x="310" y="178" text-anchor="middle" class="s">flags, a split weight</text>
+<line class="a" x1="400" y1="145" x2="448" y2="145" marker-end="url(#ar)"/>
+<rect class="b" x="450" y="100" width="250" height="90" rx="8"/>
+<text x="575" y="128" text-anchor="middle" class="t">encoder</text>
+<text x="575" y="150" text-anchor="middle" class="s">sparse conv, no attention:</text>
+<text x="575" y="166" text-anchor="middle" class="s">grid halved 4×, each time 8 cells</text>
+<text x="575" y="182" text-anchor="middle" class="s">folded into one cell's channels</text>
+<line class="a" x1="700" y1="145" x2="768" y2="145" marker-end="url(#ar)"/>
+<rect class="in" x="772" y="116" width="13" height="13" rx="2"/><rect class="tok" x="772" y="131" width="13" height="13" rx="2"/><rect class="tok" x="772" y="146" width="13" height="13" rx="2"/><rect class="in" x="772" y="161" width="13" height="13" rx="2"/><rect class="tok" x="787" y="116" width="13" height="13" rx="2"/><rect class="tok" x="787" y="131" width="13" height="13" rx="2"/><rect class="tok" x="787" y="146" width="13" height="13" rx="2"/><rect class="tok" x="787" y="161" width="13" height="13" rx="2"/><rect class="tok" x="802" y="116" width="13" height="13" rx="2"/><rect class="tok" x="802" y="131" width="13" height="13" rx="2"/><rect class="tok" x="802" y="146" width="13" height="13" rx="2"/><rect class="tok" x="802" y="161" width="13" height="13" rx="2"/><rect class="in" x="817" y="116" width="13" height="13" rx="2"/><rect class="tok" x="817" y="131" width="13" height="13" rx="2"/><rect class="tok" x="817" y="146" width="13" height="13" rx="2"/><rect class="in" x="817" y="161" width="13" height="13" rx="2"/>
+<text x="800" y="212" text-anchor="middle" class="t">latent code</text>
+<text x="800" y="230" text-anchor="middle" class="s">about 2,200 filled cells</text>
+<text x="800" y="246" text-anchor="middle" class="s">of a 32³ grid, 32 numbers each</text>
+<line class="a" x1="832" y1="145" x2="898" y2="145" marker-end="url(#ar)"/>
+<rect class="dm" x="900" y="100" width="210" height="90" rx="8"/><text x="1005" y="128" text-anchor="middle" class="t">decoder</text><text x="1005" y="150" text-anchor="middle" class="s">sparse conv: grid doubled 4×,</text><text x="1005" y="168" text-anchor="middle" class="s">drops cells it calls empty</text>
+<line class="a" x1="1110" y1="145" x2="1158" y2="145" marker-end="url(#ar)"/><text x="1134" y="137" text-anchor="middle" class="s">cells</text><rect class="b" x="1160" y="110" width="150" height="70" rx="6"/><text x="1235" y="140" text-anchor="middle" class="t">connect</text><text x="1235" y="158" text-anchor="middle" class="s">vertices into faces</text><line class="a" x1="1310" y1="145" x2="1338" y2="145" marker-end="url(#ar)"/><g class="fr"><path d="M1355 122 L1395 102 L1435 122 L1435 167 L1395 187 L1355 167 Z"/><path d="M1355 122 L1395 142 L1435 122 M1395 142 V187"/></g><text x="1395" y="212" text-anchor="middle" class="t">3D shape</text>
+<path class="a d" d="M1005 190 V418" marker-end="url(#ar)"/>
+<text x="1015" y="310" class="s">the same decoder</text>
+<text x="20" y="360" class="t" style="font-size:18px">2. Image to 3D</text><text x="160" y="360" class="s">trained second, on the codes of 1; three flow transformers of 1.3B each, the third adds colour (not drawn)</text>
+<rect class="b" x="40" y="422" width="110" height="86" rx="3"/><g class="fr"><circle cx="95" cy="455" r="14"/><path d="M75 498 L95 470 L115 498 Z"/></g>
+<text x="95" y="532" text-anchor="middle" class="t">image</text>
+<text x="95" y="550" text-anchor="middle" class="s">background removed</text>
+<line class="a" x1="150" y1="465" x2="188" y2="465" marker-end="url(#ar)"/>
+<rect class="b" x="190" y="430" width="140" height="70" rx="6"/>
+<text x="260" y="458" text-anchor="middle" class="t">DINOv3-L</text>
+<text x="260" y="478" text-anchor="middle" class="s">image tokens</text>
+<line class="a" x1="330" y1="465" x2="368" y2="465" marker-end="url(#ar)"/>
+<text x="462" y="398" text-anchor="middle" class="">noise</text>
+<line class="a" x1="462" y1="406" x2="462" y2="418" marker-end="url(#ar)"/>
+<rect class="fm" x="370" y="420" width="185" height="90" rx="8"/>
+<text x="462" y="446" text-anchor="middle" class="t">generator 1</text>
+<text x="462" y="468" text-anchor="middle" class="s">structure: which cells</text>
+<text x="462" y="486" text-anchor="middle" class="s">are filled</text>
+<line class="a" x1="555" y1="465" x2="588" y2="465" marker-end="url(#ar)"/>
+<text x="665" y="398" text-anchor="middle" class="">noise</text>
+<line class="a" x1="665" y1="406" x2="665" y2="418" marker-end="url(#ar)"/>
+<rect class="fm" x="590" y="420" width="150" height="90" rx="8"/>
+<text x="665" y="446" text-anchor="middle" class="t">generator 2</text>
+<text x="665" y="468" text-anchor="middle" class="s">shape: a code in</text>
+<text x="665" y="486" text-anchor="middle" class="s">each filled cell</text>
+<path class="a" d="M260 500 V540 H665 V512" marker-end="url(#ar)"/>
+<text x="462" y="558" text-anchor="middle" class="s">both read the image tokens by cross-attention</text>
+<line class="a" x1="740" y1="465" x2="768" y2="465" marker-end="url(#ar)"/>
+<rect class="in" x="772" y="436" width="13" height="13" rx="2"/><rect class="tok" x="772" y="451" width="13" height="13" rx="2"/><rect class="tok" x="772" y="466" width="13" height="13" rx="2"/><rect class="in" x="772" y="481" width="13" height="13" rx="2"/><rect class="tok" x="787" y="436" width="13" height="13" rx="2"/><rect class="tok" x="787" y="451" width="13" height="13" rx="2"/><rect class="tok" x="787" y="466" width="13" height="13" rx="2"/><rect class="tok" x="787" y="481" width="13" height="13" rx="2"/><rect class="tok" x="802" y="436" width="13" height="13" rx="2"/><rect class="tok" x="802" y="451" width="13" height="13" rx="2"/><rect class="tok" x="802" y="466" width="13" height="13" rx="2"/><rect class="tok" x="802" y="481" width="13" height="13" rx="2"/><rect class="in" x="817" y="436" width="13" height="13" rx="2"/><rect class="tok" x="817" y="451" width="13" height="13" rx="2"/><rect class="tok" x="817" y="466" width="13" height="13" rx="2"/><rect class="in" x="817" y="481" width="13" height="13" rx="2"/>
+<text x="800" y="532" text-anchor="middle" class="t">latent code</text>
+<line class="a" x1="832" y1="465" x2="898" y2="465" marker-end="url(#ar)"/>
+<rect class="dm" x="900" y="420" width="210" height="90" rx="8"/><text x="1005" y="448" text-anchor="middle" class="t">decoder</text><text x="1005" y="470" text-anchor="middle" class="s">sparse conv: grid doubled 4×,</text><text x="1005" y="488" text-anchor="middle" class="s">drops cells it calls empty</text>
+<line class="a" x1="1110" y1="465" x2="1158" y2="465" marker-end="url(#ar)"/><text x="1134" y="457" text-anchor="middle" class="s">cells</text><rect class="b" x="1160" y="430" width="150" height="70" rx="6"/><text x="1235" y="460" text-anchor="middle" class="t">connect</text><text x="1235" y="478" text-anchor="middle" class="s">vertices into faces</text><line class="a" x1="1310" y1="465" x2="1338" y2="465" marker-end="url(#ar)"/><g class="fr"><path d="M1355 442 L1395 422 L1435 442 L1435 487 L1395 507 L1355 487 Z"/><path d="M1355 442 L1395 462 L1435 442 M1395 462 V507"/></g><text x="1395" y="532" text-anchor="middle" class="t">3D shape</text>
+</svg>
+</figure>
+<h2>Our design <small>video in, each object's full shape and pose out</small></h2>
+<figure>
+<svg viewBox="0 0 1500 290" role="img" aria-label="Our design: video frames into Pi4, whose features update one object code per object every frame; the object code goes to the chosen autoencoder's frozen decoder, giving the full 3D shape, back included, compared after every frame with the true full mesh from Kubric; a pose head reads the object code and gives the object's pose each frame.">
+<g transform="translate(0,-630)">
 <rect x="48" y="708" width="96" height="60" fill="var(--box)" stroke="var(--line)"/><rect x="42" y="716" width="96" height="60" fill="var(--box)" stroke="var(--line)"/><rect x="36" y="724" width="96" height="60" fill="var(--box)" stroke="var(--line)"/>
 <text x="95" y="812" text-anchor="middle" class="t">video frames</text>
 <line class="a" x1="150" y1="745" x2="218" y2="745" marker-end="url(#ar)"/>
@@ -116,14 +178,11 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="800" y="814" text-anchor="middle" class="t">object code</text><text x="800" y="832" text-anchor="middle" class="s">one per object</text>
 <line class="a" x1="838" y1="745" x2="898" y2="745" marker-end="url(#ar)"/>
 <rect class="dm" x="900" y="700" width="210" height="90" rx="8"/>
-<text x="1005" y="728" text-anchor="middle" class="t">decoder</text>
-<text x="1005" y="750" text-anchor="middle" class="s">self-attention over the tokens,</text>
-<text x="1005" y="768" text-anchor="middle" class="s">then each grid point reads them</text>
+<text x="1005" y="738" text-anchor="middle" class="t">decoder, frozen</text>
+<text x="1005" y="760" text-anchor="middle" class="s">Hunyuan's or TRELLIS.2's</text>
 <text x="1005" y="812" text-anchor="middle" class="s">after every frame, compare with</text>
 <text x="1005" y="828" text-anchor="middle" class="s">the true full mesh (Kubric)</text>
-<line class="a" x1="1110" y1="745" x2="1158" y2="745" marker-end="url(#ar)"/><text x="1134" y="737" text-anchor="middle" class="s">SDF</text>
-<rect class="b" x="1160" y="720" width="150" height="50" rx="6"/><text x="1235" y="750" text-anchor="middle" class="t">marching cubes</text>
-<line class="a" x1="1310" y1="745" x2="1338" y2="745" marker-end="url(#ar)"/>
+<line class="a" x1="1110" y1="745" x2="1338" y2="745" marker-end="url(#ar)"/>
 <g class="fr"><path d="M1355 722 L1395 702 L1435 722 L1435 767 L1395 787 L1355 767 Z"/><path d="M1355 722 L1395 742 L1435 722 M1395 742 V787"/></g>
 <text x="1395" y="812" text-anchor="middle" class="t">3D shape</text><text x="1395" y="830" text-anchor="middle" class="s">back included</text>
 <path class="a" d="M780 770 H740 V875 H702" marker-end="url(#ar)"/>
@@ -132,6 +191,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <line class="a" x1="560" y1="875" x2="502" y2="875" marker-end="url(#ar)"/>
 <text x="495" y="872" text-anchor="end" class="t">object pose</text><text x="495" y="890" text-anchor="end" class="s">each frame</text>
 <rect class="h" x="1180" y="890" width="22" height="16" rx="3"/><text x="1210" y="903" class="s">new, ours</text>
+</g>
 </svg>
 </figure>
 </main>
