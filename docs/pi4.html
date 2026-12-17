@@ -229,10 +229,10 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 
 <text x="775" y="445" text-anchor="middle" class="s">no tracking</text>
 
-<rect class="b" x="400" y="560" width="22" height="16" rx="3"/>
-<text x="430" y="573" class="s">within each frame</text>
-<rect class="x" x="560" y="560" width="22" height="16" rx="3"/>
-<text x="590" y="573" class="s">across all frames</text>
+<rect class="b" x="400" y="620" width="22" height="16" rx="3"/>
+<text x="430" y="633" class="s">within each frame</text>
+<rect class="x" x="560" y="620" width="22" height="16" rx="3"/>
+<text x="590" y="633" class="s">across all frames</text>
 </svg>
 </figure>
 <h2>3. Depth Pro 2, a video depth model <small>(arXiv 2611.26603)</small></h2>
@@ -288,19 +288,19 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 
 <text x="775" y="445" text-anchor="middle" class="s">no tracking</text>
 
-<rect class="b" x="400" y="560" width="22" height="16" rx="3"/>
-<text x="430" y="573" class="s">within each frame</text>
-<rect class="x" x="560" y="560" width="22" height="16" rx="3"/>
-<text x="590" y="573" class="s">across all frames</text>
+<rect class="b" x="400" y="620" width="22" height="16" rx="3"/>
+<text x="430" y="633" class="s">within each frame</text>
+<rect class="x" x="560" y="620" width="22" height="16" rx="3"/>
+<text x="590" y="633" class="s">across all frames</text>
 </svg>
 </figure>
-<h2>4. Our plan <small>(Pi4 up to the lift to 3D, then our object fit in yellow)</small></h2>
+<h2>4. Our plan <small>(Pi4 up to its motion decoder, then one code per object read by a frozen shape decoder; ours in yellow)</small></h2>
 <figure>
-<svg viewBox="0 0 1500 640" role="img" aria-label="Our plan: Pi4 unchanged up to the lift to 3D, with its motion decoder and track head trained by us and frame 0 as the query frame. Then our new part, the object fit, takes each object's frame-0 mask and fits one rigid move per frame to its visible points; that move carries every point of the object, hidden ones too. Out come each object's move per frame and every point's 3D path.">
+<svg viewBox="0 0 1500 650" role="img" aria-label="Our plan: Pi4 unchanged up to its motion decoder, which we train. Each object's mask picks its tokens from the motion decoder; they update one object code per object every frame. A frozen shape decoder, Hunyuan's or TRELLIS.2's, turns the code into the full shape, back included, compared with the true full mesh from Kubric. A pose head reads the code and gives the object's pose each frame, compared with the true pose. The track head and the lift to 3D are gone.">
 <path class="dm" d="M205 28 H1232 V275 H375 V542 H205 Z"/>
 <text x="215" y="50" class="t" style="font-size:15px">depth model: the same job as DA3 and Depth Pro 2 below</text>
-<path class="fm" d="M392 330 H1005 V548 H392 Z"/>
-<text x="995" y="360" text-anchor="end" class="t" style="font-size:15px">flow model: what the depth models don't have</text>
+<path class="fm" d="M392 330 H676 V548 H392 Z"/>
+<text x="668" y="346" text-anchor="end" class="t" style="font-size:15px">flow model</text>
 
 
 
@@ -376,54 +376,44 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="628" y="441" class="t">×8</text>
 <text x="530" y="510" text-anchor="middle" class="s">the same two blocks, looped</text>
 
-<line class="a" x1="660" y1="440" x2="708" y2="440" marker-end="url(#ar)"/>
-<rect class="b" x="710" y="420" width="130" height="40" rx="6"/>
-<text x="775" y="445" text-anchor="middle" class="t">track head</text>
-<rect class="tag" x="796" y="410" width="58" height="20" rx="10"/><text x="825" y="424" text-anchor="middle" class="tagt">trained</text>
-<line class="a" x1="775" y1="505" x2="775" y2="462" marker-end="url(#ar)"/>
-<text x="775" y="522" text-anchor="middle">frame 0</text>
-<line class="a" x1="840" y1="440" x2="878" y2="440" marker-end="url(#ar)"/>
+<line class="a" x1="660" y1="440" x2="688" y2="440" marker-end="url(#ar)"/>
+<text x="740" y="390" text-anchor="middle">object masks</text>
+<line class="a" x1="740" y1="398" x2="740" y2="413" marker-end="url(#ar)"/>
+<rect class="b" x="690" y="415" width="100" height="50" rx="6"/>
+<text x="740" y="437" text-anchor="middle" class="t">pick</text>
+<text x="740" y="455" text-anchor="middle" class="s">its tokens</text>
+<line class="a" x1="790" y1="440" x2="828" y2="440" marker-end="url(#ar)"/>
+<rect class="h" x="830" y="392" width="80" height="96" rx="8"/>
+<rect class="tok" x="850" y="402" width="40" height="11" rx="2"/><rect class="tok" x="850" y="417" width="40" height="11" rx="2"/><rect class="tok" x="850" y="432" width="40" height="11" rx="2"/><rect class="tok" x="850" y="447" width="40" height="11" rx="2"/><rect class="tok" x="850" y="462" width="40" height="11" rx="2"/><rect class="tok" x="850" y="477" width="40" height="11" rx="2"/>
+<path class="a" d="M910 410 H924 V378 H816 V410 H828" marker-end="url(#ar)"/>
+<text x="870" y="368" text-anchor="middle" class="s">updated every frame</text>
+<text x="892" y="510" text-anchor="end" class="t">object code</text>
+<text x="892" y="528" text-anchor="end" class="s">one per object</text>
+<line class="a" x1="910" y1="440" x2="958" y2="440" marker-end="url(#ar)"/>
+<rect class="b" x="960" y="400" width="190" height="80" rx="8"/>
+<text x="1055" y="430" text-anchor="middle" class="t">shape decoder, frozen</text>
+<text x="1055" y="452" text-anchor="middle" class="s">Hunyuan's or TRELLIS.2's</text>
+<text x="1055" y="500" text-anchor="middle" class="s">compared with the true</text>
+<text x="1055" y="516" text-anchor="middle" class="s">full mesh (Kubric)</text>
+<line class="a" x1="1150" y1="440" x2="1208" y2="440" marker-end="url(#ar)"/>
+<g class="fr"><path d="M1210 417 L1250 397 L1290 417 L1290 462 L1250 482 L1210 462 Z"/><path d="M1210 417 L1250 437 L1290 417 M1250 437 V482"/></g>
+<text x="1250" y="508" text-anchor="middle" class="t">full shape</text>
+<text x="1250" y="526" text-anchor="middle" class="s">back included</text>
+<path class="a" d="M900 488 V575 H958" marker-end="url(#ar)"/>
+<rect class="h" x="960" y="550" width="190" height="50" rx="6"/>
+<text x="1055" y="581" text-anchor="middle" class="t ht">pose head</text>
+<line class="a" x1="1150" y1="575" x2="1208" y2="575" marker-end="url(#ar)"/>
+<text x="1215" y="570" class="t">object pose</text>
+<text x="1215" y="588" class="s">each frame, compared with the true pose</text>
 
-<rect class="b" x="880" y="405" width="110" height="70" rx="3"/>
-<g fill="none" stroke-width="2">
-<path d="M895 460 C915 440 930 450 950 425" stroke="#e6194b"/><path d="M905 468 C925 462 950 470 975 448" stroke="#3cb44b"/><path d="M930 420 C945 432 955 420 978 430" stroke="#4363d8"/>
-</g>
-<text x="935" y="497" text-anchor="middle" class="t">2D tracks</text>
-<text x="935" y="515" text-anchor="middle" class="s">every pixel of frame 0,</text>
-<text x="935" y="531" text-anchor="middle" class="s">in every frame</text>
-<line class="a" x1="990" y1="440" x2="1048" y2="440" marker-end="url(#ar)"/>
-
-<path class="a" d="M1125 268 V408" marker-end="url(#ar)"/>
-<text x="1135" y="340" class="s">depth, camera, scale</text>
-<rect class="b" x="1050" y="410" width="150" height="60" rx="6"/>
-<text x="1125" y="435" text-anchor="middle" class="t">lift to 3D</text>
-<text x="1125" y="456" text-anchor="middle" class="s">read depth at the track</text>
-<line class="a" x1="1200" y1="440" x2="1248" y2="440" marker-end="url(#ar)"/>
-
-<text x="1360" y="362" text-anchor="middle">frame-0 masks</text>
-<line class="a" x1="1360" y1="370" x2="1360" y2="398" marker-end="url(#ar)"/>
-<rect class="h" x="1250" y="400" width="220" height="80" rx="8"/>
-<text x="1360" y="427" text-anchor="middle" class="t ht">object fit</text>
-<text x="1360" y="448" text-anchor="middle" class="ht" style="font-size:13px">one rigid move per object</text>
-<text x="1360" y="466" text-anchor="middle" class="ht" style="font-size:13px">per frame, from visible points</text>
-<line class="a" x1="1290" y1="480" x2="1290" y2="518" marker-end="url(#ar)"/>
-<line class="a" x1="1425" y1="480" x2="1425" y2="518" marker-end="url(#ar)"/>
-<g class="fr"><rect x="1257" y="528" width="22" height="22"/><rect x="1299" y="524" width="22" height="22" transform="rotate(20 1310 535)"/><path class="d" d="M1281 539 H1295"/></g>
-<text x="1290" y="575" text-anchor="middle" class="t">object moves</text>
-<text x="1290" y="593" text-anchor="middle" class="s">per frame</text>
-<g fill="none" stroke-width="2"><path d="M1397 555 C1410 530 1425 545 1450 522" stroke="#e6194b"/><path d="M1401 562 C1417 550 1433 562 1455 540" stroke="#3cb44b"/></g>
-<text x="1425" y="575" text-anchor="middle" class="t">3D paths</text>
-<text x="1425" y="593" text-anchor="middle" class="s">every point,</text>
-<text x="1425" y="609" text-anchor="middle" class="s">hidden too</text>
-
-<rect class="b" x="400" y="560" width="22" height="16" rx="3"/>
-<text x="430" y="573" class="s">within each frame</text>
-<rect class="x" x="560" y="560" width="22" height="16" rx="3"/>
-<text x="590" y="573" class="s">across all frames</text>
-<rect class="h" x="720" y="560" width="22" height="16" rx="3"/>
-<text x="750" y="573" class="s">new, ours</text>
-<rect class="tag" x="840" y="558" width="58" height="20" rx="10"/><text x="869" y="572" text-anchor="middle" class="tagt">trained</text>
-<text x="906" y="573" class="s">we train it</text>
+<rect class="b" x="400" y="620" width="22" height="16" rx="3"/>
+<text x="430" y="633" class="s">within each frame</text>
+<rect class="x" x="560" y="620" width="22" height="16" rx="3"/>
+<text x="590" y="633" class="s">across all frames</text>
+<rect class="h" x="720" y="620" width="22" height="16" rx="3"/>
+<text x="750" y="633" class="s">new, ours</text>
+<rect class="tag" x="840" y="618" width="58" height="20" rx="10"/><text x="869" y="632" text-anchor="middle" class="tagt">trained</text>
+<text x="906" y="633" class="s">we train it</text>
 </svg>
 </figure>
 </main>
