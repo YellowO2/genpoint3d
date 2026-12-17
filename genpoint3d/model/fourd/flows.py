@@ -32,8 +32,13 @@ def measured_flows(model, frames, anchor_frames, max_size):
     return flows
 
 
-def read_flows(path):
-    return {tuple(map(int, k.split("_"))): (v[:2].transpose(1, 2, 0).astype(np.float32), v[2].astype(np.float32)) for k, v in np.load(path).items()}
+class SavedFlows:
+    def __init__(self, path):
+        self.saved = np.load(path)
+
+    def __getitem__(self, pair):
+        v = self.saved[f"{pair[0]}_{pair[1]}"]
+        return v[:2].transpose(1, 2, 0).astype(np.float32), v[2].astype(np.float32)
 
 
 def main():
