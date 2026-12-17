@@ -961,3 +961,7 @@ Three sonnet readers (vecset, sparse voxel, newest), TeX via arxiv.org/src: Huny
 ## 18 Dec 2026: shape VAEs not read before (follow-up)
 
 Three sonnet readers, TeX: Sparc3D, TripoSF, Ultra3D, UniLat3D, Step1X-3D, Hunyuan3D 2.5, LaGeM, COD-VAE, ZipTok3D, LoST (2603.17995, partly), variable-length 3D compression (2611.21802, not read). ZipTok3D table and COD-VAE README checked by me. Not opened: OAT 2504.02817, VAT 2412.02202, Hunyuan3D-Buffalo beyond a grep.
+
+## 18 Dec 2026: TRELLIS.2 and Hunyuan3D 2.1 architectures, for docs/image_to_3d.html
+
+Read by me: TRELLIS.2 TeX (2512.14692) and HF microsoft/TRELLIS.2-4B pipeline.json and ckpts configs; Hunyuan3D 2.1 TeX (2506.15442 doc/Train.tex) and HF config; Hunyuan3D 2.0 TeX and HF config. Written in trellis2/summary.md and hunyuan3d2/summary.md.
