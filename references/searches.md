@@ -910,3 +910,9 @@ Not checked: COG4D V2X-Real and protocol appendix; VPT and StreamST-WM beyond ab
 - Read again: cpgraph tables (benchmark_rgbd, fm_detailed, hoi4d_auc_rot, runtime_per_dataset): UNOPose and One2Any run as pose relative to frame 0 on four tracking sets, and UNOPose frame to frame.
 - Searched: One2Any (2505.04109, ROC-map regression, CVPR 2025), UNOPose (2411.16106, correspondences with an overlap predictor, CVPR 2025), direct-regression trackers (2209.07589 chains relative poses; T6D-Direct). Abstracts only.
 - Not found: a 2025-26 model-free tracker that regresses pose from a token against frame 0 and is near the leaders on HO3D or YCBInEOAT.
+
+## 17 Dec 2026: do depth models use motion across frames
+
+- Read again: depth_pro_2, vggt_omega, vipe summaries; megasam/source 03-method.tex (DROID flow, BA, then a video depth fit with a flow term); depth_anything_3/repo README (one plain transformer, monocular or multi-view).
+- New: GemDepth (2605.10525) through a page summary: predicted poses and cross-frame attention, no flow. Search also named DVD (2603.12250), StereoDiff (2506.20756), FlashDepth; not read.
+- Not read: the DA3 paper itself; no paper found that compares mono and multi-frame depth accuracy for the same weights, except Depth Pro 2 Table 20 (jitter only).

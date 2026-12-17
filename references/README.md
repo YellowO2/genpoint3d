@@ -444,6 +444,7 @@ What the papers say, then: with a mesh and true depth, render-and-compare is equ
 | Surveys | 2026 | feed-forward scene modelling, 4D reconstruction | arXiv | no video depth | 2604.14025, 2609.39960 |
 | VGGT-Omega | 2026-05 | best camera and depth up to scale | CVPR 2026 oral; gated weights | best up to scale; 26 GB | 2605.15195, vggt_omega/ |
 | WildPose | 2026-05 | bundle adjustment with a MoGe-2 prior, poses only | Apache code | candidate | 2605.12774, wildpose/ |
+| GemDepth | 2026-05 | video depth, 32-frame windows on DINOv2: predicted camera poses embedded into features plus cross-frame attention, no flow; Table 1 AbsRel Sintel 0.157, Bonn 0.051, KITTI 0.071 vs Video Depth Anything 0.295, 0.071, 0.083 (affine fit) | arXiv, page summary | best relative video depth found | 2605.10525 |
 | DyFN | 2026-05 | holds scale frame to frame on MoGe | CC BY 4.0 | small module | 2605.25308, dyfn/ |
 | MetricTrail, LoGeR | 2026 | long-walk depth | not read | metre-scale drift, no | - |
 | Depth Anything 3 | 2025-11 | depth and camera | ByteDance | not read (clone only) | depth_anything_3/ |
