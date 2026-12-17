@@ -9,18 +9,21 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import trimesh
 
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
 import tensorflow as tf  # noqa: E402
 import tensorflow_datasets as tfds  # noqa: E402
 
 from genpoint3d.data.KubricSequenceDataset import _distance_to_depth  # noqa: E402
-from genpoint3d.data.kubric_models import FLIP, poses, turns  # noqa: E402
+from genpoint3d.data.kubric_models import FINE, FLIP, poses, shape, turns  # noqa: E402
 from genpoint3d.week14.tools.cell_depth import cell_depth  # noqa: E402
 
 RES = 384
 FIRST_TRAIN = 700
 OUT = Path.home() / "scratch" / "cache" / "movi_f384"
+GSO = Path.home() / "data" / "gso"
+SURFACE_POINTS = 2048
 
 
 def name(record):
@@ -39,9 +42,7 @@ def cameras(cam, hw):
     return K, E.astype(np.float32)
 
 
-def object_poses(inst, cam):
-    turn, place = poses({"quaternions": inst["quaternions"], "positions": inst["positions"],
-                         "camera_quaternions": cam["quaternions"], "camera_positions": cam["positions"]})
+def object_poses(turn, place):
     pose = np.zeros(turn.shape[:2] + (4, 4))
     pose[..., :3, :3] = turn @ turn[:, :1].transpose(0, 1, 3, 2)
     pose[..., :3, 3] = place
@@ -49,16 +50,37 @@ def object_poses(inst, cam):
     return pose.astype(np.float32)
 
 
-def save(ex, out, clip):
+def surfaces(inst, turn, gso, record):
+    surface = np.zeros((len(turn), SURFACE_POINTS, 3), np.float32)
+    for k, (asset, scale) in enumerate(zip(inst["asset_id"], inst["scale"])):
+        mesh = trimesh.Trimesh(*shape(asset.decode(), gso, float(scale), FINE), process=False)
+        surface[k] = trimesh.sample.sample_surface(mesh, SURFACE_POINTS, seed=record * 100 + k + 1)[0] @ turn[k, 0].T
+    return surface
+
+
+def written(path, write):
+    unfinished = path.with_name(f".{path.name}")
+    with open(unfinished, "wb") as f:
+        write(f)
+    unfinished.rename(path)
+
+
+def save(ex, out, clip, gso, record):
     hw = ex["video"].shape[1:3]
     K, E = cameras(ex["camera"], hw)
     low, high = ex["metadata"]["depth_range"]
     distance = low + ex["depth"][..., 0].astype(np.float32) * (high - low) / 65535
-    np.save(out / f"{clip}.npy", np.stack([cv2.resize(f, (RES, RES), interpolation=cv2.INTER_AREA) for f in ex["video"]]))
-    np.save(out / f"{clip}.depth.npy", cell_depth(_distance_to_depth(distance, K), RES))
-    np.save(out / f"{clip}.labels.npy", cell_depth(ex["segmentations"][..., 0], RES).astype(np.uint8))
-    np.save(out / f"{clip}.poses.npy", object_poses(ex["instances"], ex["camera"]))
-    np.savez(out / f"{clip}.camera.npz", intrinsics=K, extrinsics=E, hw=np.array(hw), video=int(ex["metadata"]["video_name"]))
+    inst, cam = ex["instances"], ex["camera"]
+    turn, place = poses({"quaternions": inst["quaternions"], "positions": inst["positions"],
+                         "camera_quaternions": cam["quaternions"], "camera_positions": cam["positions"]})
+    arrays = {".npy": np.stack([cv2.resize(f, (RES, RES), interpolation=cv2.INTER_AREA) for f in ex["video"]]),
+              ".depth.npy": cell_depth(_distance_to_depth(distance, K), RES),
+              ".labels.npy": cell_depth(ex["segmentations"][..., 0], RES).astype(np.uint8),
+              ".poses.npy": object_poses(turn, place),
+              ".surface.npy": surfaces(inst, turn, gso, record)}
+    for suffix, array in arrays.items():
+        written(out / f"{clip}{suffix}", lambda f: np.save(f, array))
+    written(out / f"{clip}.camera.npz", lambda f: np.savez(f, intrinsics=K, extrinsics=E, hw=np.array(hw), video=int(ex["metadata"]["video_name"])))
 
 
 def main():
@@ -67,6 +89,7 @@ def main():
     p.add_argument("--first", type=int, default=FIRST_TRAIN)
     p.add_argument("--count", type=int, required=True)
     p.add_argument("--out", type=Path, default=OUT)
+    p.add_argument("--gso", type=Path, default=GSO)
     args = p.parse_args()
     if args.first < FIRST_TRAIN:
         raise SystemExit(f"records below {FIRST_TRAIN} are the val and test clips' twins")
@@ -85,7 +108,7 @@ def main():
         if video in videos:
             raise SystemExit(f"video {video} is records {videos[video]} and {record}")
         videos[video] = record
-        save(ex, args.out, name(record))
+        save(ex, args.out, name(record), args.gso, record)
         print(f"{name(record)}: video {video}, {len(ex['instances']['positions'])} objects", flush=True)
     if len(videos) != args.count:
         raise SystemExit(f"{len(videos)} clips made of {args.count}")
