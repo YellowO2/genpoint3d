@@ -17,7 +17,9 @@ MIN_POINTS = 16
 STRIDE = 2
 VISIBLE = 0.5
 DEPTH_SLACK = 1.03
-REFERENCES = ("t1", "anchor")
+REFERENCES = ("t1", "anchor", "shape")
+ICP_STEPS = 10
+OUTLIER = 3.0
 DRIFT_FRAMES = (1, 6, 12, 23)
 
 
@@ -51,17 +53,36 @@ def matches(body, a, t, flow, seen, labels, clip, scale):
     return a_world[ok], t_world[ok]
 
 
-def body_poses(body, anchor, T, reference, flows, labels, clip, scale):
+def observed(body, t, labels, clip):
+    H, W = clip.frames.shape[1:3]
+    v, u = np.mgrid[0:H:2 * STRIDE, 0:W:2 * STRIDE].reshape(2, -1)
+    on = labels[t][(v * labels.shape[1] // H, u * labels.shape[2] // W)] == body
+    points, ok = lift(np.stack([u[on], v[on]], 1).astype(np.float64), t, clip)
+    return points[ok]
+
+
+def fitted_to_shape(shape, seen, guess, src, dst):
+    pose = guess
+    for _ in range(ICP_STEPS):
+        distance, nearest = torch.cdist(torch.from_numpy(seen), torch.from_numpy(transform(shape, pose))).min(1)
+        close = (distance <= OUTLIER * distance.median().clamp_min(1e-3)).numpy()
+        pose = move(np.concatenate([shape[nearest.numpy()[close]], src]), np.concatenate([seen[close], dst]))
+    return pose
+
+
+def body_poses(body, anchor, T, reference, flows, labels, clip, scale, shape):
     poses = {anchor: np.eye(4)}
     step = np.eye(4)
     for t in range(anchor + 1, T):
         a, base = (t - 1, poses[t - 1]) if reference == "t1" else (anchor, np.eye(4))
         src, dst = matches(body, a, t, *flows[(a, t)], labels, clip, scale)
-        if len(src) >= MIN_POINTS:
-            poses[t] = move(src, dst) @ base
-            step = poses[t] @ np.linalg.inv(poses[t - 1])
-        else:
-            poses[t] = step @ poses[t - 1]
+        guess = move(src, dst) @ base if len(src) >= MIN_POINTS else step @ poses[t - 1]
+        if reference == "shape" and shape is not None:
+            seen = observed(body, t, labels, clip)
+            if len(seen) >= MIN_POINTS:
+                guess = fitted_to_shape(shape, seen, guess, src, dst)
+        poses[t] = guess
+        step = poses[t] @ np.linalg.inv(poses[t - 1])
     return np.stack([poses.get(t, np.eye(4)) for t in range(T)])
 
 
@@ -69,7 +90,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--data", required=True)
     p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--labels", type=Path, required=True)
+    p.add_argument("--cache", type=Path, required=True)
     p.add_argument("--clips", type=int, default=3)
     p.add_argument("--max-size", type=int, default=384)
     args = p.parse_args()
@@ -77,10 +98,13 @@ def main():
     for r in REFERENCES:
         (args.out / r).mkdir(parents=True, exist_ok=True)
     keep_settings(args.out, f"stage 1: Pi4 (released) flow at max side {args.max_size}, true depth and camera, true masks; "
-                            f"each body's pose by Kabsch on flow matches from t-1 (t1) or from its first-seen frame (anchor), "
+                            f"each body's pose by Kabsch on flow matches from t-1 (t1) or from its first-seen frame (anchor), or the anchor matches "
+                            f"plus ICP of the seen depth points to the body's true surface (shape), "
                             f"constant speed under {MIN_POINTS} matches; tracking mode")
     for clip, truth in stream(split(args.data, "val")[: args.clips], "true", "tracking"):
-        labels = np.load(args.labels / f"{clip.name}.labels.npy")
+        labels = np.load(args.cache / f"{clip.name}.labels.npy")
+        surface = np.load(args.cache / f"{clip.name}.surface.npy").astype(np.float64)
+        true_poses = np.linalg.inv(clip.world_to_cam[0]) @ np.load(args.cache / f"{clip.name}.poses.npy").astype(np.float64)
         T = len(clip.frames)
         H0, W0 = clip.frames.shape[1:3]
         W, H = pi4_size(H0, W0, args.max_size)
@@ -105,7 +129,8 @@ def main():
         scale = W0 / W
         starts = transform(clip.query_xyz, np.linalg.inv(clip.world_to_cam[0]))
         for r in REFERENCES:
-            poses = {b: body_poses(b, anchors[b], T, r, flows, labels, clip, scale) for b in bodies}
+            shapes = {b: transform(surface[b - 1], true_poses[b - 1, anchors[b]]) if b > 0 else None for b in bodies}
+            poses = {b: body_poses(b, anchors[b], T, r, flows, labels, clip, scale, shapes[b]) for b in bodies}
             world = np.empty((T, len(body), 3))
             for b in bodies:
                 n = body == b
@@ -121,40 +146,24 @@ def main():
             first = transform(world, clip.world_to_cam[0])
             pred, vis = padded(first, visible, clip.length)
             s = score(pred, vis, clip.world_to_cam, truth, "true", False)
-            centre = truth_centres(clip.name, args.data, truth)
-            s["drift"] = drift(poses, anchors, centre, body, truth)
+            s["drift"] = drift(poses, anchors, true_poses, surface)
             np.savez(args.out / r / f"{clip.name}.npz", tracks=pred, visible=vis, poses=np.stack([poses[b] for b in bodies]), bodies=bodies)
             (args.out / r / f"{clip.name}.json").write_text(json.dumps(s))
             print(clip.name, r, {k: v for k, v in s.items() if not k.endswith("_n")}, flush=True)
 
 
-def truth_centres(name, data, truth):
-    d = np.load(Path(data) / "kubric" / name / f"{name}.npy", allow_pickle=True).item()
-    return d["centre_3d"].transpose(1, 0, 2)[:, truth.points].astype(np.float64)
-
-
-def drift(poses, anchors, centre, body, truth):
-    out = {}
-    for still in (True, False):
-        errors = {t: [] for t in DRIFT_FRAMES}
-        for b, pose in poses.items():
-            n = np.nonzero(body == b)[0][0]
-            path = centre[:, n]
-            if (np.linalg.norm(path - path[anchors[b]], axis=-1).max() < 0.01) != still:
-                continue
-            radius = np.linalg.norm(truth_world_points(truth, body == b, anchors[b]) - path[anchors[b]], axis=-1).max()
-            for t in DRIFT_FRAMES:
-                if t > anchors[b] and t < len(path):
-                    guess = pose[t, :3, :3] @ path[anchors[b]] + pose[t, :3, 3]
-                    errors[t].append(np.linalg.norm(guess - path[t]) / radius)
-        out["still" if still else "moving"] = {t: round(float(np.mean(e)), 3) if e else None for t, e in errors.items()}
-    return out
-
-
-def truth_world_points(truth, mask, t):
-    to_world = np.linalg.inv(truth.world_to_cam[t])
-    cam = truth.tracks[t, mask]
-    return cam @ to_world[:3, :3].T + to_world[:3, 3]
+def drift(poses, anchors, true_poses, surface):
+    out = {"still": {t: [] for t in DRIFT_FRAMES}, "moving": {t: [] for t in DRIFT_FRAMES}}
+    for b, pose in poses.items():
+        if b == 0:
+            continue
+        path = true_poses[b - 1, :, :3, 3]
+        kind = "still" if np.linalg.norm(path - path[anchors[b]], axis=-1).max() < 0.01 else "moving"
+        radius = np.linalg.norm(surface[b - 1], axis=-1).max()
+        for t in DRIFT_FRAMES:
+            if anchors[b] < t < len(pose):
+                out[kind][t].append(np.linalg.norm(transform(path[anchors[b]][None], pose[t])[0] - path[t]) / radius)
+    return {k: {t: round(float(np.mean(e)), 3) if e else None for t, e in v.items()} for k, v in out.items()}
 
 
 if __name__ == "__main__":
