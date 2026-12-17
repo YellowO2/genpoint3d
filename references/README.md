@@ -439,16 +439,18 @@ What the papers say, then: with a mesh and true depth, render-and-compare is equ
 | name | date | what it is | trust | verdict | link |
 | --- | --- | --- | --- | --- | --- |
 | Jojo4D | 2026-11 | 4D from two or more cameras | not read | no | 2611.37946 |
-| Depth Pro 2 | 2026-11 | windowed metric video depth | Apple | our depth | 2611.26603, depth_pro_2/ |
+| Depth Pro 2 | 2026-11 | windowed metric video depth, no camera; S 24M, B 97M, L 334M, H+ 872M (Table 1), focal model 23.5M; B200 32 frames VGA 347 / 270 / 150 / 96 FPS (Table 13) | Apple; weights public, research-only licence | our depth | 2611.26603, depth_pro_2/ |
 | SpatialArena | 2026-11 | 52 models compared; scale drifts on long walks | arXiv | the benchmark study | 2611.32816, spatial_arena/ |
 | ATE gaming | 2026-11 | a straight line games ATE | arXiv | check RPE too | 2611.00482 |
 | Surveys | 2026 | feed-forward scene modelling, 4D reconstruction | arXiv | no video depth | 2604.14025, 2609.39960 |
-| VGGT-Omega | 2026-05 | best camera and depth up to scale | CVPR 2026 oral; gated weights | best up to scale; 26 GB | 2605.15195, vggt_omega/ |
+| VGGT-Omega | 2026-05 | best camera and depth up to scale; trained at 0.2B to 10B, only 1B released; 25 frames at 624x416 7.8 GB peak on A100 (README) | CVPR 2026 oral; gated weights, FAIR non-commercial research licence | best up to scale; 26 GB | 2605.15195, vggt_omega/ |
 | WildPose | 2026-05 | bundle adjustment with a MoGe-2 prior, poses only | Apache code | candidate | 2605.12774, wildpose/ |
 | GemDepth | 2026-05 | video depth, 32-frame windows on DINOv2: predicted camera poses embedded into features plus cross-frame attention, no flow; Table 1 AbsRel Sintel 0.157, Bonn 0.051, KITTI 0.071 vs Video Depth Anything 0.295, 0.071, 0.083 (affine fit) | arXiv, page summary | best relative video depth found | 2605.10525 |
 | DyFN | 2026-05 | holds scale frame to frame on MoGe | CC BY 4.0 | small module | 2605.25308, dyfn/ |
 | MetricTrail, LoGeR | 2026 | long-walk depth | not read | metre-scale drift, no | - |
-| Depth Anything 3 | 2025-11 | depth and camera | ByteDance | not read (clone only) | depth_anything_3/ |
+| Pi4 | 2026-11 | depth, camera, metric scale, 2D/3D tracks and moving masks in one pass; geometry model 343M (DINOv3), motion branch trained on frozen geometry, about 0.5B total; Table 2 video depth (sequence scale and shift) AbsRel Sintel / Bonn / KITTI 0.160 / 0.043 / 0.036 vs Pi3X 0.189 / 0.038 / 0.034, Pi3 0.211 / 0.044 / 0.037, VGGT-Omega 0.201 / 0.117 / 0.049, DA3-Giant 1.1 0.210 / 0.048 / 0.053; Sintel ATE 0.032 vs Pi3 0.073, VGGT-Omega 0.092; 25 frames at 512x288 4.1 GiB, 4.1 s with tracking (repo docs) | weights public, CC BY-NC 4.0 | best and smallest of the big multi-frame models | 2611.23144, yyfz/Pi4 |
+| VGGT-mu | 2026-11 | 120M camera-only VGGT; 500 frames 5.3 GiB vs VGGT-Omega 41.8 (Table 1) | code and weights linked, licence not stated | no depth | 2611.36151 |
+| Depth Anything 3 | 2025-11 | depth and camera, any number of views; Small 0.08B, Base 0.12B (Apache 2.0), Large 0.35B, Giant 1.15B (CC BY-NC 4.0); Table 8 A100 504x336 32 views: 160, 126, 78, 38 FPS; pose falls fast with size (Table 2 HiRoom AUC3 80.3 Giant, 58.7 Large, 19.0 Base) | ByteDance | Large is the smallest that holds pose | 2511.10647, depth_anything_3/ |
 | ViPE | 2025-08 | bundle adjustment with a metric depth prior | NVIDIA; Apache-2.0 | best package; our step 1 | 2508.10934, vipe/ |
 | MapAnything, Pi3X | 2025 | feed-forward reconstruction | Meta; - | not read | - |
 | MegaSaM | 2024-12 | camera and depth from video | CVPR 2025 | TAPIP3D's camera; 5 times slower | - |

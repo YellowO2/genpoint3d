@@ -922,3 +922,8 @@ Not checked: COG4D V2X-Real and protocol appendix; VPT and StreamST-WM beyond ab
 - Read: arrow/source tab/video_depth.tex and tab/3d_reconstruction.tex; 4rrow/source 4_results_vis.tex (D4RT better on Sintel 4D points); 4RC (2602.10094) Table 3 through a page summary; MoDiR (2611.38529) TeX supplement: depth at moving track points, scale and shift fitted on static points (its own ablation only).
 - Search snippet only, unchecked: Uni4D (2503.21761) scores Sintel depth on dynamic masks, UniDepth 0.178 vs Uni4D 0.226; U4DR (2612.01487) whole-scene AbsRel.
 - Not found: a table scoring 4D models and VGGT, pi3 or DA3 on moving pixels apart.
+
+## 17 Dec 2026: a light multi-frame depth and camera model to freeze
+
+- Read: Pi4 (2611.23144) TeX, tables/geometry_results.tex and sections; Depth Pro 2 Tables 1, 13; DA3 Tables 2, 3, 8 and README; VGGT-Omega README memory table and Sec 4.1; Pi3 README licence; VGGT-mu (2611.36151) Tables 1, 2.
+- Searched for small multi-frame models from June 2026 on: only VGGT-mu (camera only), X-Lens (2607.12993, 0.04B, fisheye multi-view metric depth, no video depth) and PVGT (2612.03790, adds to VGGT-Omega). DVLT (Deja View, 117M) is in Pi4's Table 2 (video depth Sintel 0.211, Bonn 0.045, KITTI 0.060); its weights and licence not checked.
