@@ -6,7 +6,7 @@ import numpy as np
 import torch
 from PIL import Image
 from pi4 import Pi4
-from pi4.models.layers import patch_positions
+from pi4.models.layers import feature_pyramid, patch_positions
 
 from genpoint3d.data.clips import MODES, is_tapvid3d, keep_settings, settings_of, split, stream
 from genpoint3d.evaluate.score import score, summary, table, transform
@@ -49,10 +49,21 @@ def pi4_flows(model, images, query_frames):
         tokens, initial = model.geometry_decoder(model.encoder(normalized.flatten(0, 1)), positions, B, T)
         motion = model.motion_decoder(initial, tokens, positions, B, T)[:, 5:]
     del tokens, initial
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        features = tracker_features(model.tracker, motion, images[0])
     for t in query_frames:
+        order = (torch.arange(T) + t) % T
+        restore = order.argsort()
         with torch.autocast("cuda", dtype=torch.bfloat16):
-            tracks, visibility, _ = model.tracker(motion, normalized, torch.tensor([t], device=images.device))
-        yield t, tracks, visibility.sigmoid()
+            tracks, visibility, _ = model.tracker.head(features[None, order])
+        yield t, tracks[:, restore], visibility[:, restore].sigmoid()
+
+
+def tracker_features(tracker, motion, frames):
+    H, W = frames.shape[-2:]
+    pyramid = torch.cat([tracker.motion_features(feature_pyramid(tracker.proj(m.float()), H, W, 4))[0] for m in motion.split(1)])
+    rgb = tracker.rgb_encoder(frames)
+    return torch.cat([tracker.head.fmap_conv(x) for x in torch.cat((pyramid.to(rgb.dtype), rgb), dim=1).split(1)]).cpu()
 
 
 @torch.inference_mode()

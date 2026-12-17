@@ -1,6 +1,7 @@
 # stage 1: Pi4's flow fixes each body's pose with math, constant speed when too few points
 import argparse
 import json
+from itertools import permutations, product
 from multiprocessing import Pool
 from pathlib import Path
 
@@ -18,11 +19,15 @@ MIN_POINTS = 16
 STRIDE = 2
 VISIBLE = 0.5
 DEPTH_SLACK = 1.03
-REFERENCES = {"true": ("anchor", "shape", "two_starts", "temporal", "joint", "oracle", "select", "select_oracle", "chained", "chained_select", "chained_oracle", "true_start", "true_seen"), "estimated": ("anchor",)}
+REFERENCES = {"true": ("anchor", "shape", "two_starts", "temporal", "joint", "oracle", "select", "select_oracle", "chained", "chained_select", "chained_oracle", "keyframe", "multistart", "multistart_oracle", "true_start", "true_seen"), "estimated": ("anchor",)}
 ICP_STEPS = 10
 OUTLIER = 3.0
 ORACLE_GAP = 0.05
 CLEARLY_BETTER = 1.5
+REANCHOR_DEG = 30
+CUBE_TURNS = [np.array(m) for m in {tuple(map(tuple, np.diag(signs) @ np.eye(3)[list(order)]))
+              for order in permutations(range(3)) for signs in product((1, -1), repeat=3)}
+              if np.linalg.det(np.array(m)) > 0]
 DRIFT_FRAMES = (1, 6, 12, 23)
 
 
@@ -113,9 +118,9 @@ def corrected(reference, shape, seen, src, dst, guess, motion):
         flow_fit, coasting_fit = (fitted_to_shape(shape, seen, g) for g in guess)
         gap = lambda pose: float(shape_gap(shape, seen, pose).values.median())
         return flow_fit if gap(coasting_fit) > CLEARLY_BETTER * gap(flow_fit) else coasting_fit
-    if reference == "chained":
+    if reference in ("chained", "keyframe"):
         return fitted_to_shape(shape, seen, guess)
-    if reference in ("select", "select_oracle", "chained_select", "chained_oracle"):
+    if reference in ("select", "select_oracle", "chained_select", "chained_oracle", "multistart", "multistart_oracle"):
         fits = [fitted_to_shape(shape, seen, g) for g in guess]
         radius = np.linalg.norm(shape - shape.mean(0), axis=1).max()
         if reference.endswith("oracle"):
@@ -138,23 +143,46 @@ def body_pairs(body, anchor, T, flows, labels, clip, scale):
                 *matches(body, t - 1, t, *flows[(t - 1, t)], labels, clip, scale)) for t in range(anchor + 1, T)}
 
 
-def body_poses(anchor, T, reference, pairs, shape, motions):
+def turned_about(shape, pose):
+    centre = transform(shape, pose).mean(0)
+    out = []
+    for turn in CUBE_TURNS:
+        about = np.eye(4)
+        about[:3, :3] = turn
+        about[:3, 3] = centre - turn @ centre
+        out.append(about @ pose)
+    return out
+
+
+def turned(a, b):
+    return np.degrees(np.arccos(np.clip((np.trace(a[:3, :3].T @ b[:3, :3]) - 1) / 2, -1, 1)))
+
+
+def body_poses(anchor, T, reference, pairs, shape, motions, match):
     poses = {anchor: np.eye(4)}
     step = np.eye(4)
+    key = anchor
     for t in range(anchor + 1, T):
         src, dst, seen, src_last, dst_last = pairs[t]
         coasting = step @ poses[t - 1]
         guess = move(src, dst) if len(src) >= MIN_POINTS else coasting
         chained = move(src_last, dst_last) @ poses[t - 1] if len(src_last) >= MIN_POINTS else coasting
+        if reference in ("keyframe", "multistart", "multistart_oracle") and key != anchor:
+            src_key, dst_key = match(key, t)
+            guess = move(src_key, dst_key) @ poses[key] if len(src_key) >= MIN_POINTS else coasting
         if reference == "true_seen":
             guess = motions[t] if len(seen) >= MIN_POINTS else coasting
         elif reference != "anchor" and shape is not None and len(seen) >= MIN_POINTS:
             start = {"two_starts": (guess, coasting), "temporal": (guess, coasting), "true_start": motions[t],
                      "select": (guess, coasting, poses[t - 1]), "select_oracle": (guess, coasting, poses[t - 1]),
-                     "chained": chained, "chained_select": (guess, chained), "chained_oracle": (guess, chained)}.get(reference, guess)
+                     "chained": chained, "keyframe": guess,
+                     "multistart": (guess, chained, *turned_about(shape, poses[t - 1])),
+                     "multistart_oracle": (guess, chained, *turned_about(shape, poses[t - 1])), "chained_select": (guess, chained), "chained_oracle": (guess, chained)}.get(reference, guess)
             guess = corrected(reference, shape, seen, src, dst, start, motions[t])
         poses[t] = guess
         step = poses[t] @ np.linalg.inv(poses[t - 1])
+        if reference in ("keyframe", "multistart", "multistart_oracle") and shape is not None and len(seen) >= MIN_POINTS and turned(poses[key], poses[t]) > REANCHOR_DEG:
+            key = t
     return np.stack([poses.get(t, np.eye(4)) for t in range(T)])
 
 
@@ -165,6 +193,10 @@ def body_shape(kind, body, anchor, surface, true_poses, labels, clip):
         return transform(surface[body - 1], true_poses[body - 1, anchor])
     seen = observed(body, anchor, labels, clip)
     return seen if len(seen) >= MIN_POINTS else None
+
+
+def scaled(shape, factor):
+    return None if shape is None else shape.mean(0) + factor * (shape - shape.mean(0))
 
 
 def clip_setup(clip, truth):
@@ -195,11 +227,12 @@ def fitted_clip(job):
     flows = SavedFlows(args.cache / f"{clip.name}.flows{args.max_size}all.npz")
     pairs = {b: body_pairs(b, anchors[b], T, flows, labels, clip, W0 / W) for b in bodies}
     starts = transform(clip.query_xyz, np.linalg.inv(clip.world_to_cam[0]))
-    shapes = {b: body_shape(args.shape, b, anchors[b], surface, true_poses, labels, clip) for b in bodies}
+    shapes = {b: scaled(body_shape(args.shape, b, anchors[b], surface, true_poses, labels, clip), args.shape_scale) for b in bodies}
     motions = {b: true_poses[b - 1] @ np.linalg.inv(true_poses[b - 1, anchors[b]]) if b > 0 else np.broadcast_to(np.eye(4), (T, 4, 4)) for b in bodies}
     lines = []
     for r in args.only or REFERENCES[args.inputs]:
-        poses = {b: body_poses(anchors[b], T, r, pairs[b], shapes[b], motions[b]) for b in bodies}
+        poses = {b: body_poses(anchors[b], T, r, pairs[b], shapes[b], motions[b],
+                               lambda a, t, b=b: matches(b, a, t, *flows[(a, t)], labels, clip, W0 / W)) for b in bodies}
         world = np.empty((T, len(body), 3))
         for b in bodies:
             n = body == b
@@ -233,12 +266,13 @@ def main():
     p.add_argument("--only", nargs="+")
     p.add_argument("--workers", type=int, default=5)
     p.add_argument("--shape", choices=("true", "seen"), default="true")
+    p.add_argument("--shape-scale", type=float, default=1.0)
     args = p.parse_args()
     for r in args.only or REFERENCES[args.inputs]:
         (args.out / r).mkdir(parents=True, exist_ok=True)
-    keep_settings(args.out, f"stage 1: Pi4 (released) flow at max side {args.max_size}, {args.inputs} depth and camera, true masks eroded by one cell; shape {args.shape} (the true surface, or the depth points seen at the first-seen frame); "
+    keep_settings(args.out, f"stage 1: Pi4 (released) flow at max side {args.max_size}, {args.inputs} depth and camera, true masks eroded by one cell; shape {args.shape} (the true surface, or the depth points seen at the first-seen frame) scaled {args.shape_scale} about its centre; "
                             f"each body's pose by Kabsch on flow matches from its first-seen frame (anchor), then ICP of the seen depth points "
-                            f"to the body's true surface from that guess (shape), or from that guess and constant speed, closer fit kept (two_starts), the constant-speed fit unless its gap is over {CLEARLY_BETTER}x the flow fit's (temporal), then a joint solve of depth and flow pairs, each kind weighted equally, Huber at 3x median (joint), or with weights 1 where the true pose puts the pair within {ORACLE_GAP} radius (oracle); select is ICP from the flow fit, constant speed and the last pose, the one with the least median depth gap plus flow gap kept, select_oracle the one closest to the true pose; chained is ICP from the t-1 flow fit after the last pose, chained_select picks between it and the anchor fit by the same gap, chained_oracle by the true pose; flows from every frame; true_start is ICP started from the true pose; true_seen is the true pose whenever {MIN_POINTS} depth points are seen, "
+                            f"to the body's true surface from that guess (shape), or from that guess and constant speed, closer fit kept (two_starts), the constant-speed fit unless its gap is over {CLEARLY_BETTER}x the flow fit's (temporal), then a joint solve of depth and flow pairs, each kind weighted equally, Huber at 3x median (joint), or with weights 1 where the true pose puts the pair within {ORACLE_GAP} radius (oracle); select is ICP from the flow fit, constant speed and the last pose, the one with the least median depth gap plus flow gap kept, select_oracle the one closest to the true pose; chained is ICP from the t-1 flow fit after the last pose, chained_select picks between it and the anchor fit by the same gap, chained_oracle by the true pose; keyframe fits the flow from the last keyframe after its pose, a new keyframe once the pose has turned {REANCHOR_DEG} deg from it; multistart adds the 24 cube turns of the last pose about its centre as starts, picked by depth plus flow gap, multistart_oracle by the true pose; flows from every frame; true_start is ICP started from the true pose; true_seen is the true pose whenever {MIN_POINTS} depth points are seen, "
                             f"constant speed under {MIN_POINTS} matches; tracking mode")
     paths = split(args.data, "val")[: args.clips]
     flows_made(args, paths)
