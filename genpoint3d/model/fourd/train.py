@@ -46,6 +46,7 @@ def main():
     p.add_argument("--steps", type=int, default=300)
     p.add_argument("--lr", type=float, default=1e-5)
     p.add_argument("--every", type=int, default=10)
+    p.add_argument("--save-every", type=int, default=50)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--resume", action="store_true")
     args = p.parse_args()
@@ -73,7 +74,7 @@ def main():
         opt.zero_grad()
         loss.backward()
         opt.step()
-        if step % args.every == 0:
+        if step % args.save_every == 0:
             torch.save({"trained": {k: v for k, v in model.state_dict().items() if k in trained}, "opt": opt.state_dict(), "step": step}, args.out / "next.pt")
             (args.out / "next.pt").replace(args.out / "last.pt")
 
