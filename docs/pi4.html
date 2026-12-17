@@ -597,15 +597,21 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="906" y="753" text-anchor="start" class="s">we train it</text>
 </svg>
 </figure>
-<h2>5. Stages <small>(the plan above, built like an evolution: yellow is what each stage adds; each must pass its check first)</small></h2>
-<h3 style="margin:28px 0 0;font-size:18px">Stage 1: flow fixes the pose <small style="font-weight:400;font-size:14px;color:var(--soft)">nothing trained; the true mesh given; check: tracking score on Kubric val, hidden points too</small></h3>
-<figure id="stage1" style="margin-top:8px"></figure>
-<h3 style="margin:28px 0 0;font-size:18px">Stage 2: learned correct <small style="font-weight:400;font-size:14px;color:var(--soft)">check: beats stage 1</small></h3>
-<figure id="stage2" style="margin-top:8px"></figure>
-<h3 style="margin:28px 0 0;font-size:18px">Stage 3: its own shape <small style="font-weight:400;font-size:14px;color:var(--soft)">check: shape against the true mesh, and tracking holds</small></h3>
-<figure id="stage3" style="margin-top:8px"></figure>
-<h3 style="margin:28px 0 0;font-size:18px">Stage 4: learned predict, later physics <small style="font-weight:400;font-size:14px;color:var(--soft)">check: forecasting score, the last 25% held back</small></h3>
-<figure id="stage4" style="margin-top:8px"></figure>
+<h2>5. Stages <small>(the plan above, built step by step: yellow is what each stage adds)</small></h2>
+<style>
+#stepper{display:flex;align-items:center;gap:14px;margin:16px 0 0;position:sticky;top:0;background:var(--bg);padding:8px 0;z-index:2}
+#stepper button{font:600 15px Manrope,system-ui,sans-serif;padding:8px 16px;border-radius:8px;border:1px solid var(--line);background:var(--box);color:var(--ink);cursor:pointer}
+#stepper button:disabled{opacity:.35;cursor:default}
+#steplabel b{font-size:20px}#steplabel span{color:var(--soft);margin-left:10px}
+.stage{display:none}.stage.on{display:block}
+.stage.on svg rect.h{animation:pulse 1.2s ease-in-out 3}
+@keyframes pulse{0%,100%{stroke-width:1.5}50%{stroke-width:7;stroke:#e6194b}}
+</style>
+<div id="stepper"><button id="back">&larr; back</button><button id="next">next &rarr;</button><div id="steplabel"></div><span style="color:var(--soft);margin-left:auto">keys: &larr; &rarr;</span></div>
+<figure id="stage1" class="stage"></figure>
+<figure id="stage2" class="stage"></figure>
+<figure id="stage3" class="stage"></figure>
+<figure id="stage4" class="stage"></figure>
 <script>
 document.getElementById("sbs").appendChild(document.querySelector("#plan svg").cloneNode(true));
 
@@ -641,6 +647,21 @@ STAGES.forEach((edits, k) => {
   }
   document.getElementById(`stage${k + 1}`).appendChild(svg);
 });
+
+const LABELS = [["1", "flow fixes the pose", "nothing trained; the true mesh given; check: tracking score on Kubric val, hidden points too"],["2", "learned correct", "check: beats stage 1"],["3", "its own shape", "check: shape against the true mesh, and tracking holds"],["4", "learned predict, later physics", "check: forecasting score, the last 25% held back"]];
+let step = 0;
+function show(k) {
+  step = Math.max(0, Math.min(3, k));
+  document.querySelectorAll(".stage").forEach((f, i) => f.classList.toggle("on", i === step));
+  const [n, name, check] = LABELS[step];
+  document.getElementById("steplabel").innerHTML = `<b>Stage ${n} of 4: ${name}</b><span>${check}</span>`;
+  document.getElementById("back").disabled = step === 0;
+  document.getElementById("next").disabled = step === 3;
+}
+document.getElementById("back").onclick = () => show(step - 1);
+document.getElementById("next").onclick = () => show(step + 1);
+document.addEventListener("keydown", e => { if (e.key === "ArrowRight") show(step + 1); if (e.key === "ArrowLeft") show(step - 1); });
+show(0);
 </script>
 </main>
 </body>
