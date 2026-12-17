@@ -17,7 +17,7 @@ MIN_POINTS = 16
 STRIDE = 2
 VISIBLE = 0.5
 DEPTH_SLACK = 1.03
-REFERENCES = ("anchor", "shape")
+REFERENCES = {"true": ("anchor", "shape"), "estimated": ("anchor",)}
 ICP_STEPS = 10
 OUTLIER = 3.0
 DRIFT_FRAMES = (1, 6, 12, 23)
@@ -99,15 +99,16 @@ def main():
     p.add_argument("--cache", type=Path, required=True)
     p.add_argument("--clips", type=int, default=3)
     p.add_argument("--max-size", type=int, default=384)
+    p.add_argument("--inputs", choices=tuple(REFERENCES), default="true")
     args = p.parse_args()
     model = None
-    for r in REFERENCES:
+    for r in REFERENCES[args.inputs]:
         (args.out / r).mkdir(parents=True, exist_ok=True)
-    keep_settings(args.out, f"stage 1: Pi4 (released) flow at max side {args.max_size}, true depth and camera, true masks eroded by one cell; "
+    keep_settings(args.out, f"stage 1: Pi4 (released) flow at max side {args.max_size}, {args.inputs} depth and camera, true masks eroded by one cell; "
                             f"each body's pose by Kabsch on flow matches from its first-seen frame (anchor), then ICP of the seen depth points "
                             f"to the body's true surface from that guess (shape), "
                             f"constant speed under {MIN_POINTS} matches; tracking mode")
-    for clip, truth in stream(split(args.data, "val")[: args.clips], "true", "tracking"):
+    for clip, truth in stream(split(args.data, "val")[: args.clips], args.inputs, "tracking"):
         labels = interior(np.load(args.cache / f"{clip.name}.labels.npy"))
         surface = np.load(args.cache / f"{clip.name}.surface.npy").astype(np.float64)
         true_poses = np.linalg.inv(clip.world_to_cam[0]) @ np.load(args.cache / f"{clip.name}.poses.npy").astype(np.float64)
@@ -125,7 +126,7 @@ def main():
         scale = W0 / W
         starts = transform(clip.query_xyz, np.linalg.inv(clip.world_to_cam[0]))
         shapes = {b: transform(surface[b - 1], true_poses[b - 1, anchors[b]]) if b > 0 else None for b in bodies}
-        for r in REFERENCES:
+        for r in REFERENCES[args.inputs]:
             poses = {b: body_poses(b, anchors[b], T, r, flows, labels, clip, scale, shapes[b]) for b in bodies}
             world = np.empty((T, len(body), 3))
             for b in bodies:
@@ -141,8 +142,9 @@ def main():
             visible = inside & (cam[..., 2] <= depth * DEPTH_SLACK)
             first = transform(world, clip.world_to_cam[0])
             pred, vis = padded(first, visible, clip.length)
-            s = score(pred, vis, clip.world_to_cam, truth, "true", False)
-            s["drift"] = drift(poses, anchors, true_poses, surface)
+            s = score(pred, vis, clip.world_to_cam, truth, args.inputs, False)
+            if args.inputs == "true":
+                s["drift"] = drift(poses, anchors, true_poses, surface)
             np.savez(args.out / r / f"{clip.name}.npz", tracks=pred, visible=vis, poses=np.stack([poses[b] for b in bodies]), bodies=bodies)
             (args.out / r / f"{clip.name}.json").write_text(json.dumps(s))
             print(clip.name, r, {k: v for k, v in s.items() if not k.endswith("_n")}, flush=True)
