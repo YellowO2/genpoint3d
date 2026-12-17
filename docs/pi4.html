@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pi4 diagram</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#101418);--ink:light-dark(#101418,#e8ecef);--soft:light-dark(#5a6470,#9aa5b1);--line:light-dark(#d5dade,#2c343c);--box:light-dark(#f4f6f8,#182028);--hi:#ffd84a;--geo:light-dark(#dde9f8,#1a2a40);--geoline:#4a7fc1;--geoband:light-dark(#f2f7fd,#131c27);--mot:light-dark(#fde6cf,#3b2716);--motline:#d8893a;--motband:light-dark(#fff8f0,#1c1712);--cut:#e6194b;--cutfill:light-dark(#fde8ec,#3a1820)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Manrope,system-ui,sans-serif;overflow-x:clip}
+main{max-width:1960px;margin:0 auto;padding:28px 20px 60px}
+h1{font-size:28px;line-height:1.1;margin:0;font-weight:700}h1 small{font-size:15px;font-weight:400;color:var(--soft)}
+figure{margin:24px 0 0}
+svg{width:100%;height:auto;display:block}
+svg text{font:13px Manrope,system-ui,sans-serif;fill:currentColor}
+svg .t{font-weight:700;font-size:16px}
+svg .s{fill:var(--soft)}
+svg .b{fill:var(--box);stroke:var(--line)}
+svg .g{fill:var(--geo);stroke:var(--geoline)}
+svg .m{fill:var(--mot);stroke:var(--motline)}
+svg .gb{fill:var(--geoband);stroke:var(--geoline);stroke-opacity:.35}
+svg .mb{fill:var(--motband);stroke:var(--motline);stroke-opacity:.35}
+svg .gl{fill:var(--geoline);font-weight:700;font-size:15px}
+svg .ml{fill:var(--motline);font-weight:700;font-size:15px}
+svg .cut{fill:var(--cutfill);stroke:var(--cut);stroke-width:2;stroke-dasharray:6 4}
+svg .ct{fill:var(--cut);font-weight:700}
+svg .a{stroke:currentColor;fill:none;stroke-width:1.4}
+svg .dot{fill:currentColor}
+</style>
+</head>
+<body>
+<main>
+<h1>Pi4 <small>(arXiv 2611.23144; B=1, T=24 frames, 384×384; the baseline, cut at lift_tracks)</small></h1>
+<figure>
+<svg viewBox="0 0 1650 620" role="img" aria-label="Pi4 in code order: RGB frames go through a per-frame DINOv3 encoder and a looped geometry decoder across frames, then point, camera and metric heads give local points, confidence, cameras and a metric scale; this geometry side is frozen. A motion decoder conditioned on the geometry feeds a motion mask head and a tracker, which with the query frame gives 2D tracks and visibility for every query pixel. lift_tracks samples each frame's own point map at the 2D track to make 3D tracks; this is the step we replace.">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+
+<text x="95" y="18" text-anchor="middle" class="t s">inputs</text>
+<text x="1110" y="18" text-anchor="middle" class="t s">outputs</text>
+
+<rect class="gb" x="195" y="28" width="800" height="272" rx="10"/>
+<text x="209" y="52" class="gl">frozen geometry · 364M</text>
+<rect class="mb" x="195" y="312" width="800" height="296" rx="10"/>
+<text x="209" y="336" class="ml">motion · 135M</text>
+
+<rect class="b" x="20" y="140" width="150" height="60" rx="6"/>
+<text x="95" y="165" text-anchor="middle" class="t">RGB frames</text>
+<text x="95" y="186" text-anchor="middle" class="s">24×3×384×384</text>
+<line class="a" x1="170" y1="170" x2="208" y2="170" marker-end="url(#ar)"/>
+
+<rect class="b" x="20" y="532" width="150" height="56" rx="6"/>
+<text x="95" y="555" text-anchor="middle" class="t">query frame</text>
+<text x="95" y="575" text-anchor="middle" class="s">index q</text>
+<line class="a" x1="170" y1="560" x2="748" y2="560" marker-end="url(#ar)"/>
+
+<rect class="g" x="210" y="120" width="180" height="100" rx="6"/>
+<text x="300" y="150" text-anchor="middle" class="t">Encoder</text>
+<text x="300" y="172" text-anchor="middle">DINOv3 ViT-L, 18 blocks</text>
+<text x="300" y="196" text-anchor="middle" class="s">per frame · 230M</text>
+<line class="a" x1="390" y1="170" x2="478" y2="170" marker-end="url(#ar)"/>
+<text x="435" y="160" text-anchor="middle" class="s">24×576×1024</text>
+
+<rect class="g" x="480" y="120" width="200" height="100" rx="6"/>
+<text x="580" y="150" text-anchor="middle" class="t">Geometry decoder</text>
+<text x="580" y="172" text-anchor="middle">frame + global attention, ×16</text>
+<text x="580" y="196" text-anchor="middle" class="s">across frames · 38M</text>
+
+<path class="a" d="M680 170 H720 V88 H748" marker-end="url(#ar)"/>
+<path class="a" d="M720 170 V252 H748" marker-end="url(#ar)"/>
+<path class="a" d="M720 182 H748" marker-end="url(#ar)"/>
+
+<rect class="g" x="750" y="40" width="220" height="96" rx="6"/>
+<text x="860" y="80" text-anchor="middle" class="t">Point head + refiner</text>
+<text x="860" y="102" text-anchor="middle" class="s">per frame · 63M</text>
+<rect class="g" x="750" y="160" width="220" height="44" rx="6"/>
+<text x="860" y="181" text-anchor="middle" class="t">Camera head</text>
+<text x="860" y="198" text-anchor="middle" class="s">per frame · 18M</text>
+<rect class="g" x="750" y="230" width="220" height="44" rx="6"/>
+<text x="860" y="251" text-anchor="middle" class="t">Metric head</text>
+<text x="860" y="268" text-anchor="middle" class="s">across frames · 16M</text>
+
+<line class="a" x1="970" y1="62" x2="1018" y2="62" marker-end="url(#ar)"/>
+<line class="a" x1="970" y1="114" x2="1018" y2="114" marker-end="url(#ar)"/>
+<line class="a" x1="970" y1="182" x2="1018" y2="182" marker-end="url(#ar)"/>
+<line class="a" x1="970" y1="252" x2="1018" y2="252" marker-end="url(#ar)"/>
+
+<rect class="b" x="1020" y="40" width="180" height="44" rx="6"/>
+<text x="1110" y="59" text-anchor="middle" class="t">confidence</text>
+<text x="1110" y="77" text-anchor="middle" class="s">24×384×384</text>
+<rect class="b" x="1020" y="92" width="180" height="44" rx="6"/>
+<text x="1110" y="111" text-anchor="middle" class="t">local points</text>
+<text x="1110" y="129" text-anchor="middle" class="s">24×384×384×3</text>
+<rect class="b" x="1020" y="160" width="180" height="44" rx="6"/>
+<text x="1110" y="179" text-anchor="middle" class="t">cameras</text>
+<text x="1110" y="197" text-anchor="middle" class="s">24×4×4</text>
+<rect class="b" x="1020" y="230" width="180" height="44" rx="6"/>
+<text x="1110" y="249" text-anchor="middle" class="t">metric scale</text>
+<text x="1110" y="267" text-anchor="middle" class="s">1</text>
+
+<path class="a" d="M430 170 V470 H478" marker-end="url(#ar)"/>
+<circle class="dot" cx="430" cy="170" r="3.5"/>
+<path class="a" d="M580 220 V423" marker-end="url(#ar)" stroke-dasharray="5 4"/>
+<text x="590" y="380" class="s">AdaLN on geometry</text>
+
+<rect class="m" x="480" y="425" width="200" height="90" rx="6"/>
+<text x="580" y="452" text-anchor="middle" class="t">Motion decoder</text>
+<text x="580" y="474" text-anchor="middle">frame + global attention, ×8</text>
+<text x="580" y="497" text-anchor="middle" class="s">across frames · 41M</text>
+
+<path class="a" d="M680 470 H748" marker-end="url(#ar)"/>
+<path class="a" d="M720 470 V368 H748" marker-end="url(#ar)"/>
+<circle class="dot" cx="720" cy="470" r="3.5"/>
+
+<rect class="m" x="750" y="336" width="220" height="64" rx="6"/>
+<text x="860" y="360" text-anchor="middle" class="t">Motion mask head</text>
+<text x="860" y="382" text-anchor="middle" class="s">+ frozen SAM 2 on RGB · 36M</text>
+
+<rect class="m" x="750" y="440" width="220" height="150" rx="6"/>
+<text x="860" y="478" text-anchor="middle" class="t">Tracker</text>
+<text x="860" y="502" text-anchor="middle">warping head, 5 steps</text>
+<text x="860" y="522" text-anchor="middle">+ RGB, every query pixel</text>
+<text x="860" y="546" text-anchor="middle" class="s">per frame + across · 58M</text>
+
+<line class="a" x1="970" y1="368" x2="1018" y2="368" marker-end="url(#ar)"/>
+<line class="a" x1="970" y1="480" x2="1018" y2="480" marker-end="url(#ar)"/>
+<line class="a" x1="970" y1="545" x2="1018" y2="545" marker-end="url(#ar)"/>
+
+<rect class="b" x="1020" y="346" width="180" height="44" rx="6"/>
+<text x="1110" y="365" text-anchor="middle" class="t">dynamic mask</text>
+<text x="1110" y="383" text-anchor="middle" class="s">24×384×384</text>
+<rect class="b" x="1020" y="458" width="180" height="44" rx="6"/>
+<text x="1110" y="477" text-anchor="middle" class="t">2D tracks</text>
+<text x="1110" y="495" text-anchor="middle" class="s">24×384×384×2</text>
+<rect class="b" x="1020" y="523" width="180" height="44" rx="6"/>
+<text x="1110" y="542" text-anchor="middle" class="t">visibility</text>
+<text x="1110" y="560" text-anchor="middle" class="s">24×384×384</text>
+
+<path class="a" d="M1200 114 H1235 V480 H1200"/>
+<line class="a" x1="1200" y1="182" x2="1235" y2="182"/>
+<line class="a" x1="1200" y1="252" x2="1235" y2="252"/>
+<line class="a" x1="1235" y1="330" x2="1268" y2="330" marker-end="url(#ar)"/>
+
+<text x="1355" y="276" text-anchor="middle" class="ct">the cut: replaced next</text>
+<rect class="cut" x="1270" y="290" width="170" height="80" rx="6"/>
+<text x="1355" y="316" text-anchor="middle" class="t">lift_tracks</text>
+<text x="1355" y="338" text-anchor="middle">depth from frame t's</text>
+<text x="1355" y="356" text-anchor="middle">own point map</text>
+<text x="1355" y="394" text-anchor="middle" class="ct">hidden point → occluder</text>
+
+<line class="a" x1="1440" y1="330" x2="1478" y2="330" marker-end="url(#ar)"/>
+<rect class="b" x="1480" y="308" width="155" height="44" rx="6"/>
+<text x="1557" y="327" text-anchor="middle" class="t">3D tracks</text>
+<text x="1557" y="345" text-anchor="middle" class="s">24×384×384×3</text>
+</svg>
+</figure>
+</main>
+</body>
+</html>
