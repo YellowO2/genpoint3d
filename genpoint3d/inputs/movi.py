@@ -1,0 +1,95 @@
+"""Training clips straight from Google's MOVi-F train shards, cached at 384 px like kubric_frames384, run in the movi venv:
+  python -m genpoint3d.inputs.movi --root ~/data/movi_f/512x512 --first 700 --count 200
+Record i of the train split is our Kubric clip i (records 0-699 are the val and test clips' twins)."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
+import tensorflow as tf  # noqa: E402
+import tensorflow_datasets as tfds  # noqa: E402
+
+from genpoint3d.data.KubricSequenceDataset import _distance_to_depth  # noqa: E402
+from genpoint3d.data.kubric_models import FLIP, poses, turns  # noqa: E402
+from genpoint3d.week14.tools.cell_depth import cell_depth  # noqa: E402
+
+RES = 384
+FIRST_TRAIN = 700
+OUT = Path.home() / "scratch" / "cache" / "movi_f384"
+
+
+def name(record):
+    return f"f{record:06d}"
+
+
+def cameras(cam, hw):
+    H, W = hw
+    T = len(cam["positions"])
+    f = float(cam["focal_length"]) / float(cam["sensor_width"]) * W
+    K = np.tile(np.array([[f, 0, W / 2], [0, f, H / 2], [0, 0, 1]], np.float32), (T, 1, 1))
+    to_world = turns(cam["quaternions"].astype(np.float64)) @ FLIP
+    E = np.tile(np.eye(4), (T, 1, 1))
+    E[:, :3, :3] = to_world.transpose(0, 2, 1) @ to_world[0]
+    E[:, :3, 3] = np.einsum("tji,tj->ti", to_world, cam["positions"][0] - cam["positions"])
+    return K, E.astype(np.float32)
+
+
+def object_poses(inst, cam):
+    turn, place = poses({"quaternions": inst["quaternions"], "positions": inst["positions"],
+                         "camera_quaternions": cam["quaternions"], "camera_positions": cam["positions"]})
+    pose = np.zeros(turn.shape[:2] + (4, 4))
+    pose[..., :3, :3] = turn @ turn[:, :1].transpose(0, 1, 3, 2)
+    pose[..., :3, 3] = place
+    pose[..., 3, 3] = 1
+    return pose.astype(np.float32)
+
+
+def save(ex, out, clip):
+    hw = ex["video"].shape[1:3]
+    K, E = cameras(ex["camera"], hw)
+    low, high = ex["metadata"]["depth_range"]
+    distance = low + ex["depth"][..., 0].astype(np.float32) * (high - low) / 65535
+    np.save(out / f"{clip}.npy", np.stack([cv2.resize(f, (RES, RES), interpolation=cv2.INTER_AREA) for f in ex["video"]]))
+    np.save(out / f"{clip}.depth.npy", cell_depth(_distance_to_depth(distance, K), RES))
+    np.save(out / f"{clip}.labels.npy", cell_depth(ex["segmentations"][..., 0], RES).astype(np.uint8))
+    np.save(out / f"{clip}.poses.npy", object_poses(ex["instances"], ex["camera"]))
+    np.savez(out / f"{clip}.camera.npz", intrinsics=K, extrinsics=E, hw=np.array(hw), video=int(ex["metadata"]["video_name"]))
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--root", type=Path, required=True)
+    p.add_argument("--first", type=int, default=FIRST_TRAIN)
+    p.add_argument("--count", type=int, required=True)
+    p.add_argument("--out", type=Path, default=OUT)
+    args = p.parse_args()
+    if args.first < FIRST_TRAIN:
+        raise SystemExit(f"records below {FIRST_TRAIN} are the val and test clips' twins")
+    args.out.mkdir(parents=True, exist_ok=True)
+    lengths = np.array([int(n) for n in next(s for s in json.loads((args.root / "dataset_info.json").read_text())["splits"]
+                                              if s["name"] == "train")["shardLengths"]])
+    starts = np.concatenate([[0], np.cumsum(lengths)])
+    shards = range(np.searchsorted(starts, args.first, "right") - 1, np.searchsorted(starts, args.first + args.count, "left"))
+    files = [str(args.root / f"movi_f-train.tfrecord-{s:05d}-of-{len(lengths):05d}") for s in shards]
+    features = tfds.builder_from_directory(str(args.root)).info.features
+    videos = {}
+    for record, ex in enumerate(tfds.as_numpy(tf.data.TFRecordDataset(files).map(features.deserialize_example)), starts[shards[0]]):
+        if not args.first <= record < args.first + args.count:
+            continue
+        video = int(ex["metadata"]["video_name"])
+        if video in videos:
+            raise SystemExit(f"video {video} is records {videos[video]} and {record}")
+        videos[video] = record
+        save(ex, args.out, name(record))
+        print(f"{name(record)}: video {video}, {len(ex['instances']['positions'])} objects", flush=True)
+    if len(videos) != args.count:
+        raise SystemExit(f"{len(videos)} clips made of {args.count}")
+
+
+if __name__ == "__main__":
+    main()
