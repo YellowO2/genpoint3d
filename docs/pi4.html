@@ -294,7 +294,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="590" y="633" class="s">across all frames</text>
 </svg>
 </figure>
-<h2>4. Our plan <small>(Pi4 with its flow kept: the fit gives each object's pose; one code per object gives its full shape; ours in yellow)</small></h2>
+<h2>4. Our plan <small>(Pi4 with its flow kept; one code per object gives its full shape, and the fit matches the tracks to that shape for its pose; ours in yellow)</small></h2>
 <figure>
 <svg viewBox="0 0 1500 800" role="img" aria-label="Our plan: Pi4 up to the lift to 3D, with its motion decoder and track head trained by us. Our object fit takes each object's mask and fits one rigid move per frame to its visible points, giving each object's moves and every point's 3D path. Below, each object's mask picks its tokens from the motion decoder; they update one object code per object every frame, and a frozen shape decoder, Hunyuan's or TRELLIS.2's, turns it into the full shape, back included, compared with the true full mesh from Kubric.">
 <path class="dm" d="M205 28 H1232 V275 H375 V542 H205 Z"/>
@@ -381,7 +381,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="775" y="445" text-anchor="middle" class="t">track head</text>
 <rect class="tag" x="796" y="410" width="58" height="20" rx="10"/><text x="825" y="424" text-anchor="middle" class="tagt">trained</text>
 <line class="a" x1="775" y1="505" x2="775" y2="462" marker-end="url(#ar)"/>
-<text x="775" y="522" text-anchor="middle">frame 0</text>
+<text x="775" y="522" text-anchor="middle">first-seen frame</text>
 <line class="a" x1="840" y1="440" x2="878" y2="440" marker-end="url(#ar)"/>
 
 <rect class="b" x="880" y="405" width="110" height="70" rx="3"/>
@@ -389,7 +389,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <path d="M895 460 C915 440 930 450 950 425" stroke="#e6194b"/><path d="M905 468 C925 462 950 470 975 448" stroke="#3cb44b"/><path d="M930 420 C945 432 955 420 978 430" stroke="#4363d8"/>
 </g>
 <text x="935" y="497" text-anchor="middle" class="t">2D tracks</text>
-<text x="935" y="515" text-anchor="middle" class="s">every pixel of frame 0,</text>
+<text x="935" y="515" text-anchor="middle" class="s">every pixel of the object,</text>
 <text x="935" y="531" text-anchor="middle" class="s">in every frame</text>
 <line class="a" x1="990" y1="440" x2="1048" y2="440" marker-end="url(#ar)"/>
 
@@ -404,8 +404,8 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <line class="a" x1="1360" y1="370" x2="1360" y2="398" marker-end="url(#ar)"/>
 <rect class="h" x="1250" y="400" width="220" height="80" rx="8"/>
 <text x="1360" y="427" text-anchor="middle" class="t ht">object fit</text>
-<text x="1360" y="448" text-anchor="middle" class="ht" style="font-size:13px">one rigid move per object</text>
-<text x="1360" y="466" text-anchor="middle" class="ht" style="font-size:13px">per frame, from visible points</text>
+<text x="1360" y="448" text-anchor="middle" class="ht" style="font-size:13px">seen points matched to its full</text>
+<text x="1360" y="466" text-anchor="middle" class="ht" style="font-size:13px">shape; hidden gaps filled smoothly</text>
 <line class="a" x1="1290" y1="480" x2="1290" y2="518" marker-end="url(#ar)"/>
 <line class="a" x1="1425" y1="480" x2="1425" y2="518" marker-end="url(#ar)"/>
 <g class="fr"><rect x="1257" y="528" width="22" height="22"/><rect x="1299" y="524" width="22" height="22" transform="rotate(20 1310 535)"/><path class="d" d="M1281 539 H1295"/></g>
@@ -438,7 +438,9 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <line class="a" x1="1150" y1="650" x2="1208" y2="650" marker-end="url(#ar)"/>
 <g class="fr"><path d="M1210 627 L1250 607 L1290 627 L1290 672 L1250 692 L1210 672 Z"/><path d="M1210 627 L1250 647 L1290 627 M1250 647 V692"/></g>
 <text x="1250" y="718" text-anchor="middle" class="t">full shape</text>
-<text x="1250" y="736" text-anchor="middle" class="s">back included, in the object's frame-0 pose</text>
+<path class="a" d="M1290 650 H1360 V482" marker-end="url(#ar)"/>
+<text x="1296" y="642" class="s">fit to it</text>
+<text x="1250" y="736" text-anchor="middle" class="s">back included, in its first-seen pose</text>
 
 <rect class="b" x="400" y="770" width="22" height="16" rx="3"/>
 <text x="430" y="783" class="s">within each frame</text>
