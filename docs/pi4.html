@@ -454,7 +454,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 </figure>
 <h2>4. Our plan <small>(Pi4 to see and to measure flow; one state per object, predict then correct every frame by the flow; ours in yellow)</small></h2>
 <figure id="plan">
-<svg viewBox="0 0 1500 780" role="img" aria-label="Our plan: Pi4 to see, its motion decoder trained by us. Each object has one state, started from its mask, holding its shape code, pose and motion. Every frame a predict step guesses where each object goes next from its state alone (later physics), then a correct step compares the flow the guess implies with the flow Pi4's track head measures from frame t−1 to t, and fixes the guess. From the state, the frozen TRELLIS.2 decoder gives the full shape, back included; the pose, put in the world with Pi4's camera, gives each object's pose per frame; any point of the shape moved by the pose gives point tracks, hidden ones too.">
+<svg viewBox="0 0 1500 780" role="img" aria-label="Our plan: Pi4 to see, its motion decoder trained by us. Each object has one state, started from its mask, holding its shape code, pose and motion. Every frame a predict step guesses where each object goes next from its state alone (later physics), then a correct step compares the flow the guess implies with the flow Pi4's track head measures from frame t−1 to t, using Pi4's depth, camera and scale, and fixes the guess. From the state, the frozen TRELLIS.2 decoder gives the full shape, back included; the pose, put in the world with Pi4's camera, gives each object's pose per frame; any point of the shape moved by the pose gives point tracks, hidden ones too.">
 <path class="dm" d="M205 28 H1232 V275 H375 V542 H205 Z"/>
 <text x="215" y="50" class="t" style="font-size:15px">depth model: the same job as DA3 and Depth Pro 2 below</text>
 <path class="fm" d="M392 330 H676 V548 H392 Z"/>
@@ -595,6 +595,8 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="750" y="753" text-anchor="start" class="s">new, ours</text>
 <rect class="tag" x="840" y="738" width="58" height="20" rx="10"/><text x="869" y="752" text-anchor="middle" class="tagt">trained</text>
 <text x="906" y="753" text-anchor="start" class="s">we train it</text>
+<path class="a" d="M1125 268 V330 H850 V395 H760 V403" marker-end="url(#ar)"/>
+<text x="1133" y="300" class="s">depth, camera, scale</text>
 </svg>
 </figure>
 <h2>5. Stages <small>(the plan above, built step by step: yellow is what each stage adds)</small></h2>
