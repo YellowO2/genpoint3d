@@ -77,3 +77,12 @@ Code paths (references/foundationpose/repo/): refiner network learning/models/re
 For us, training settings: the LR schedule and EMA here are for the final run only; the design-stage runs keep a constant LR (README, "Which training settings ... belong to which runs").
 
 Iterations (run_demo.py l.20-21): est_refine_iter 5 for the first frame, track_refine_iter 2 per frame in tracking (estimater.py track_one).
+
+## Estimation: guesses and choice (18 Dec 2026, main.tex Sec 3.2 and 3.4, suppl. Implementation, estimater.py)
+
+- Rotation (Sec 3.2): N_s icosphere views times N_i in-plane turns; suppl. says N_s=42, N_i=12 (504). The code: make_rotation_grid(min_n_views=40, inplane_step=60), i.e. icosphere subdivision 1 (42 vertices) times 6 turns = 252, then cluster_poses at 30 deg with the object's symmetries.
+- Translation: one for all guesses, "the 3D point located at the median depth within the detected 2D bounding box" (Sec 3.2); code guess_translation: mask box centre pixel, median of valid masked depth.
+- All guesses refined 5 rounds (suppl.), then scored once.
+- Scorer: per guess, render vs frame crop at that guess's pose-conditioned crop (same RGB + xyz input as the refiner), shared CNN plus self-attention to a 512 vector; then self-attention across all K guesses, no position encoding, linear to K scores (Sec 3.4). Trained with a pose-conditioned triplet (margin) loss, alpha 0.1, positives only guesses within d = 10 deg of the truth, negatives all K (Eq. triplet, list_loss); InfoNCE was worse (ablation). K=5 in training; 25 epochs alone, then 5 end to end on refiner outputs.
+- Timing (Sec 4.5): 1.3 s an object (refine 0.88 s, select 0.42 s); tracking about 32 Hz.
+- Tracking: one guess (last pose), refined 1 round (paper) or 2 (demo), no scorer, no loss test, never re-runs register; "no re-initialization is applied ... in the case of tracking lost" (Sec 4.1).
