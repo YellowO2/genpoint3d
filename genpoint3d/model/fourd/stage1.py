@@ -90,13 +90,18 @@ def main():
         bodies = np.unique(body)
         anchors = {b: int(clip.query_t[body == b].min()) for b in bodies}
         wanted = set(range(T - 1)) | set(anchors.values())
-        flows = {}
-        for a, _, tracks_2d, _, visibility in pi4_tracks(model, images, sorted(wanted)):
-            dense = tracks_2d[0].float().cpu().numpy()
-            seen = visibility[0].float().cpu().numpy()
-            for t in range(a + 1, T):
-                if t == a + 1 or a in anchors.values():
-                    flows[(a, t)] = (dense[t], seen[t])
+        saved = args.out / "flows" / f"{clip.name}.npz"
+        if not saved.exists():
+            flows = {}
+            for a, _, tracks_2d, _, visibility in pi4_tracks(model, images, sorted(wanted)):
+                dense = tracks_2d[0].float().cpu().numpy()
+                seen = visibility[0].float().cpu().numpy()
+                for t in range(a + 1, T):
+                    if t == a + 1 or a in anchors.values():
+                        flows[f"{a}_{t}"] = np.stack([dense[t, ..., 0], dense[t, ..., 1], seen[t]]).astype(np.float16)
+            saved.parent.mkdir(exist_ok=True)
+            np.savez(saved, **flows)
+        flows = {tuple(map(int, k.split("_"))): (v[:2].transpose(1, 2, 0).astype(np.float32), v[2].astype(np.float32)) for k, v in np.load(saved).items()}
         scale = W0 / W
         starts = transform(clip.query_xyz, np.linalg.inv(clip.world_to_cam[0]))
         for r in REFERENCES:
