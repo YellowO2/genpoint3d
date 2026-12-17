@@ -154,6 +154,29 @@ The projects above are not repeated below.
 | Sonata, PTv3 | 2024-25 | point backbones | Meta | no completion evidence | - |
 | Uni3D, OpenShape, Point-MAE | 2022-23 | point encoders for meaning | weights out | no | - |
 
+### A per-object memory built over a video and decoded into the whole shape (17 Dec 2026)
+
+Asked: how the best work keeps a compressed code per object, updated over frames, that decodes into the whole shape, the unseen back included. Quotes checked in the TeX unless marked.
+
+| Work | Code per object | How frames update it | Decoder | Training signal | Release | Result | Folder |
+|---|---|---|---|---|---|---|---|
+| SAM 3D-Video | SAM 3D's latent plus a seen/free voxel record | warm start from the previous latent, observed voxels held | frozen SAM 3D (mesh or Gaussians) | none, only a linear visibility probe | not found | DTC F@1 67.2, per-frame SAM 3D 55.7, MV-SAM3D 70.6, ReconViaGen 73.8, best single frame 76.3 | 2612.12129, sam3d_video/ |
+| ShapeR | Dora VecSet latent | attention over up to 16 views at once, not recurrent | VecSet to SDF | true meshes (600K) | weights out, CC BY-NC | CD x10^2 2.375 vs 6.483 next | 2601.11514, shaper/ |
+| MV-SAM3D | SAM 3D latent | per-view velocities averaged at each flow step | frozen SAM 3D | none | code out | DTC F@1 70.6 | 2603.11633, mv_sam3d/ |
+| Stream3D | a cache of the most informative frames | top-D frames per token kept | frozen SAM 3D or TRELLIS.2 | none | not stated | DTC F@1 62.5 | 2605.21472, stream3d/ |
+| 4DAnything | one structured latent per frame, joined by cross-frame attention | attention over all frames | 4DGS: canonical shape plus deformation | tracking, isometry, rendering, pseudo-GT | promised | Syn4D CD 0.184 vs 0.213 per frame | 2612.02443, four_anything/ |
+| Mesh4D | Hunyuan3D 2.1 VecSet from frame 1 only | shape not updated; motion latent attends to the video | VecSet mesh plus deformation | true meshes | not checked | not read | 2601.05251, mesh4d/ |
+| COG4D | a mesh, not a latent | completed once per track | frozen SAM 3D | none | promised | see cog4d/ | 2612.22443, cog4d/ |
+| tttLRM, LaCT | fast weights for the whole scene, not per object | each view updates the weights | Gaussians | rendering only | LaCT out | renders seen views, no back-side shape score (page reader) | 2602.20160, 2505.23884 |
+| OSRT, SlotLifter, uOCF, ObSuRF | a slot per object | Slot Attention over views in one pass | renders, or density per slot | rendering only | ports out | no shape of the back scored (page reader) | 2206.06922, 2408.06697, 2402.07376, 2104.01148 |
+| Neural Assets | DINO appearance tokens plus a 3D box pose token | source frame gives appearance, target frame pose | Stable Diffusion 2.1, images only | MOVi-E frame pairs, denoising | code out | MOVi-E PSNR 20.05 (page reader) | 2406.09292 |
+
+Decoders used as the shape code (page reader unless marked): 3DShape2VecSet (512 x 32 vecset, occupancy), Hunyuan3D ShapeVAE (vecset to SDF; TeX Table: V-IoU 93.6% vs 87.88% for 3DShape2VecSet), Dora (1,280 codes), TripoSG (vecset to SDF), TRELLIS and TRELLIS.2 (sparse voxels with 8 or 32 channels), Direct3D-S2 (sparse SDF).
+
+Older optimisation route: a DeepSDF code re-fitted every k frames (2209.12009, App E.2), DSP-SLAM fits the code once then poses only (2108.09481), FroDO fuses per-image codes into one (2005.05125). Page reader only.
+
+Not found: a learned recurrent per-object latent, trained to decode into the whole shape, on MOVi or anywhere else. Slot papers on MOVi stay 2D or render-only.
+
 ## Physics: engines, learned physics, fitting through an engine
 
 | name | date | what it is | trust | verdict | link |

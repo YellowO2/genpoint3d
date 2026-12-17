@@ -19,3 +19,8 @@ The one to run until the Axolotl3D weights appear.
 How much was read
 
 Body read through a page reader (5 Dec 2026).
+
+Verbatim (TeX, 17 Dec 2026)
+
+- Sec 3.2: "At each flow matching step, we query the velocity field with each condition independently and fuse the predictions via a weighted combination:" followed by Eq: \hat{v}(x_t, t) = \sum_{i=1}^{N} w_i \cdot v_\theta(x_t, t, c_i).
+- On DTC (SAM 3D-Video 2612.12129, Table 2): F@1 70.6, CD 0.97, offline with cameras and depth.
