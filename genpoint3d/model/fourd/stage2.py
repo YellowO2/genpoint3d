@@ -18,12 +18,19 @@ FEATURES = 15
 SOFTNESS = 0.05
 
 
+GROUPS = {"depth": (0, 1), "flow": (2, 3, 4, 5), "render": (6, 7), "motion": (8, 9, 10, 11), "counts": (12, 13, 14)}
+
+
 class Picker(nn.Module):
-    def __init__(self, width=64):
+    def __init__(self, width=64, dropped=()):
         super().__init__()
+        keep = torch.ones(FEATURES)
+        keep[[i for g in dropped for i in GROUPS[g]]] = 0
+        self.register_buffer("keep", keep)
         self.score = nn.Sequential(nn.Linear(2 * FEATURES, width), nn.GELU(), nn.Linear(width, width), nn.GELU(), nn.Linear(width, 1))
 
     def forward(self, features):
+        features = features * self.keep
         relative = features - features.min(1, keepdim=True).values
         return self.score(torch.cat([features, relative], -1))[..., 0]
 
@@ -87,9 +94,9 @@ def pick_report(model, features, errors):
     return {"regret": round(float(regret.mean()), 4), "within_0.05": round(float((regret < 0.05).float().mean()), 3)}
 
 
-def train(folders, steps, out, clips):
+def train(folders, steps, out, clips, dropped):
     features, errors = loaded(folders, clips)
-    model = Picker()
+    model = Picker(dropped=dropped)
     optimizer = torch.optim.Adam(model.parameters(), 1e-3)
     target = torch.softmax(-errors / SOFTNESS, 1)
     for step in range(steps + 1):
@@ -113,12 +120,13 @@ def main():
     p.add_argument("--workers", type=int, default=10)
     p.add_argument("--dumps", type=Path, nargs="+")
     p.add_argument("--steps", type=int, default=2000)
+    p.add_argument("--drop", nargs="*", default=(), choices=tuple(GROUPS))
     args = p.parse_args()
     if args.action == "dump":
         names = [n for n in movi_clips() if (MOVI / f"{n}.flows384all.npz").exists()][: args.clips]
         dump(names, args.reference, args.picker, args.out, args.workers)
     else:
-        train(args.dumps, args.steps, args.out, args.clips)
+        train(args.dumps, args.steps, args.out, args.clips, args.drop)
 
 
 if __name__ == "__main__":
