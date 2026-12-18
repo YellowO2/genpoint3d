@@ -13,7 +13,6 @@ from genpoint3d.model.fourd.data import MOVI, movi_clips
 from genpoint3d.model.fourd.data import SavedFlows
 from genpoint3d.model.fourd.parts import FrameFeatures
 from genpoint3d.model.fourd.finder import OUT, Find
-from genpoint3d.model.fourd.place import Place
 from genpoint3d.model.fourd.stage1 import cell_points, load_looker, load_picker, tracked
 
 FEATURES = 16
@@ -135,7 +134,7 @@ def dumped(job):
     looker = load_looker(looker_path) if looker_path else None
     crops = FrameFeatures(MOVI / name, clip.frames.shape[2])
     scene = SimpleNamespace(clip=clip, flows=flows, scale=1.0, cells=cell_points(clip, (OUT, OUT)))
-    objects = tracked(reference, scene, Find(finder_path, MOVI, name), Place(MOVI / f"{name}.meshes.npz"), raw_labels, surface, true, colours, picker, looker, crops)[0]
+    objects = tracked(reference, scene, Find(finder_path, MOVI, name), raw_labels, surface, true, colours, picker, looker, crops)[0]
     rows = [(o.body, t, f, e) for o in objects for t, f, e in o.log]
     np.savez(out / f"{name}.npz", where=np.array([(b, t) for b, t, _, _ in rows]).reshape(-1, 2),
              features=np.stack([f for *_, f, _ in rows]), errors=np.stack([e for *_, e in rows]))
