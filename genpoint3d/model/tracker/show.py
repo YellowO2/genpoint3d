@@ -19,7 +19,7 @@ p.add_argument("--data", required=True)
 p.add_argument("--model", required=True)
 p.add_argument("--clip", required=True)
 p.add_argument("--out", required=True)
-p.add_argument("--steps-out", help="also draw one still object's outputs at the key steps, as PREFIX_A.png to PREFIX_E.png (docs/tracker.html)")
+p.add_argument("--steps-out", help="also draw one still object's outputs at the key steps, as PREFIX_A.png to PREFIX_E.png")
 p.add_argument("--frame", type=int, default=12)
 args = p.parse_args()
 target = args.frame

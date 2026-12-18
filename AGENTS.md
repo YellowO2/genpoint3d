@@ -68,7 +68,7 @@ genpoint3d/external/  — installing and running other people's models (Foundati
 genpoint3d/inputs/    — making the inputs and the training data
 scripts/              — job scripts and downloads still in use
 docs/design.md        — the design
-docs/tracker.html     — the tracker as one diagram (inputs left, parts in order in the middle, outputs and their losses right, the latest design's new parts in yellow), and under it the key steps on a real still object (show.py --steps-out), lettered A to E beside the boxes they come from, so explanations can point at them; both redrawn with every design change
+docs/design.html      — the design as one page: the loop (new parts in yellow, stand-ins in blue), then Pi4 inside; the only design drawing, redrawn with every design change
 docs/todo.md          — the user's to-do (agents do not care or edit this)
 references/README.md  — papers read
 results.tsv           — every run and check
