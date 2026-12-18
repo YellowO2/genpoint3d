@@ -1,5 +1,6 @@
 # stage 3's training targets: each object's true mesh as its TRELLIS.2 cube (shape and colour latents), by TRELLIS.2's data_toolkit path (dual_grid + encode_shape_latent, voxelize_pbr + encode_pbr_latent)
 import sys
+from collections import deque
 import time
 from multiprocessing import get_context
 from pathlib import Path
@@ -72,14 +73,25 @@ def in_order(coords, feats):
     return coords[order], feats[order]
 
 
+def at_most_ahead(pool, assets, ahead):
+    waiting = deque()
+    for asset in assets:
+        waiting.append(pool.apply_async(voxelised, (asset,)))
+        if len(waiting) == ahead:
+            yield waiting.popleft().get()
+    while waiting:
+        yield waiting.popleft().get()
+
+
 @torch.no_grad()
 def main(assets, workers=6):
     CUBES.mkdir(parents=True, exist_ok=True)
-    todo = [a for a in assets if not (CUBES / f"{a}.npz").exists()]
-    pool = get_context("spawn").Pool(workers, maxtasksperchild=20)
+    too_big = (CUBES / "too_big.txt").read_text().split()[::2] if (CUBES / "too_big.txt").exists() else []
+    todo = [a for a in assets if not (CUBES / f"{a}.npz").exists() and a not in too_big]
     shape_encoder = models.from_pretrained(CKPTS + "shape_enc_next_dc_f16c32_fp16").eval().cuda()
     colour_encoder = models.from_pretrained(CKPTS + "tex_enc_next_dc_f16c32_fp16").eval().cuda()
-    for asset, center, scale, (indices, dual, intersected), (pbr_coords, pbr), start in pool.imap(voxelised, todo):
+    pool = get_context("spawn").Pool(workers, maxtasksperchild=20)
+    for asset, center, scale, (indices, dual, intersected), (pbr_coords, pbr), start in at_most_ahead(pool, todo, 2 * workers):
         try:
             coords, shape = encoded(shape_encoder, sparse(dual / 255.0, indices), sparse(intersected, indices))
             colour_coords, colour = encoded(colour_encoder, sparse(pbr / 255.0 * 2 - 1, pbr_coords))
