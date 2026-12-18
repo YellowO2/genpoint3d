@@ -26,6 +26,7 @@ LATENT = 64
 EVIDENCE = 10
 TRUNCATION = 3.0
 MIN_CELLS = 8
+MAX_CELLS = 20_000
 POS_WEIGHT = 5.0
 BATCH = 8
 VAL_PREFIXES = (1, 6, 24)
@@ -327,7 +328,8 @@ def make(args):
         evidence, looks = inputs([(c, b, frames)], targets)
         with torch.autocast("cuda", dtype=torch.bfloat16):
             occupancy, latents = model(evidence, looks)
-        cells = (occupancy[0] > 0).nonzero()
+        logits = occupancy[0].float()
+        cells = (logits > max(0.0, logits.flatten().topk(MAX_CELLS).values[-1].item())).nonzero()
         values = latents[0].float().permute(1, 2, 3, 0)[cells[:, 0], cells[:, 1], cells[:, 2]].cpu().numpy() * saved["std"] + saved["mean"]
         centre, rotation, scale = targets.box(c, b)
         np.savez(folder / f"{c.name}_{b}.npz", coords=cells.cpu().numpy().astype(np.uint8), shape=values[:, :32], colour=values[:, 32:], center=centre, rotation=rotation, scale=scale)
