@@ -207,7 +207,7 @@ def fitted_clip(job):
     clip, truth = load(path, args.inputs, "tracking")
     raw_labels = np.load(args.cache / f"{clip.name}.labels.npy")
     find = Find(args.finder, args.cache, clip.name)
-    refine = Correct(args.cache / f"{clip.name}.meshes.npz", args.correct, args.shapes) if "refined" in (args.only or REFERENCES[args.inputs]) else None
+    refine = Correct(args.cache / f"{clip.name}.meshes.npz", args.correct, args.shapes / clip.name if args.shapes_by_clip else args.shapes) if "refined" in (args.only or REFERENCES[args.inputs]) else None
     surface = np.load(args.cache / f"{clip.name}.surface.npy").astype(np.float64)
     true_poses = np.linalg.inv(clip.world_to_cam[0]) @ np.load(args.cache / f"{clip.name}.poses.npy").astype(np.float64)
     T = len(clip.frames)
@@ -258,6 +258,7 @@ def main():
     p.add_argument("--finder", type=Path, required=True)
     p.add_argument("--correct", type=Path, help="the trained refiner; none: FoundationPose's released one")
     p.add_argument("--shapes", type=Path, default=COLOURED, help="each asset's mesh with colours: the true ones, or decoded from its cube (decode.py)")
+    p.add_argument("--shapes-by-clip", action="store_true", help="--shapes holds a folder for each clip, as build.py's shapes made from the frames")
     args = p.parse_args()
     for r in args.only or REFERENCES[args.inputs]:
         (args.out / r).mkdir(parents=True, exist_ok=True)

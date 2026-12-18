@@ -1,5 +1,5 @@
 # stage 3's decoder box: each object's cube to its mesh and colours (TRELLIS.2's shape and colour decoders), in gso_coloured's unit frame, so correct draws it in place of the true mesh
-import sys
+import argparse
 import time
 from pathlib import Path
 
@@ -34,20 +34,25 @@ def decoded(shape_decoder, colour_decoder, cube):
 
 
 @torch.no_grad()
-def main(assets):
-    DECODED.mkdir(parents=True, exist_ok=True)
+def main(cubes, out, names):
+    out.mkdir(parents=True, exist_ok=True)
     shape_decoder = models.from_pretrained(CKPTS + "shape_dec_next_dc_f16c32_fp16").eval().cuda()
     shape_decoder.set_resolution(RES)
     colour_decoder = models.from_pretrained(CKPTS + "tex_dec_next_dc_f16c32_fp16").eval().cuda()
-    for asset in assets:
+    for name in names:
         start = time.time()
-        unfinished = DECODED / f".{asset}.npz"
+        unfinished = out / f".{name}.npz"
         with open(unfinished, "wb") as f:
-            np.savez(f, **decoded(shape_decoder, colour_decoder, np.load(CUBES / f"{asset}.npz")))
-        unfinished.rename(DECODED / f"{asset}.npz")
+            np.savez(f, **decoded(shape_decoder, colour_decoder, np.load(cubes / f"{name}.npz")))
+        unfinished.rename(out / f"{name}.npz")
         torch.cuda.empty_cache()
-        print(asset, f"{time.time() - start:.1f}s", flush=True)
+        print(name, f"{time.time() - start:.1f}s", flush=True)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    p = argparse.ArgumentParser()
+    p.add_argument("--cubes", type=Path, default=CUBES)
+    p.add_argument("--out", type=Path, default=DECODED)
+    p.add_argument("names", nargs="*", help="default: every cube in --cubes not yet decoded")
+    args = p.parse_args()
+    main(args.cubes, args.out, args.names or sorted(c.stem for c in args.cubes.glob("*.npz") if not (args.out / c.name).exists()))

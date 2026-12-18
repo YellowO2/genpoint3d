@@ -9,6 +9,9 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from genpoint3d.data.clips import load, split
+from genpoint3d.evaluate.shape.hull import hull
+from genpoint3d.evaluate.shape.score import score, surface
+from genpoint3d.model.fourd.correct import COLOURED
 from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI, movi_clips
 
 CUBES = Path.home() / "scratch" / "cache" / "gso_cubes"
@@ -206,31 +209,27 @@ def checked(model, val, targets):
     return result
 
 
-def main():
-    p = argparse.ArgumentParser()
-    p.add_argument("--data", required=True)
-    p.add_argument("--train", nargs="+", help="default: every MOVi clip")
-    p.add_argument("--steps", type=int, default=30000)
-    p.add_argument("--every", type=int, default=500)
-    p.add_argument("--lr", type=float, default=3e-4)
-    p.add_argument("--out", type=Path, required=True)
-    args = p.parse_args()
+def val_clips(data):
+    return [Clip(Path(c).name, data) for c in split(data, "val") if (KUBRIC_VAL / f"{Path(c).name}.meshes.npz").exists()]
+
+
+def train(args):
     args.out.mkdir(parents=True, exist_ok=True)
-    val_clips = [Clip(Path(c).name, args.data) for c in split(args.data, "val") if (KUBRIC_VAL / f"{Path(c).name}.meshes.npz").exists()]
+    held_out = val_clips(args.data)
     train_clips = [Clip(n, args.data) for n in (args.train or movi_clips())]
     have = {p.stem for p in CUBES.glob("*.npz")}
-    val_assets = {a for c in val_clips for a in c.assets}
-    train, val = objects(train_clips, have - val_assets), objects(val_clips, have)
+    val_assets = {a for c in held_out for a in c.assets}
+    taught, val = objects(train_clips, have - val_assets), objects(held_out, have)
     if args.train:
         val = objects(train_clips, have)
-    targets = Targets({c.assets[b] for c, b in train + val})
+    targets = Targets({c.assets[b] for c, b in taught + val})
     model = Build().cuda()
     optimiser = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimiser, args.lr, total_steps=args.steps, pct_start=0.05)
-    print(f"{len(train)} train objects ({len(train_clips)} clips), {len(val)} val objects, {sum(x.numel() for x in model.parameters()) / 1e6:.1f}M weights", flush=True)
+    print(f"{len(taught)} train objects ({len(train_clips)} clips), {len(val)} val objects, {sum(x.numel() for x in model.parameters()) / 1e6:.1f}M weights", flush=True)
     rng, seen, began, best = np.random.default_rng(0), [], time.time(), -1.0
     for step in range(1, args.steps + 1):
-        each, _, _ = losses(model, drawn(train, BATCH, rng), targets)
+        each, _, _ = losses(model, drawn(taught, BATCH, rng), targets)
         optimiser.zero_grad()
         each.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -244,10 +243,90 @@ def main():
             print(f"step {step} ({(time.time() - began) / step:.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB) train loss {np.mean(seen):.4f}; val IoU / loss by frames seen: "
                   + ", ".join(f"{k}: {iou:.3f} / {loss:.3f}" for k, (iou, loss) in result.items()), flush=True)
             seen = []
-            score = np.mean([iou for iou, _ in result.values()])
-            if score > best:
-                best = score
+            score_now = np.mean([iou for iou, _ in result.values()])
+            if score_now > best:
+                best = score_now
                 torch.save({"model": model.state_dict(), "mean": targets.mean, "std": targets.std, "step": step}, args.out / "build_best.pt")
+
+
+@torch.no_grad()
+def make(args):
+    saved = torch.load(args.weights, weights_only=False)
+    model = Build().cuda().eval()
+    model.load_state_dict(saved["model"])
+    clips = val_clips(args.data)
+    built = objects(clips, {p.stem for p in CUBES.glob("*.npz")})
+    targets = Targets({c.assets[b] for c, b in built})
+    folder = args.out / "cubes"
+    folder.mkdir(parents=True, exist_ok=True)
+    for c, b in built:
+        frames = prefix(c, b, args.frames)
+        evidence, looks = inputs([(c, b, frames)], targets)
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            occupancy, latents = model(evidence, looks)
+        cells = (occupancy[0] > 0).nonzero()
+        values = latents[0].float().permute(1, 2, 3, 0)[cells[:, 0], cells[:, 1], cells[:, 2]].cpu().numpy() * saved["std"] + saved["mean"]
+        centre, scale = targets.box(c.assets[b])
+        np.savez(folder / f"{c.name}_{b}.npz", coords=cells.cpu().numpy().astype(np.uint8), shape=values[:, :32], colour=values[:, 32:], center=centre, scale=scale)
+        print(c.name, b, c.assets[b], len(cells), "cells,", len(frames), "frames", flush=True)
+
+
+def seen_points(clip, b, frames):
+    points = []
+    for t in frames:
+        depth = np.asarray(clip.depth[t], np.float64)
+        H, W = depth.shape
+        v, u = np.nonzero((clip.labels[t][np.arange(H)[:, None] * clip.labels.shape[1] // H, np.arange(W)[None] * clip.labels.shape[2] // W] == b + 1) & (depth > 0))
+        z = depth[v, u]
+        K = clip.K[t]
+        cam = np.stack([(u + 0.5 - K[0, 2]) * z / K[0, 0], (v + 0.5 - K[1, 2]) * z / K[1, 1], z, np.ones_like(z)], 1)
+        points.append((np.linalg.inv(clip.in_cam[b, t]) @ cam.T).T[:, :3])
+    return np.concatenate(points)
+
+
+def placed(mesh, clip, b):
+    return mesh["vertices"] * clip.scales[b] @ clip.turns[b].T, mesh["faces"]
+
+
+def scored(args):
+    clips = val_clips(args.data)
+    rows = []
+    for c, b in objects(clips, {p.stem for p in CUBES.glob("*.npz")}):
+        name = f"{c.name}_{b}"
+        if not (args.out / "decoded" / f"{name}.npz").exists():
+            continue
+        seen = seen_points(c, b, prefix(c, b, args.frames))
+        true_mesh = np.load(COLOURED / f"{c.assets[b]}.npz")
+        size = float(true_mesh["diameter"]) * c.scales[b]
+        true = surface(*placed(true_mesh, c, b))
+        made = score(surface(*placed(np.load(args.out / "decoded" / f"{name}.npz"), c, b)), true, seen, size)
+        rows.append((made, score(surface(*hull(seen)), true, seen, size)))
+        print(name, c.assets[b], f"made {made.unseen:.3f} / {made.chamfer:.3f}, hull {rows[-1][1].unseen:.3f} / {rows[-1][1].chamfer:.3f} (never-seen side / all chamfer, share of size)", flush=True)
+    for label, i in (("made", 0), ("hull", 1)):
+        print(f"{label} {len(rows)} bodies, {args.frames} frames: never-seen chamfer {np.nanmean([r[i].unseen for r in rows]):.3f} (median {np.nanmedian([r[i].unseen for r in rows]):.3f}), "
+              f"covered {np.nanmean([r[i].covered for r in rows]):.2f}, chamfer {np.mean([r[i].chamfer for r in rows]):.3f}, IoU {np.mean([r[i].iou for r in rows]):.3f}", flush=True)
+    shapes = args.out / "shapes"
+    for c in clips:
+        (shapes / c.name).mkdir(parents=True, exist_ok=True)
+        for b in reversed(range(len(c.assets))):
+            link, made = shapes / c.name / f"{c.assets[b]}.npz", args.out / "decoded" / f"{c.name}_{b}.npz"
+            link.unlink(missing_ok=True)
+            link.symlink_to(made if made.exists() else COLOURED / f"{c.assets[b]}.npz")
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("mode", choices=("train", "make", "score"))
+    p.add_argument("--data", required=True)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--train", nargs="+", help="default: every MOVi clip")
+    p.add_argument("--steps", type=int, default=30000)
+    p.add_argument("--every", type=int, default=500)
+    p.add_argument("--lr", type=float, default=3e-4)
+    p.add_argument("--weights", type=Path)
+    p.add_argument("--frames", type=int, default=24, help="make and score: the first frames each object is seen in")
+    args = p.parse_args()
+    {"train": train, "make": make, "score": scored}[args.mode](args)
 
 
 if __name__ == "__main__":
