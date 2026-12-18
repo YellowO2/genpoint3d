@@ -170,10 +170,7 @@ class Find:
         self.model.eval()
 
     def __call__(self, t, expected):
-        assert len(expected) <= TRACKS, f"{len(expected)} tracked objects, the finder takes {TRACKS}"
-        slots = np.zeros((1, TRACKS, OUT, OUT), np.float32)
-        if expected:
-            slots[0, : len(expected)] = np.stack(expected)
+        slots = np.stack(expected)[None].astype(np.float32) if expected else np.zeros((1, 0, OUT, OUT), np.float32)
         labels = found(self.model, torch.from_numpy(np.array(self.features[t]))[None], self.rgb[t : t + 1], self.flow[t : t + 1], torch.from_numpy(slots))[0]
         return [labels == QUERIES + 1 + slot for slot in range(len(expected))], [labels == k for k in range(1, QUERIES + 1) if (labels == k).any()]
 
