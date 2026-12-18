@@ -1002,3 +1002,10 @@ Question: do 2025-26 moving-object segmenters feed lifted 3D world motion (depth
 How: two sonnet agents searched (field survey, 2025-26 leaders); I checked the input and ablation claims in the TeX of Dynamo-Depth, Dave et al., SegAnyMo, GeoMotion, RigidMask and GMOS. Sources in references/<name>/source.
 Found: leaders feed raw 2D motion plus geometry and learn ego-motion (b); RigidMask 2021 is the only (c); no (a)-vs-(b) ablation exists. See README block of the same date.
 Not checked: RoMo, MegaSaM, VGGT4D numbers are from arXiv HTML read by an agent, not TeX; Who Moved? (2611.40498) abstract only; ZeroMSF, MoSAM, DynoSAM not searched; SegAnyMo DAVIS16-M is 89.5 in its Tab. 1 but 89.1 in its ablation.
+
+## 18 Dec 2026: big frame-to-frame motion in model-based 6D tracking
+
+Question: what do the 2025-2026 leaders in model-based 6D tracking do when an object moves further between frames than the refiner was trained for (start guess, inputs, output, training range, iterations, pretrained weights)?
+How: re-read our copies of FoundationPose (suppl.), WAPR (summary, tracking.py), RoPT (Sec. 3, ablation table), DynamicPose (TeX), GoTrack, GenFlow, DeepIM and se(3)-TrackNet; checked the WAPR weights again (401); web search for 2026 fast-motion trackers.
+Found: the leaders fix the start (last pose plus a mask + depth translation start, forecast rotations, a scorer) rather than widen the refiner's training; WAPR alone trains to 90 deg. RoPT's ablation shows the gain.
+Not checked: Event6D, TORVIC (event cameras); MegaPose training code licence and noise were not reread.

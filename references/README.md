@@ -423,6 +423,36 @@ What lifting loses, and how papers handle it:
 
 Humans (flow parsing): Rushton and Warren 2005 (Current Biology 15:R542), Warren and Rushton 2009 (Vision Research): the brain subtracts the global flow due to self-motion and sees what is left as object motion, i.e. (a); static depth cues help the subtraction (2009).
 
+### Big frame-to-frame motion in model-based 6D tracking: what the leaders do (18 Dec 2026)
+
+Question: our correct step (known shape, RGB-D, true depth and camera) meets Kubric jumps of median 7 cm / 2 deg, 90th percentile 45 cm / 16 deg a frame. FoundationPose's refiner, trained on 2/2/5 cm and 20 deg offsets, scored no better than our guesses + ICP + picker. What do the 2025-2026 leaders do?
+
+Answer: they keep a learned render-and-compare refiner, but fix its start, not its training range. Each frame gets a few starts: the last pose, plus one whose translation (and so the crop) comes from the current frame's mask or 2D box and depth, plus a motion-forecast rotation; the refiner runs on each and a learned scorer picks. Only WAPR widens the training range (to 90 deg), and its weights are not downloadable.
+
+| | Refiner input | Starts each frame | Output | Training offsets | Iterations | Weights / training code |
+|---|---|---|---|---|---|---|
+| FoundationPose (CVPR 2024), suppl. | render and frame both cropped at the guess, 160x160 RGB + xyz | last pose only | turn and move, L2 | 2, 2, 5 cm, 20 deg | 1 in tracking (5 in estimation) | weights yes, research licence; no training code |
+| WAPR (ECCV 2026), tracking.py | same, crop 1.2x diameter, + mask | last pose and a centre pose (same turn, translation from a propagated 2D region + depth); a wide refiner (3 updates) then a small-correction refiner (2) on each, 6 candidates | rotation vector and move, angle-balanced L1 | up to 90 deg | 3 + 2 | code LGPL; weights CC-BY-ND but 401; no training code |
+| RoPT (2610.28962), Sec. 3.3 | frozen FoundationPose, crop from an EdgeTAM mask | 4: last pose; constant-velocity forecast; forecast turn + mask translation; last turn + mask translation. Scorer picks | as FoundationPose | as FoundationPose | as FoundationPose | code "will be released" |
+| DynamicPose (2508.11950) | frozen FoundationPose, crop moved by VIO | translation from a 2D box tracker + median depth; Kalman turn forecast with 1 or 3 candidates per axis. Scorer, then a coarse-to-fine refine | as FoundationPose | as FoundationPose | hierarchical | GPL-3.0, code out |
+| FoundationPose++, RGBTrack, GearTrack, RRTrack | frozen FoundationPose | x, y from a 2D tracker or mask, z from depth; Kalman on rotation (RRTrack: snap fix plus DINOv2 retrieval) | as FoundationPose | as FoundationPose | as FoundationPose | code out |
+| GoTrack (CVPR 2025) | frozen DINOv2 + CroCo decoder, flow then PnP | last pose; refiner rerun only when the RAFT inlier ratio falls below 0.8 | flow + PnP | 15 deg, 15 mm | 5 | CC BY-NC, no training code |
+| MegaPose / GenFlow / DeepIM / se(3)-TrackNet | render and crop | last pose | turn and move | about 1-2, 1-2, 5 cm, 15 deg | 1 to 5 | MegaPose has open training code (Apache, not rechecked this session) |
+
+Evidence that the start is what fails (RoPT Tab. ablation, YCBInEOAT, ADD, frames skipped 1x / 16x; 16x is about 23 mm / 5.8 deg a frame):
+- FoundationPose alone: 91.97 / 37.97.
+- mask-derived translation only: 69.91 / 72.21 (fixes big jumps, hurts small ones).
+- 4 starts (last pose and mask translation, both turns) + scorer: 91.96 / 81.76.
+- + re-localisation when lost: 92.02 / 90.85.
+
+WAPR's own numbers: YCBInEOAT at stride 32, ADD 100 vs FoundationPose 68.2 (README demo only); refiner-only AR on LM-O / YCB-V 75.5 / 89.3 vs 67.4 / 80.8.
+
+For Kubric: 16 deg at the 90th percentile is inside FoundationPose's 20 deg training range, but 45 cm is far outside its 2 cm, so the crop is built in the wrong place. That is the failure DynamicPose names first (the crop from the last pose drifts off the object), and the one the mask-translation start fixes.
+
+Recommendation: WAPR's tracking loop (two starts, last pose and mask centre + depth, refine each, score), run today with FoundationPose's released refiner and scorer the way RoPT and DynamicPose do. If rotation jumps still fail, add RoPT's forecast-turn starts. To train our own refiner for wider motion, WAPR's 90 deg range and angle-balanced loss is the recipe; MegaPose's open training code is the only one to start from.
+
+Not read: Event6D (2603.28045) and TORVIC (2612.27560), which use event cameras for fast motion.
+
 ## 3D tracking benchmarks used in 2026, and who leads them (15 Dec 2026)
 
 Benchmarks used, counted in 76 papers from 2026 (arXiv listings and full text; venue as written on arXiv; searches.md, "Search: object pose benchmarks 2026"). 15 papers are tracking papers; about 10 of them use only their own data (event cameras, drones, in-hand).
