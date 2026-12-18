@@ -36,11 +36,37 @@ def coloured_mesh(asset, scale, turn):
     return trimesh.Trimesh(mesh.vertices @ turn.T, mesh.faces, process=False, vertex_colors=np.concatenate([colours, np.full((len(colours), 1), 255)], 1).astype(np.uint8))
 
 
-def network(kind, run):
+def network(kind, weights):
     net = kind(cfg=OmegaConf.create({"use_BN": True, "rot_rep": "axis_angle"}), c_in=6).cuda().eval()
-    saved = torch.load(WEIGHTS / run / "model_best.pth")
+    saved = torch.load(weights)
     net.load_state_dict(saved.get("model", saved))
     return net
+
+
+@cache
+def networks(refiner_weights=WEIGHTS / "2023-10-28-18-33-37" / "model_best.pth"):
+    return network(RefineNet, refiner_weights), network(ScoreNetMultiPair, WEIGHTS / "2024-01-11-20-02-45" / "model_best.pth"), dr.RasterizeCudaContext()
+
+
+def frame(rgb, depth, K):
+    K = torch.tensor(K, dtype=torch.float32, device="cuda")
+    depth = torch.tensor(np.nan_to_num(depth, nan=0.0, posinf=0.0, neginf=0.0), dtype=torch.float32, device="cuda")
+    H, W = depth.shape
+    v, u = torch.meshgrid(torch.arange(H, device="cuda"), torch.arange(W, device="cuda"), indexing="ij")
+    xyz = torch.stack([(u - K[0, 2]) * depth / K[0, 0], (v - K[1, 2]) * depth / K[1, 1], depth])
+    xyz = torch.where(depth < 0.001, torch.zeros_like(xyz), xyz)[None]
+    return torch.tensor(np.asarray(rgb), dtype=torch.float32, device="cuda").permute(2, 0, 1)[None], xyz, K
+
+
+def steps(out, radius):
+    return out["trans"].float() * radius, torch.tanh(out["rot"].float()) * MOVE_SCALE
+
+
+def stepped(poses, move, turn):
+    poses = poses.clone()
+    poses[:, :3, 3] += move
+    poses[:, :3, :3] = so3_exp_map(turn).transpose(1, 2) @ poses[:, :3, :3]
+    return poses
 
 
 def projection(K, H, W):
@@ -66,11 +92,10 @@ def crop_windows(poses, K, radius):
 
 
 class Correct:
-    def __init__(self, meshes_path):
+    def __init__(self, meshes_path, refiner_weights=None):
         saved = np.load(meshes_path)
         self.assets, self.scales, self.turns = saved["asset"], saved["scale"], saved["turn"]
-        self.refiner, self.scorer = network(RefineNet, "2023-10-28-18-33-37"), network(ScoreNetMultiPair, "2024-01-11-20-02-45")
-        self.glctx = dr.RasterizeCudaContext()
+        self.refiner, self.scorer, self.glctx = networks(*([refiner_weights] if refiner_weights else []))
 
     @cache
     def body(self, b):
@@ -121,26 +146,17 @@ class Correct:
     def __call__(self, b, starts, t, clip, mask):
         mesh, diameter, centre = self.body(b)
         radius = diameter / 2
-        K = torch.tensor(clip.intrinsics, dtype=torch.float32, device="cuda")
-        depth = torch.tensor(np.nan_to_num(clip.depth[t], nan=0.0, posinf=0.0, neginf=0.0), dtype=torch.float32, device="cuda")
-        H, W = depth.shape
-        v, u = torch.meshgrid(torch.arange(H, device="cuda"), torch.arange(W, device="cuda"), indexing="ij")
-        xyz = torch.stack([(u - K[0, 2]) * depth / K[0, 0], (v - K[1, 2]) * depth / K[1, 1], depth])
-        xyz = torch.where(depth < 0.001, torch.zeros_like(xyz), xyz)[None]
-        rgb = torch.tensor(np.asarray(clip.frames[t]), dtype=torch.float32, device="cuda").permute(2, 0, 1)[None]
+        rgb, xyz, K = frame(clip.frames[t], clip.depth[t], clip.intrinsics)
         to_centre = np.eye(4)
         to_centre[:3, 3] = centre
         in_cam = [clip.world_to_cam[t] @ s @ to_centre for s in starts]
-        in_cam += self.mask_centred(in_cam[0], depth.cpu().numpy(), mask, clip.intrinsics)
+        in_cam += self.mask_centred(in_cam[0], xyz[0, 2].cpu().numpy(), mask, clip.intrinsics)
         poses = torch.tensor(np.stack(in_cam), dtype=torch.float32, device="cuda")
         for _ in range(ROUNDS):
             A, B = self.pairs(mesh, poses, rgb, xyz, K, radius, REFINE_CROP, 0.001)
             with torch.autocast("cuda"):
                 out = self.refiner(A, B)
-            turn = so3_exp_map(torch.tanh(out["rot"].float()) * MOVE_SCALE).transpose(1, 2)
-            poses = poses.clone()
-            poses[:, :3, 3] += out["trans"].float() * radius
-            poses[:, :3, :3] = turn @ poses[:, :3, :3]
+            poses = stepped(poses, *steps(out, radius))
         A, B = self.pairs(mesh, poses, rgb, xyz, K, radius, SCORE_CROP, 0.1)
         with torch.autocast("cuda"):
             best = int(self.scorer(A, B, L=len(A))["score_logit"].float().argmax())

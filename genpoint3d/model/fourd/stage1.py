@@ -426,7 +426,7 @@ def fitted_clip(job):
     clip, truth = load(path, args.inputs, "tracking")
     raw_labels = np.load(args.cache / f"{clip.name}.labels.npy")
     find = Find(args.finder, args.cache, clip.name)
-    refine = Correct(args.cache / f"{clip.name}.meshes.npz") if "refined" in (args.only or REFERENCES[args.inputs]) else None
+    refine = Correct(args.cache / f"{clip.name}.meshes.npz", args.correct) if "refined" in (args.only or REFERENCES[args.inputs]) else None
     picker = load_picker(args.picker) if args.picker else None
     looker = load_looker(args.looker) if args.looker else None
     surface = np.load(args.cache / f"{clip.name}.surface.npy").astype(np.float64)
@@ -481,6 +481,7 @@ def main():
     p.add_argument("--picker", type=Path)
     p.add_argument("--looker", type=Path)
     p.add_argument("--finder", type=Path, required=True)
+    p.add_argument("--correct", type=Path, help="the trained refiner; none: FoundationPose's released one")
     args = p.parse_args()
     for r in args.only or REFERENCES[args.inputs]:
         (args.out / r).mkdir(parents=True, exist_ok=True)
