@@ -2,7 +2,7 @@
 import argparse
 import json
 from itertools import permutations, product
-from multiprocessing import Pool
+from multiprocessing import get_context
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,13 +16,14 @@ from genpoint3d.evaluate.score import score, transform
 from genpoint3d.model.fourd.finder import OUT, Find, saved_flow
 from genpoint3d.model.fourd.data import SavedFlows, padded, pi4_size
 from genpoint3d.model.fourd.parts import KEEP, FrameFeatures, Memory, sampled
+from genpoint3d.model.fourd.refine import Refine
 from genpoint3d.week14.train.tools.kabsch import kabsch
 
 MIN_POINTS = 16
 STRIDE = 2
 VISIBLE = 0.5
 DEPTH_SLACK = 1.03
-REFERENCES = {"true": ("anchor", "keyframe", "multistart", "multistart_oracle", "learned", "checked", "looked", "looked_oracle", "both_oracle", "matched", "matched_oracle", "true_start", "true_seen", "true_bridged"), "estimated": ("anchor",)}
+REFERENCES = {"true": ("anchor", "keyframe", "multistart", "multistart_oracle", "learned", "checked", "looked", "looked_oracle", "both_oracle", "matched", "matched_oracle", "true_start", "true_seen", "true_bridged", "refined"), "estimated": ("anchor",)}
 ICP_STEPS = 10
 OUTLIER = 3.0
 REANCHOR_DEG = 30
@@ -287,7 +288,7 @@ def coasted(motions, seen, anchor, T):
     return poses
 
 
-def body_poses(anchor, T, reference, shape, motions, scene, start, picker=None, log=None, colours=None, looker=None, crops=None):
+def body_poses(anchor, T, reference, shape, motions, scene, start, picker=None, log=None, colours=None, looker=None, crops=None, refine=None):
     if shape is None:
         return np.tile(np.eye(4), (T, 1, 1))
     clip = scene.clip
@@ -327,7 +328,9 @@ def body_poses(anchor, T, reference, shape, motions, scene, start, picker=None, 
         seen = observed(own[t], t, clip)
         src_key, dst_key = pair(key, t, own[t])
         guess = move(src_key, dst_key) @ poses[key] if len(src_key) >= MIN_POINTS else coasting
-        if reference != "anchor" and len(seen) >= MIN_POINTS:
+        if reference == "refined":
+            guess = refine([poses[t - 1], coasting], t, own[t]) if len(seen) >= MIN_POINTS else coasting
+        elif reference != "anchor" and len(seen) >= MIN_POINTS:
             fitted = fitted_to_shape(shape, seen, guess) if reference == "checked" else None
             if fitted is not None and looks_right(looks([fitted], shape, colours, seen, view(t)))[0]:
                 guess = fitted
@@ -368,7 +371,7 @@ def started_object(start, t, raw_labels, true_poses, clip):
     return SimpleNamespace(start=start, anchor=t, body=b, fit=true_poses[b - 1, t], motions=true_poses[b - 1] @ np.linalg.inv(true_poses[b - 1, t]), log=[])
 
 
-def tracked(reference, scene, find, raw_labels, surface, true_poses, colours, picker=None, looker=None, crops=None):
+def tracked(reference, scene, find, raw_labels, surface, true_poses, colours, picker=None, looker=None, crops=None, refine=None):
     T = len(scene.clip.frames)
     objects, unmatched, repeated = [], 0, 0
 
@@ -397,7 +400,8 @@ def tracked(reference, scene, find, raw_labels, surface, true_poses, colours, pi
                 unmatched += 1
                 continue
             o.shape = transform(surface[o.body - 1], o.fit)
-            o.run = body_poses(t, T, reference, o.shape, o.motions, scene, start, picker, o.log, colours[o.body - 1], looker, crops)
+            fitted = lambda starts, t, mask, o=o: refine(o.body, [s @ o.fit for s in starts], t, scene.clip, mask) @ np.linalg.inv(o.fit)
+            o.run = body_poses(t, T, reference, o.shape, o.motions, scene, start, picker, o.log, colours[o.body - 1], looker, crops, fitted)
             objects.append(o)
             advance(o, None)
     return objects, unmatched, repeated
@@ -422,6 +426,7 @@ def fitted_clip(job):
     clip, truth = load(path, args.inputs, "tracking")
     raw_labels = np.load(args.cache / f"{clip.name}.labels.npy")
     find = Find(args.finder, args.cache, clip.name)
+    refine = Refine(args.cache / f"{clip.name}.meshes.npz") if "refined" in (args.only or REFERENCES[args.inputs]) else None
     picker = load_picker(args.picker) if args.picker else None
     looker = load_looker(args.looker) if args.looker else None
     surface = np.load(args.cache / f"{clip.name}.surface.npy").astype(np.float64)
@@ -437,7 +442,7 @@ def fitted_clip(job):
     moving = [b + 1 for b in range(len(true_poses)) if turned(true_poses[b, 0], true_poses[b, -1]) > 1 or np.linalg.norm(true_poses[b, -1, :3, 3] - true_poses[b, 0, :3, 3]) > 0.01]
     lines = []
     for r in args.only or REFERENCES[args.inputs]:
-        objects, unmatched, repeated = tracked(r, scene, find, raw_labels, surface, true_poses, colours, picker, looker, crops)
+        objects, unmatched, repeated = tracked(r, scene, find, raw_labels, surface, true_poses, colours, picker, looker, crops, refine)
         missed = len(set(moving) - {o.body for o in objects})
         poses = [o.poses for o in objects]
         poses.append(np.tile(np.eye(4), (T, 1, 1)))
@@ -489,7 +494,7 @@ def main():
     paths = split(args.data, "val")[: args.clips]
     for path in paths:
         saved_flow(args.cache, path.name)
-    with Pool(args.workers) as pool:
+    with get_context("spawn").Pool(args.workers) as pool:
         for lines in pool.imap_unordered(fitted_clip, [(path, args) for path in paths]):
             print("\n".join(lines), flush=True)
     for r in args.only or REFERENCES[args.inputs]:
