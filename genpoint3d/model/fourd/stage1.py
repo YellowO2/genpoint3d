@@ -36,6 +36,7 @@ CUBE_TURNS = [np.array(m) for m in {tuple(map(tuple, np.diag(signs) @ np.eye(3)[
               if np.linalg.det(np.array(m)) > 0]
 LOOKS_RIGHT = (0.058, 0.409, 0.557, 0.2)
 NEAR = 0.08
+START_INLIER = 0.05
 LOOKING = ("looked", "looked_oracle", "both_oracle", "matched", "matched_oracle")
 MATCHING = ("matched", "matched_oracle")
 
@@ -373,9 +374,12 @@ def started_objects(found, raw_labels, surface, true_poses, clip):
             continue
         local = surface[b - 1]
         placed = [np.block([[turn, (seen.mean(0) - turn @ local.mean(0))[:, None]], [np.zeros((1, 3)), np.ones((1, 1))]]) for turn in CUBE_TURNS]
-        fits = fitted_many(local, seen, placed)
         tree = cKDTree(local)
-        fit = min(fits, key=lambda f: tree.query(transform(seen, np.linalg.inv(f)))[0].mean())
+        radius = np.linalg.norm(local - local.mean(0), axis=1).max()
+        explained = lambda f: tree.query(transform(seen, np.linalg.inv(f)))[0] < START_INLIER * radius
+        fit = max(fitted_many(local, seen, placed), key=lambda f: explained(f).mean())
+        for _ in range(2):
+            fit = fitted_to_shape(local, seen[explained(fit)], fit)
         objects.append(SimpleNamespace(start=start, body=b, shape=transform(local, fit), motions=true_poses[b - 1] @ np.linalg.inv(true_poses[b - 1, 0])))
     return objects, unmatched
 
