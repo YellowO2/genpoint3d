@@ -995,3 +995,10 @@ How: arXiv TeX of 2312.00947, 2506.09784, 2311.18809, read myself, kept in freez
 Found: in README.md, "Pose guesses by matching DINOv2 features to the mesh's points".
 
 Not checked: point-splat against mesh renders (no paper tests it); FreeZeV2's exact layer index; SAM-6D's and FreeZeV2.1's details; anything 2025-26 newer than FreeZeV2 on this exact recipe (WALDO, 2511.15874, uses learned 3D-3D matches, K=8 fits, no code).
+
+## 18 Dec 2026: motion cue for finding moving objects with a moving camera
+
+Question: do 2025-26 moving-object segmenters feed lifted 3D world motion (depth and camera applied by formula), raw 2D flow with depth and camera, both, or 2D flow only? What does lifting lose?
+How: two sonnet agents searched (field survey, 2025-26 leaders); I checked the input and ablation claims in the TeX of Dynamo-Depth, Dave et al., SegAnyMo, GeoMotion, RigidMask and GMOS. Sources in references/<name>/source.
+Found: leaders feed raw 2D motion plus geometry and learn ego-motion (b); RigidMask 2021 is the only (c); no (a)-vs-(b) ablation exists. See README block of the same date.
+Not checked: RoMo, MegaSaM, VGGT4D numbers are from arXiv HTML read by an agent, not TeX; Who Moved? (2611.40498) abstract only; ZeroMSF, MoSAM, DynoSAM not searched; SegAnyMo DAVIS16-M is 89.5 in its Tab. 1 but 89.1 in its ablation.

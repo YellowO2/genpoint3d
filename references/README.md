@@ -388,6 +388,41 @@ What matters, by their ablations:
 - Scoring RANSAC fits by feature cosine over inliers, not plain inlier count: 73.2 vs 75.4 AR (FreeZeV2 tab:topk_results, rows 2 and 8).
 - Every paper renders the textured mesh. None tests a splat of coloured points against a mesh render, so we have nothing read on whether that shortcut hurts.
 
+### Finding moving objects with a moving camera: what the network is fed (18 Dec 2026)
+
+The question: feed the finder (a) flow lifted to 3D world motion with depth and camera, (b) raw 2D flow, depth and camera and let it learn, (c) both, or (d) 2D flow only.
+
+| Method | What the network is fed | Kind | Numbers |
+|---|---|---|---|
+| GMOS (2605.30352, May 2026) | RGB only, 5 frames through a frozen π3 encoder, plus SAM2 encoder features | (b), implicit | UVOS DAVIS16 J 90.1; MoCA 0.837 vs SegAnyMo 0.675 |
+| GeoMotion (2602.21810, Feb 2026) | π3 features and π3 camera features, plus RAFT flow through a CNN; no depth, no explicit ego-motion removal | (b) | DAVIS16-M J&F 83.9 (Tab. 1) |
+| SegAnyMo (2503.22268, CVPR 2025) | BootsTAP 2D tracks (u, v, visibility, confidence), Depth-Anything depth, and their frame-to-frame differences; no camera | (b) without camera | DAVIS16-M J&F 89.5, DAVIS17-M 80.5 |
+| RoMo (2411.18650, ICCV 2025) | Sampson distance to a RANSAC fundamental matrix from RAFT flow, as sparse labels for an MLP on SAM2 features; no depth | (a) in 2D (epipolar residual) | DAVIS16 IoU 77.3 |
+| MegaSaM (2412.04463, CVPR 2025) | RGB and the flow network's features; 1/8-res motion map, trained on Kubric, used only to downweight BA | (d)-like | no segmentation numbers |
+| RigidMask (2101.03694, CVPR 2021) | 4 rigidity cost maps (Sampson, rotation homography, 3D plane+parallax, depth contrast) and 8-ch rotation-removed scene flow with flow and expansion uncertainty | (c) | KITTI-SF obj 89.5 (Tab. 4) |
+| Dynamo-Depth (2310.18887, NeurIPS 2023) | mask net sees only the two RGB frames; ego-motion removed inside the model, F_I = M·(F_C − F_R) | (a) inside the loss | motion F1 Waymo 71.8 |
+| Dave et al. (1902.03715) | RGB stream plus raw 2D flow stream (Mask R-CNN), flow stream trained on FlyingThings3D | (d) | FBMS SOTA in 2019 |
+| VGGT4D (2511.19971) | training-free, VGGT attention Gram maps, then depth and photometric reprojection with VGGT depth and poses | (a) as refinement | DAVIS16 JM 62.1, weak |
+
+Ablations on the cue:
+- GeoMotion Tab. 3, DAVIS17 J&F: π3 features alone 67.9, plus camera 74.2, plus flow 74.7, plus both 80.2, all 81.4. Flow and camera each help, together more.
+- SegAnyMo ablation table: without depth DAVIS17-M 69.2 vs 80.5, DAVIS16-M 82.5 vs 89.1; without tracks about 20.
+- RigidMask Tab. 4, KITTI obj / Sintel bg: full 89.5 / 84.6; without cost maps 88.7 / 76.8; without uncertainty 85.1 / 77.3; without monocular depth 84.5 / 76.1.
+- GMOS: adding static Mannequin Challenge clips cuts false positives from depth parallax (appendix, dataset ablation).
+- No paper compares (a) against (b) with the same depth and camera.
+
+Pattern: the 2025-26 leaders feed raw 2D motion (flow or tracks) plus geometry (depth, or a 4D model's features with its camera) and let the network learn to remove ego-motion, i.e. (b). None feeds lifted world motion. Their stated reason (GeoMotion intro, SegAnyMo intro) is that precomputed geometric cues from noisy monocular depth and pose carry their errors into the mask; RigidMask, the one (c), feeds the residual maps together with uncertainty, and the uncertainty is worth 4.4 points on KITTI.
+
+What 2D flow alone cannot see (RigidMask, geometric analysis section and its ambiguity figure): a point moving along its epipolar line, e.g. a car ahead moving with the camera, matches the background's 2D motion; only depth (their depth contrast cost) or 3D flow direction separates it.
+
+What lifting loses, and how papers handle it:
+- Pixels hidden at the other frame: flow is wrong there. RoMo drops them by a forward-backward cycle check; SegAnyMo masks invisible or low-confidence track points.
+- Bad depth: RigidMask excludes pixels where flow-triangulated depth disagrees with monocular depth and feeds flow and expansion uncertainty as channels; VGGT4D says poor depth makes its reprojection step unreliable.
+- Resolution: MegaSaM predicts motion at 1/8 resolution; GeoMotion and SegAnyMo are coarse and refined by SAM2.
+- Training with true vs estimated flow: Dave et al. train on true flow first, then fine-tune on FlowNet2 flow, +2.7 (Sec. 5.1).
+
+Humans (flow parsing): Rushton and Warren 2005 (Current Biology 15:R542), Warren and Rushton 2009 (Vision Research): the brain subtracts the global flow due to self-motion and sees what is left as object motion, i.e. (a); static depth cues help the subtraction (2009).
+
 ## 3D tracking benchmarks used in 2026, and who leads them (15 Dec 2026)
 
 Benchmarks used, counted in 76 papers from 2026 (arXiv listings and full text; venue as written on arXiv; searches.md, "Search: object pose benchmarks 2026"). 15 papers are tracking papers; about 10 of them use only their own data (event cameras, drones, in-hand).
