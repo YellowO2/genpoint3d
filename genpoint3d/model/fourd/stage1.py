@@ -16,7 +16,7 @@ from genpoint3d.data.clips import keep_settings, load, split, stream
 from genpoint3d.evaluate.score import score, transform
 from genpoint3d.external.pi4.score_on_harness import padded, pi4_size
 from genpoint3d.model.fourd.flows import SavedFlows, measured_flows
-from genpoint3d.model.fourd.parts import KEEP, CropFeatures, Memory, sampled
+from genpoint3d.model.fourd.parts import KEEP, FrameFeatures, Memory, sampled
 from genpoint3d.week14.train.tools.kabsch import kabsch
 
 MIN_POINTS = 16
@@ -356,9 +356,10 @@ def body_poses(anchor, T, reference, shape, motions, scene, masks, picker=None, 
                 guess = fitted_to_shape(shape, seen, motions[t] if reference == "true_start" else guess)
         poses[t] = guess
         own[t] = window([guess], t)
-        if len(observed(own[t], t, clip)) >= MIN_POINTS:
+        shown = observed(own[t], t, clip)
+        if len(shown) >= MIN_POINTS:
             seen_frames.append(t)
-            if memory is not None and looks_right(looks([guess], shape, colours, observed(own[t], t, clip), view(t)))[0]:
+            if memory is not None and looks_right(looks([guess], shape, colours, shown, view(t)))[0]:
                 remember(t)
             if reference != "anchor" and turned(poses[key], poses[t]) > REANCHOR_DEG:
                 key = t
@@ -377,7 +378,9 @@ def flows_made(args, paths):
         saved = args.cache / f"{clip.name}.flows{args.max_size}all.npz"
         if not saved.exists():
             model = model or Pi4.from_pretrained("yyfz233/Pi4").cuda()
-            np.savez(saved, **measured_flows(model, clip.frames, range(len(clip.frames)), args.max_size))
+            flows, motion = measured_flows(model, clip.frames, range(len(clip.frames)), args.max_size)
+            np.save(args.cache / f"{clip.name}.pi4motion{args.max_size}.npy", motion)
+            np.savez(saved, **flows)
 
 
 def fitted_clip(job):
@@ -388,7 +391,7 @@ def fitted_clip(job):
     labels = interior(raw_labels)
     picker = load_picker(args.picker) if args.picker else None
     looker = load_looker(args.looker) if args.looker else None
-    crops = CropFeatures(args.cache / clip.name)
+    crops = FrameFeatures(args.cache / clip.name, W0)
     surface = np.load(args.cache / f"{clip.name}.surface.npy").astype(np.float64)
     true_poses = np.linalg.inv(clip.world_to_cam[0]) @ np.load(args.cache / f"{clip.name}.poses.npy").astype(np.float64)
     T = len(clip.frames)
@@ -405,7 +408,7 @@ def fitted_clip(job):
     for r in args.only or REFERENCES[args.inputs]:
         poses = {b: body_poses(anchors[b], T, r, shapes[b], motions[b], scene, labels == b, picker,
                                colours=colours[b - 1] if b > 0 else None, looker=looker,
-                               crops=lambda t, b=b: crops(b, t)) for b in bodies}
+                               crops=crops) for b in bodies}
         world = np.empty((T, len(body), 3))
         for b in bodies:
             n = body == b

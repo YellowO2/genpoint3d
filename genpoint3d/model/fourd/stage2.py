@@ -12,7 +12,7 @@ from torch import nn
 from genpoint3d.evaluate.score import transform
 from genpoint3d.model.fourd.data import MOVI, movi_clips
 from genpoint3d.model.fourd.flows import SavedFlows
-from genpoint3d.model.fourd.parts import CropFeatures
+from genpoint3d.model.fourd.parts import FrameFeatures
 from genpoint3d.model.fourd.stage1 import MIN_POINTS, body_poses, cell_points, interior, load_looker, load_picker, observed
 
 FEATURES = 16
@@ -133,7 +133,7 @@ def dumped(job):
     flows = SavedFlows(MOVI / f"{name}.flows384all.npz")
     picker = load_picker(picker_path) if picker_path else None
     looker = load_looker(looker_path) if looker_path else None
-    crops = CropFeatures(MOVI / name)
+    crops = FrameFeatures(MOVI / name, clip.frames.shape[2])
     T = len(clip.frames)
     scene = SimpleNamespace(clip=clip, flows=flows, scale=1.0, cells=cell_points(clip, labels.shape[1:]))
     rows = []
@@ -145,7 +145,7 @@ def dumped(job):
         shape = transform(surface[b - 1], true[b - 1, anchor])
         motions = true[b - 1] @ np.linalg.inv(true[b - 1, anchor])
         log = []
-        body_poses(anchor, T, reference, shape, motions, scene, labels == b, picker, log, colours[b - 1], looker, lambda t, b=b: crops(b, t))
+        body_poses(anchor, T, reference, shape, motions, scene, labels == b, picker, log, colours[b - 1], looker, crops)
         rows += [(b, t, f, e) for t, f, e in log]
     np.savez(out / f"{name}.npz", where=np.array([(b, t) for b, t, _, _ in rows]).reshape(-1, 2),
              features=np.stack([f for *_, f, _ in rows]), errors=np.stack([e for *_, e in rows]))

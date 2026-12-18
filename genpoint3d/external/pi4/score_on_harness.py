@@ -39,7 +39,7 @@ def held(tracks):
 
 
 @torch.inference_mode()
-def pi4_flows(model, images, query_frames):
+def pi4_motion(model, images):
     B, T, _, H, W = images.shape
     mean = images.new_tensor((0.485, 0.456, 0.406)).reshape(1, 1, 3, 1, 1)
     deviation = images.new_tensor((0.229, 0.224, 0.225)).reshape(1, 1, 3, 1, 1)
@@ -47,8 +47,13 @@ def pi4_flows(model, images, query_frames):
     positions = patch_positions(B * T, H // 16, W // 16, images.device)
     with torch.autocast("cuda", dtype=torch.bfloat16):
         tokens, initial = model.geometry_decoder(model.encoder(normalized.flatten(0, 1)), positions, B, T)
-        motion = model.motion_decoder(initial, tokens, positions, B, T)[:, 5:]
-    del tokens, initial
+        return model.motion_decoder(initial, tokens, positions, B, T)[:, 5:]
+
+
+@torch.inference_mode()
+def pi4_flows(model, images, query_frames, motion=None):
+    T = images.shape[1]
+    motion = pi4_motion(model, images) if motion is None else motion
     with torch.autocast("cuda", dtype=torch.bfloat16):
         features = tracker_features(model.tracker, motion, images[0])
     for t in query_frames:

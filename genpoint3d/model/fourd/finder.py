@@ -100,10 +100,14 @@ def matched_loss(is_object, masks, target):
 def loaded(folder, names):
     features, rgb, labels = [], [], []
     for name in names:
-        features.append(torch.from_numpy(np.load(folder / f"{name}.pi4motion.npy")))
+        features.append(np.load(folder / f"{name}.pi4motion.npy", mmap_mode="r"))
         rgb.append(small_rgb(np.load(folder / f"{name}.npy", mmap_mode="r")))
         labels.append(np.load(folder / f"{name}.labels.npy"))
-    return torch.cat(features), torch.cat(rgb), np.concatenate(labels)
+    return features, torch.cat(rgb), np.concatenate(labels)
+
+
+def picked(features, frames):
+    return torch.from_numpy(np.stack([features[f // 24][f % 24] for f in frames.tolist()]))
 
 
 def found(model, features, rgb):
@@ -138,19 +142,19 @@ def train(train_names, val_names, steps, out):
     features, rgb, labels = loaded(MOVI, train_names)
     goal = targets(labels)
     val_features, val_rgb, val_labels = loaded(VAL, val_names)
-    model = Finder(features.shape[-1]).cuda()
+    model = Finder(features[0].shape[-1]).cuda()
     optimizer = torch.optim.AdamW(model.parameters(), 1e-4, weight_decay=0.05)
     for step in range(steps + 1):
-        batch = torch.randint(len(features), (16,))
-        outputs = model(features[batch].cuda().float(), rgb[batch].cuda())
+        batch = torch.randint(len(rgb), (16,))
+        outputs = model(picked(features, batch).cuda().float(), rgb[batch].cuda())
         loss = sum(matched_loss(o[i], m[i], goal[b].cuda()) for o, m in outputs for i, b in enumerate(batch.tolist())) / (16 * LAYERS)
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
         if step % (steps // 10) == 0:
             model.eval()
-            frame0 = torch.arange(0, len(val_features), 24)
-            print(step, round(float(loss), 4), "val frame 0:", found_share(found(model, val_features[frame0], val_rgb[frame0]), val_labels[frame0.numpy()]), flush=True)
+            frame0 = torch.arange(0, len(val_rgb), 24)
+            print(step, round(float(loss), 4), "val frame 0:", found_share(found(model, picked(val_features, frame0), val_rgb[frame0]), val_labels[frame0.numpy()]), flush=True)
             model.train()
     torch.save(model.state_dict(), out)
 

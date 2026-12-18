@@ -1,25 +1,17 @@
-# correct box: the object's points carry what they look like; frame features matched to them give pose guesses
+# correct box: the object's points carry what they look like; whole-frame features matched to them give pose guesses
 import argparse
 from pathlib import Path
 
 import numpy as np
 import torch
 
-CROP = 448
+CROP = 896
 LAYER = 18
-MARGIN = 1.2
 PAIRS = 3
 TRIES = 2000
 INLIER = 0.06
 KEEP = 3
 MODEL = "facebook/dinov3-vitl16-pretrain-lvd1689m"
-
-
-def crop_box(mask, H, W):
-    v, u = np.nonzero(mask)
-    v, u = (v + 0.5) * H / mask.shape[0], (u + 0.5) * W / mask.shape[1]
-    half = max(np.ptp(v), np.ptp(u)) * MARGIN / 2 + 8
-    return np.array([(u.min() + u.max()) / 2 - half, (v.min() + v.max()) / 2 - half, 2 * half])
 
 
 class Backbone:
@@ -43,30 +35,23 @@ class Backbone:
         return torch.nn.functional.normalize(tokens, dim=-1).reshape(side, side, -1).half().cpu().numpy()
 
 
-def cached(backbone, frames, labels, out):
+def whole_frame(frames):
     H, W = frames.shape[1:3]
-    keys, boxes, features = [], [], []
-    for b in np.unique(labels):
-        if b == 0 or b == np.iinfo(labels.dtype).max:
-            continue
-        for t in range(len(frames)):
-            if (labels[t] == b).sum() >= 2:
-                box = crop_box(labels[t] == b, H, W)
-                keys.append((b, t)); boxes.append(box); features.append(backbone(frames[t], box))
-    np.save(out.with_suffix(".parts.npy"), np.stack(features))
-    np.savez(out.with_suffix(".parts_index.npz"), keys=np.array(keys), boxes=np.array(boxes))
+    assert H == W, frames.shape
+    return np.array([0.0, 0.0, W])
 
 
-class CropFeatures:
-    def __init__(self, prefix):
-        index = np.load(prefix.with_suffix(".parts_index.npz"))
-        self.features = np.load(prefix.with_suffix(".parts.npy"), mmap_mode="r")
-        self.where = {tuple(k): i for i, k in enumerate(index["keys"].tolist())}
-        self.boxes = index["boxes"]
+def cached(backbone, frames, out):
+    np.save(out.with_suffix(".dino.npy"), np.stack([backbone(frame, whole_frame(frames)) for frame in frames]))
 
-    def __call__(self, b, t):
-        i = self.where.get((b, t))
-        return None if i is None else (np.asarray(self.features[i], np.float32), self.boxes[i])
+
+class FrameFeatures:
+    def __init__(self, prefix, side):
+        self.features = np.load(prefix.with_suffix(".dino.npy"), mmap_mode="r")
+        self.box = np.array([0.0, 0.0, side])
+
+    def __call__(self, t):
+        return np.asarray(self.features[t], np.float32), self.box
 
 
 def sampled(crop, xy):
@@ -136,14 +121,14 @@ def main():
         from genpoint3d.data.clips import load, split
         for path in split(args.data, "val")[: args.clips]:
             clip, _ = load(path, "true", "tracking")
-            if not (args.cache / f"{clip.name}.parts.npy").exists():
-                cached(backbone, clip.frames, np.load(args.cache / f"{clip.name}.labels.npy"), args.cache / clip.name)
+            if not (args.cache / f"{clip.name}.dino.npy").exists():
+                cached(backbone, clip.frames, args.cache / clip.name)
             print(clip.name, flush=True)
     else:
         from genpoint3d.model.fourd.data import MOVI, movi_clips
         for name in movi_clips()[: args.clips]:
-            if not (MOVI / f"{name}.parts.npy").exists():
-                cached(backbone, np.load(MOVI / f"{name}.npy"), np.load(MOVI / f"{name}.labels.npy"), MOVI / name)
+            if not (MOVI / f"{name}.dino.npy").exists():
+                cached(backbone, np.load(MOVI / f"{name}.npy"), MOVI / name)
             print(name, flush=True)
 
 
