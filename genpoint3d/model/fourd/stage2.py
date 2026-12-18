@@ -12,8 +12,8 @@ from torch import nn
 from genpoint3d.model.fourd.data import MOVI, movi_clips
 from genpoint3d.model.fourd.flows import SavedFlows
 from genpoint3d.model.fourd.parts import FrameFeatures
-from genpoint3d.model.fourd.finder import saved_found
-from genpoint3d.model.fourd.stage1 import body_poses, cell_points, load_looker, load_picker, started_objects
+from genpoint3d.model.fourd.finder import OUT, Find
+from genpoint3d.model.fourd.stage1 import cell_points, load_looker, load_picker, tracked
 
 FEATURES = 16
 SOFTNESS = 0.05
@@ -126,31 +126,26 @@ def movi_clip(name):
 
 
 def dumped(job):
-    name, reference, picker_path, looker_path, out = job
+    name, reference, picker_path, looker_path, finder_path, out = job
     torch.set_num_threads(1)
     clip, raw_labels, surface, colours, true = movi_clip(name)
-    found = np.load(MOVI / f"{name}.found.npy")
     flows = SavedFlows(MOVI / f"{name}.flows384all.npz")
     picker = load_picker(picker_path) if picker_path else None
     looker = load_looker(looker_path) if looker_path else None
     crops = FrameFeatures(MOVI / name, clip.frames.shape[2])
-    T = len(clip.frames)
-    scene = SimpleNamespace(clip=clip, flows=flows, scale=1.0, cells=cell_points(clip, found.shape[1:]))
-    rows = []
-    for o in started_objects(found, raw_labels, surface, true, clip)[0]:
-        log = []
-        body_poses(0, T, reference, o.shape, o.motions, scene, o.start, picker, log, colours[o.body - 1], looker, crops)
-        rows += [(o.body, t, f, e) for t, f, e in log]
+    scene = SimpleNamespace(clip=clip, flows=flows, scale=1.0, cells=cell_points(clip, (OUT, OUT)))
+    objects = tracked(reference, scene, Find(finder_path, MOVI, name), raw_labels, surface, true, colours, picker, looker, crops)[0]
+    rows = [(o.body, t, f, e) for o in objects for t, f, e in o.log]
     np.savez(out / f"{name}.npz", where=np.array([(b, t) for b, t, _, _ in rows]).reshape(-1, 2),
              features=np.stack([f for *_, f, _ in rows]), errors=np.stack([e for *_, e in rows]))
     return name, len(rows)
 
 
-def dump(names, reference, picker_path, looker_path, out, workers):
+def dump(names, reference, picker_path, looker_path, finder_path, out, workers):
     out.mkdir(parents=True, exist_ok=True)
     start = time.time()
     with Pool(workers) as pool:
-        for name, n in pool.imap_unordered(dumped, [(name, reference, picker_path, looker_path, out) for name in names if not (out / f"{name}.npz").exists()]):
+        for name, n in pool.imap_unordered(dumped, [(name, reference, picker_path, looker_path, finder_path, out) for name in names if not (out / f"{name}.npz").exists()]):
             print(name, n, "body-frames", f"{time.time() - start:.0f}s", flush=True)
 
 
@@ -199,8 +194,7 @@ def main():
     args = p.parse_args()
     if args.action == "dump":
         names = [n for n in movi_clips() if (MOVI / f"{n}.flows384all.npz").exists()][: args.clips]
-        saved_found(MOVI, names, args.finder)
-        dump(names, args.reference, args.picker, args.looker, args.out, args.workers)
+        dump(names, args.reference, args.picker, args.looker, args.finder, args.out, args.workers)
     elif args.action == "look":
         train_looker(movi_clips()[-args.clips:], args.steps, args.out)
     else:

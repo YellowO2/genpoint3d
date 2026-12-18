@@ -1,4 +1,4 @@
-# stage 1 and its ceilings: Pi4's flow from a keyframe and ICP to the mesh fix each body's pose, constant speed when too few points
+# stage 1 and its ceilings: each frame, find gives each tracked object its mask and starts new ones; Pi4's flow from a keyframe and ICP to the mesh fix each body's pose, constant speed when too few points
 import argparse
 import json
 from functools import cache
@@ -16,7 +16,7 @@ from pi4 import Pi4
 from genpoint3d.data.clips import keep_settings, load, split, stream
 from genpoint3d.evaluate.score import score, transform
 from genpoint3d.external.pi4.score_on_harness import padded, pi4_size
-from genpoint3d.model.fourd.finder import saved_found
+from genpoint3d.model.fourd.finder import OUT, Find, saved_flow
 from genpoint3d.model.fourd.flows import SavedFlows, saved_pi4
 from genpoint3d.model.fourd.parts import KEEP, FrameFeatures, Memory, sampled
 from genpoint3d.week14.train.tools.kabsch import kabsch
@@ -325,7 +325,7 @@ def body_poses(anchor, T, reference, shape, motions, scene, start, picker=None, 
         src, dst = pair(key, t, None)
         keyed = move(src, dst) @ poses[key] if len(src) >= MIN_POINTS else coasting
         looked = looker(shape, poses, seen_frames, t) if reference in LOOKING else []
-        own[t] = window([coasting, keyed, *looked], t)
+        own[t] = yield window([coasting, keyed], t)
         seen = observed(own[t], t, clip)
         src_key, dst_key = pair(key, t, own[t])
         guess = move(src_key, dst_key) @ poses[key] if len(src_key) >= MIN_POINTS else coasting
@@ -363,25 +363,54 @@ def body_poses(anchor, T, reference, shape, motions, scene, start, picker=None, 
     return np.stack([poses.get(t, np.eye(4)) for t in range(T)])
 
 
-def started_objects(found, raw_labels, surface, true_poses, clip):
-    objects, unmatched = [], 0
-    for k in np.unique(found[0])[1:]:
-        start = found[0] == k
-        b = int(np.bincount(raw_labels[0][start]).argmax())
-        seen = observed(start, 0, clip)
-        if b == 0 or len(seen) < MIN_POINTS:
-            unmatched += 1
-            continue
-        local = surface[b - 1]
-        placed = [np.block([[turn, (seen.mean(0) - turn @ local.mean(0))[:, None]], [np.zeros((1, 3)), np.ones((1, 1))]]) for turn in CUBE_TURNS]
-        tree = cKDTree(local)
-        radius = np.linalg.norm(local - local.mean(0), axis=1).max()
-        explained = lambda f: tree.query(transform(seen, np.linalg.inv(f)))[0] < START_INLIER * radius
-        fit = max(fitted_many(local, seen, placed), key=lambda f: explained(f).mean())
-        for _ in range(2):
-            fit = fitted_to_shape(local, seen[explained(fit)], fit)
-        objects.append(SimpleNamespace(start=start, body=b, shape=transform(local, fit), motions=true_poses[b - 1] @ np.linalg.inv(true_poses[b - 1, 0])))
-    return objects, unmatched
+def started_object(start, t, raw_labels, surface, true_poses, clip):
+    b = int(np.bincount(raw_labels[t][start]).argmax())
+    seen = observed(start, t, clip)
+    if b == 0 or len(seen) < MIN_POINTS:
+        return None
+    local = surface[b - 1]
+    placed = [np.block([[turn, (seen.mean(0) - turn @ local.mean(0))[:, None]], [np.zeros((1, 3)), np.ones((1, 1))]]) for turn in CUBE_TURNS]
+    tree = cKDTree(local)
+    radius = np.linalg.norm(local - local.mean(0), axis=1).max()
+    explained = lambda f: tree.query(transform(seen, np.linalg.inv(f)))[0] < START_INLIER * radius
+    fit = max(fitted_many(local, seen, placed), key=lambda f: explained(f).mean())
+    for _ in range(2):
+        fit = fitted_to_shape(local, seen[explained(fit)], fit)
+    return SimpleNamespace(start=start, anchor=t, body=b, shape=transform(local, fit), motions=true_poses[b - 1] @ np.linalg.inv(true_poses[b - 1, t]), log=[])
+
+
+def tracked(reference, scene, find, raw_labels, surface, true_poses, colours, picker=None, looker=None, crops=None):
+    T = len(scene.clip.frames)
+    objects, unmatched, repeated = [], 0, 0
+
+    def advance(o, mask):
+        try:
+            o.expected = o.run.send(mask)
+        except StopIteration as done:
+            o.expected, o.poses = None, done.value
+    for t in range(T):
+        waiting = [o for o in objects if o.expected is not None]
+        shown = [o for o in waiting if o.expected.any()]
+        expected = [o.expected for o in shown]
+        masks, new = find(t, expected)
+        for o in waiting:
+            o.found = np.zeros_like(o.expected)
+        for o, mask in zip(shown, masks):
+            o.found = mask
+        for o in waiting:
+            advance(o, o.found)
+        for start in new:
+            if any((start & e).sum() > start.sum() / 2 for e in expected):
+                repeated += 1
+                continue
+            o = started_object(start, t, raw_labels, surface, true_poses, scene.clip)
+            if o is None:
+                unmatched += 1
+                continue
+            o.run = body_poses(t, T, reference, o.shape, o.motions, scene, start, picker, o.log, colours[o.body - 1], looker, crops)
+            objects.append(o)
+            advance(o, None)
+    return objects, unmatched, repeated
 
 
 def owners(objects, poses, points, at):
@@ -408,7 +437,7 @@ def fitted_clip(job):
     torch.set_num_threads(1)
     clip, truth = load(path, args.inputs, "tracking")
     raw_labels = np.load(args.cache / f"{clip.name}.labels.npy")
-    found = np.load(args.cache / f"{clip.name}.found.npy")
+    find = Find(args.finder, args.cache, clip.name)
     picker = load_picker(args.picker) if args.picker else None
     looker = load_looker(args.looker) if args.looker else None
     surface = np.load(args.cache / f"{clip.name}.surface.npy").astype(np.float64)
@@ -418,16 +447,15 @@ def fitted_clip(job):
     W, H = pi4_size(H0, W0, args.max_size)
     crops = FrameFeatures(args.cache / clip.name, W0)
     flows = SavedFlows(args.cache / f"{clip.name}.flows{args.max_size}all.npz")
-    scene = SimpleNamespace(clip=clip, flows=flows, scale=W0 / W, cells=cell_points(clip, found.shape[1:]))
+    scene = SimpleNamespace(clip=clip, flows=flows, scale=W0 / W, cells=cell_points(clip, (OUT, OUT)))
     starts = transform(clip.query_xyz, np.linalg.inv(clip.world_to_cam[0]))
     colours = np.load(args.cache / f"{clip.name}.surface_rgb.npy")
-    objects, unmatched = started_objects(found, raw_labels, surface, true_poses, clip)
     moving = [b + 1 for b in range(len(true_poses)) if turned(true_poses[b, 0], true_poses[b, -1]) > 1 or np.linalg.norm(true_poses[b, -1, :3, 3] - true_poses[b, 0, :3, 3]) > 0.01]
-    missed = len(set(moving) - {o.body for o in objects})
     lines = []
     for r in args.only or REFERENCES[args.inputs]:
-        poses = [body_poses(0, T, r, o.shape, o.motions, scene, o.start, picker, colours=colours[o.body - 1],
-                            looker=looker, crops=crops) for o in objects]
+        objects, unmatched, repeated = tracked(r, scene, find, raw_labels, surface, true_poses, colours, picker, looker, crops)
+        missed = len(set(moving) - {o.body for o in objects})
+        poses = [o.poses for o in objects]
         poses.append(np.tile(np.eye(4), (T, 1, 1)))
         body = owners(objects, poses, starts, clip.query_t)
         bodies = np.arange(-1, len(objects))
@@ -445,9 +473,9 @@ def fitted_clip(job):
         visible = inside & (cam[..., 2] <= depth * DEPTH_SLACK)
         pred, vis = padded(transform(world, clip.world_to_cam[0]), visible, clip.length)
         s = score(pred, vis, clip.world_to_cam, truth, args.inputs, False)
-        np.savez(args.out / r / f"{clip.name}.npz", tracks=pred, visible=vis, poses=np.stack(poses[:-1]), bodies=np.array([o.body for o in objects]))
+        np.savez(args.out / r / f"{clip.name}.npz", tracks=pred, visible=vis, poses=np.array(poses[:-1]).reshape(-1, T, 4, 4), starts=np.array([o.anchor for o in objects]), bodies=np.array([o.body for o in objects]))
         (args.out / r / f"{clip.name}.json").write_text(json.dumps(s))
-        lines.append(f"{clip.name} {r} {({k: round(v, 3) for k, v in s.items() if not k.endswith('_n')})} found masks with no body: {unmatched}, moving bodies not started: {missed} of {len(moving)}")
+        lines.append(f"{clip.name} {r} {({k: round(v, 3) for k, v in s.items() if not k.endswith('_n')})} objects: {len(objects)}, new masks on a tracked object: {repeated}, found masks with no body: {unmatched}, moving bodies never started: {missed} of {len(moving)}")
     return lines
 
 
@@ -467,7 +495,7 @@ def main():
     args = p.parse_args()
     for r in args.only or REFERENCES[args.inputs]:
         (args.out / r).mkdir(parents=True, exist_ok=True)
-    keep_settings(args.out, f"stage 1: Pi4 (released) flow at max side {args.max_size}, {args.inputs} depth and camera, objects found on frame 0 by the finder (no true mask), each given the true mesh of the body it overlaps most, placed by ICP from the 24 cube turns (no true start pose); points owned by the nearest object under its pose, else static; "
+    keep_settings(args.out, f"stage 1: Pi4 (released) flow at max side {args.max_size}, {args.inputs} depth and camera, each frame the finder (Pi4 features, raw flow from the last frame, the window of each tracked object under its constant-speed and keyframe-flow poses) gives each tracked object its mask (the cells correct fits to) and new masks start new objects (no true mask), each given the true mesh of the body it overlaps most, placed by ICP from the 24 cube turns, the turn explaining most points refitted twice (no true start pose); points owned by the nearest object under its pose, else static; "
                             f"anchor: Kabsch on flow matches from frame 0; keyframe: the flow from the last keyframe after its pose, "
                             f"then ICP of the seen depth points to the mesh, a new keyframe once turned {REANCHOR_DEG} deg; multistart: also ICP from the t-1 flow fit "
                             f"and the 24 cube turns of the last pose, picked by depth gap + keyframe flow gap + free-space and off-mask shares (multistart), "
@@ -476,7 +504,8 @@ def main():
                             f"constant speed under {MIN_POINTS} matches; tracking mode")
     paths = split(args.data, "val")[: args.clips]
     flows_made(args, paths)
-    saved_found(args.cache, [p.name for p in paths], args.finder)
+    for path in paths:
+        saved_flow(args.cache, path.name)
     with Pool(args.workers) as pool:
         for lines in pool.imap_unordered(fitted_clip, [(path, args) for path in paths]):
             print("\n".join(lines), flush=True)
