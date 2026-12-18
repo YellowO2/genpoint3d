@@ -1016,3 +1016,10 @@ Question: which 2025-2026 model turns one masked RGB frame plus metric depth and
 How: web and arXiv search for 2026 pose-grounded generation; read Trac3R TeX tables and repo; reread our SAM 3D Objects, 3D-Fixer, Pixal3D, TRELLIS.2 notes; agents read CODA and World Tracing abstracts.
 Found: Trac3R (2611.39800) leads placed CD on synthetic, BOP and HANDAL against SAM 3D, Pixal3D, ShapeR, CUPID, with open weights.
 Not checked: Trac3R GPU memory, Trac3R vs 3D-Fixer on our clips, CODA code, World Tracing licence.
+
+## 18 Dec 2026: one image to a scene of separate whole objects
+
+Question: 2025-2026 state of the art for one image to a 3D scene of separate whole objects (shape and place), networks and chains; which shared benchmark, and the ranking on it.
+How: arXiv API queries (multi-instance, compositional, single-image scene generation, multi-object 4D); TeX tables read for Bri3D, DistScene, Mira-Scene, VibeShaping, HIVE-3D, SceneTransporter, CODA; 3D-Fixer reread; GitHub API for code and licences.
+Found: MIDI's 3D-FRONT test split is the shared benchmark, BlendSwap second, numbers not comparable across papers. See README block of the same date.
+Not checked: CAST, DepR, SceneGen and PartCrafter papers themselves (only as baselines); titles only for TIMI 2603.01371, SimuScene 2606.03994, REST3D 2605.30338, HARMONY 2609.26793, HoloCode 2612.11499, SPOON 2609.39590, 2606.08402, 3D-RE-GEN 2512.17459, CC-FMO 2512.00493, 2610.37046, ReplicateAnyScene 2604.10789, SceneLinker 2602.02974, Pose-Aware Diffusion 2605.00345, HAT-4D 2606.28215.

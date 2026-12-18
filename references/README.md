@@ -468,6 +468,32 @@ Question: from one masked RGB frame plus metric depth and K, which 2025-2026 mod
 
 Recommendation: Trac3R (trac3r/summary.md). It takes exactly our input and returns the mesh in the camera frame, metric, with its Sim(3), beats SAM 3D, Pixal3D and ShapeR on placed CD, and has open ungated weights at 2.75 s an object. Not known: GPU memory (an A100 is safe; the 8 GB laptop is unverified), colour (it gives none), how it compares with our 3D-Fixer, and how its mesh goes into the TRELLIS.2 cube.
 
+### One image to a scene of separate whole objects: benchmark and leaders (18 Dec 2026)
+
+Question: the 2025-2026 state of the art for one image to a 3D scene of separate whole objects (each full shape and its place), networks and chains, on a shared benchmark.
+
+The shared benchmark is MIDI's 3D-FRONT test split (last 1000 rooms, GT instance masks given), used by MIDI, 3D-Fixer, Bri3D, DistScene and VibeShaping; BlendSwap (9 scenes) is second. There is no leaderboard: every paper reruns its baselines with its own scaling, so MIDI's scene CD is 0.080 in MIDI, 2.14 x100 in Bri3D, 0.155 in DistScene, 0.028 in VibeShaping. Compare only within a table.
+
+Bri3D tab:scene_metrics, 3D-FRONT (newest wide table; CD x100, lower better; F and IoU higher better):
+
+| Method | CD-S | CD-O | F-S | F-O | Box IoU | Kind | Input | Release |
+|---|---|---|---|---|---|---|---|---|
+| Bri3D (2611.07961) | 0.87 | 1.72 | 96.12 | 95.33 | 0.754 | trained scaffold over all objects, then per-object refine on frozen TRELLIS | image + masks | no code found |
+| SAM 3D Objects | 2.11 | 2.76 | 92.34 | 89.72 | 0.627 | chain, one run per mask | image + mask (pointmap inside) | gated SAM licence |
+| MIDI-3D | 2.14 | 2.81 | 92.20 | 89.57 | 0.624 | one network, attention across objects | image + masks | Apache-2.0 weights, no training code |
+| SceneGen | 6.11 | 7.07 | 87.72 | 87.73 | 0.538 | one network, one pass | image + masks | MIT |
+| PartCrafter | 7.05 | - | 85.66 | - | - | one network, parts as objects | image | MIT |
+| Gen3DSR | 8.21 | 17.18 | 79.07 | 60.41 | 0.446 | chain | image | open |
+| DepR | 9.07 | 18.81 | 78.91 | 56.15 | 0.394 | chain, depth-guided | image | |
+
+DistScene tab:indoor_geometry, 3D-FRONT (adds 3D-Fixer and TRELLIS.2): CD-S / F-S / CD-O / F-O / IoU: DistScene 0.088 / 71.59 / 0.153 / 51.64 / 0.369; 3D-Fixer 0.130 / 65.08 / 0.170 / 48.10 / 0.353; SAM 3D 0.149 / 59.79 / 0.161 / 49.72 / 0.210; TRELLIS.2 0.144 / 54.19 / 0.248 / 31.07 / 0.147; SceneGen 0.150 / 51.40 / 0.190 / 40.88 / 0.122; MIDI 0.155 / 53.46 / 0.216 / 36.26 / 0.164; Gen3DSR 0.380 / 26.45 / 0.261 / 28.73 / 0.071. DistScene (2610.06960) is one TRELLIS.2 + LoRA model that makes the room and all objects in one frame, then refines each object; it outputs the floor and walls too; project page only.
+
+3D-Fixer tab:midi_res (9 methods, older rows from MIDI): 3D-Fixer 0.042 / 78.67 / 0.060 / 67.46 / 0.492 vs MIDI 0.080 / 50.19 / 0.103 / 53.58 / 0.518.
+
+Others: Mira-Scene (MIT, weights and training code) leads layout on BlendSwap, 3D-IoU 0.727 vs SAM 3D 0.520, MIDI 0.229 (tab:all_comparison), per-object DiT plus alignment to a point map. VibeShaping (2612.11034, no code) leads BlendSwap CD-S 0.033 (tab:reconstruction-comparison), but MIDI stays best in-domain on 3D-FRONT there. CODA (2609.25654, RGB-D, no code) is not on 3D-FRONT. SceneTransporter (2602.22785, ICLR 2026, one network without masks) reports only ULIP/Uni3D scores. REST3D (2605.30338, repo ShirleyMaxx/REST3D) appears as a baseline in VibeShaping.
+
+Best: Bri3D and DistScene report the best numbers but have no code. Best usable: 3D-Fixer (Apache-2.0, beats MIDI, SAM 3D behind it in DistScene's table on scene CD), with Mira-Scene (MIT) for layout.
+
 ## 3D tracking benchmarks used in 2026, and who leads them (15 Dec 2026)
 
 Benchmarks used, counted in 76 papers from 2026 (arXiv listings and full text; venue as written on arXiv; searches.md, "Search: object pose benchmarks 2026"). 15 papers are tracking papers; about 10 of them use only their own data (event cameras, drones, in-hand).
