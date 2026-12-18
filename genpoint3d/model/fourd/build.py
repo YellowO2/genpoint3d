@@ -1,6 +1,7 @@
 # stage 3's build box: each object's cube (TRELLIS.2's 64³ cells, 32 shape and 32 colour numbers each) from the frames seen so far: depth and colour fused into the cube's cells, then completed by a small network that learned what objects look like
 import argparse
 import time
+from multiprocessing import get_context
 from pathlib import Path
 
 import numpy as np
@@ -27,6 +28,7 @@ MIN_CELLS = 8
 POS_WEIGHT = 5.0
 BATCH = 8
 VAL_PREFIXES = (1, 6, 24)
+SCORE_WORKERS = 6
 
 
 class Clip:
@@ -364,30 +366,42 @@ def retrieved(asset, box):
     return {"vertices": (boxed(mesh["vertices"]) / scale) @ rotation.T + centre, "faces": mesh["faces"]}
 
 
+def scoring_clips(data):
+    global SCORED
+    SCORED = {c.name: c for c in val_clips(data)}
+
+
+def scored_one(job):
+    clip_name, b, frames, decoded, nearest_asset = job
+    c = SCORED[clip_name]
+    seen = seen_points(c, b, frames)
+    true_mesh = np.load(COLOURED / f"{c.assets[b]}.npz")
+    size = float(true_mesh["diameter"]) * c.scales[b]
+    true = surface(*placed(true_mesh, c, b))
+    tight = cube(CUBES / f"{c.assets[b]}.npz")["box"]
+    return (score(surface(*placed(np.load(decoded), c, b)), true, seen, size), score(surface(*hull(seen)), true, seen, size),
+            score(surface(*placed(retrieved(nearest_asset, tight), c, b)), true, seen, size))
+
+
 def scored(args):
     clips = val_clips(args.data)
     val_assets = {a for c in clips for a in c.assets}
     taught = [(c, b) for c in (Clip(n, args.data) for n in movi_clips()) for b in range(len(c.assets)) if c.assets[b] not in val_assets and c.first_seen(b) is not None]
     library = np.stack([look_of(c, b, prefix(c, b, len(c.labels))) for c, b in taught])
-    rows = []
+    jobs = []
     for c, b in objects(clips, made_keys("true"), "true"):
-        name = f"{c.name}_{b}"
-        if not (args.out / "decoded" / f"{name}.npz").exists():
-            continue
-        frames = prefix(c, b, args.frames)
-        seen = seen_points(c, b, frames)
-        true_mesh = np.load(COLOURED / f"{c.assets[b]}.npz")
-        size = float(true_mesh["diameter"]) * c.scales[b]
-        true = surface(*placed(true_mesh, c, b))
-        nearest = taught[int(np.argmax(library @ look_of(c, b, frames)))]
-        tight = cube(CUBES / f"{c.assets[b]}.npz")["box"]
-        rows.append((score(surface(*placed(np.load(args.out / "decoded" / f"{name}.npz"), c, b)), true, seen, size),
-                     score(surface(*hull(seen)), true, seen, size),
-                     score(surface(*placed(retrieved(nearest[0].assets[nearest[1]], tight), c, b)), true, seen, size)))
-        print(name, c.assets[b], " ".join(f"{label} {r.unseen:.3f}/{r.chamfer:.3f}" for label, r in zip(("made", "hull", "nearest"), rows[-1])), "(never-seen side / all chamfer, share of size)", flush=True)
+        decoded = args.out / "decoded" / f"{c.name}_{b}.npz"
+        if decoded.exists():
+            frames = prefix(c, b, args.frames)
+            nearest = taught[int(np.argmax(library @ look_of(c, b, frames)))]
+            jobs.append((c.name, b, frames, decoded, nearest[0].assets[nearest[1]]))
+    with get_context("spawn").Pool(SCORE_WORKERS, initializer=scoring_clips, initargs=(args.data,)) as pool:
+        rows = pool.map(scored_one, jobs)
+    for job, row in zip(jobs, rows):
+        print(f"{job[0]}_{job[1]}", " ".join(f"{label} {r.unseen_chamfer_share:.3f}/{r.chamfer_share:.3f}" for label, r in zip(("made", "hull", "nearest"), row)), "(never-seen side / all chamfer, share of size)", flush=True)
     for label, i in (("made", 0), ("hull", 1), ("nearest train object by Pi4 look", 2)):
-        print(f"{label}: {len(rows)} bodies, {args.frames} frames: never-seen chamfer {np.nanmean([r[i].unseen for r in rows]):.3f} (median {np.nanmedian([r[i].unseen for r in rows]):.3f}), "
-              f"covered {np.nanmean([r[i].covered for r in rows]):.2f}, chamfer {np.mean([r[i].chamfer for r in rows]):.3f}, IoU {np.mean([r[i].iou for r in rows]):.3f}", flush=True)
+        print(f"{label}: {len(rows)} bodies, {args.frames} frames: never-seen chamfer {np.nanmean([r[i].unseen_chamfer_share for r in rows]):.3f} (median {np.nanmedian([r[i].unseen_chamfer_share for r in rows]):.3f}), "
+              f"covered {np.nanmean([r[i].unseen_covered for r in rows]):.2f}, chamfer {np.mean([r[i].chamfer_share for r in rows]):.3f}, IoU {np.mean([r[i].iou for r in rows]):.3f}", flush=True)
     shapes = args.out / "shapes"
     for c in clips:
         (shapes / c.name).mkdir(parents=True, exist_ok=True)
