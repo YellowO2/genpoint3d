@@ -15,9 +15,9 @@ from scipy.spatial.distance import pdist
 from learning.models.refine_network import RefineNet
 from learning.models.score_network import ScoreNetMultiPair
 from genpoint3d.inputs.surface import texture, true_mesh
+from genpoint3d.model.fourd.data import COLOURED
 
 GSO = Path.home() / "scratch" / "gso"
-COLOURED = Path.home() / "scratch" / "cache" / "gso_coloured"
 WEIGHTS = Path.home() / "foundationpose_src" / "FoundationPose" / "weights"
 SIZE = 160
 ROUNDS = 2

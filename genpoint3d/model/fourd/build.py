@@ -11,8 +11,7 @@ import torch.nn.functional as F
 from genpoint3d.data.clips import load, split
 from genpoint3d.evaluate.shape.hull import hull
 from genpoint3d.evaluate.shape.score import score, surface
-from genpoint3d.model.fourd.correct import COLOURED
-from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI, movi_clips
+from genpoint3d.model.fourd.data import COLOURED, KUBRIC_VAL, MOVI, movi_clips
 
 CUBES = Path.home() / "scratch" / "cache" / "gso_cubes"
 LOOKS = Path.home() / "scratch" / "cache" / "build_looks"

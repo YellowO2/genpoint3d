@@ -5,6 +5,7 @@ from genpoint3d.model.tracker.data import SCRATCH, cell_xyz, image_projection, s
 
 MOVI = SCRATCH / "cache" / "movi_f384"
 KUBRIC_VAL = SCRATCH / "cache" / "kubric_frames384"
+COLOURED = SCRATCH / "cache" / "gso_coloured"
 
 
 def movi_clips():
