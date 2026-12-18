@@ -12,7 +12,7 @@ from genpoint3d.model.fourd.correct import REFINE_CROP, Correct, frame, steps
 from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI
 
 BATCH = 16
-NOISE_DEG, NOISE_RADII = 10.0, 0.05
+NOISE_DEG, NOISE_RADII = 2.0, 0.02
 MIN_CELLS = 8
 VAL_SAMPLES = 256
 
