@@ -1,0 +1,158 @@
+# correct box: render the object at each start, crop the frame around it, a refiner says how much to turn and move (2 rounds), a scorer keeps the best start (FoundationPose's refiner and scorer networks and weights, WAPR's tracking loop)
+from functools import cache
+from pathlib import Path
+
+import kornia
+import numpy as np
+import nvdiffrast.torch as dr
+import torch
+import torch.nn.functional as F
+import trimesh
+from omegaconf import OmegaConf
+from pytorch3d.transforms import so3_exp_map
+from scipy.spatial import ConvexHull
+from scipy.spatial.distance import pdist
+
+from learning.models.refine_network import RefineNet
+from learning.models.score_network import ScoreNetMultiPair
+from genpoint3d.inputs.surface import texture, true_mesh
+
+GSO = Path.home() / "scratch" / "gso"
+WEIGHTS = Path.home() / "foundationpose_src" / "FoundationPose" / "weights"
+SIZE = 160
+ROUNDS = 2
+REFINE_CROP, SCORE_CROP = 1.2, 1.1
+MOVE_SCALE = 0.3490658503988659
+GL_FROM_CV = torch.diag(torch.tensor([1.0, -1.0, -1.0, 1.0]))
+
+
+def coloured_mesh(asset, scale, turn):
+    mesh = true_mesh(asset, scale, str(GSO))
+    corner_uv, image = texture(asset, str(GSO))
+    uv = np.zeros((len(mesh.vertices), 2))
+    uv[mesh.faces.reshape(-1)] = corner_uv.reshape(-1, 2)
+    H, W = image.shape[:2]
+    colours = image[((1 - uv[:, 1]) * (H - 1)).astype(int), (uv[:, 0] * (W - 1)).astype(int)]
+    return trimesh.Trimesh(mesh.vertices @ turn.T, mesh.faces, process=False, vertex_colors=np.concatenate([colours, np.full((len(colours), 1), 255)], 1).astype(np.uint8))
+
+
+def network(kind, run):
+    net = kind(cfg=OmegaConf.create({"use_BN": True, "rot_rep": "axis_angle"}), c_in=6).cuda().eval()
+    saved = torch.load(WEIGHTS / run / "model_best.pth")
+    net.load_state_dict(saved.get("model", saved))
+    return net
+
+
+def projection(K, H, W):
+    near, far = 0.001, 100.0
+    return torch.tensor([[2 * K[0, 0] / W, -2 * K[0, 1] / W, (W - 2 * K[0, 2]) / W, 0],
+                         [0, 2 * K[1, 1] / H, (2 * K[1, 2] - H) / H, 0],
+                         [0, 0, (-far - near) / (far - near), -2 * far * near / (far - near)],
+                         [0, 0, -1, 0]], dtype=torch.float32, device="cuda")
+
+
+def crop_windows(poses, K, radius):
+    offsets = torch.tensor([[0, 0, 0], [radius, 0, 0], [-radius, 0, 0], [0, radius, 0], [0, -radius, 0]], device="cuda")
+    points = poses[:, None, :3, 3] + offsets[None]
+    uv = points @ K.T
+    uv = uv[..., :2] / uv[..., 2:]
+    half = (uv - uv[:, :1]).abs().flatten(1).amax(1)
+    left, top = (uv[:, 0, 0] - half).round(), (uv[:, 0, 1] - half).round()
+    right, bottom = (uv[:, 0, 0] + half).round(), (uv[:, 0, 1] + half).round()
+    to_crop = torch.eye(3, device="cuda").repeat(len(poses), 1, 1)
+    to_crop[:, 0, 0], to_crop[:, 1, 1] = SIZE / (right - left), SIZE / (bottom - top)
+    to_crop[:, 0, 2], to_crop[:, 1, 2] = -left * SIZE / (right - left), -top * SIZE / (bottom - top)
+    return to_crop
+
+
+class Correct:
+    def __init__(self, meshes_path):
+        saved = np.load(meshes_path)
+        self.assets, self.scales, self.turns = saved["asset"], saved["scale"], saved["turn"]
+        self.refiner, self.scorer = network(RefineNet, "2023-10-28-18-33-37"), network(ScoreNetMultiPair, "2024-01-11-20-02-45")
+        self.glctx = dr.RasterizeCudaContext()
+
+    @cache
+    def body(self, b):
+        mesh = coloured_mesh(str(self.assets[b - 1]), float(self.scales[b - 1]), self.turns[b - 1])
+        centre = (mesh.vertices.max(0) + mesh.vertices.min(0)) / 2
+        vertices = mesh.vertices - centre
+        tensors = {"pos": torch.tensor(vertices, dtype=torch.float32, device="cuda"),
+                   "faces": torch.tensor(mesh.faces, dtype=torch.int32, device="cuda"),
+                   "normals": torch.tensor(mesh.vertex_normals, dtype=torch.float32, device="cuda"),
+                   "colour": torch.tensor(mesh.visual.vertex_colors[:, :3], dtype=torch.float32, device="cuda") / 255}
+        return tensors, float(pdist(vertices[ConvexHull(vertices).vertices]).max()), centre
+
+    def render(self, mesh, poses, K, H, W, to_crop):
+        corners = torch.tensor([[0.0, 0.0, 1.0], [SIZE - 1.0, SIZE - 1.0, 1.0]], device="cuda")
+        box = (torch.linalg.inv(to_crop)[:, None] @ corners[None, :, :, None])[..., 0]
+        box = box[..., :2] / box[..., 2:]
+        left, right, top, bottom = box[:, 0, 0], box[:, 1, 0], H - box[:, 0, 1], H - box[:, 1, 1]
+        zoom = torch.eye(4, device="cuda").repeat(len(poses), 1, 1)
+        zoom[:, 0, 0], zoom[:, 1, 1] = W / (right - left), H / (top - bottom)
+        zoom[:, 3, 0], zoom[:, 3, 1] = (W - right - left) / (right - left), (H - top - bottom) / (top - bottom)
+        homogeneous = F.pad(mesh["pos"], (0, 1), value=1.0)
+        clip = (projection(K.cpu().numpy(), H, W) @ GL_FROM_CV.cuda() @ poses)[:, None] @ homogeneous[None, :, :, None]
+        clip = clip[..., 0] @ zoom
+        raster, _ = dr.rasterize(self.glctx, clip.contiguous(), mesh["faces"], resolution=[SIZE, SIZE])
+        in_cam = (poses[:, None, :3, :3] @ mesh["pos"][None, :, :, None])[..., 0] + poses[:, None, :3, 3]
+        normals = F.normalize((poses[:, None, :3, :3] @ mesh["normals"][None, :, :, None])[..., 0], dim=-1)
+        xyz, _ = dr.interpolate(in_cam.contiguous(), raster, mesh["faces"])
+        colour, _ = dr.interpolate(mesh["colour"][None].contiguous(), raster, mesh["faces"])
+        light, _ = dr.interpolate((-normals[..., 2:]).clip(0, 1).contiguous(), raster, mesh["faces"])
+        colour = ((colour * 0.8 + light * colour * 0.5).clip(0, 1) * raster[..., 3:].clamp(0, 1)).flip(1)
+        return colour.permute(0, 3, 1, 2), xyz.flip(1).permute(0, 3, 1, 2)
+
+    def pairs(self, mesh, poses, rgb, xyz, K, radius, crop, floor):
+        H, W = xyz.shape[-2:]
+        to_crop = crop_windows(poses, K, radius * crop)
+        colourA, xyzA = self.render(mesh, poses, K, H, W, to_crop)
+        colourB = kornia.geometry.transform.warp_perspective(rgb.expand(len(poses), -1, -1, -1), to_crop, dsize=(SIZE, SIZE), mode="bilinear", align_corners=False) / 255
+        xyzB = kornia.geometry.transform.warp_perspective(xyz.expand(len(poses), -1, -1, -1), to_crop, dsize=(SIZE, SIZE), mode="nearest", align_corners=False)
+        sides = []
+        for colour, points in ((colourA, xyzA), (colourB, xyzB)):
+            empty = points[:, 2:] < floor
+            points = (points - poses[:, :3, 3, None, None]) / radius
+            points = torch.where(empty | (points.abs() >= 2), torch.zeros_like(points), points)
+            sides.append(torch.cat([colour, points], 1))
+        return sides
+
+    @torch.inference_mode()
+    def __call__(self, b, starts, t, clip, mask):
+        mesh, diameter, centre = self.body(b)
+        radius = diameter / 2
+        K = torch.tensor(clip.intrinsics, dtype=torch.float32, device="cuda")
+        depth = torch.tensor(np.nan_to_num(clip.depth[t], nan=0.0, posinf=0.0, neginf=0.0), dtype=torch.float32, device="cuda")
+        H, W = depth.shape
+        v, u = torch.meshgrid(torch.arange(H, device="cuda"), torch.arange(W, device="cuda"), indexing="ij")
+        xyz = torch.stack([(u - K[0, 2]) * depth / K[0, 0], (v - K[1, 2]) * depth / K[1, 1], depth])
+        xyz = torch.where(depth < 0.001, torch.zeros_like(xyz), xyz)[None]
+        rgb = torch.tensor(np.asarray(clip.frames[t]), dtype=torch.float32, device="cuda").permute(2, 0, 1)[None]
+        to_centre = np.eye(4)
+        to_centre[:3, 3] = centre
+        in_cam = [clip.world_to_cam[t] @ s @ to_centre for s in starts]
+        in_cam += self.mask_centred(in_cam[0], depth.cpu().numpy(), mask, clip.intrinsics)
+        poses = torch.tensor(np.stack(in_cam), dtype=torch.float32, device="cuda")
+        for _ in range(ROUNDS):
+            A, B = self.pairs(mesh, poses, rgb, xyz, K, radius, REFINE_CROP, 0.001)
+            with torch.autocast("cuda"):
+                out = self.refiner(A, B)
+            turn = so3_exp_map(torch.tanh(out["rot"].float()) * MOVE_SCALE).transpose(1, 2)
+            poses = poses.clone()
+            poses[:, :3, 3] += out["trans"].float() * radius
+            poses[:, :3, :3] = turn @ poses[:, :3, :3]
+        A, B = self.pairs(mesh, poses, rgb, xyz, K, radius, SCORE_CROP, 0.1)
+        with torch.autocast("cuda"):
+            best = int(self.scorer(A, B, L=len(A))["score_logit"].float().argmax())
+        return np.linalg.inv(clip.world_to_cam[t]) @ poses[best].double().cpu().numpy() @ np.linalg.inv(to_centre)
+
+    @staticmethod
+    def mask_centred(pose, depth, mask, K):
+        H, W = depth.shape
+        full = mask[(np.arange(H) * mask.shape[0] // H)[:, None], (np.arange(W) * mask.shape[1] // W)[None]] > 0
+        if not (full & (depth >= 0.001)).any():
+            return []
+        v, u = np.nonzero(full)
+        moved = pose.copy()
+        moved[:3, 3] = np.linalg.inv(K) @ np.array([(u.min() + u.max()) / 2, (v.min() + v.max()) / 2, 1.0]) * np.median(depth[full & (depth >= 0.001)])
+        return [moved]

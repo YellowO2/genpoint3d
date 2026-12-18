@@ -16,7 +16,7 @@ from genpoint3d.evaluate.score import score, transform
 from genpoint3d.model.fourd.finder import OUT, Find, saved_flow
 from genpoint3d.model.fourd.data import SavedFlows, padded, pi4_size
 from genpoint3d.model.fourd.parts import KEEP, FrameFeatures, Memory, sampled
-from genpoint3d.model.fourd.refine import Refine
+from genpoint3d.model.fourd.correct import Correct
 from genpoint3d.week14.train.tools.kabsch import kabsch
 
 MIN_POINTS = 16
@@ -426,7 +426,7 @@ def fitted_clip(job):
     clip, truth = load(path, args.inputs, "tracking")
     raw_labels = np.load(args.cache / f"{clip.name}.labels.npy")
     find = Find(args.finder, args.cache, clip.name)
-    refine = Refine(args.cache / f"{clip.name}.meshes.npz") if "refined" in (args.only or REFERENCES[args.inputs]) else None
+    refine = Correct(args.cache / f"{clip.name}.meshes.npz") if "refined" in (args.only or REFERENCES[args.inputs]) else None
     picker = load_picker(args.picker) if args.picker else None
     looker = load_looker(args.looker) if args.looker else None
     surface = np.load(args.cache / f"{clip.name}.surface.npy").astype(np.float64)
