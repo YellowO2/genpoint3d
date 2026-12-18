@@ -231,7 +231,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="1030" y="881" class="s">given for now</text>
 </svg>
 </figure>
-<h2>Proposed <small>(the last 8 frames; flow minus the camera's motion gives object motion; find and follow become one part)</small></h2>
+<h2>Proposed <small>(the last 8 frames; lift every pixel to 3D first, so the background stands still and objects move; find and follow become one part)</small></h2>
 <figure id="proposed">
 <svg viewBox="0 0 1500 900" role="img" aria-label="The design: Pi4 sees the video; the finder gives object masks; every frame each object is matched, corrected and predicted; out: object poses and point tracks">
 <defs>
@@ -321,29 +321,24 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="689" y="416" text-anchor="middle" class="s">features</text>
 <rect class="h" x="720" y="390" width="160" height="82" rx="8"/>
 <text x="800" y="413" text-anchor="middle" class="t ht">find</text>
-<text x="800" y="433" text-anchor="middle" class="ht" style="font-size:13px">object motion, features,</text>
+<text x="800" y="433" text-anchor="middle" class="ht" style="font-size:13px">3D motion, features,</text>
 <text x="800" y="448" text-anchor="middle" class="ht" style="font-size:13px">what it expects;</text>
 <text x="800" y="463" text-anchor="middle" class="ht" style="font-size:13px">new mask: new object</text>
 <rect class="tag" x="816" y="378" width="58" height="20" rx="10"/><text x="845" y="392" text-anchor="middle" class="tagt">trained</text>
-<path class="a" d="M670 605 H900 V540"/>
 <rect class="b" x="690" y="496" width="180" height="64" rx="8"/>
-<text x="780" y="517" text-anchor="middle" class="t" style="font-size:14px">remove camera motion</text>
-<text x="780" y="535" text-anchor="middle" class="s" style="font-size:12px">flow minus the camera-only</text>
-<text x="780" y="550" text-anchor="middle" class="s" style="font-size:12px">flow (from depth, camera)</text>
-<line class="a" x1="760" y1="605" x2="760" y2="562" marker-end="url(#ar)"/>
+<text x="780" y="517" text-anchor="middle" class="t" style="font-size:14px">lift to 3D</text>
+<text x="780" y="535" text-anchor="middle" class="s" style="font-size:12px">every pixel and its flow:</text>
+<text x="780" y="550" text-anchor="middle" class="s" style="font-size:12px">background still, objects move</text>
+<path class="a" d="M670 605 H760 V562" marker-end="url(#ar)"/>
 <line class="a" x1="780" y1="496" x2="780" y2="474" marker-end="url(#ar)"/>
-<text x="786" y="489" class="s" style="font-size:11px">object motion</text>
-<path class="a" d="M880 430 H1000 V503" marker-end="url(#ar)"/>
+<text x="786" y="489" class="s" style="font-size:11px">3D motion</text>
+<path class="a" d="M880 430 H1000 V608" marker-end="url(#ar)"/>
 <text x="885" y="448" class="s" style="font-size:12px">this frame's masks</text>
 <path class="a" d="M960 430 V372"/>
 <path class="a" d="M1170 430 H1100 V372 H760 V388" marker-end="url(#ar)"/>
 <text x="930" y="364" text-anchor="middle" class="s" style="font-size:12px">last masks + predicted poses</text>
-<rect class="b" x="920" y="505" width="160" height="70" rx="8"/>
-<text x="1000" y="528" text-anchor="middle" class="t">lift to 3D</text>
-<text x="1000" y="547" text-anchor="middle" class="s">mask pixels and their</text>
-<text x="1000" y="563" text-anchor="middle" class="s">flow, with depth, camera</text>
-<line class="a" x1="1000" y1="575" x2="1000" y2="608" marker-end="url(#ar)"/>
-<text x="1008" y="596" class="s" style="font-size:12px">3D points, 3D matches</text>
+<path class="a" d="M870 545 H960 V608" marker-end="url(#ar)"/>
+<text x="966" y="590" class="s" style="font-size:12px">3D points</text>
 
 <rect class="h" x="920" y="610" width="160" height="100" rx="8"/>
 <text x="1000" y="638" text-anchor="middle" class="t ht">correct</text>
@@ -371,9 +366,9 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="1250" y="438" text-anchor="middle" class="ht" style="font-size:13px">looker: 8 likely poses</text>
 <text x="1250" y="453" text-anchor="middle" class="ht" style="font-size:13px">(later: physics)</text>
 <rect class="tag" x="1266" y="378" width="58" height="20" rx="10"/><text x="1295" y="392" text-anchor="middle" class="tagt">trained</text>
-<text x="900" y="730" fill="#e6194b" style="font-size:13px;font-weight:700">no window, once per frame: find, lift, correct, predict</text>
+<text x="900" y="730" fill="#e6194b" style="font-size:13px;font-weight:700">no window, once per frame: lift, find, correct, predict</text>
 
-<path class="a d" d="M1125 268 V540 H1082" marker-end="url(#ar)"/>
+<path class="a d" d="M1125 268 V512 H872" marker-end="url(#ar)"/>
 <text x="1133" y="300" class="s">now: true depth, camera</text>
 
 <rect class="b d" x="1160" y="740" width="180" height="90" rx="8"/>
@@ -405,7 +400,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <g fill="none" stroke="currentColor" stroke-width="1.4"><path d="M610 595 l12 -6 M610 607 l14 -4 M610 619 l14 -2 M640 595 l12 -6 M640 607 l14 -4 M640 619 l14 -2"/></g>
 <text x="635" y="652" text-anchor="middle" class="t">flow map</text>
 <text x="635" y="670" text-anchor="middle" class="s">how each pixel moved</text>
-<path class="a" d="M900 540 H918" marker-end="url(#ar)"/>
+
 <text x="800" y="597" text-anchor="middle" class="s">flow</text>
 
 <rect class="b" x="400" y="868" width="22" height="16" rx="3"/>
