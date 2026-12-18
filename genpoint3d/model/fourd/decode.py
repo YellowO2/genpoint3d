@@ -27,7 +27,7 @@ def decoded(shape_decoder, colour_decoder, cube):
     coloured = MeshWithVoxel(mesh.vertices, mesh.faces, [-0.5] * 3, 1 / RES, voxels.coords[:, 1:], voxels.feats,
                              torch.Size([*voxels.shape, *voxels.spatial_shape]))
     colours = (coloured.query_attrs(mesh.vertices)[:, :3].clamp(0, 1) * 255).byte().cpu().numpy()
-    vertices = mesh.vertices.cpu().numpy().astype(np.float64) / cube["scale"] + cube["center"]
+    vertices = (mesh.vertices.cpu().numpy().astype(np.float64) / cube["scale"]) @ cube["rotation"].T + cube["center"]
     faces = mesh.faces.cpu().numpy()
     return dict(vertices=vertices, faces=faces, normals=trimesh.Trimesh(vertices, faces, process=False).vertex_normals,
                 colours=colours, diameter=pdist(vertices[ConvexHull(vertices).vertices]).max())

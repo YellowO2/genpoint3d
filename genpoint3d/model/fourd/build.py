@@ -14,7 +14,11 @@ from genpoint3d.evaluate.shape.score import score, surface
 from genpoint3d.model.fourd.data import COLOURED, KUBRIC_VAL, MOVI, movi_clips
 
 CUBES = Path.home() / "scratch" / "cache" / "gso_cubes"
+OBJECT_CUBES = Path.home() / "scratch" / "cache" / "object_cubes"
+FOLDERS = {"true": CUBES, "first_sight": OBJECT_CUBES}
 LOOKS = Path.home() / "scratch" / "cache" / "build_looks"
+BOXES = Path.home() / "scratch" / "cache" / "build_boxes.npz"
+BOX_MARGIN = 2.0
 GRID, TOKENS = 64, 16
 LATENT = 64
 EVIDENCE = 10
@@ -74,17 +78,25 @@ def looks(folder, name, labels, bodies):
     return saved["mean"], saved["cells"]
 
 
-def cube(asset):
-    saved = np.load(CUBES / f"{asset}.npz")
-    return {"coords": saved["coords"], "latents": np.concatenate([saved["shape"], saved["colour"]], 1).astype(np.float16), "center": saved["center"], "scale": saved["scale"]}
+def key(clip, b, boxes):
+    return clip.assets[b] if boxes == "true" else f"{clip.name}_{b}"
+
+
+def made_keys(boxes):
+    return {p.stem for p in FOLDERS[boxes].glob("*.npz")}
+
+
+def cube(path):
+    saved = np.load(path)
+    return {"coords": saved["coords"], "latents": np.concatenate([saved["shape"], saved["colour"]], 1).astype(np.float16), "box": (saved["center"], saved["rotation"], float(saved["scale"]))}
 
 
 CENTRES = (torch.stack(torch.meshgrid(*[torch.arange(GRID)] * 3, indexing="ij"), -1).reshape(-1, 3).float() + 0.5) / GRID - 0.5
 
 
 def fused(clip, b, frames, box):
-    centre, scale = box
-    local = (CENTRES.double() / scale + torch.from_numpy(centre)) * clip.scales[b] @ torch.from_numpy(clip.turns[b]).T
+    centre, rotation, scale = box
+    local = ((CENTRES.double() / scale) @ torch.from_numpy(rotation).T + torch.from_numpy(centre)) * clip.scales[b] @ torch.from_numpy(clip.turns[b]).T
     tau = TRUNCATION * clip.scales[b] / scale / GRID
     poses = torch.from_numpy(clip.in_cam[b, frames]).float().cuda()
     cam = (poses[:, :3, :3] @ local.float().cuda().T + poses[:, :3, 3:]).transpose(1, 2)
@@ -112,7 +124,7 @@ def fused(clip, b, frames, box):
 
 
 def points_in_cells(clip, b, frames, box, depth, labels, K):
-    centre, scale = box
+    centre, rotation, scale = box
     H, W = depth.shape[1:]
     mine = labels[:, torch.arange(H, device="cuda")[:, None] * labels.shape[1] // H, torch.arange(W, device="cuda")[None] * labels.shape[2] // W] == b + 1
     t, v, u = torch.nonzero(mine & (depth > 0), as_tuple=True)
@@ -121,7 +133,7 @@ def points_in_cells(clip, b, frames, box, depth, labels, K):
     back = torch.linalg.inv(torch.from_numpy(clip.in_cam[b, frames]).float().cuda())[t]
     local = (back[:, :3, :3] @ cam[:, :, None])[..., 0] + back[:, :3, 3]
     turn = torch.from_numpy(clip.turns[b]).float().cuda()
-    at = ((local @ turn / clip.scales[b] - torch.from_numpy(centre).float().cuda()) * scale + 0.5) * GRID
+    at = (((local @ turn / clip.scales[b] - torch.from_numpy(centre).float().cuda()) @ torch.from_numpy(rotation).float().cuda()) * scale + 0.5) * GRID
     cell = at.floor().long()
     inside = ((cell >= 0) & (cell < GRID)).all(1)
     cell, offset = cell[inside], (at - at.floor() - 0.5)[inside]
@@ -162,21 +174,22 @@ class Build(nn.Module):
 
 
 class Targets:
-    def __init__(self, assets):
-        self.cubes = {a: cube(a) for a in assets}
+    def __init__(self, boxes, pairs):
+        self.boxes = boxes
+        self.cubes = {k: cube(FOLDERS[boxes] / f"{k}.npz") for k in {key(c, b, boxes) for c, b in pairs}}
         count = sum(len(c["latents"]) for c in self.cubes.values())
         self.mean = sum(c["latents"].astype(np.float64).sum(0) for c in self.cubes.values()) / count
         self.std = np.sqrt(sum(((c["latents"] - self.mean) ** 2).sum(0) for c in self.cubes.values()) / count).astype(np.float32)
         self.mean = self.mean.astype(np.float32)
 
-    def box(self, asset):
-        return self.cubes[asset]["center"], float(self.cubes[asset]["scale"])
+    def box(self, clip, b):
+        return self.cubes[key(clip, b, self.boxes)]["box"]
 
-    def dense(self, assets):
-        filled = torch.zeros(len(assets), GRID, GRID, GRID, device="cuda")
+    def dense(self, pairs):
+        filled = torch.zeros(len(pairs), GRID, GRID, GRID, device="cuda")
         index, latents = [], []
-        for i, a in enumerate(assets):
-            c = self.cubes[a]
+        for i, (clip, b) in enumerate(pairs):
+            c = self.cubes[key(clip, b, self.boxes)]
             coords = torch.from_numpy(c["coords"].astype(np.int64)).cuda()
             filled[i, coords[:, 0], coords[:, 1], coords[:, 2]] = 1
             index.append(torch.cat([torch.full((len(coords), 1), i, device="cuda"), coords], 1))
@@ -185,14 +198,14 @@ class Targets:
 
 
 def inputs(chosen, targets):
-    evidence = torch.stack([fused(c, b, frames, targets.box(c.assets[b])) for c, b, frames in chosen])
+    evidence = torch.stack([fused(c, b, frames, targets.box(c, b)) for c, b, frames in chosen])
     looks = torch.stack([look(c, b, frames) for c, b, frames in chosen]).cuda()
     return evidence, looks
 
 
 def losses(model, chosen, targets):
     evidence, looks = inputs(chosen, targets)
-    filled, index, wanted = targets.dense([c.assets[b] for c, b, _ in chosen])
+    filled, index, wanted = targets.dense([(c, b) for c, b, _ in chosen])
     with torch.autocast("cuda", dtype=torch.bfloat16):
         occupancy, latents = model(evidence, looks)
     occupancy = occupancy.float()
@@ -203,8 +216,8 @@ def losses(model, chosen, targets):
     return bce + dice.mean() + (got - wanted).abs().mean(), occupancy, filled
 
 
-def objects(clips, assets):
-    return [(c, b) for c in clips for b in range(len(c.assets)) if c.assets[b] in assets and c.first_seen(b) is not None]
+def objects(clips, keys, boxes, held_out=frozenset()):
+    return [(c, b) for c in clips for b in range(len(c.assets)) if key(c, b, boxes) in keys and c.assets[b] not in held_out and c.first_seen(b) is not None]
 
 
 def prefix(clip, b, k):
@@ -235,6 +248,28 @@ def checked(model, val, targets):
     return result
 
 
+def first_sight_box(clip, b):
+    t = clip.first_seen(b)
+    points = seen_points(clip, b, [t])
+    to_cam = clip.in_cam[b, t]
+    in_cam = points @ to_cam[:3, :3].T + to_cam[:3, 3]
+    low, high = in_cam.min(0), in_cam.max(0)
+    side = BOX_MARGIN * float((high - low).max())
+    back = np.linalg.inv(to_cam)
+    rotation = back[:3, :3]
+    centre_body = back[:3, :3] @ ((low + high) / 2) + back[:3, 3]
+    turn, size = clip.turns[b], clip.scales[b]
+    return {"center": centre_body @ turn / size, "rotation": turn.T @ rotation, "scale": size / side}
+
+
+def made_boxes(args):
+    clips = val_clips(args.data) + [Clip(n, args.data) for n in movi_clips()]
+    rows = [(f"{c.name}_{b}", c.assets[b], first_sight_box(c, b)) for c, b in objects(clips, made_keys("true"), "true")]
+    np.savez(BOXES, name=[r[0] for r in rows], asset=[r[1] for r in rows], center=np.stack([r[2]["center"] for r in rows]),
+             rotation=np.stack([r[2]["rotation"] for r in rows]), scale=np.array([r[2]["scale"] for r in rows]))
+    print(len(rows), "boxes in", BOXES, flush=True)
+
+
 def val_clips(data):
     return [Clip(Path(c).name, data) for c in split(data, "val") if (KUBRIC_VAL / f"{Path(c).name}.meshes.npz").exists()]
 
@@ -243,12 +278,11 @@ def train(args):
     args.out.mkdir(parents=True, exist_ok=True)
     held_out = val_clips(args.data)
     train_clips = [Clip(n, args.data) for n in (args.train or movi_clips())]
-    have = {p.stem for p in CUBES.glob("*.npz")}
-    val_assets = {a for c in held_out for a in c.assets}
-    taught, val = objects(train_clips, have - val_assets), objects(held_out, have)
+    have = made_keys(args.boxes)
+    taught, val = objects(train_clips, have, args.boxes, {a for c in held_out for a in c.assets}), objects(held_out, have, args.boxes)
     if args.train:
-        val = objects(train_clips, have)
-    targets = Targets({c.assets[b] for c, b in taught + val})
+        val = objects(train_clips, have, args.boxes)
+    targets = Targets(args.boxes, taught + val)
     model = Build().cuda()
     optimiser = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimiser, args.lr, total_steps=args.steps, pct_start=0.05)
@@ -272,7 +306,7 @@ def train(args):
             score_now = np.mean([iou for iou, _ in result.values()])
             if score_now > best:
                 best = score_now
-                torch.save({"model": model.state_dict(), "mean": targets.mean, "std": targets.std, "step": step}, args.out / "build_best.pt")
+                torch.save({"model": model.state_dict(), "mean": targets.mean, "std": targets.std, "step": step, "boxes": args.boxes}, args.out / "build_best.pt")
 
 
 @torch.no_grad()
@@ -281,8 +315,8 @@ def make(args):
     model = Build().cuda().eval()
     model.load_state_dict(saved["model"])
     clips = val_clips(args.data)
-    built = objects(clips, {p.stem for p in CUBES.glob("*.npz")})
-    targets = Targets({c.assets[b] for c, b in built})
+    built = objects(clips, made_keys(saved["boxes"]), saved["boxes"])
+    targets = Targets(saved["boxes"], built)
     folder = args.out / "cubes"
     folder.mkdir(parents=True, exist_ok=True)
     for c, b in built:
@@ -292,8 +326,8 @@ def make(args):
             occupancy, latents = model(evidence, looks)
         cells = (occupancy[0] > 0).nonzero()
         values = latents[0].float().permute(1, 2, 3, 0)[cells[:, 0], cells[:, 1], cells[:, 2]].cpu().numpy() * saved["std"] + saved["mean"]
-        centre, scale = targets.box(c.assets[b])
-        np.savez(folder / f"{c.name}_{b}.npz", coords=cells.cpu().numpy().astype(np.uint8), shape=values[:, :32], colour=values[:, 32:], center=centre, scale=scale)
+        centre, rotation, scale = targets.box(c, b)
+        np.savez(folder / f"{c.name}_{b}.npz", coords=cells.cpu().numpy().astype(np.uint8), shape=values[:, :32], colour=values[:, 32:], center=centre, rotation=rotation, scale=scale)
         print(c.name, b, c.assets[b], len(cells), "cells,", len(frames), "frames", flush=True)
 
 
@@ -326,8 +360,8 @@ def boxed(vertices):
 
 def retrieved(asset, box):
     mesh = np.load(COLOURED / f"{asset}.npz")
-    centre, scale = box
-    return {"vertices": boxed(mesh["vertices"]) / scale + centre, "faces": mesh["faces"]}
+    centre, rotation, scale = box
+    return {"vertices": (boxed(mesh["vertices"]) / scale) @ rotation.T + centre, "faces": mesh["faces"]}
 
 
 def scored(args):
@@ -336,7 +370,7 @@ def scored(args):
     taught = [(c, b) for c in (Clip(n, args.data) for n in movi_clips()) for b in range(len(c.assets)) if c.assets[b] not in val_assets and c.first_seen(b) is not None]
     library = np.stack([look_of(c, b, prefix(c, b, len(c.labels))) for c, b in taught])
     rows = []
-    for c, b in objects(clips, {p.stem for p in CUBES.glob("*.npz")}):
+    for c, b in objects(clips, made_keys("true"), "true"):
         name = f"{c.name}_{b}"
         if not (args.out / "decoded" / f"{name}.npz").exists():
             continue
@@ -346,10 +380,10 @@ def scored(args):
         size = float(true_mesh["diameter"]) * c.scales[b]
         true = surface(*placed(true_mesh, c, b))
         nearest = taught[int(np.argmax(library @ look_of(c, b, frames)))]
-        centre, scale = np.load(CUBES / f"{c.assets[b]}.npz")["center"], float(np.load(CUBES / f"{c.assets[b]}.npz")["scale"])
+        tight = cube(CUBES / f"{c.assets[b]}.npz")["box"]
         rows.append((score(surface(*placed(np.load(args.out / "decoded" / f"{name}.npz"), c, b)), true, seen, size),
                      score(surface(*hull(seen)), true, seen, size),
-                     score(surface(*placed(retrieved(nearest[0].assets[nearest[1]], (centre, scale)), c, b)), true, seen, size)))
+                     score(surface(*placed(retrieved(nearest[0].assets[nearest[1]], tight), c, b)), true, seen, size)))
         print(name, c.assets[b], " ".join(f"{label} {r.unseen:.3f}/{r.chamfer:.3f}" for label, r in zip(("made", "hull", "nearest"), rows[-1])), "(never-seen side / all chamfer, share of size)", flush=True)
     for label, i in (("made", 0), ("hull", 1), ("nearest train object by Pi4 look", 2)):
         print(f"{label}: {len(rows)} bodies, {args.frames} frames: never-seen chamfer {np.nanmean([r[i].unseen for r in rows]):.3f} (median {np.nanmedian([r[i].unseen for r in rows]):.3f}), "
@@ -365,7 +399,7 @@ def scored(args):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("mode", choices=("train", "make", "score"))
+    p.add_argument("mode", choices=("train", "make", "score", "boxes"))
     p.add_argument("--data", required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--train", nargs="+", help="default: every MOVi clip")
@@ -374,8 +408,9 @@ def main():
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--weights", type=Path)
     p.add_argument("--frames", type=int, default=24, help="make and score: the first frames each object is seen in")
+    p.add_argument("--boxes", choices=tuple(FOLDERS), default="first_sight", help="train: each cube's box, the asset's true tight box (a stand-in) or set from the points seen at first sight")
     args = p.parse_args()
-    {"train": train, "make": make, "score": scored}[args.mode](args)
+    {"train": train, "make": make, "score": scored, "boxes": made_boxes}[args.mode](args)
 
 
 if __name__ == "__main__":
