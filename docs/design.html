@@ -371,7 +371,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="1250" y="438" text-anchor="middle" class="ht" style="font-size:13px">looker: 8 likely poses</text>
 <text x="1250" y="453" text-anchor="middle" class="ht" style="font-size:13px">(later: physics)</text>
 <rect class="tag" x="1266" y="378" width="58" height="20" rx="10"/><text x="1295" y="392" text-anchor="middle" class="tagt">trained</text>
-<text x="920" y="730" class="s">every frame: find, lift, correct, predict</text>
+<text x="900" y="730" fill="#e6194b" style="font-size:13px;font-weight:700">no window, once per frame: find, lift, correct, predict</text>
 
 <path class="a d" d="M1125 268 V540 H1082" marker-end="url(#ar)"/>
 <text x="1133" y="300" class="s">now: true depth, camera</text>
@@ -418,6 +418,10 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="906" y="881" class="s">we train it</text>
 <rect class="b d" x="1000" y="868" width="22" height="16" rx="3"/>
 <text x="1030" y="881" class="s">given for now</text>
+<path d="M365 58 H858 V300 H684 V682 H365 Z" fill="none" stroke="#e6194b" stroke-width="2.5" stroke-dasharray="9 6"/>
+<text x="370" y="702" fill="#e6194b" style="font-size:14px;font-weight:700">sliding window: reruns at every frame, on the last 8 frames</text>
+<text x="250" y="590" text-anchor="middle" fill="#e6194b" style="font-size:13px;font-weight:700">once per frame,</text>
+<text x="250" y="606" text-anchor="middle" fill="#e6194b" style="font-size:13px;font-weight:700">kept</text>
 </svg>
 </figure>
 </main>
