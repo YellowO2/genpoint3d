@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Other models: Pi4, DA3, Depth Pro 2, 3D-Fixer, MIDI-3D, 4DAnything</title>
+<title>Other models: Pi4, DA3, Depth Pro 2, 3D-Fixer, MIDI-3D, 4DAnything, TRELLIS.2</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -33,6 +33,8 @@ svg .ht{fill:#101418}
 svg .om{fill:light-dark(#f4effb,#261f33);stroke:#8e6bc9;stroke-width:1.6}
 svg .tag{fill:#e6194b}
 svg .tagt{fill:#fff;font-weight:700;font-size:12px}
+svg .hv{fill:#c0392b}
+svg .lt{fill:#2e8b57}
 h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-weight:400;color:var(--soft)}
 </style>
 </head>
@@ -592,6 +594,139 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <li>On the shared test (MIDI's 3D-Front rooms), 3D-Fixer beats MIDI: scene chamfer 0.042 against 0.080 (3D-Fixer table 1). In DistScene's table it also beats SAM 3D: 0.130 against 0.149. Bri3D and DistScene score higher, but have no code.</li>
 <li>Only 4DAnything gives point tracks, read off one shape with a bending and a pose per frame. It does one object per run, and it is the only one of the three with a dynamic object state.</li>
 </ul>
+<h2>7. TRELLIS.2, one image to one object, the source of our cube <small>(arXiv 2512.14692, microsoft/TRELLIS.2, TRELLIS.2-4B)</small></h2>
+<figure>
+<svg viewBox="0 0 1500 720" role="img" aria-label="TRELLIS.2: one object image, background removed, goes through a DINOv3 ViT-L encoder at 512 and at 1024; three heavy 1.3B generators read its tokens: structure, shape at 512 then 1024, colour; together they fill the cube, a sparse 64 cubed grid with 32 shape and 32 colour numbers per filled cell; two light decoders turn the cube into a mesh with materials.">
+<path class="fm" d="M405 60 H775 V590 H405 Z"/>
+<text x="415" y="82" class="t" style="font-size:15px">flow model: noise → cube</text>
+
+<text x="95" y="100" text-anchor="middle" class="t">one image</text>
+<rect class="b" x="20" y="116" width="150" height="90" rx="4"/>
+<text x="95" y="158" text-anchor="middle" class="s">one object</text>
+<text x="95" y="176" text-anchor="middle" class="s">512 and 1024 px</text>
+<line class="a" x1="95" y1="206" x2="95" y2="238" marker-end="url(#ar)"/>
+<rect class="b d" x="20" y="240" width="150" height="70" rx="8"/>
+<text x="95" y="265" text-anchor="middle" class="t">find</text>
+<text x="95" y="284" text-anchor="middle" class="s">given: background</text>
+<text x="95" y="300" text-anchor="middle" class="s">removed (BiRefNet)</text>
+<path class="a" d="M170 275 H198" marker-end="url(#ar)"/>
+
+<rect class="b" x="200" y="90" width="70" height="470" rx="10"/>
+<text transform="translate(241 325) rotate(-90)" text-anchor="middle" class="t">DINOv3 encoder, ViT-L/16, 0.3B</text>
+<text transform="translate(260 325) rotate(-90)" text-anchor="middle" class="s">frozen; last layer, normalised; run at 512 and at 1024</text>
+<rect class="lt" x="206" y="78" width="58" height="20" rx="10"/><text x="235" y="92" text-anchor="middle" class="tagt">light</text>
+<line class="a" x1="270" y1="325" x2="290" y2="325" marker-end="url(#ar)"/>
+<rect class="tok" x="294" y="255" width="22" height="30" rx="3"/><rect class="tok" x="294" y="295" width="22" height="30" rx="3"/><rect class="tok" x="294" y="335" width="22" height="30" rx="3"/>
+<text x="325" y="395" text-anchor="middle" class="s">tokens</text>
+<text x="325" y="420" text-anchor="middle" class="s" style="font-size:12px">512: 1029×1024</text>
+<text x="325" y="436" text-anchor="middle" class="s" style="font-size:12px">1024: 4101×1024</text>
+<text x="325" y="452" text-anchor="middle" class="s" style="font-size:12px">(patches + 5)</text>
+<path class="a" d="M316 310 H385 V140 H418" marker-end="url(#ar)"/>
+<path class="a" d="M385 310 V320 H418" marker-end="url(#ar)"/>
+<path class="a" d="M385 310 V510 H418" marker-end="url(#ar)"/>
+<text x="350" y="300" text-anchor="middle" class="s" style="font-size:11px">read</text>
+
+<rect class="b" x="420" y="100" width="340" height="110" rx="12"/>
+<text x="590" y="126" text-anchor="middle" class="t">structure generator</text>
+<text x="590" y="148" text-anchor="middle" class="s">denoises one dense 16³ × 8 grid</text>
+<text x="590" y="166" text-anchor="middle" class="s">1.3B, 30 blocks, width 1536, 12 steps</text>
+<text x="590" y="184" text-anchor="middle" class="s">reads the 512 tokens</text>
+<rect class="hv" x="696" y="88" width="58" height="20" rx="10"/><text x="725" y="102" text-anchor="middle" class="tagt">heavy</text>
+
+<rect class="b" x="420" y="250" width="340" height="190" rx="12"/>
+<text x="590" y="276" text-anchor="middle" class="t">shape generator, two passes</text>
+<rect class="hv" x="696" y="238" width="58" height="20" rx="10"/><text x="725" y="252" text-anchor="middle" class="tagt">heavy</text>
+<rect class="b" x="435" y="292" width="145" height="100" rx="6"/>
+<text x="507" y="314" text-anchor="middle" style="font-size:13px">pass 1, 512</text>
+<text x="507" y="334" text-anchor="middle" class="s" style="font-size:12px">filled cells of 32³,</text>
+<text x="507" y="350" text-anchor="middle" class="s" style="font-size:12px">32 numbers each,</text>
+<text x="507" y="366" text-anchor="middle" class="s" style="font-size:12px">about 2.2K cells</text>
+<line class="a" x1="580" y1="342" x2="598" y2="342" marker-end="url(#ar)"/>
+<rect class="b" x="600" y="292" width="145" height="100" rx="6"/>
+<text x="672" y="314" text-anchor="middle" style="font-size:13px">pass 2, 1024</text>
+<text x="672" y="334" text-anchor="middle" class="s" style="font-size:12px">finer cells of 64³,</text>
+<text x="672" y="350" text-anchor="middle" class="s" style="font-size:12px">about 9.6K cells,</text>
+<text x="672" y="366" text-anchor="middle" class="s" style="font-size:12px">at most 49,152</text>
+<text x="590" y="414" text-anchor="middle" class="s">each 1.3B, 12 steps; the finer cells come</text>
+<text x="590" y="430" text-anchor="middle" class="s">from the shape decoder's upsampling</text>
+
+<rect class="b" x="420" y="470" width="340" height="100" rx="12"/>
+<text x="590" y="496" text-anchor="middle" class="t">colour generator</text>
+<text x="590" y="516" text-anchor="middle" class="s">same cells, 32 numbers each;</text>
+<text x="590" y="532" text-anchor="middle" class="s">the shape numbers go in alongside</text>
+<text x="590" y="548" text-anchor="middle" class="s">1.3B, 12 steps, reads the 1024 tokens</text>
+<rect class="hv" x="696" y="458" width="58" height="20" rx="10"/><text x="725" y="472" text-anchor="middle" class="tagt">heavy</text>
+
+<line class="a" x1="760" y1="155" x2="808" y2="155" marker-end="url(#ar)"/>
+<rect class="b" x="810" y="110" width="160" height="90" rx="8"/>
+<text x="890" y="134" text-anchor="middle" class="t">grid decoder</text>
+<text x="890" y="154" text-anchor="middle" class="s">from TRELLIS, 74M</text>
+<text x="890" y="172" text-anchor="middle" class="s">→ 64³ filled or not,</text>
+<text x="890" y="188" text-anchor="middle" class="s">pooled to 32³</text>
+<rect class="lt" x="906" y="98" width="58" height="20" rx="10"/><text x="935" y="112" text-anchor="middle" class="tagt">light</text>
+<path class="a" d="M890 200 V228 H507 V248" marker-end="url(#ar)"/>
+<text x="700" y="222" text-anchor="middle" class="s" style="font-size:11px">which cells are filled</text>
+
+<line class="a" x1="760" y1="342" x2="808" y2="342" marker-end="url(#ar)"/>
+<line class="a" x1="760" y1="520" x2="808" y2="520" marker-end="url(#ar)"/>
+<rect class="h" x="810" y="270" width="160" height="290" rx="10"/>
+<text x="890" y="298" text-anchor="middle" class="t ht">stage 3</text>
+<text x="890" y="318" text-anchor="middle" class="ht" style="font-size:14px">the cube</text>
+<text x="890" y="348" text-anchor="middle" class="ht" style="font-size:13px">sparse: only filled</text>
+<text x="890" y="366" text-anchor="middle" class="ht" style="font-size:13px">cells of a 64³ grid</text>
+<text x="890" y="384" text-anchor="middle" class="ht" style="font-size:13px">(32³ at 512)</text>
+<text x="890" y="412" text-anchor="middle" class="ht" style="font-size:13px">each cell: 32 shape</text>
+<text x="890" y="430" text-anchor="middle" class="ht" style="font-size:13px">+ 32 colour numbers</text>
+<text x="890" y="458" text-anchor="middle" class="ht" style="font-size:13px">one cell = 16³ voxels</text>
+<text x="890" y="476" text-anchor="middle" class="ht" style="font-size:13px">of the 1024³ output</text>
+<text x="890" y="504" text-anchor="middle" class="ht" style="font-size:13px">in the object's own</text>
+<text x="890" y="522" text-anchor="middle" class="ht" style="font-size:13px">frame, unit box</text>
+
+<path class="a" d="M970 340 H1018" marker-end="url(#ar)"/>
+<path class="a" d="M970 480 H1018" marker-end="url(#ar)"/>
+<rect class="b" x="1020" y="280" width="190" height="120" rx="8"/>
+<text x="1115" y="306" text-anchor="middle" class="t">shape decoder</text>
+<text x="1115" y="326" text-anchor="middle" class="s">sparse convolutions, 0.47B</text>
+<text x="1115" y="344" text-anchor="middle" class="s">4 × upsample, drops</text>
+<text x="1115" y="360" text-anchor="middle" class="s">empty children early</text>
+<text x="1115" y="382" text-anchor="middle" class="s">0.08 s (A100, at 512)</text>
+<rect class="lt" x="1146" y="268" width="58" height="20" rx="10"/><text x="1175" y="282" text-anchor="middle" class="tagt">light</text>
+<rect class="b" x="1020" y="430" width="190" height="100" rx="8"/>
+<text x="1115" y="456" text-anchor="middle" class="t">colour decoder</text>
+<text x="1115" y="476" text-anchor="middle" class="s">the same design, 0.47B</text>
+<text x="1115" y="494" text-anchor="middle" class="s">one pass</text>
+<rect class="lt" x="1146" y="418" width="58" height="20" rx="10"/><text x="1175" y="432" text-anchor="middle" class="tagt">light</text>
+
+<line class="a" x1="1210" y1="340" x2="1258" y2="340" marker-end="url(#ar)"/>
+<line class="a" x1="1210" y1="480" x2="1258" y2="480" marker-end="url(#ar)"/>
+<rect class="in" x="1260" y="270" width="225" height="140" rx="10"/>
+<text x="1275" y="298" class="t">shape</text>
+<text x="1275" y="318" class="s">per voxel of 1024³: a point,</text>
+<text x="1275" y="336" class="s">3 edge flags, a split weight;</text>
+<text x="1275" y="354" class="s">joined into a mesh directly,</text>
+<text x="1275" y="372" class="s">no marching cubes; open</text>
+<text x="1275" y="390" class="s">surfaces allowed</text>
+<rect class="in" x="1260" y="430" width="225" height="100" rx="10"/>
+<text x="1275" y="458" class="t">colour</text>
+<text x="1275" y="478" class="s">per voxel: base colour,</text>
+<text x="1275" y="496" class="s">metal, roughness, alpha</text>
+
+<rect class="b d" x="1020" y="580" width="190" height="60" rx="8"/>
+<text x="1115" y="604" text-anchor="middle" class="t">shape encoder</text>
+<text x="1115" y="624" text-anchor="middle" class="s">mesh → cube, 0.35B</text>
+<text x="1235" y="604" class="s">not used to generate; the way to put</text>
+<text x="1235" y="622" class="s">a known shape into the cube</text>
+
+<text x="235" y="582" text-anchor="middle" class="s" style="font-size:12px">ours: the DINOv3</text>
+<text x="235" y="597" text-anchor="middle" class="s" style="font-size:12px">tokens Pi4 has</text>
+<text x="20" y="664" class="s">time on one H100: 512, about 3 s (shape 2 + colour 1); 1024, about 17 s (10 + 7); 1536, about 60 s. At least 24 GB. 4B in all: five 1.3B generators (structure, shape 512 and 1024, colour 512 and 1024).</text>
+<text x="20" y="682" class="s">steps: 12 Euler each; structure and shape run the image-free pass too (guidance 7.5) in the first 40% of steps, colour does not. MIT licence, weights out.</text>
+<rect class="hv" x="1080" y="694" width="44" height="16" rx="8"/>
+<text x="1132" y="707" class="s">heavy: per step</text>
+<rect class="lt" x="1260" y="694" width="44" height="16" rx="8"/>
+<text x="1312" y="707" class="s">light: one pass</text>
+</svg>
+</figure>
 </main>
 </body>
 </html>
