@@ -29,13 +29,13 @@ svg{width:100%;max-width:1100px;height:auto}
 
 <rect class="new" x="420" y="60" width="190" height="70" rx="8"/>
 <text class="t" x="515" y="88">1. find</text>
-<text class="s" x="515" y="108">object queries: which pixels</text>
-<text class="s" x="515" y="123">are each object (no mask)</text>
+<text class="s" x="515" y="108">object queries: which pixels are</text>
+<text class="s" x="515" y="123">each object (now: frame 0 only)</text>
 
 <rect class="new" x="645" y="60" width="220" height="70" rx="8"/>
 <text class="t" x="755" y="88">2. match</text>
-<text class="s" x="755" y="108">each tracked object takes the</text>
-<text class="s" x="755" y="123">found mask where it should be</text>
+<text class="s" x="755" y="108">now: pixels near the predicted</text>
+<text class="s" x="755" y="123">poses (next: the found masks)</text>
 
 <rect class="new" x="645" y="220" width="220" height="80" rx="8"/>
 <text class="t" x="755" y="248">3. correct</text>
@@ -44,8 +44,8 @@ svg{width:100%;max-width:1100px;height:auto}
 
 <rect class="box" x="400" y="220" width="200" height="80" rx="8"/>
 <text class="t" x="500" y="248">object state</text>
-<text class="s" x="500" y="268">shape, colour, pose, motion,</text>
-<text class="s" x="500" y="283">what each part looks like</text>
+<text class="s" x="500" y="268">mesh, colours, pose, speed,</text>
+<text class="s" x="500" y="283">part memory (plain values, no token)</text>
 
 <rect class="new" x="140" y="220" width="200" height="80" rx="8"/>
 <text class="t" x="240" y="248">4. predict</text>
@@ -74,6 +74,6 @@ svg{width:100%;max-width:1100px;height:auto}
 <path class="a" d="M295 130 V150 H700 V218" stroke-dasharray="5 4"/>
 <text class="l" x="440" y="146">flow</text>
 
-<text class="s" x="550" y="520" style="font-size:14px">Frame 0: every found object starts a new state. After that: find, match, correct, predict, every frame.</text>
+<text class="s" x="550" y="520" style="font-size:14px">Frame 0: every found object starts a new state. After that: match, correct, predict, every frame.</text>
 </svg>
 </body></html>
