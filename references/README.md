@@ -272,7 +272,7 @@ Ranked by size and speed first, among those still near the top. Code size is tok
 | Point2Pose | 2026-04 | several unknown objects tracked causally: one 2D point tracker for all, RANSAC, TSDF, factor graph; recovers after full hiding; HO3D ADD-S 94.6 vs FoundationPose with CAD 97.2; 2 to 10 Hz | ECCV 2026, code out | closest released multi-object tracker, a pipeline | 2604.10415, point2pose/summary.md |
 | Orient Anything V2 | 2026-01 | one image to an object's absolute orientation (symmetry aware), and rotation relative to frame 1 from several frames; random pairs median error 28.8 deg LINEMOD, 11.7 OnePose; small rotations median 6 to 8 deg | NeurIPS 2025 spotlight; code and weights out (SpatialVision/Orient-Anything-V2, HF Viglong/Orient-Anything-V2, about 5 GB), no training code | a coarse rotation prior across big turns, too coarse per frame; abstract and tables via search only | 2601.05573 |
 | SAM 3 / SAM 3.1 | 2025-11, 2026 | text or click prompted video segmentation, masks per object every frame; SAM 3.1 Object Multiplex runs up to 16 objects in one pass | Meta; code and weights out, SAM Licence | the mask source inside OVOW, WildTrack3D, Agentic Real2Sim, GRC-Pose | 2511.16719 |
-| OPT-Pose, MonoTracker, YOPO, Beyond Templates, RoPT, Moving6DPoSe, PoseStreamer | 2025-26 | RGB or RGB-D unseen-object pose or tracking, named in searches | arXiv or BMVC | named only | not read |
+| OPT-Pose, MonoTracker, YOPO, Beyond Templates, Moving6DPoSe, PoseStreamer | 2025-26 | RGB or RGB-D unseen-object pose or tracking, named in searches | arXiv or BMVC | named only | not read |
 | UniPR | 2026-03 | stereo, all objects in one pass with object queries: pose, scale and shape, about 100x faster | CVPR 2026 | does (a), (b), (c), single frame | 2603.19616 |
 | TwinTrack | 2026 | contact physics of a real-to-sim twin fused with a visual tracker, unknown objects, real time | ICRA 2026 | physics through hiding, not read | - |
 | WAPR | 2026-10 | its own refiner (trained to 90 deg off) plus small-angle refiner and scorer, not FoundationPose's; has a tracking loop from the last pose, mask-free, several objects batched; BOP Classic-Core unseen AR 0.806 at 0.72 s (v2.1, MUSE), 0.845 at 50 s (ensemble); its README: YCBInEOAT stride 32 ADD recall 100 vs 68.2 | ECCV 2026; code LGPL, weights CC-BY-ND but still 401 (2026-12-13), no training code seen | the fast strong rival to FoundationPose; still needs a mesh and RGB-D | 2610.09535, wapr/summary.md |
@@ -341,6 +341,32 @@ What the papers show, for a feed-forward network that already carries per-object
 - Learned 2D-3D matching to object-frame points with features is OnePose++ and SAM-6D.
 - Decoding a per-object latent to Gaussians with colour is Object-X and TRELLIS (one shot); updating such a state online and decoding Gaussians is tttLRM (scenes, cameras given).
 - Read first: Point3R (its pointer memory is points with features in a fixed frame, the closest to our 256 points), KV-Tracker (the object case, keyframes as the memory), then Object-X or TRELLIS for the decoder to Gaussians and colour.
+
+### Recovering a lost rigid object, smarter than many fixed starts (18 Dec 2026)
+
+Question: how 2025-26 object pose trackers recover after losing a rigid object, against FoundationPose's fixed grid plus learned scorer.
+
+| method | when it re-guesses | how guesses are made | how one is picked | numbers |
+| --- | --- | --- | --- | --- |
+| FoundationPose (2312.08344) | never in tracking; one guess (last pose), 1-2 refine rounds | estimation only: 42 views x 6 in-plane turns = 252 in code (504 in the paper), one translation | render-vs-crop RGB-D scorer with attention across guesses, triplet loss | 1.3 s per object for estimation |
+| ICG+ (opra2025ral, icgplus/source) | every frame a cycle check: keyframe matches lifted to the model frame must agree; under 10 inliers on every keyframe means lost | SuperPoint matches to 20 keyframes (farthest-point over view directions) x 16 crops, TEASER++ | most inliers, then one tracking step, accepted only if the check passes; else retry next frame | ADD 50.9 to 83.7 with recovery, fast motion 47.6 to 89.0, occluded 54.0 to 78.7 (tab:inhouse_accuracy); 210 ms per recovery frame, 12x a normal one; only recovers to views seen before |
+| RoPT (2610.28962) | scorer above 140 (normally about 100), or a jump over 50 mm / 15 deg | 4 starts every frame from a factor-graph motion forecast; on loss MASt3R render-to-frame matches plus PnP RANSAC | FoundationPose scorer | YCBInEOAT 16x skip ADD 38.0 (FoundationPose) to 90.9; 53.7 vs 23.3 ms |
+| RRTrack (2607.23669) | mask precision against a Cutie mask under an adaptive EMA-MAD floor, small mask, or stagnation | DINOv2 CLS retrieval, top 3 from 256 offline renders and top 3 from up to 64 online anchors | refined and ranked by FoundationPose, accepted if mask precision passes | 72 lost-reappear events: success 0.722; 0.681 without online anchors, 0.639 without the adaptive floor (Table IV); 18 vs 32 ms |
+| RGBTrack (2506.17119) | too few mask pixels or a translation jump | a Kalman filter carries the pose through the loss; then 20 rotations around its prediction (vs 252) | FoundationPose scorer | ClearPose recall 0.044 to 0.616 |
+| WAPR (2610.09535) | single image | 12 uniform rotations; a wide-angle refiner fixes starts up to 90 deg off | FoundationPose scorer | BOP core, under 1 s per image (abstract; table not read) |
+| WALDO (2511.15874) | single image | geometric-transformer 3D-3D matches, SVD per sample, K=8 best (ablated 1 to 32) | mean point distance, then confidence after refinement | BOP-Core UAR 0.56 at 1.5 s vs FoundationPose 0.57 at 29.3 s |
+
+Pattern:
+- When: a cheap check every frame; re-guess only after a flagged loss (ICG+, RoPT, RRTrack, RGBTrack, and SLAM's relocalization). Nobody re-guesses every frame from a fixed grid.
+- How: guesses come from the data. Matches to stored keyframes or renders, lifted to 3D and fitted robustly (ICG+, RoPT, WALDO, SLAM), or retrieval (RRTrack), or a few around a motion forecast (RoPT 4, RGBTrack 20). A small fixed set still works when the refiner has a wide basin (WAPR, 12 starts, 90 deg).
+- Pick: inlier count of a geometric fit, verified by the same check (ICG+, SLAM), or a learned scorer that compares a render with the image (RoPT, RRTrack, WAPR). No leader picks from hand-made summary numbers without the image.
+- While hidden: carry a motion forecast and wait (RoPT, RGBTrack, ICG+ retries every frame); Point2Pose has no loss test, its long 2D tracks reattach hidden points when they reappear (Mustard ADD-S 93.8 vs 38.5 short horizon).
+
+Mapped to our stage 2 (Pi4 flow and features, known mesh, depth), the standard recipe is ICG+'s, with Pi4 matches in place of SuperPoint:
+- every frame, the normal track: keyframe flow fit plus ICP;
+- check: Pi4 matches from the stored keyframes to this frame, lifted with depth to the body frame by the current pose and by each keyframe's pose, must agree within a distance on at least 10 points of some keyframe; pass means accept and maybe store a keyframe;
+- fail: from about 20 keyframes spread over view directions, lift the matches, fit with RANSAC (or TEASER++), take the fit with most inliers, refine by ICP, accept only if the check passes; otherwise carry a constant-velocity forecast and retry next frame.
+- This drops the 24 cube turns and the 15-number MLP. It cannot help body-frames with under 16 seen points, which fail the check and get the forecast, as in RoPT and RGBTrack. ICG+ only recovers to views seen before, as our keyframes would. Whether it beats 0.913 / 0.747 is not known.
 
 ## 3D tracking benchmarks used in 2026, and who leads them (15 Dec 2026)
 

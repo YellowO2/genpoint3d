@@ -975,3 +975,13 @@ How: local TeX of TAPNext, AllTracker, CoTracker3, TAPIP3D and the Pi4 code (pi4
 Found: two families of one-pass heads on a backbone. Sampled-feature queries with cross-attention into the frame tokens (Fast Spatial Tracking on Pi3: 2.2 ms decoder per frame for 50 tracks; VGGM-Nexus), and D4RT-style queries of 9x9 RGB crop + Fourier(u,v) + time (D4RT, ARROW, Aion, 4RROW), which ARROW finds better than the sampled feature by 1.39 APD (tab:ablation-paper-design). Iterative correlation heads (CoTracker3, LocoTrack, TAPIP3D, SpatialTrackerV2) and dense warp heads (CoWTracker, AllTracker) cost more per point. TAPNext: coordinate classification beats regression, 55.0 against 44.7 AJ. Table in README.md, "Sparse point-track heads".
 
 Not checked: code of every paper; head-only parameters and per-point cost for Fast Spatial Tracking, D4RT, ARROW, Aion, 4RROW; how Fast Spatial Tracking's 2.2 ms scales past 50 tracks; Fast Spatial Tracking's stage count and its Table 3 values (PDF text scrambled); TAPNext++ speed; LocoTrack's iteration figure; Track-On-R and K-Track (ids not found).
+
+## 18 Dec 2026: how trackers recover after a loss, and learned guesses
+
+Question: how 2025-26 rigid object pose trackers recover after losing the object, smarter than FoundationPose's fixed starts plus scorer: when they re-guess, how guesses are made, how one is picked.
+
+How: read FoundationPose main.tex and estimater.py, RoPT and ICG+ TeX myself; two sonnet agents on arXiv HTML and abstracts, one on loss tests and recovery (RRTrack, RGBTrack, SuperPose, Point2Pose, FoundationPose++, ORB-SLAM3), one on learned or few guesses (WAPR, WALDO, RayPose, Flose, GigaPose, FoundPose, FreeZeV2).
+
+Found: a check every frame and re-guessing only on a loss; guesses from keyframe or render matches with a robust fit, retrieval, or a few around a motion forecast; picked by inlier count or a render-vs-image scorer. Table and the recipe mapped to our stage 2 in README.md, "Recovering a lost rigid object". RayPose (2510.18521): diffusion over ray maps, one guess per template, 8 templates, AR 61.2 vs FoundPose 60.9. Flose (2602.19719): flow matching over point positions then RANSAC, instance-level only.
+
+Not checked: BundleSDF, KV-Tracker, MonoTracker, OPT-Pose, PoseStreamer, Moving6DPoSe, SpyroPose, PicoPose, PoseGAM, One2Any, 3PT; WAPR's tables; FreeZeV2's method; the ORB-SLAM3 inlier figure (from memory); references/rrtrack/source holds another paper (KineFuse), RRTrack numbers come from its arXiv HTML.
