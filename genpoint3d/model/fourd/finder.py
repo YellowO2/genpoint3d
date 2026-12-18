@@ -44,7 +44,7 @@ class Finder(nn.Module):
         area = expected.sum((2, 3))
         pooled = torch.einsum("bkhw,bchw->bkc", expected, pixels) / area.clamp(min=1)[..., None]
         query = torch.cat([self.queries.expand(len(tokens), -1, -1), self.tracked(pooled)], 1)
-        ignored = torch.cat([torch.zeros_like(area[:, :QUERIES], dtype=torch.bool), area == 0], 1)
+        ignored = torch.cat([torch.zeros(len(area), QUERIES, dtype=torch.bool, device=area.device), area == 0], 1)
         out = []
         for layer in self.layers:
             query = layer(query, tokens, tgt_key_padding_mask=ignored)
@@ -154,7 +154,7 @@ def found(model, features, rgb, flow, expected):
     expected = expected.to(device)
     with torch.no_grad():
         is_object, masks = model(features.to(device).float(), rgb.to(device), flow.to(device).float(), expected)[-1]
-    keep = (is_object.sigmoid() > 0.5) & torch.cat([torch.ones_like(is_object[:, :QUERIES], dtype=torch.bool), expected.sum((2, 3)) > 0], 1)
+    keep = (is_object.sigmoid() > 0.5) & torch.cat([torch.ones(len(expected), QUERIES, dtype=torch.bool, device=device), expected.sum((2, 3)) > 0], 1)
     scores = torch.where(keep[..., None, None], masks.sigmoid(), torch.zeros_like(masks))
     best = scores.max(1)
     return torch.where(best.values > 0.5, best.indices + 1, 0).cpu().numpy()
@@ -231,7 +231,7 @@ def train(train_names, val_names, steps, out):
         optimizer.step()
         if step % (steps // 10) == 0:
             print(step, round(float(loss), 4), val_report(model, *val), flush=True)
-    torch.save(model.state_dict(), out)
+            torch.save(model.state_dict(), out)
 
 
 def main():
