@@ -69,6 +69,7 @@ genpoint3d/inputs/    — making the inputs and the training data
 scripts/              — job scripts and downloads still in use
 docs/design.md        — the design
 docs/design.html      — the design as one page: the loop (new parts in yellow, stand-ins in blue), then Pi4 inside; the only design drawing, redrawn with every design change
+docs/models.html      — the other models we build on or compare to, drawn the same way (Pi4, DA3, Depth Pro 2)
 docs/todo.md          — the user's to-do (agents do not care or edit this)
 references/README.md  — papers read
 results.tsv           — every run and check
