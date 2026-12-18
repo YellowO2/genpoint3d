@@ -362,12 +362,13 @@ def body_poses(anchor, T, reference, shape, motions, scene, start, picker=None, 
 
 
 def started_objects(found, raw_labels, surface, true_poses, clip):
-    objects = []
+    objects, unmatched = [], 0
     for k in np.unique(found[0])[1:]:
         start = found[0] == k
         b = int(np.bincount(raw_labels[0][start]).argmax())
         seen = observed(start, 0, clip)
         if b == 0 or len(seen) < MIN_POINTS:
+            unmatched += 1
             continue
         local = surface[b - 1]
         placed = [np.block([[turn, (seen.mean(0) - turn @ local.mean(0))[:, None]], [np.zeros((1, 3)), np.ones((1, 1))]]) for turn in CUBE_TURNS]
@@ -375,7 +376,7 @@ def started_objects(found, raw_labels, surface, true_poses, clip):
         tree = cKDTree(local)
         fit = min(fits, key=lambda f: tree.query(transform(seen, np.linalg.inv(f)))[0].mean())
         objects.append(SimpleNamespace(start=start, body=b, shape=transform(local, fit), motions=true_poses[b - 1] @ np.linalg.inv(true_poses[b - 1, 0])))
-    return objects
+    return objects, unmatched
 
 
 def owners(objects, poses, points, at):
@@ -420,7 +421,9 @@ def fitted_clip(job):
     scene = SimpleNamespace(clip=clip, flows=flows, scale=W0 / W, cells=cell_points(clip, found.shape[1:]))
     starts = transform(clip.query_xyz, np.linalg.inv(clip.world_to_cam[0]))
     colours = np.load(args.cache / f"{clip.name}.surface_rgb.npy")
-    objects = started_objects(found, raw_labels, surface, true_poses, clip)
+    objects, unmatched = started_objects(found, raw_labels, surface, true_poses, clip)
+    moving = [b + 1 for b in range(len(true_poses)) if turned(true_poses[b, 0], true_poses[b, -1]) > 1 or np.linalg.norm(true_poses[b, -1, :3, 3] - true_poses[b, 0, :3, 3]) > 0.01]
+    missed = len(set(moving) - {o.body for o in objects})
     lines = []
     for r in args.only or REFERENCES[args.inputs]:
         poses = [body_poses(0, T, r, o.shape, o.motions, scene, o.start, picker, colours=colours[o.body - 1],
@@ -442,9 +445,9 @@ def fitted_clip(job):
         visible = inside & (cam[..., 2] <= depth * DEPTH_SLACK)
         pred, vis = padded(transform(world, clip.world_to_cam[0]), visible, clip.length)
         s = score(pred, vis, clip.world_to_cam, truth, args.inputs, False)
-        np.savez(args.out / r / f"{clip.name}.npz", tracks=pred, visible=vis, poses=np.stack(poses), bodies=np.array([o.body for o in objects]))
+        np.savez(args.out / r / f"{clip.name}.npz", tracks=pred, visible=vis, poses=np.stack(poses[:-1]), bodies=np.array([o.body for o in objects]))
         (args.out / r / f"{clip.name}.json").write_text(json.dumps(s))
-        lines.append(f"{clip.name} {r} {({k: round(v, 3) for k, v in s.items() if not k.endswith('_n')})}")
+        lines.append(f"{clip.name} {r} {({k: round(v, 3) for k, v in s.items() if not k.endswith('_n')})} found masks with no body: {unmatched}, moving bodies not started: {missed} of {len(moving)}")
     return lines
 
 
@@ -465,7 +468,7 @@ def main():
     for r in args.only or REFERENCES[args.inputs]:
         (args.out / r).mkdir(parents=True, exist_ok=True)
     keep_settings(args.out, f"stage 1: Pi4 (released) flow at max side {args.max_size}, {args.inputs} depth and camera, objects found on frame 0 by the finder (no true mask), each given the true mesh of the body it overlaps most, placed by ICP from the 24 cube turns (no true start pose); points owned by the nearest object under its pose, else static; "
-                            f"anchor: Kabsch on flow matches from each body's first-seen frame; keyframe: the flow from the last keyframe after its pose, "
+                            f"anchor: Kabsch on flow matches from frame 0; keyframe: the flow from the last keyframe after its pose, "
                             f"then ICP of the seen depth points to the mesh, a new keyframe once turned {REANCHOR_DEG} deg; multistart: also ICP from the t-1 flow fit "
                             f"and the 24 cube turns of the last pose, picked by depth gap + keyframe flow gap + free-space and off-mask shares (multistart), "
                             f"the picker net (learned) or the true pose (multistart_oracle); true_start: ICP from the true pose; true_seen: the true pose when "

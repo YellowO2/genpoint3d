@@ -137,7 +137,7 @@ def dumped(job):
     T = len(clip.frames)
     scene = SimpleNamespace(clip=clip, flows=flows, scale=1.0, cells=cell_points(clip, found.shape[1:]))
     rows = []
-    for o in started_objects(found, raw_labels, surface, true, clip):
+    for o in started_objects(found, raw_labels, surface, true, clip)[0]:
         log = []
         body_poses(0, T, reference, o.shape, o.motions, scene, o.start, picker, log, colours[o.body - 1], looker, crops)
         rows += [(o.body, t, f, e) for t, f, e in log]
