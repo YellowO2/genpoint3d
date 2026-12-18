@@ -28,12 +28,19 @@ class Place:
         saved = np.load(meshes_path)
         self.assets, self.scales, self.turns = saved["asset"], saved["scale"], saved["turn"]
         self.estimator = None
+        self.placed = {}
 
     def mesh(self, body):
         mesh = true_mesh(str(self.assets[body - 1]), float(self.scales[body - 1]), str(GSO))
         return trimesh.Trimesh(mesh.vertices @ self.turns[body - 1].T, mesh.faces, process=False)
 
     def __call__(self, body, mask, t, clip):
+        key = (body, t, mask.tobytes())
+        if key not in self.placed:
+            self.placed[key] = self.registered(body, mask, t, clip)
+        return self.placed[key]
+
+    def registered(self, body, mask, t, clip):
         mesh = self.mesh(body)
         if self.estimator is None:
             self.estimator = FoundationPose(model_pts=mesh.vertices, model_normals=mesh.vertex_normals, mesh=mesh, scorer=ScorePredictor(),
