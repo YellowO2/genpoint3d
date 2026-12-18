@@ -69,18 +69,22 @@ def save(ex, out, clip, gso, record):
     K, E = cameras(ex["camera"], hw)
     low, high = ex["metadata"]["depth_range"]
     distance = low + ex["depth"][..., 0].astype(np.float32) * (high - low) / 65535
+    depth = _distance_to_depth(distance, K)
     inst, cam = ex["instances"], ex["camera"]
     turn, place = poses({"quaternions": inst["quaternions"], "positions": inst["positions"],
                          "camera_quaternions": cam["quaternions"], "camera_positions": cam["positions"]})
     surface, rgb = surfaces(inst, turn, gso, record)
     arrays = {".npy": np.stack([cv2.resize(f, (RES, RES), interpolation=cv2.INTER_AREA) for f in ex["video"]]),
-              ".depth.npy": cell_depth(_distance_to_depth(distance, K), RES),
+              ".depth.npy": cell_depth(depth, RES),
+              ".depth384.npy": np.stack([cv2.resize(d, (RES, RES), interpolation=cv2.INTER_NEAREST) for d in depth]).astype(np.float32),
               ".labels.npy": cell_depth(ex["segmentations"][..., 0], RES).astype(np.uint8),
               ".poses.npy": object_poses(turn, place),
               ".surface.npy": surface, ".surface_rgb.npy": rgb}
     for suffix, array in arrays.items():
         written(out / f"{clip}{suffix}", lambda f: np.save(f, array))
     written(out / f"{clip}.camera.npz", lambda f: np.savez(f, intrinsics=K, extrinsics=E, hw=np.array(hw), video=int(ex["metadata"]["video_name"])))
+    written(out / f"{clip}.meshes.npz", lambda f: np.savez(f, asset=np.array([a.decode() for a in inst["asset_id"]]),
+                                                            scale=inst["scale"].astype(np.float64), turn=turn[:, 0].astype(np.float64)))
 
 
 def main():
