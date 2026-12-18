@@ -88,7 +88,7 @@ def main():
     p.add_argument("--train", nargs="+", required=True, help="MOVi clips (f000700) or Kubric val clips (000000)")
     p.add_argument("--val", nargs="+", help="default: the Kubric val clips with meshes")
     p.add_argument("--steps", type=int, default=100000)
-    p.add_argument("--every", type=int, default=250)
+    p.add_argument("--every", type=int, default=1000)
     p.add_argument("--lr", type=float, default=3e-5)
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()

@@ -7,7 +7,6 @@ import numpy as np
 import nvdiffrast.torch as dr
 import torch
 import torch.nn.functional as F
-import trimesh
 from omegaconf import OmegaConf
 from pytorch3d.transforms import so3_exp_map
 from scipy.spatial import ConvexHull
@@ -18,6 +17,7 @@ from learning.models.score_network import ScoreNetMultiPair
 from genpoint3d.inputs.surface import texture, true_mesh
 
 GSO = Path.home() / "scratch" / "gso"
+COLOURED = Path.home() / "scratch" / "cache" / "gso_coloured"
 WEIGHTS = Path.home() / "foundationpose_src" / "FoundationPose" / "weights"
 SIZE = 160
 ROUNDS = 2
@@ -26,14 +26,22 @@ MOVE_SCALE = 0.3490658503988659
 GL_FROM_CV = torch.diag(torch.tensor([1.0, -1.0, -1.0, 1.0]))
 
 
-def coloured_mesh(asset, scale, turn):
-    mesh = true_mesh(asset, scale, str(GSO))
-    corner_uv, image = texture(asset, str(GSO))
-    uv = np.zeros((len(mesh.vertices), 2))
-    uv[mesh.faces.reshape(-1)] = corner_uv.reshape(-1, 2)
-    H, W = image.shape[:2]
-    colours = image[((1 - uv[:, 1]) * (H - 1)).astype(int), (uv[:, 0] * (W - 1)).astype(int)]
-    return trimesh.Trimesh(mesh.vertices @ turn.T, mesh.faces, process=False, vertex_colors=np.concatenate([colours, np.full((len(colours), 1), 255)], 1).astype(np.uint8))
+def unit_mesh(asset):
+    path = COLOURED / f"{asset}.npz"
+    if not path.exists():
+        mesh = true_mesh(asset, 1.0, str(GSO))
+        corner_uv, image = texture(asset, str(GSO))
+        uv = np.zeros((len(mesh.vertices), 2))
+        uv[mesh.faces.reshape(-1)] = corner_uv.reshape(-1, 2)
+        H, W = image.shape[:2]
+        colours = image[((1 - uv[:, 1]) * (H - 1)).astype(int), (uv[:, 0] * (W - 1)).astype(int)]
+        vertices = np.asarray(mesh.vertices)
+        COLOURED.mkdir(parents=True, exist_ok=True)
+        unfinished = COLOURED / f".{asset}.npz"
+        np.savez(unfinished, vertices=vertices, faces=mesh.faces, normals=mesh.vertex_normals, colours=colours,
+                 diameter=pdist(vertices[ConvexHull(vertices).vertices]).max())
+        unfinished.rename(path)
+    return dict(np.load(path))
 
 
 def network(kind, weights):
@@ -99,14 +107,14 @@ class Correct:
 
     @cache
     def body(self, b):
-        mesh = coloured_mesh(str(self.assets[b - 1]), float(self.scales[b - 1]), self.turns[b - 1])
-        centre = (mesh.vertices.max(0) + mesh.vertices.min(0)) / 2
-        vertices = mesh.vertices - centre
-        tensors = {"pos": torch.tensor(vertices, dtype=torch.float32, device="cuda"),
-                   "faces": torch.tensor(mesh.faces, dtype=torch.int32, device="cuda"),
-                   "normals": torch.tensor(mesh.vertex_normals, dtype=torch.float32, device="cuda"),
-                   "colour": torch.tensor(mesh.visual.vertex_colors[:, :3], dtype=torch.float32, device="cuda") / 255}
-        return tensors, float(pdist(vertices[ConvexHull(vertices).vertices]).max()), centre
+        unit, scale, turn = unit_mesh(str(self.assets[b - 1])), float(self.scales[b - 1]), self.turns[b - 1]
+        vertices = unit["vertices"] * scale @ turn.T
+        centre = (vertices.max(0) + vertices.min(0)) / 2
+        tensors = {"pos": torch.tensor(vertices - centre, dtype=torch.float32, device="cuda"),
+                   "faces": torch.tensor(unit["faces"], dtype=torch.int32, device="cuda"),
+                   "normals": torch.tensor(unit["normals"] @ turn.T, dtype=torch.float32, device="cuda"),
+                   "colour": torch.tensor(unit["colours"], dtype=torch.float32, device="cuda") / 255}
+        return tensors, float(unit["diameter"]) * scale, centre
 
     def render(self, mesh, poses, K, H, W, to_crop):
         corners = torch.tensor([[0.0, 0.0, 1.0], [SIZE - 1.0, SIZE - 1.0, 1.0]], device="cuda")
@@ -172,3 +180,22 @@ class Correct:
         moved = pose.copy()
         moved[:3, 3] = np.linalg.inv(K) @ np.array([(u.min() + u.max()) / 2, (v.min() + v.max()) / 2, 1.0]) * np.median(depth[full & (depth >= 0.001)])
         return [moved]
+
+
+def made(asset):
+    unit_mesh(asset)
+
+
+def main():
+    from multiprocessing import Pool
+    from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI
+    assets = sorted({str(a) for folder in (MOVI, KUBRIC_VAL) for f in folder.glob("*.meshes.npz") for a in np.load(f)["asset"]})
+    print(len(assets), "assets", flush=True)
+    with Pool(30) as pool:
+        for n, _ in enumerate(pool.imap_unordered(made, assets), 1):
+            if n % 100 == 0:
+                print(n, flush=True)
+
+
+if __name__ == "__main__":
+    main()
