@@ -81,8 +81,6 @@ def save(ex, out, clip, gso, record):
     for suffix, array in arrays.items():
         written(out / f"{clip}{suffix}", lambda f: np.save(f, array))
     written(out / f"{clip}.camera.npz", lambda f: np.savez(f, intrinsics=K, extrinsics=E, hw=np.array(hw), video=int(ex["metadata"]["video_name"])))
-    written(out / f"{clip}.meshes.npz", lambda f: np.savez(f, asset=np.array([a.decode() for a in inst["asset_id"]]),
-                                                            scale=inst["scale"].astype(np.float64), turn=turn[:, 0].astype(np.float64)))
 
 
 def main():
