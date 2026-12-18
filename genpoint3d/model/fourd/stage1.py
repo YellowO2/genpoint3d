@@ -4,6 +4,7 @@ import json
 from itertools import permutations, product
 from multiprocessing import Pool
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 from scipy.spatial import cKDTree
@@ -32,6 +33,7 @@ CUBE_TURNS = [np.array(m) for m in {tuple(map(tuple, np.diag(signs) @ np.eye(3)[
               for order in permutations(range(3)) for signs in product((1, -1), repeat=3)}
               if np.linalg.det(np.array(m)) > 0]
 LOOKS_RIGHT = (0.058, 0.409, 0.557, 0.2)
+NEAR = 0.08
 LOOKING = ("looked", "looked_oracle", "both_oracle", "matched", "matched_oracle")
 MATCHING = ("matched", "matched_oracle")
 
@@ -50,16 +52,18 @@ def move(src, dst):
     return out
 
 
-def matches(body, a, t, flow, seen, labels, clip, scale):
+def matches(on_a, on_t, a, t, flow, seen, clip, scale):
     H, W = flow.shape[:2]
     v, u = np.mgrid[0:H:STRIDE, 0:W:STRIDE].reshape(2, -1)
     src = np.stack([u, v], 1) * scale
-    cell = lambda xy: (xy * np.array(labels.shape[1:][::-1]) / np.array(clip.frames.shape[1:3][::-1])).astype(int)
-    on = labels[a][tuple(cell(src).T[::-1])] == body
+    cell = lambda xy: (xy * np.array(on_a.shape[::-1]) / np.array(clip.frames.shape[1:3][::-1])).astype(int)
+    on = on_a[tuple(cell(src).T[::-1])]
     dst = (flow[v, u] + 0.5) * scale - 0.5
     inside = (dst >= 0).all(1) & (dst < np.array(clip.frames.shape[1:3][::-1]) - 1).all(1)
     dst = np.where(inside[:, None], dst, 0)
-    keep = on & inside & (seen[v, u] >= VISIBLE) & (labels[t][tuple(cell(dst).T[::-1])] == body)
+    keep = on & inside & (seen[v, u] >= VISIBLE)
+    if on_t is not None:
+        keep &= on_t[tuple(cell(dst).T[::-1])]
     a_world, a_ok = lift(src[keep], a, clip)
     t_world, t_ok = lift(dst[keep], t, clip)
     ok = a_ok & t_ok
@@ -73,10 +77,10 @@ def interior(labels):
     return np.where(same, labels, np.iinfo(labels.dtype).max)
 
 
-def observed(body, t, labels, clip):
+def observed(on_t, t, clip):
     H, W = clip.frames.shape[1:3]
     v, u = np.mgrid[0:H:2 * STRIDE, 0:W:2 * STRIDE].reshape(2, -1)
-    on = labels[t][(v * labels.shape[1] // H, u * labels.shape[2] // W)] == body
+    on = on_t[(v * on_t.shape[0] // H, u * on_t.shape[1] // W)]
     points, ok = lift(np.stack([u[on], v[on]], 1).astype(np.float64), t, clip)
     return points[ok]
 
@@ -104,9 +108,20 @@ def shape_gap(shape, seen, pose):
     return torch.cdist(torch.from_numpy(seen), torch.from_numpy(transform(shape, pose))).min(1)
 
 
-def body_pairs(body, anchor, T, flows, labels, clip, scale):
-    return {t: (*matches(body, anchor, t, *flows[(anchor, t)], labels, clip, scale), observed(body, t, labels, clip),
-                *matches(body, t - 1, t, *flows[(t - 1, t)], labels, clip, scale)) for t in range(anchor + 1, T)}
+def cell_points(clip, shape):
+    gh, gw = shape
+    H, W = clip.frames.shape[1:3]
+    v, u = np.mgrid[0:gh, 0:gw].reshape(2, -1)
+    xy = np.stack([(u + 0.5) * W / gw, (v + 0.5) * H / gh], 1)
+    return [lift(xy, t, clip) for t in range(len(clip.frames))]
+
+
+def near(tree, radius, poses, cells):
+    points, ok = cells
+    hit = np.zeros(len(points), bool)
+    for pose in poses:
+        hit |= tree.query((points - pose[:3, 3]) @ pose[:3, :3], distance_upper_bound=NEAR * radius)[0] < NEAR * radius
+    return hit & ok
 
 
 def turned_about(shape, pose, turns):
@@ -157,10 +172,10 @@ def fit_features(fits, shape, seen, key_pairs, last_pairs, key_guess, view, colo
     return np.array(rows, np.float32)
 
 
-def view_of(clip, labels, body, t):
+def view_of(clip, on_t, t):
     H, W = clip.depth.shape[1:]
     return (clip.intrinsics, clip.world_to_cam[t], clip.depth[t],
-            lambda px: labels[t][px[:, 1] * labels.shape[1] // H, px[:, 0] * labels.shape[2] // W] == body, clip.frames[t])
+            lambda px: on_t[px[:, 1] * on_t.shape[0] // H, px[:, 0] * on_t.shape[1] // W], clip.frames[t])
 
 
 def on_body(shape, pose, view):
@@ -280,16 +295,26 @@ def coasted(motions, seen, anchor, T):
     return poses
 
 
-def body_poses(anchor, T, reference, pairs, shape, motions, match, view=None, picker=None, log=None, colours=None, looker=None, crops=None):
+def body_poses(anchor, T, reference, shape, motions, scene, masks, picker=None, log=None, colours=None, looker=None, crops=None):
+    if shape is None:
+        return np.tile(np.eye(4), (T, 1, 1))
+    clip = scene.clip
     if reference in ("true_seen", "true_bridged"):
-        seen = {t: len(pairs[t][2]) >= MIN_POINTS for t in range(anchor + 1, T)}
+        seen = {t: len(observed(masks[t], t, clip)) >= MIN_POINTS for t in range(anchor + 1, T)}
         poses = (coasted if reference == "true_seen" else bridged)(motions, seen, anchor, T)
         return np.stack([poses.get(t, np.eye(4)) for t in range(T)])
+    tree = cKDTree(shape)
+    radius = np.linalg.norm(shape - shape.mean(0), axis=1).max()
+    own = np.zeros_like(masks)
+    own[anchor] = masks[anchor]
+    pair = lambda a, t, on_t: matches(own[a], on_t, a, t, *scene.flows[(a, t)], clip, scene.scale)
+    window = lambda candidates, t: near(tree, radius, candidates, scene.cells[t]).reshape(own.shape[1:])
+    view = lambda t: view_of(clip, own[t], t)
     poses = {anchor: np.eye(4)}
     step = np.eye(4)
     key = anchor
     seen_frames = [anchor]
-    memory = Memory(len(shape), 1024) if reference in MATCHING and shape is not None else None
+    memory = Memory(len(shape), 1024) if reference in MATCHING else None
     rng = np.random.default_rng(0)
 
     def remember(t):
@@ -300,21 +325,22 @@ def body_poses(anchor, T, reference, pairs, shape, motions, match, view=None, pi
     if memory is not None:
         remember(anchor)
     for t in range(anchor + 1, T):
-        src, dst, seen, src_last, dst_last = pairs[t]
         coasting = step @ poses[t - 1]
-        guess = move(src, dst) if len(src) >= MIN_POINTS else coasting
-        if reference != "anchor" and key != anchor:
-            src_key, dst_key = match(key, t)
-            guess = move(src_key, dst_key) @ poses[key] if len(src_key) >= MIN_POINTS else coasting
-        if reference != "anchor" and shape is not None and len(seen) >= MIN_POINTS:
+        src, dst = pair(key, t, None)
+        keyed = move(src, dst) @ poses[key] if len(src) >= MIN_POINTS else coasting
+        looked = looker(shape, poses, seen_frames, t) if reference in LOOKING else []
+        own[t] = window([coasting, keyed, *looked], t)
+        seen = observed(own[t], t, clip)
+        src_key, dst_key = pair(key, t, own[t])
+        guess = move(src_key, dst_key) @ poses[key] if len(src_key) >= MIN_POINTS else coasting
+        if reference != "anchor" and len(seen) >= MIN_POINTS:
             fitted = fitted_to_shape(shape, seen, guess) if reference == "checked" else None
             if fitted is not None and looks_right(looks([fitted], shape, colours, seen, view(t)))[0]:
                 guess = fitted
             elif reference in MULTISTART:
-                src_key, dst_key = (src, dst) if key == anchor else match(key, t)
+                src_last, dst_last = pair(t - 1, t, own[t])
                 chained = move(src_last, dst_last) @ poses[t - 1] if len(src_last) >= MIN_POINTS else coasting
                 turns = turned_about(shape, poses[t - 1], CUBE_TURNS) if reference not in LOOKING or reference == "both_oracle" else []
-                looked = looker(shape, poses, seen_frames, t) if reference in LOOKING else []
                 found = []
                 if memory is not None:
                     crop = crops(t)
@@ -329,13 +355,14 @@ def body_poses(anchor, T, reference, pairs, shape, motions, match, view=None, pi
             else:
                 guess = fitted_to_shape(shape, seen, motions[t] if reference == "true_start" else guess)
         poses[t] = guess
-        if len(seen) >= MIN_POINTS:
+        own[t] = window([guess], t)
+        if len(observed(own[t], t, clip)) >= MIN_POINTS:
             seen_frames.append(t)
-            if memory is not None and looks_right(looks([guess], shape, colours, seen, view(t)))[0]:
+            if memory is not None and looks_right(looks([guess], shape, colours, observed(own[t], t, clip), view(t)))[0]:
                 remember(t)
+            if reference != "anchor" and turned(poses[key], poses[t]) > REANCHOR_DEG:
+                key = t
         step = poses[t] @ np.linalg.inv(poses[t - 1])
-        if reference != "anchor" and shape is not None and len(seen) >= MIN_POINTS and turned(poses[key], poses[t]) > REANCHOR_DEG:
-            key = t
     return np.stack([poses.get(t, np.eye(4)) for t in range(T)])
 
 
@@ -369,16 +396,14 @@ def fitted_clip(job):
     W, H = pi4_size(H0, W0, args.max_size)
     body, bodies, anchors = clip_setup(clip, truth)
     flows = SavedFlows(args.cache / f"{clip.name}.flows{args.max_size}all.npz")
-    pairs = {b: body_pairs(b, anchors[b], T, flows, labels, clip, W0 / W) for b in bodies}
+    scene = SimpleNamespace(clip=clip, flows=flows, scale=W0 / W, cells=cell_points(clip, labels.shape[1:]))
     starts = transform(clip.query_xyz, np.linalg.inv(clip.world_to_cam[0]))
     colours = np.load(args.cache / f"{clip.name}.surface_rgb.npy")
     shapes = {b: transform(surface[b - 1], true_poses[b - 1, anchors[b]]) if b > 0 else None for b in bodies}
     motions = {b: true_poses[b - 1] @ np.linalg.inv(true_poses[b - 1, anchors[b]]) if b > 0 else np.broadcast_to(np.eye(4), (T, 4, 4)) for b in bodies}
     lines = []
     for r in args.only or REFERENCES[args.inputs]:
-        poses = {b: body_poses(anchors[b], T, r, pairs[b], shapes[b], motions[b],
-                               lambda a, t, b=b: matches(b, a, t, *flows[(a, t)], labels, clip, W0 / W),
-                               lambda t, b=b: view_of(clip, raw_labels, b, t), picker,
+        poses = {b: body_poses(anchors[b], T, r, shapes[b], motions[b], scene, labels == b, picker,
                                colours=colours[b - 1] if b > 0 else None, looker=looker,
                                crops=lambda t, b=b: crops(b, t)) for b in bodies}
         world = np.empty((T, len(body), 3))

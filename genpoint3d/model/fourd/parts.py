@@ -111,8 +111,8 @@ def ransac(src, dst, inlier, rng):
     D = np.tile(np.eye(3), (TRIES, 1, 1))
     D[:, 2, 2] = flip
     R = (U @ D @ Vt).transpose(0, 2, 1)
-    shift = b_mean[:, 0] - np.einsum("kij,kj->ki", R, a_mean[:, 0])
-    count = (np.linalg.norm(np.einsum("kij,nj->kni", R, src) + shift[:, None] - dst, axis=2) < inlier).sum(1)
+    shift = b_mean[:, 0] - (R @ a_mean[:, 0, :, None])[..., 0]
+    count = ((((src @ R.transpose(0, 2, 1)) + shift[:, None] - dst) ** 2).sum(2) < inlier ** 2).sum(1)
     out = []
     for k in np.argsort(-count)[: KEEP * 20]:
         pose = np.eye(4)
