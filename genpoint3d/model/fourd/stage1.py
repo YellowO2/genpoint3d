@@ -21,12 +21,12 @@ MIN_POINTS = 16
 STRIDE = 2
 VISIBLE = 0.5
 DEPTH_SLACK = 1.03
-REFERENCES = {"true": ("anchor", "keyframe", "multistart", "multistart_oracle", "learned", "checked", "true_start", "true_seen", "true_bridged"), "estimated": ("anchor",)}
+REFERENCES = {"true": ("anchor", "keyframe", "multistart", "multistart_oracle", "learned", "checked", "looked", "looked_oracle", "both_oracle", "true_start", "true_seen", "true_bridged"), "estimated": ("anchor",)}
 ICP_STEPS = 10
 OUTLIER = 3.0
 REANCHOR_DEG = 30
 FREE_SPACE_SLACK = 0.03
-MULTISTART = ("multistart", "multistart_oracle", "learned", "checked")
+MULTISTART = ("multistart", "multistart_oracle", "learned", "checked", "looked", "looked_oracle", "both_oracle")
 CUBE_TURNS = [np.array(m) for m in {tuple(map(tuple, np.diag(signs) @ np.eye(3)[list(order)]))
               for order in permutations(range(3)) for signs in product((1, -1), repeat=3)}
               if np.linalg.det(np.array(m)) > 0]
@@ -199,8 +199,33 @@ def load_picker(path):
     return lambda features: int(model(torch.from_numpy(features)[None])[0].argmax())
 
 
+def load_looker(path):
+    from genpoint3d.model.fourd.stage2 import HISTORY, Looker, look_inputs
+    model = Looker()
+    model.load_state_dict(torch.load(path))
+    model.eval()
+
+    def looks_at(shape, poses, seen_frames, t):
+        mean = shape.mean(0)
+        radius = np.linalg.norm(shape - mean, axis=1).max()
+        frames = ([seen_frames[0]] * HISTORY + seen_frames)[-HISTORY:]
+        turns = np.stack([poses[f][:3, :3] for f in frames])
+        centres = np.stack([poses[f][:3, :3] @ mean + poses[f][:3, 3] for f in frames]) / radius
+        f = lambda x: torch.tensor(np.asarray(x), dtype=torch.float32)
+        with torch.no_grad():
+            R, shift = model(look_inputs(f(turns), f(centres), f(frames[-1] - np.array(frames)), f(t - frames[-1])))
+        out = []
+        for turn, move in zip(R.double().numpy() @ turns[-1], shift.double().numpy()):
+            guess = np.eye(4)
+            guess[:3, :3] = turn
+            guess[:3, 3] = (centres[-1] + move) * radius - turn @ mean
+            out.append(guess)
+        return out
+    return looks_at
+
+
 def picked(reference, features, errors, picker):
-    if reference == "multistart_oracle":
+    if reference.endswith("_oracle"):
         return int(np.argmin(errors))
     if reference == "multistart":
         return int(np.argmin(features[:, 0] + features[:, 2] + features[:, 6] + features[:, 7]))
@@ -233,7 +258,7 @@ def coasted(motions, seen, anchor, T):
     return poses
 
 
-def body_poses(anchor, T, reference, pairs, shape, motions, match, view=None, picker=None, log=None, colours=None):
+def body_poses(anchor, T, reference, pairs, shape, motions, match, view=None, picker=None, log=None, colours=None, looker=None):
     if reference in ("true_seen", "true_bridged"):
         seen = {t: len(pairs[t][2]) >= MIN_POINTS for t in range(anchor + 1, T)}
         poses = (coasted if reference == "true_seen" else bridged)(motions, seen, anchor, T)
@@ -241,6 +266,7 @@ def body_poses(anchor, T, reference, pairs, shape, motions, match, view=None, pi
     poses = {anchor: np.eye(4)}
     step = np.eye(4)
     key = anchor
+    seen_frames = [anchor]
     for t in range(anchor + 1, T):
         src, dst, seen, src_last, dst_last = pairs[t]
         coasting = step @ poses[t - 1]
@@ -255,7 +281,9 @@ def body_poses(anchor, T, reference, pairs, shape, motions, match, view=None, pi
             elif reference in MULTISTART:
                 src_key, dst_key = (src, dst) if key == anchor else match(key, t)
                 chained = move(src_last, dst_last) @ poses[t - 1] if len(src_last) >= MIN_POINTS else coasting
-                fits = fitted_many(shape, seen, [guess, chained, *turned_about(shape, poses[t - 1], CUBE_TURNS)])
+                turns = turned_about(shape, poses[t - 1], CUBE_TURNS) if reference not in ("looked", "looked_oracle") else []
+                looked = looker(shape, poses, seen_frames, t) if reference in ("looked", "looked_oracle", "both_oracle") else []
+                fits = fitted_many(shape, seen, [guess, chained, *turns, *looked])
                 features = fit_features(fits, shape, seen, (src_key, dst_key, poses[key]), (src_last, dst_last, poses[t - 1]), guess, view(t), colours)
                 errors = np.array([fit_error(fit, motions[t], shape) for fit in fits])
                 if log is not None:
@@ -264,6 +292,8 @@ def body_poses(anchor, T, reference, pairs, shape, motions, match, view=None, pi
             else:
                 guess = fitted_to_shape(shape, seen, motions[t] if reference == "true_start" else guess)
         poses[t] = guess
+        if len(seen) >= MIN_POINTS:
+            seen_frames.append(t)
         step = poses[t] @ np.linalg.inv(poses[t - 1])
         if reference != "anchor" and shape is not None and len(seen) >= MIN_POINTS and turned(poses[key], poses[t]) > REANCHOR_DEG:
             key = t
@@ -291,6 +321,7 @@ def fitted_clip(job):
     raw_labels = np.load(args.cache / f"{clip.name}.labels.npy")
     labels = interior(raw_labels)
     picker = load_picker(args.picker) if args.picker else None
+    looker = load_looker(args.looker) if args.looker else None
     surface = np.load(args.cache / f"{clip.name}.surface.npy").astype(np.float64)
     true_poses = np.linalg.inv(clip.world_to_cam[0]) @ np.load(args.cache / f"{clip.name}.poses.npy").astype(np.float64)
     T = len(clip.frames)
@@ -308,7 +339,7 @@ def fitted_clip(job):
         poses = {b: body_poses(anchors[b], T, r, pairs[b], shapes[b], motions[b],
                                lambda a, t, b=b: matches(b, a, t, *flows[(a, t)], labels, clip, W0 / W),
                                lambda t, b=b: view_of(clip, raw_labels, b, t), picker,
-                               colours=colours[b - 1] if b > 0 else None) for b in bodies}
+                               colours=colours[b - 1] if b > 0 else None, looker=looker) for b in bodies}
         world = np.empty((T, len(body), 3))
         for b in bodies:
             n = body == b
@@ -340,6 +371,7 @@ def main():
     p.add_argument("--only", nargs="+")
     p.add_argument("--workers", type=int, default=5)
     p.add_argument("--picker", type=Path)
+    p.add_argument("--looker", type=Path)
     args = p.parse_args()
     for r in args.only or REFERENCES[args.inputs]:
         (args.out / r).mkdir(parents=True, exist_ok=True)
