@@ -18,7 +18,6 @@ def true_mesh(asset, size, gso):
     return trimesh.Trimesh(corners, np.array(walls), process=False)
 
 
-@lru_cache(maxsize=64)
 def texture(asset, gso):
     at = fetch(asset, Path(gso))
     uv, corners = [], []

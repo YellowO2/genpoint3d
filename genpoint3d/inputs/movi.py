@@ -102,8 +102,9 @@ def main():
     shards = range(np.searchsorted(starts, args.first, "right") - 1, np.searchsorted(starts, args.first + args.count, "left"))
     files = [str(args.root / f"movi_f-train.tfrecord-{s:05d}-of-{len(lengths):05d}") for s in shards]
     features = tfds.builder_from_directory(str(args.root)).info.features
+    unused = {k: tfds.decode.SkipDecoding() for k in ["object_coordinates", "normal", "forward_flow", "backward_flow"]}
     videos = {}
-    for record, ex in enumerate(tfds.as_numpy(tf.data.TFRecordDataset(files).map(features.deserialize_example)), starts[shards[0]]):
+    for record, ex in enumerate(tfds.as_numpy(tf.data.TFRecordDataset(files).map(lambda x: features.deserialize_example(x, decoders=unused))), starts[shards[0]]):
         if not args.first <= record < args.first + args.count:
             continue
         video = int(ex["metadata"]["video_name"])
