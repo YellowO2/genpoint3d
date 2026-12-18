@@ -985,3 +985,13 @@ How: read FoundationPose main.tex and estimater.py, RoPT and ICG+ TeX myself; tw
 Found: a check every frame and re-guessing only on a loss; guesses from keyframe or render matches with a robust fit, retrieval, or a few around a motion forecast; picked by inlier count or a render-vs-image scorer. Table and the recipe mapped to our stage 2 in README.md, "Recovering a lost rigid object". RayPose (2510.18521): diffusion over ray maps, one guess per template, 8 templates, AR 61.2 vs FoundPose 60.9. Flose (2602.19719): flow matching over point positions then RANSAC, instance-level only.
 
 Not checked: BundleSDF, KV-Tracker, MonoTracker, OPT-Pose, PoseStreamer, Moving6DPoSe, SpyroPose, PicoPose, PoseGAM, One2Any, 3PT; WAPR's tables; FreeZeV2's method; the ORB-SLAM3 inlier figure (from memory); references/rrtrack/source holds another paper (KineFuse), RRTrack numbers come from its arXiv HTML.
+
+## 18 Dec 2026: DINOv2 features on mesh points for pose guesses (FreeZe, FreeZeV2, FoundPose)
+
+Question: DINOv2 size, layer and resolution, a geometric feature or not, how per-point features are made, RANSAC settings, for matching frame features to a known textured mesh's points.
+
+How: arXiv TeX of 2312.00947, 2506.09784, 2311.18809, read myself, kept in freeze/, freezev2/, foundpose/source.
+
+Found: in README.md, "Pose guesses by matching DINOv2 features to the mesh's points".
+
+Not checked: point-splat against mesh renders (no paper tests it); FreeZeV2's exact layer index; SAM-6D's and FreeZeV2.1's details; anything 2025-26 newer than FreeZeV2 on this exact recipe (WALDO, 2511.15874, uses learned 3D-3D matches, K=8 fits, no code).

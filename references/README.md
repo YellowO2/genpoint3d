@@ -368,6 +368,26 @@ Mapped to our stage 2 (Pi4 flow and features, known mesh, depth), the standard r
 - fail: from about 20 keyframes spread over view directions, lift the matches, fit with RANSAC (or TEASER++), take the fit with most inliers, refine by ICP, accept only if the check passes; otherwise carry a constant-velocity forecast and retry next frame.
 - This drops the 24 cube turns and the 15-number MLP. It cannot help body-frames with under 16 seen points, which fail the check and get the forecast, as in RoPT and RGBTrack. ICG+ only recovers to views seen before, as our keyframes would. Whether it beats 0.913 / 0.747 is not known.
 
+### Pose guesses by matching DINOv2 features to the mesh's points: FreeZe, FreeZeV2, FoundPose (18 Dec 2026)
+
+Read from the TeX (freeze/source, freezev2/source, foundpose/source).
+
+| | FreeZe (2312.00947, ECCV 2024) | FreeZeV2 (2506.09784, BOP 2024 best unseen RGB-D) | FoundPose (2311.18809, ECCV 2024) |
+| --- | --- | --- | --- |
+| DINOv2 | ViT-G, 224x224 crop, 16x16 patches upsampled bilinearly, PCA 1536 to 64 | ViT-G, intermediate layers as in FoundPose, PCA, fused feature 128 | ViT-L/14 with registers, layer 18 of 23, 420x420 crop (30x30 patches), PCA 256 |
+| geometric feature | GeDi, 32-d at radii 30% and 40% of the diameter, concatenated | same | none (RGB to 2D-3D, PnP) |
+| model points | 5k surface points; renders of the textured mesh (RGB-D), rendered depth to point cloud, nearest point, plain average over views | 5k; 162 renders (CNOS viewpoints), object about 50% of a 480x480 image; only points seen in at least 18 views kept; weighted average | 800 templates (about 25 deg apart), black background, fixed light; matched to the one best-retrieved template |
+| frame points | 1k from the masked depth | up to 256 from a 16x16 grid in the mask's box (sparse, with visual and GeDi features), 3k dense for ICP | patch centres in the crop |
+| matching | nearest in fused feature space inside RANSAC | top-k=10 per frame point, cosine (k=1: 74.7, k=10: 75.4 AR) | kNN of patch descriptors |
+| RANSAC | triplets, then ICP and a symmetry-aware refinement | 10,000 iterations on GPU, triplets, a pre-check on edge lengths, SVD, inliers at 3% of the diameter; scored by the sum of feature cosine over inliers; one best per mask, then ICP (3% threshold) | PnP RANSAC, 200 to 800 iterations make little difference; 5 templates retrieved |
+| speed | 2.72 s per image with masks | 1.5 s per image (A40) | about 1.7 s ViT-L, 1.3 s ViT-S |
+
+What matters, by their ablations:
+- Geometry beats vision on BOP, and the two fused beat either (FreeZe tab:ablations, LM-O, no ICP): GeDi alone 56.5, DINOv2 ViT-G alone 39.6, fused 64.7, plus ICP 69.0. DINOv2 size: S 31.9, B 33.7, L 36.8, G 39.6. LM-O is mostly low texture; no ablation on textured objects only.
+- Layer: FoundPose tab:ablations, ViT-L layer 18 37.2 vs last layer 23.5 AR; ViT-S layer 9 34.0 vs layer 11 23.7. Intermediate layers keep which side of the object a patch is on; the last layer blends sides together (fig. dino_feats).
+- Scoring RANSAC fits by feature cosine over inliers, not plain inlier count: 73.2 vs 75.4 AR (FreeZeV2 tab:topk_results, rows 2 and 8).
+- Every paper renders the textured mesh. None tests a splat of coloured points against a mesh render, so we have nothing read on whether that shortcut hurts.
+
 ## 3D tracking benchmarks used in 2026, and who leads them (15 Dec 2026)
 
 Benchmarks used, counted in 76 papers from 2026 (arXiv listings and full text; venue as written on arXiv; searches.md, "Search: object pose benchmarks 2026"). 15 papers are tracking papers; about 10 of them use only their own data (event cameras, drones, in-hand).
