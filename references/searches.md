@@ -1009,3 +1009,10 @@ Question: what do the 2025-2026 leaders in model-based 6D tracking do when an ob
 How: re-read our copies of FoundationPose (suppl.), WAPR (summary, tracking.py), RoPT (Sec. 3, ablation table), DynamicPose (TeX), GoTrack, GenFlow, DeepIM and se(3)-TrackNet; checked the WAPR weights again (401); web search for 2026 fast-motion trackers.
 Found: the leaders fix the start (last pose plus a mask + depth translation start, forecast rotations, a scorer) rather than widen the refiner's training; WAPR alone trains to 90 deg. RoPT's ablation shows the gain.
 Not checked: Event6D, TORVIC (event cameras); MegaPose training code licence and noise were not reread.
+
+## 18 Dec 2026: one masked RGB-D frame to a placed metric shape
+
+Question: which 2025-2026 model turns one masked RGB frame plus metric depth and K into the object's full shape (and colour) placed in the camera frame, with open weights for 8 GB or an A100?
+How: web and arXiv search for 2026 pose-grounded generation; read Trac3R TeX tables and repo; reread our SAM 3D Objects, 3D-Fixer, Pixal3D, TRELLIS.2 notes; agents read CODA and World Tracing abstracts.
+Found: Trac3R (2611.39800) leads placed CD on synthetic, BOP and HANDAL against SAM 3D, Pixal3D, ShapeR, CUPID, with open weights.
+Not checked: Trac3R GPU memory, Trac3R vs 3D-Fixer on our clips, CODA code, World Tracing licence.

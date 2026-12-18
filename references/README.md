@@ -453,6 +453,21 @@ Recommendation: WAPR's tracking loop (two starts, last pose and mask centre + de
 
 Not read: Event6D (2603.28045) and TORVIC (2612.27560), which use event cameras for fast motion.
 
+### One frame to a placed shape: which models (18 Dec 2026)
+
+Question: from one masked RGB frame plus metric depth and K, which 2025-2026 model gives the object's full shape (and colour) already placed in the camera frame, metric, with released weights that fit an 8 GB laptop or an A100?
+
+| Model | Depth in | Output | Placed CD (authors') | Weights, licence | Memory, time |
+|---|---|---|---|---|---|
+| Trac3R (2611.39800) | masked depth + K, back-projected as tracers | metric mesh in camera frame + Sim(3), no colour | best on tab:synthetic, tab:bop, tab:handal (YCB-V 4.68 mm median vs SAM 3D 7.59) | open, HF minghanz/Trac3R, Hunyuan 2.1 community | not stated; 2.75 s (tab:runtime) |
+| SAM 3D Objects (2511.16624) | optional pointmap (MoGe by default), K inferred | shape + colour + R, t, s as one token | 7.16 % on Toys4K vs Trac3R 2.26 (Trac3R tab:synthetic); ADT ADD-S@0.1 0.767 (SAM 3D Table 3) | gated, SAM licence | at least 32 GB; 4.96 s |
+| 3D-Fixer (2604.04406) | scene points | in-place completion, no pose step | MIDI CD_O 0.060, box IoU 0.492 (tab:midi_res); not compared with SAM 3D or Trac3R | Apache-2.0; our step 5000 fine-tune | at least 24 GB; 30 s on a 5090 |
+| Pixal3D (2605.10922) | none, RGBA only | pixel-aligned TRELLIS.2 shape | close to Trac3R on synthetic, behind on real (tab:bop, tab:handal) | MIT | --low_vram; 12.37 s |
+| CODA (2609.25654) | RGB-D + K + box | TRELLIS.2 scene, pixel-aligned | HomebrewedDB pose retention 0.785 vs SAM 3D 0.357 | no code found | 5.59 s on a 4090 |
+| TRELLIS.2 + alignment | none | canonical shape + colour, needs a pose step | Hunyuan3D-2.1 + FoundationPose, the same kind of pipeline, is far behind on HANDAL (14.27 mm vs 7.10, tab:handal) | installed on the laptop | |
+
+Recommendation: Trac3R (trac3r/summary.md). It takes exactly our input and returns the mesh in the camera frame, metric, with its Sim(3), beats SAM 3D, Pixal3D and ShapeR on placed CD, and has open ungated weights at 2.75 s an object. Not known: GPU memory (an A100 is safe; the 8 GB laptop is unverified), colour (it gives none), how it compares with our 3D-Fixer, and how its mesh goes into the TRELLIS.2 cube.
+
 ## 3D tracking benchmarks used in 2026, and who leads them (15 Dec 2026)
 
 Benchmarks used, counted in 76 papers from 2026 (arXiv listings and full text; venue as written on arXiv; searches.md, "Search: object pose benchmarks 2026"). 15 papers are tracking papers; about 10 of them use only their own data (event cameras, drones, in-hand).
