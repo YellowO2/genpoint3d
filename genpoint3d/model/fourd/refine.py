@@ -8,6 +8,8 @@ import numpy as np
 import nvdiffrast.torch as dr
 import torch
 import trimesh
+from scipy.spatial import ConvexHull
+from scipy.spatial.distance import pdist
 from estimater import FoundationPose, PoseRefinePredictor, ScorePredictor
 
 from genpoint3d.inputs.surface import texture, true_mesh
@@ -21,6 +23,10 @@ def tabletop_depth_filters():
     for name in ("erode_depth", "bilateral_filter_depth"):
         released = getattr(estimater, name)
         setattr(estimater, name, lambda depth, released=released, **kw: released(depth / SHRINK, **kw) * SHRINK)
+
+
+def hull_diameter(model_pts, n_sample=None):
+    return pdist(model_pts[ConvexHull(model_pts).vertices]).max()
 
 
 def coloured_mesh(asset, scale, turn):
@@ -37,6 +43,7 @@ class Refine:
     def __init__(self, meshes_path):
         logging.getLogger().setLevel(logging.WARNING)
         tabletop_depth_filters()
+        estimater.compute_mesh_diameter = hull_diameter
         saved = np.load(meshes_path)
         self.assets, self.scales, self.turns = saved["asset"], saved["scale"], saved["turn"]
         self.refiner, self.scorer, self.glctx = PoseRefinePredictor(), ScorePredictor(), dr.RasterizeCudaContext()
