@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Other models: Pi4, DA3, Depth Pro 2</title>
+<title>Other models: Pi4, DA3, Depth Pro 2, 3D-Fixer, MIDI-3D, 4DAnything</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -30,6 +30,7 @@ svg .fm{fill:light-dark(#fff3e6,#3a2812);stroke:#e0954a;stroke-width:1.6}
 svg .fr{fill:none;stroke:currentColor;stroke-width:1.3}
 svg .h{fill:var(--hi);stroke:#c9a400}
 svg .ht{fill:#101418}
+svg .om{fill:light-dark(#f4effb,#261f33);stroke:#8e6bc9;stroke-width:1.6}
 svg .tag{fill:#e6194b}
 svg .tagt{fill:#fff;font-weight:700;font-size:12px}
 h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-weight:400;color:var(--soft)}
@@ -294,6 +295,303 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="590" y="633" class="s">across all frames</text>
 </svg>
 </figure>
+<h2>4. 3D-Fixer, one image to a scene of whole objects, the best now <small>(arXiv 2604.04406, CVPR 2026)</small></h2>
+<figure>
+<svg viewBox="0 0 1500 570" role="img" aria-label="3D-Fixer: one image; given masks and given depth and points; each object's seen points, kept where they are in the scene, are put in a box four times their size; a trained side branch reads them with the image and steers a frozen shape generator; a first pass finds the whole object's box, a second pass makes the shape and colour inside it; each object alone; the shape comes out already in place, no pose.">
+<path class="dm" d="M20 340 H380 V450 H20 Z"/>
+<text x="30" y="362" class="t" style="font-size:15px">depth model (given)</text>
+<path class="om" d="M388 28 H1075 V470 H388 Z"/>
+<text x="398" y="50" class="t" style="font-size:15px">object model: the job of our find → correct → stage 3, as one network</text>
+
+<text x="95" y="100" text-anchor="middle" class="t">one image</text>
+<rect class="b" x="20" y="116" width="150" height="90" rx="4"/>
+<text x="95" y="166" text-anchor="middle" class="s">a room or a table</text>
+<line class="a" x1="95" y1="206" x2="95" y2="238" marker-end="url(#ar)"/>
+<rect class="b d" x="20" y="240" width="150" height="70" rx="8"/>
+<text x="95" y="265" text-anchor="middle" class="t">find</text>
+<text x="95" y="284" text-anchor="middle" class="s">given: Grounded-SAM</text>
+<text x="95" y="300" text-anchor="middle" class="s">masks</text>
+<rect class="b d" x="35" y="375" width="200" height="60" rx="8"/>
+<text x="135" y="400" text-anchor="middle" class="t">depth and points</text>
+<text x="135" y="420" text-anchor="middle" class="s">MoGe v2, camera frame</text>
+
+<path class="a" d="M170 160 H200 V215 H228" marker-end="url(#ar)"/>
+<path class="a" d="M170 275 H200 V235 H228" marker-end="url(#ar)"/>
+<path class="a" d="M235 405 H300 V322" marker-end="url(#ar)"/>
+<rect class="b" x="230" y="170" width="140" height="150" rx="8"/>
+<text x="300" y="195" text-anchor="middle" class="t">lift to 3D</text>
+<text x="300" y="215" text-anchor="middle" class="s">one object's seen</text>
+<text x="300" y="231" text-anchor="middle" class="s">points, kept where</text>
+<text x="300" y="247" text-anchor="middle" class="s">they are, in a box</text>
+<text x="300" y="263" text-anchor="middle" class="s">4× their size, 64³</text>
+<text x="300" y="285" text-anchor="middle" class="s">+ image features</text>
+<text x="300" y="301" text-anchor="middle" class="s">laid on the points</text>
+<line class="a" x1="370" y1="245" x2="488" y2="245" marker-end="url(#ar)"/>
+
+<rect class="b" x="490" y="80" width="170" height="330" rx="12"/>
+<text x="575" y="108" text-anchor="middle" class="t">side branch</text>
+<rect class="tag" x="546" y="68" width="58" height="20" rx="10"/><text x="575" y="82" text-anchor="middle" class="tagt">trained</text>
+<text x="575" y="134" text-anchor="middle" class="s">reads the seen points,</text>
+<text x="575" y="150" text-anchor="middle" class="s">which are noisy, with</text>
+<text x="575" y="166" text-anchor="middle" class="s">how much to trust them,</text>
+<text x="575" y="182" text-anchor="middle" class="s">and the image tokens</text>
+<text x="575" y="214" text-anchor="middle" class="s">adds into each block</text>
+<text x="575" y="230" text-anchor="middle" class="s">of the generator →</text>
+<path class="a" d="M660 160 H698" marker-end="url(#ar)"/>
+<path class="a" d="M660 330 H698" marker-end="url(#ar)"/>
+
+<rect class="b" x="700" y="80" width="180" height="150" rx="12"/>
+<text x="790" y="106" text-anchor="middle" class="t">coarse generator</text>
+<text x="790" y="128" text-anchor="middle" class="s">frozen, from TRELLIS</text>
+<text x="790" y="152" text-anchor="middle" class="s">pass 1: in the big box,</text>
+<text x="790" y="168" text-anchor="middle" class="s">finds the whole object's</text>
+<text x="790" y="184" text-anchor="middle" class="s">box; pass 2: the shape</text>
+<text x="790" y="200" text-anchor="middle" class="s">in that box, 64³ cells</text>
+<line class="a" x1="790" y1="230" x2="790" y2="268" marker-end="url(#ar)"/>
+<rect class="b" x="700" y="270" width="180" height="120" rx="12"/>
+<text x="790" y="296" text-anchor="middle" class="t">detail generator</text>
+<text x="790" y="318" text-anchor="middle" class="s">frozen, from TRELLIS</text>
+<text x="790" y="342" text-anchor="middle" class="s">on the coarse cells;</text>
+<text x="790" y="358" text-anchor="middle" class="s">image features laid</text>
+<text x="790" y="374" text-anchor="middle" class="s">on the cells for colour</text>
+
+<line class="a" x1="880" y1="330" x2="908" y2="330" marker-end="url(#ar)"/>
+<rect class="b" x="910" y="270" width="150" height="120" rx="8"/>
+<text x="985" y="296" text-anchor="middle" class="t">stage 3</text>
+<text x="985" y="318" text-anchor="middle" class="s">shape + colour</text>
+<text x="985" y="336" text-anchor="middle" class="s">already in place:</text>
+<text x="985" y="352" text-anchor="middle" class="s">no pose, no turn;</text>
+<text x="985" y="368" text-anchor="middle" class="s">the box is the place</text>
+<text x="790" y="450" text-anchor="middle" class="s">each object alone, run side by side: objects do not see each other</text>
+
+<line class="a" x1="1060" y1="330" x2="1108" y2="330" marker-end="url(#ar)"/>
+<rect class="b" x="1110" y="295" width="120" height="70" rx="8"/>
+<text x="1170" y="322" text-anchor="middle" class="t">decoder</text>
+<text x="1170" y="342" text-anchor="middle" class="s">frozen</text>
+<line class="a" x1="1230" y1="330" x2="1258" y2="330" marker-end="url(#ar)"/>
+<rect class="in" x="1260" y="250" width="220" height="160" rx="10"/>
+<text x="1275" y="280" class="t">shapes, placed</text>
+<text x="1275" y="300" class="s">one per object, with colour</text>
+<text x="1275" y="318" class="s">(mesh or Gaussians)</text>
+<text x="1275" y="336" class="s">in the camera's frame,</text>
+<text x="1275" y="354" class="s">at the depth's scale</text>
+<text x="1275" y="372" class="s">no floor or walls</text>
+
+<text x="20" y="510" class="s">trained: flow matching + match the frozen TRELLIS's inner features when it sees the object unhidden; depth in training is true depth blended with a depth model's, with the blend given;</text>
+<text x="20" y="528" class="s">110,000 rendered scenes of up to 20 objects; about 30 s a scene on one 5090, at least 24 GB; weights and training code out, Apache-2.0</text>
+<rect class="b" x="1080" y="540" width="22" height="16" rx="3"/>
+<text x="1110" y="553" class="s">within each object</text>
+</svg>
+</figure>
+<h2>5. MIDI-3D, one image to several placed objects <small>(arXiv 2412.03558, CVPR 2025)</small></h2>
+<figure>
+<svg viewBox="0 0 1500 450" role="img" aria-label="MIDI-3D: one image and given masks; each object's pixels, its mask and the whole image go through a DINOv2 encoder; one shape generator runs for all objects at once, its middle layers letting objects talk to each other; each shape comes out already placed in the scene frame, no pose; a frozen decoder gives one mesh per object, no colour.">
+<path class="om" d="M388 28 H1075 V400 H388 Z"/>
+<text x="398" y="50" class="t" style="font-size:15px">object model: the job of our find → correct → stage 3, as one network</text>
+
+<text x="95" y="100" text-anchor="middle" class="t">one image</text>
+<rect class="b" x="20" y="116" width="150" height="100" rx="4"/>
+<text x="95" y="172" text-anchor="middle" class="s">a room, 512×512</text>
+<line class="a" x1="95" y1="216" x2="95" y2="268" marker-end="url(#ar)"/>
+<rect class="b d" x="20" y="270" width="150" height="70" rx="8"/>
+<text x="95" y="295" text-anchor="middle" class="t">find</text>
+<text x="95" y="314" text-anchor="middle" class="s">given: Grounded-SAM</text>
+<text x="95" y="330" text-anchor="middle" class="s">masks, up to 7</text>
+
+<path class="a" d="M170 166 H200 V230 H228" marker-end="url(#ar)"/>
+<path class="a" d="M170 305 H200 V240 H228" marker-end="url(#ar)"/>
+<rect class="b" x="230" y="180" width="140" height="110" rx="8"/>
+<text x="300" y="205" text-anchor="middle" class="t">per object</text>
+<text x="300" y="226" text-anchor="middle" class="s">its pixels (rest white)</text>
+<text x="300" y="243" text-anchor="middle" class="s">+ its mask</text>
+<text x="300" y="260" text-anchor="middle" class="s">+ the whole image</text>
+<text x="300" y="277" text-anchor="middle" class="s">7 channels</text>
+<line class="a" x1="370" y1="235" x2="398" y2="235" marker-end="url(#ar)"/>
+
+<rect class="b" x="400" y="90" width="70" height="300" rx="10"/>
+<text transform="translate(441 240) rotate(-90)" text-anchor="middle" class="t">DINOv2 encoder</text>
+<text transform="translate(460 240) rotate(-90)" text-anchor="middle" class="s">one object at a time</text>
+<rect class="tag" x="406" y="78" width="58" height="20" rx="10"/><text x="435" y="92" text-anchor="middle" class="tagt">trained</text>
+<line class="a" x1="470" y1="240" x2="493" y2="240" marker-end="url(#ar)"/>
+<rect class="tok" x="497" y="150" width="22" height="30" rx="3"/><rect class="tok" x="497" y="190" width="22" height="30" rx="3"/><rect class="tok" x="497" y="230" width="22" height="30" rx="3"/><rect class="tok" x="497" y="270" width="22" height="30" rx="3"/>
+<text x="508" y="325" text-anchor="middle" class="s">image</text>
+<text x="508" y="341" text-anchor="middle" class="s">tokens</text>
+<line class="a" x1="519" y1="240" x2="568" y2="240" marker-end="url(#ar)"/>
+<text x="544" y="230" text-anchor="middle" class="s" style="font-size:11px">read</text>
+
+<rect class="b" x="570" y="90" width="300" height="260" rx="12"/>
+<text x="720" y="118" text-anchor="middle" class="t">shape generator</text>
+<text x="720" y="138" text-anchor="middle" class="s">noise → shape, 50 steps; all objects at once</text>
+<rect class="tag" x="806" y="78" width="58" height="20" rx="10"/><text x="835" y="92" text-anchor="middle" class="tagt">trained</text>
+<rect class="b" x="595" y="155" width="250" height="34" rx="5"/>
+<text x="720" y="177" text-anchor="middle">object attention</text>
+<rect class="x" x="595" y="200" width="250" height="34" rx="5"/>
+<text x="720" y="222" text-anchor="middle">cross-object attention</text>
+<text x="720" y="258" text-anchor="middle" class="t">objects talk to each other</text>
+<text x="720" y="280" text-anchor="middle" class="s">21 blocks; cross-object in the middle 5 only</text>
+<text x="720" y="298" text-anchor="middle" class="s">same weights as the object attention</text>
+<text x="720" y="326" text-anchor="middle" class="s">per object: 2048 shape tokens</text>
+
+<line class="a" x1="870" y1="220" x2="898" y2="220" marker-end="url(#ar)"/>
+<rect class="b" x="900" y="160" width="160" height="120" rx="8"/>
+<text x="980" y="185" text-anchor="middle" class="t">stage 3</text>
+<text x="980" y="206" text-anchor="middle" class="s">each shape made</text>
+<text x="980" y="222" text-anchor="middle" class="s">already placed in the</text>
+<text x="980" y="238" text-anchor="middle" class="s">scene's frame:</text>
+<text x="980" y="254" text-anchor="middle" class="s">no pose output</text>
+
+<line class="a" x1="1060" y1="220" x2="1108" y2="220" marker-end="url(#ar)"/>
+<rect class="b" x="1110" y="185" width="120" height="70" rx="8"/>
+<text x="1170" y="212" text-anchor="middle" class="t">decoder</text>
+<text x="1170" y="232" text-anchor="middle" class="s">frozen, SDF</text>
+<line class="a" x1="1230" y1="220" x2="1258" y2="220" marker-end="url(#ar)"/>
+<rect class="in" x="1260" y="150" width="220" height="140" rx="10"/>
+<text x="1275" y="180" class="t">shapes, placed</text>
+<text x="1275" y="200" class="s">one mesh per object</text>
+<text x="1275" y="218" class="s">no colour</text>
+<text x="1275" y="236" class="s">no floor or walls</text>
+<text x="1275" y="254" class="s">no pose, no camera</text>
+<text x="1370" y="315" text-anchor="middle" class="s">colour: a separate texture model</text>
+
+<text x="20" y="432" class="s">no depth in; trained by flow matching only, on 15,000 3D-Front rooms, 30% of steps one Objaverse object with cross-object attention off; 8 A100; 40 s a scene</text>
+<rect class="b" x="1080" y="420" width="22" height="16" rx="3"/>
+<text x="1110" y="433" class="s">within each object</text>
+<rect class="x" x="1250" y="420" width="22" height="16" rx="3"/>
+<text x="1280" y="433" class="s">across all objects</text>
+</svg>
+</figure>
+<h2>6. 4DAnything, the same step taken to video <small>(arXiv 2612.02443)</small></h2>
+<figure>
+<svg viewBox="0 0 1500 700" role="img" aria-label="4DAnything: video frames with given masks and given depth and points; each frame's pixels go through a DINOv2 encoder; a coarse generator, whose later layers let frames talk to each other, gives each frame a coarse shape in the object's own frame and an object pose; a detail generator with the same attention gives shape and colour per cell; a decoder makes one shape for the video and a bending per frame; point tracks are read off.">
+<path class="dm" d="M20 360 H380 V470 H20 Z"/>
+<text x="30" y="382" class="t" style="font-size:15px">depth model (given)</text>
+<path class="om" d="M388 28 H1075 V600 H388 Z"/>
+<text x="398" y="50" class="t" style="font-size:15px">object model: the job of our find → correct → stage 3, as one network</text>
+
+<text x="95" y="100" text-anchor="middle" class="t">video frames</text>
+<rect class="b" x="30" y="116" width="130" height="70" rx="4"/><rect class="b" x="24" y="122" width="130" height="70" rx="4"/><rect class="b" x="18" y="128" width="130" height="70" rx="4"/>
+<text x="83" y="168" text-anchor="middle" class="s">8 in training</text>
+<line class="a" x1="95" y1="198" x2="95" y2="248" marker-end="url(#ar)"/>
+<rect class="b d" x="20" y="250" width="150" height="80" rx="8"/>
+<text x="95" y="274" text-anchor="middle" class="t">find + follow</text>
+<text x="95" y="293" text-anchor="middle" class="s">given: SAM 2 tracks</text>
+<text x="95" y="309" text-anchor="middle" class="s">one object's mask,</text>
+<text x="95" y="324" text-anchor="middle" class="s">each frame</text>
+<rect class="b d" x="35" y="395" width="200" height="60" rx="8"/>
+<text x="135" y="420" text-anchor="middle" class="t">depth and points</text>
+<text x="135" y="440" text-anchor="middle" class="s">per frame, MoGe-type</text>
+
+<path class="a" d="M160 160 H200 V230 H228" marker-end="url(#ar)"/>
+<path class="a" d="M170 290 H200 V245 H228" marker-end="url(#ar)"/>
+<path class="a" d="M235 425 H300 V302" marker-end="url(#ar)"/>
+<rect class="b" x="230" y="180" width="140" height="120" rx="8"/>
+<text x="300" y="205" text-anchor="middle" class="t">per frame</text>
+<text x="300" y="226" text-anchor="middle" class="s">the object's crop</text>
+<text x="300" y="243" text-anchor="middle" class="s">+ the whole frame</text>
+<text x="300" y="260" text-anchor="middle" class="s">+ its mask</text>
+<text x="300" y="277" text-anchor="middle" class="s">+ its points</text>
+<line class="a" x1="370" y1="240" x2="398" y2="240" marker-end="url(#ar)"/>
+
+<rect class="b" x="400" y="90" width="70" height="300" rx="10"/>
+<text transform="translate(441 240) rotate(-90)" text-anchor="middle" class="t">DINOv2 encoder</text>
+<text transform="translate(460 240) rotate(-90)" text-anchor="middle" class="s">one frame at a time</text>
+<line class="a" x1="470" y1="240" x2="493" y2="240" marker-end="url(#ar)"/>
+<rect class="tok" x="497" y="150" width="22" height="30" rx="3"/><rect class="tok" x="497" y="190" width="22" height="30" rx="3"/><rect class="tok" x="497" y="230" width="22" height="30" rx="3"/><rect class="tok" x="497" y="270" width="22" height="30" rx="3"/>
+<text x="508" y="325" text-anchor="middle" class="s">tokens</text>
+<path class="a" d="M519 240 H545 V180 H568" marker-end="url(#ar)"/>
+<path class="a" d="M545 240 V440 H568" marker-end="url(#ar)"/>
+
+<rect class="b" x="570" y="80" width="300" height="250" rx="12"/>
+<text x="720" y="106" text-anchor="middle" class="t">coarse shape generator</text>
+<text x="720" y="125" text-anchor="middle" class="s">noise → shape and pose, all frames at once</text>
+<rect class="tag" x="806" y="68" width="58" height="20" rx="10"/><text x="835" y="82" text-anchor="middle" class="tagt">trained</text>
+<rect class="b" x="595" y="140" width="250" height="34" rx="5"/>
+<text x="720" y="162" text-anchor="middle">frame attention</text>
+<rect class="x" x="595" y="184" width="250" height="34" rx="5"/>
+<text x="720" y="206" text-anchor="middle">cross-view attention</text>
+<text x="720" y="244" text-anchor="middle" class="t">frames talk to each other</text>
+<text x="720" y="265" text-anchor="middle" class="s">first half: frame attention only;</text>
+<text x="720" y="281" text-anchor="middle" class="s">then the two alternate, same weights,</text>
+<text x="720" y="297" text-anchor="middle" class="s">no new weights; one noise for all frames</text>
+<text x="720" y="318" text-anchor="middle" class="s">starts as SAM 3D (one image)</text>
+
+<line class="a" x1="870" y1="150" x2="898" y2="150" marker-end="url(#ar)"/>
+<rect class="b" x="900" y="95" width="160" height="100" rx="8"/>
+<text x="980" y="120" text-anchor="middle" class="t">stage 3</text>
+<text x="980" y="140" text-anchor="middle" class="s">coarse shape, 64³ cells,</text>
+<text x="980" y="156" text-anchor="middle" class="s">in the object's own</text>
+<text x="980" y="172" text-anchor="middle" class="s">frame, each frame</text>
+<line class="a" x1="870" y1="270" x2="898" y2="270" marker-end="url(#ar)"/>
+<rect class="b" x="900" y="230" width="160" height="80" rx="8"/>
+<text x="980" y="255" text-anchor="middle" class="t">correct</text>
+<text x="980" y="275" text-anchor="middle" class="s">object pose, each frame:</text>
+<text x="980" y="291" text-anchor="middle" class="s">rotation, move, scale</text>
+
+<line class="a" x1="720" y1="330" x2="720" y2="378" marker-end="url(#ar)"/>
+<rect class="b" x="570" y="380" width="300" height="160" rx="12"/>
+<text x="720" y="406" text-anchor="middle" class="t">detail generator</text>
+<text x="720" y="425" text-anchor="middle" class="s">on the coarse cells, all frames at once</text>
+<rect class="tag" x="806" y="368" width="58" height="20" rx="10"/><text x="835" y="382" text-anchor="middle" class="tagt">trained</text>
+<rect class="b" x="595" y="440" width="120" height="30" rx="5"/>
+<text x="655" y="460" text-anchor="middle" style="font-size:13px">frame attention</text>
+<rect class="x" x="725" y="440" width="120" height="30" rx="5"/>
+<text x="785" y="460" text-anchor="middle" style="font-size:13px">cross-view</text>
+<text x="720" y="496" text-anchor="middle" class="s">the same pattern as above</text>
+<line class="a" x1="870" y1="460" x2="898" y2="460" marker-end="url(#ar)"/>
+<rect class="b" x="900" y="420" width="160" height="80" rx="8"/>
+<text x="980" y="445" text-anchor="middle" class="t">shape + colour</text>
+<text x="980" y="465" text-anchor="middle" class="s">8 numbers per cell,</text>
+<text x="980" y="481" text-anchor="middle" class="s">each frame</text>
+
+<line class="a" x1="1060" y1="460" x2="1108" y2="460" marker-end="url(#ar)"/>
+<rect class="b" x="1110" y="360" width="170" height="220" rx="12"/>
+<text x="1195" y="386" text-anchor="middle" class="t">decoder</text>
+<rect class="tag" x="1216" y="348" width="58" height="20" rx="10"/><text x="1245" y="362" text-anchor="middle" class="tagt">trained</text>
+<rect class="x" x="1122" y="400" width="146" height="70" rx="6"/>
+<text x="1195" y="422" text-anchor="middle" style="font-size:13px">one shape for the</text>
+<text x="1195" y="438" text-anchor="middle" style="font-size:13px">video: reads every</text>
+<text x="1195" y="454" text-anchor="middle" style="font-size:13px">frame's cells</text>
+<rect class="x" x="1122" y="480" width="146" height="84" rx="6"/>
+<text x="1195" y="502" text-anchor="middle" style="font-size:13px">bending, each frame:</text>
+<text x="1195" y="518" text-anchor="middle" style="font-size:13px">1000 points; each</text>
+<text x="1195" y="534" text-anchor="middle" style="font-size:13px">part follows the</text>
+<text x="1195" y="550" text-anchor="middle" style="font-size:13px">nearest ones</text>
+
+<path class="a" d="M1060 270 H1300 V150 H1318" marker-end="url(#ar)"/>
+<line class="a" x1="1280" y1="435" x2="1318" y2="435" marker-end="url(#ar)"/>
+<rect class="in" x="1320" y="90" width="165" height="120" rx="10"/>
+<text x="1332" y="118" class="t">object pose</text>
+<text x="1332" y="138" class="s">each frame,</text>
+<text x="1332" y="154" class="s">camera frame,</text>
+<text x="1332" y="170" class="s">metric if the</text>
+<text x="1332" y="186" class="s">points are</text>
+<rect class="in" x="1320" y="380" width="165" height="190" rx="10"/>
+<text x="1332" y="408" class="t">object state</text>
+<text x="1332" y="428" class="s">one shape + colour</text>
+<text x="1332" y="444" class="s">(Gaussians), with</text>
+<text x="1332" y="460" class="s">a bending per frame</text>
+<text x="1332" y="494" class="t">point tracks</text>
+<text x="1332" y="514" class="s">read off: the shape</text>
+<text x="1332" y="530" class="s">moved by bending</text>
+<text x="1332" y="546" class="s">and pose; hidden too</text>
+
+<text x="20" y="640" class="s">one object per run; trained by flow matching (both generators), then the decoder by tracks + keep-distances + render, then preference tuning from an LLM judge;</text>
+<text x="20" y="658" class="s">97,806 clips, 82% real with labels from a slow per-clip fit; 4,000 steps from SAM 3D on 64 H100; at least 24 GB for 32 frames</text>
+<rect class="b" x="1080" y="672" width="22" height="16" rx="3"/>
+<text x="1110" y="685" class="s">within each frame</text>
+<rect class="x" x="1250" y="672" width="22" height="16" rx="3"/>
+<text x="1280" y="685" class="s">across all frames</text>
+</svg>
+</figure>
+<h2>What 4, 5 and 6 share, in our names</h2>
+<ul style="max-width:1100px">
+<li>All three are one image-to-object shape generator (TRELLIS, TripoSG or SAM 3D), trained on single objects, then taught to work inside a scene. The object model box is where our find → correct → stage 3 would be.</li>
+<li>Masks are given in all three: none of them finds objects itself.</li>
+<li>Talking across: MIDI lets objects talk to each other, 4DAnything lets frames talk to each other, both by reusing the generator's own attention weights across the set, in some of the blocks only. 3D-Fixer runs each object alone.</li>
+<li>Placing: 3D-Fixer and MIDI make the shape already in place, with no pose. 3D-Fixer is anchored by the seen depth points; MIDI places from the image alone. 4DAnything makes the shape in the object's own frame and outputs a pose each frame, which is our correct box.</li>
+<li>On the shared test (MIDI's 3D-Front rooms), 3D-Fixer beats MIDI: scene chamfer 0.042 against 0.080 (3D-Fixer table 1). In DistScene's table it also beats SAM 3D: 0.130 against 0.149. Bri3D and DistScene score higher, but have no code.</li>
+<li>Only 4DAnything gives point tracks, read off one shape with a bending and a pose per frame. It does one object per run, and it is the only one of the three with a dynamic object state.</li>
+</ul>
 </main>
 </body>
 </html>
