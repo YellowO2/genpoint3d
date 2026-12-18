@@ -119,6 +119,16 @@ def found(model, features, rgb):
     return torch.where(best.values > 0.5, best.indices + 1, 0).cpu().numpy()
 
 
+def saved_found(folder, names, model_path):
+    features, rgb, _ = loaded(folder, names)
+    model = Finder(features[0].shape[-1]).cuda()
+    model.load_state_dict(torch.load(model_path))
+    model.eval()
+    for i, name in enumerate(names):
+        frames = torch.arange(24 * i, 24 * i + 24)
+        np.save(folder / f"{name}.found.npy", found(model, picked(features, frames), rgb[frames]).astype(np.uint8))
+
+
 def found_share(segments, labels):
     rows = []
     for s, l in zip(segments, labels):

@@ -9,11 +9,11 @@ import numpy as np
 import torch
 from torch import nn
 
-from genpoint3d.evaluate.score import transform
 from genpoint3d.model.fourd.data import MOVI, movi_clips
 from genpoint3d.model.fourd.flows import SavedFlows
 from genpoint3d.model.fourd.parts import FrameFeatures
-from genpoint3d.model.fourd.stage1 import MIN_POINTS, body_poses, cell_points, interior, load_looker, load_picker, observed
+from genpoint3d.model.fourd.finder import saved_found
+from genpoint3d.model.fourd.stage1 import body_poses, cell_points, load_looker, load_picker, started_objects
 
 FEATURES = 16
 SOFTNESS = 0.05
@@ -129,24 +129,18 @@ def dumped(job):
     name, reference, picker_path, looker_path, out = job
     torch.set_num_threads(1)
     clip, raw_labels, surface, colours, true = movi_clip(name)
-    labels = interior(raw_labels)
+    found = np.load(MOVI / f"{name}.found.npy")
     flows = SavedFlows(MOVI / f"{name}.flows384all.npz")
     picker = load_picker(picker_path) if picker_path else None
     looker = load_looker(looker_path) if looker_path else None
     crops = FrameFeatures(MOVI / name, clip.frames.shape[2])
     T = len(clip.frames)
-    scene = SimpleNamespace(clip=clip, flows=flows, scale=1.0, cells=cell_points(clip, labels.shape[1:]))
+    scene = SimpleNamespace(clip=clip, flows=flows, scale=1.0, cells=cell_points(clip, found.shape[1:]))
     rows = []
-    for b in range(1, len(true) + 1):
-        seen_at = [t for t in range(T - 1) if len(observed(labels[t] == b, t, clip)) >= MIN_POINTS]
-        if not seen_at:
-            continue
-        anchor = seen_at[0]
-        shape = transform(surface[b - 1], true[b - 1, anchor])
-        motions = true[b - 1] @ np.linalg.inv(true[b - 1, anchor])
+    for o in started_objects(found, raw_labels, surface, true, clip):
         log = []
-        body_poses(anchor, T, reference, shape, motions, scene, labels == b, picker, log, colours[b - 1], looker, crops)
-        rows += [(b, t, f, e) for t, f, e in log]
+        body_poses(0, T, reference, o.shape, o.motions, scene, o.start, picker, log, colours[o.body - 1], looker, crops)
+        rows += [(o.body, t, f, e) for t, f, e in log]
     np.savez(out / f"{name}.npz", where=np.array([(b, t) for b, t, _, _ in rows]).reshape(-1, 2),
              features=np.stack([f for *_, f, _ in rows]), errors=np.stack([e for *_, e in rows]))
     return name, len(rows)
@@ -197,6 +191,7 @@ def main():
     p.add_argument("--reference", default="multistart_oracle")
     p.add_argument("--picker", type=Path)
     p.add_argument("--looker", type=Path)
+    p.add_argument("--finder", type=Path)
     p.add_argument("--workers", type=int, default=10)
     p.add_argument("--dumps", type=Path, nargs="+")
     p.add_argument("--steps", type=int, default=2000)
@@ -204,6 +199,7 @@ def main():
     args = p.parse_args()
     if args.action == "dump":
         names = [n for n in movi_clips() if (MOVI / f"{n}.flows384all.npz").exists()][: args.clips]
+        saved_found(MOVI, names, args.finder)
         dump(names, args.reference, args.picker, args.looker, args.out, args.workers)
     elif args.action == "look":
         train_looker(movi_clips()[-args.clips:], args.steps, args.out)
