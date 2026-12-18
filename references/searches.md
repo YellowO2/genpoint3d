@@ -1023,3 +1023,16 @@ Question: 2025-2026 state of the art for one image to a 3D scene of separate who
 How: arXiv API queries (multi-instance, compositional, single-image scene generation, multi-object 4D); TeX tables read for Bri3D, DistScene, Mira-Scene, VibeShaping, HIVE-3D, SceneTransporter, CODA; 3D-Fixer reread; GitHub API for code and licences.
 Found: MIDI's 3D-FRONT test split is the shared benchmark, BlendSwap second, numbers not comparable across papers. See README block of the same date.
 Not checked: CAST, DepR, SceneGen and PartCrafter papers themselves (only as baselines); titles only for TIMI 2603.01371, SimuScene 2606.03994, REST3D 2605.30338, HARMONY 2609.26793, HoloCode 2612.11499, SPOON 2609.39590, 2606.08402, 3D-RE-GEN 2512.17459, CC-FMO 2512.00493, 2610.37046, ReplicateAnyScene 2604.10789, SceneLinker 2602.02974, Pose-Aware Diffusion 2605.00345, HAT-4D 2606.28215.
+
+## 19 Dec 2026: realistic varied simulators and synthetic video sets
+
+Question: the best 2025-26 simulators or synthetic sets that look real (GTA-like) and vary enough: moving-camera video in streets and rooms with people and many objects, true depth and camera, per-object meshes and poses, physics to replay.
+How: training-data tables read in our TeX for DA3 (trainingdataset.tex), Depth Pro 2 (training_data.tex) and Pi4 (training_mixture.tex, training_data.tex); GameRealm TeX read; Syn4D and GameRealm Hugging Face cards read; WorldRover abstract; three sonnet agents (simulators, video-generator data, depth-model data) on web pages and snippets, second-hand.
+Found: nothing gives all of it. Game captures (GameRealm, OmniWorld-Game, Aether, Matrix-Game) give depth, camera and at most tracks, non-commercial, without tools. Object truth exists only where the authors own the scene (Syn4D, Kubric, WorldRover). Depth Pro 2's largest source is an internal synthetic set (964K scenes, 24M frames, people and pets, moving cameras), not released. Pi4 builds its own 10K scenes from Funes and Sketchfab assets.
+Ranked:
+1. Syn4D: UE5 photoreal, people and animated objects, depth, camera, masks, per-vertex tracks, meshes and rigs; CC BY 4.0. Missing physics, explicit 6D poses, streets; render code not out.
+2. Own Blender renders (Infinigen Indoors rooms, Kubric-style objects, physics in MuJoCo): full truth and replay; BSD and Apache. Missing streets and people.
+3. Isaac Sim 5.x with Replicator and Replicator Agent: photoreal, PhysX replay, people, depth, masks, camera. Missing per-vertex export (ours to write), SMPL-X, city assets. Cosmos 3 SDG-PhyxSim is this route with fixed cameras.
+4. GameRealm: the GTA-like variety (over 50 games), depth, camera, 3D tracks; CC BY-NC 4.0; Pi4's largest motion source, +1.2 AJ3D for TAPIP3D. Missing meshes, poses, masks, physics, the capture tool.
+5. CARLA 1.0 or SimWorld: UE5 streets, depth, segmentation. Missing mesh, pose and SMPL export.
+Not checked: Cosmos 3 synthetic set contents, CARLA licence and walker API, UrbanVerse release, Syn4D pose files, OmniWorld game list, MegaSynth, Funes, UrbanSyn, UnrealPose 2601.00991, SAIL-VOS 3D access, ParallelDomain-4D contents.

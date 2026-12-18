@@ -679,12 +679,24 @@ What the papers say, then: with a mesh and true depth, render-and-compare is equ
 | --- | --- | --- | --- | --- | --- |
 | WROP | 2026-09 | 150 object-permanence tasks from Blender generators, 1.5M clips, a 16B world model | arXiv; data and weights out (abstract) | maybe hidden-object test clips | 2609.28654 |
 | IPE-Sim | 2026-12 | 22,795 MuJoCo kitchen clips with per-pixel physics | release not stated | no 3D tracks | 2612.06280 |
-| TrajRealm, GameRealm | 2026-11 | game footage with 3D tracks | CC BY-NC-ND | no | 2611.27136 |
+| GameRealm | 2026-11 | 120M frames from over 50 unnamed games, plugin capture: metric depth, camera, 3D tracks tied to mesh triangles; no meshes, poses, masks or physics; Pi4's largest motion source (20.5%) | HF InternRobotics/GameRealm, CC BY-NC 4.0; capture plugin not out | most game-like variety; +1.2 AJ3D for TAPIP3D on TAPVid-3D | 2611.23140 |
+| TrajRealm | 2026-11 | game footage with 3D tracks | CC BY-NC-ND | no | 2611.27136 |
 | Moving6DPoSe | 2026-09 | thrown and falling objects, 6D poses | not read | no | 2609.26161 |
 | RigidBench | 2026-08 | photo-real Blender and Bullet clips with true physics | code out | hidden points from meshes | 2608.15555, rigidbench/ |
 | PhyParam | 2026-07 | 130K videos with physics labels | release promised | wait | 2607.18924 |
 | Cosmos 3 SDG-PhyxSim | 2026-06 | Isaac Sim clips, replayable USD, mass and friction | NVIDIA; OpenMDW | physics values; fixed cameras | 2606.02800 |
-| Syn4D | 2026-05 | UE5, people and animals, per-vertex tracks | CC BY 4.0 | realistic people, all hidden points | 2605.05207 |
+| Syn4D | 2026-05 | UE5 Lumen, 30 Fab scenes, 585 BEDLAM2 people, 1,674 animated Objaverse objects, 8 cameras, 4.7K clips; depth, camera, masks, per-vertex tracks, object meshes, rigs and skinning (metadata/new_weight_bone) | HF card CC BY 4.0, not gated; render code not out | best owned-scene truth; no physics, no street traffic | 2605.05207 |
+| WorldRover | 2026-08 | UE, minute-long routes; depth, camera, actions; third-person part adds flow and 2D/3D tracks | abstract only; data not out | wait | 2608.15659 |
+| OmniWorld-Game | 2025-09 | ReShade depth from commercial games, 96K clips, 18.5M frames; poses estimated, flow, foreground masks | non-commercial; DA3 and Pi4 train on it | game look, no object truth | 2509.12201 |
+| BEDLAM2 render tools | 2025-11 | UE5.3 tools for SMPL-X people in bought scenes | research only, no redistribution | people only | 2511.14394 |
+| SAIL-VOS 3D | 2021 | GTA V frames with per-frame object meshes, amodal masks | by request (snippet) | only game set with meshes | - |
+| TartanAir V2, TartanGround | 2025 | about 70 UE scenes, RGB-D, poses; static | TartanGround CC BY 4.0 (mirror) | Depth Pro 2 trains on them; no motion | 2505.10696 |
+| CARLA 1.0 | 2026-11 | own UE5 fork, Town01-15, depth, instance masks | open (licence not rechecked) | streets; no mesh or SMPL export | - |
+| SimWorld | 2025 | UE5 procedural city, RGB, depth, segmentation | Apache-2.0 | streets; pose and mesh export not confirmed | - |
+| UnrealZoo | 2024-12 | about 100 UE worlds through UnrealCV | Marketplace asset licences | scene variety | 2412.20977 |
+| UrbanVerse | 2025-10 | Isaac Sim, over 100K urban assets with physics, 160 scenes | ICLR 2026; release not checked | maybe streets with PhysX | 2510.15018 |
+| MatrixCity | 2023 | UE5 City Sample, static | CC BY-NC | city look, no motion | - |
+| Matrix-Game, Hunyuan-GameCraft, Aether | 2025 | world models trained on GTA5, Cyberpunk, Horizon captures | data not released | no | - |
 | PhysInOne | 2026-04 | UE5 Chaos, friction, density, restitution | data licence unclear | best physics values; 107 TB | 2604.09415 |
 | PhyCo | 2026-04 | PyBullet and Blender, friction and restitution | not read | no | 2604.28169 |
 | SynthVerse | 2026-02 | Blender and Isaac, people, tracks | CC BY-NC-SA | about 1 AJ3D on real tests | 2602.04441 |
