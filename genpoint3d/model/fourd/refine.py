@@ -13,16 +13,13 @@ from scipy.spatial.distance import pdist
 from estimater import FoundationPose, PoseRefinePredictor, ScorePredictor
 
 from genpoint3d.inputs.surface import texture, true_mesh
+from genpoint3d.model.foundationpose import tabletop_depth_filters
 
-SHRINK = 10.0
 GSO = Path.home() / "scratch" / "gso"
 ITERATIONS = 2
 
 
-def tabletop_depth_filters():
-    for name in ("erode_depth", "bilateral_filter_depth"):
-        released = getattr(estimater, name)
-        setattr(estimater, name, lambda depth, released=released, **kw: released(depth / SHRINK, **kw) * SHRINK)
+tabletop_depth_filters()
 
 
 def hull_diameter(model_pts, n_sample=None):
@@ -42,7 +39,6 @@ def coloured_mesh(asset, scale, turn):
 class Refine:
     def __init__(self, meshes_path):
         logging.getLogger().setLevel(logging.WARNING)
-        tabletop_depth_filters()
         estimater.compute_mesh_diameter = hull_diameter
         saved = np.load(meshes_path)
         self.assets, self.scales, self.turns = saved["asset"], saved["scale"], saved["turn"]
