@@ -8,8 +8,8 @@ import torch
 from PIL import Image
 from pi4 import Pi4
 
-from genpoint3d.external.pi4.score_on_harness import pi4_flows, pi4_motion, pi4_size
-from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI, movi_clips
+from genpoint3d.external.pi4.score_on_harness import pi4_flows, pi4_motion
+from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI, movi_clips, pi4_size
 
 
 def pi4_input(frames, max_size):
@@ -35,15 +35,6 @@ def measured_flows(model, frames, query_frames, max_size):
         for t in (t for t in range(T) if t != a):
             flows[f"{a}_{t}"] = np.stack([dense[t, ..., 0], dense[t, ..., 1], seen[t]]).astype(np.float16)
     return flows, motion_saved(motion, images)
-
-
-class SavedFlows:
-    def __init__(self, path):
-        self.saved = np.load(path)
-
-    def __getitem__(self, pair):
-        v = self.saved[f"{pair[0]}_{pair[1]}"]
-        return v[:2].transpose(1, 2, 0).astype(np.float32), v[2].astype(np.float32)
 
 
 def written(path, write):

@@ -10,15 +10,11 @@ from pi4.models.layers import feature_pyramid, patch_positions
 
 from genpoint3d.data.clips import MODES, is_tapvid3d, keep_settings, settings_of, split, stream
 from genpoint3d.evaluate.score import score, summary, table, transform
+from genpoint3d.model.fourd.data import padded, pi4_size
 from genpoint3d.model.fourd.fit import rigid_tracks
 
 VISIBLE = 0.5
 VARIANTS = ("raw", "raw_rigid", "true_depth", "true_depth_rigid")
-
-
-def pi4_size(height, width, max_size):
-    s = max_size / max(height, width)
-    return max(16, round(width * s / 16) * 16), max(16, round(height * s / 16) * 16)
 
 
 def metric_world_to_cam(cam_to_world, metric_scale):
@@ -114,12 +110,6 @@ def true_lifted(xy, clip):
 def rigid_fit(tracks, probability, clip, truth):
     f = lambda x: torch.from_numpy(np.ascontiguousarray(x)).cuda()
     return rigid_tracks(f(tracks), f(probability), f(clip.query_t), f(truth.segment[truth.points])).cpu().numpy()
-
-
-def padded(tracks, visible, length):
-    extra = length - len(tracks)
-    return (np.concatenate([tracks, np.repeat(tracks[-1:], extra, 0)]),
-            np.concatenate([visible, np.zeros((extra, visible.shape[1]), bool)]))
 
 
 def main():

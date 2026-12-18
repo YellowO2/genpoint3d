@@ -8,7 +8,7 @@ import torch.nn.functional as F
 from scipy.optimize import linear_sum_assignment
 from torch import nn
 
-from genpoint3d.model.fourd.flows import SavedFlows
+from genpoint3d.model.fourd.data import SavedFlows
 
 OUT = 96
 QUERIES = 24

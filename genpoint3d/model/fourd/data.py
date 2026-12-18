@@ -36,3 +36,23 @@ def points_later(first, labels, poses, camera):
     moves = torch.cat([torch.eye(4).expand(1, poses.shape[1], 4, 4), poses @ torch.linalg.inv(poses[:, :1])])
     moved = torch.einsum("thwij,hwj->thwi", moves[labels].permute(2, 0, 1, 3, 4), torch.cat([first, torch.ones_like(first[..., :1])], -1))
     return torch.einsum("ij,thwj->thwi", camera[:3], moved)
+
+
+def pi4_size(height, width, max_size):
+    s = max_size / max(height, width)
+    return max(16, round(width * s / 16) * 16), max(16, round(height * s / 16) * 16)
+
+
+def padded(tracks, visible, length):
+    extra = length - len(tracks)
+    return (np.concatenate([tracks, np.repeat(tracks[-1:], extra, 0)]),
+            np.concatenate([visible, np.zeros((extra, visible.shape[1]), bool)]))
+
+
+class SavedFlows:
+    def __init__(self, path):
+        self.saved = np.load(path)
+
+    def __getitem__(self, pair):
+        v = self.saved[f"{pair[0]}_{pair[1]}"]
+        return v[:2].transpose(1, 2, 0).astype(np.float32), v[2].astype(np.float32)

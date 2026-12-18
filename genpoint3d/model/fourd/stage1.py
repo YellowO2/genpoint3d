@@ -1,9 +1,8 @@
 # stage 1 and its ceilings: each frame, find gives each tracked object its mask and starts new ones; Pi4's flow from a keyframe and ICP to the mesh fix each body's pose, constant speed when too few points
 import argparse
 import json
-from functools import cache
 from itertools import permutations, product
-from multiprocessing import Pool
+from multiprocessing import get_context
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,14 +10,13 @@ import numpy as np
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation, Slerp
 import torch
-from pi4 import Pi4
 
 from genpoint3d.data.clips import keep_settings, load, split, stream
 from genpoint3d.evaluate.score import score, transform
-from genpoint3d.external.pi4.score_on_harness import padded, pi4_size
 from genpoint3d.model.fourd.finder import OUT, Find, saved_flow
-from genpoint3d.model.fourd.flows import SavedFlows, saved_pi4
+from genpoint3d.model.fourd.data import SavedFlows, padded, pi4_size
 from genpoint3d.model.fourd.parts import KEEP, FrameFeatures, Memory, sampled
+from genpoint3d.model.fourd.place import Place
 from genpoint3d.week14.train.tools.kabsch import kabsch
 
 MIN_POINTS = 16
@@ -36,7 +34,6 @@ CUBE_TURNS = [np.array(m) for m in {tuple(map(tuple, np.diag(signs) @ np.eye(3)[
               if np.linalg.det(np.array(m)) > 0]
 LOOKS_RIGHT = (0.058, 0.409, 0.557, 0.2)
 NEAR = 0.08
-START_INLIER = 0.05
 LOOKING = ("looked", "looked_oracle", "both_oracle", "matched", "matched_oracle")
 MATCHING = ("matched", "matched_oracle")
 
@@ -363,23 +360,14 @@ def body_poses(anchor, T, reference, shape, motions, scene, start, picker=None, 
     return np.stack([poses.get(t, np.eye(4)) for t in range(T)])
 
 
-def started_object(start, t, raw_labels, surface, true_poses, clip):
+def started_object(start, t, raw_labels, true_poses, clip, place):
     b = int(np.bincount(raw_labels[t][start]).argmax())
-    seen = observed(start, t, clip)
-    if b == 0 or len(seen) < MIN_POINTS:
+    if b == 0 or len(observed(start, t, clip)) < MIN_POINTS:
         return None
-    local = surface[b - 1]
-    placed = [np.block([[turn, (seen.mean(0) - turn @ local.mean(0))[:, None]], [np.zeros((1, 3)), np.ones((1, 1))]]) for turn in CUBE_TURNS]
-    tree = cKDTree(local)
-    radius = np.linalg.norm(local - local.mean(0), axis=1).max()
-    explained = lambda f: tree.query(transform(seen, np.linalg.inv(f)))[0] < START_INLIER * radius
-    fit = max(fitted_many(local, seen, placed), key=lambda f: explained(f).mean())
-    for _ in range(2):
-        fit = fitted_to_shape(local, seen[explained(fit)], fit)
-    return SimpleNamespace(start=start, anchor=t, body=b, shape=transform(local, fit), motions=true_poses[b - 1] @ np.linalg.inv(true_poses[b - 1, t]), log=[])
+    return SimpleNamespace(start=start, anchor=t, body=b, fit=place(b, start, t, clip), motions=true_poses[b - 1] @ np.linalg.inv(true_poses[b - 1, t]), log=[])
 
 
-def tracked(reference, scene, find, raw_labels, surface, true_poses, colours, picker=None, looker=None, crops=None):
+def tracked(reference, scene, find, place, raw_labels, surface, true_poses, colours, picker=None, looker=None, crops=None):
     T = len(scene.clip.frames)
     objects, unmatched, repeated = [], 0, 0
 
@@ -403,10 +391,11 @@ def tracked(reference, scene, find, raw_labels, surface, true_poses, colours, pi
             if any((start & e).sum() > start.sum() / 2 for e in expected):
                 repeated += 1
                 continue
-            o = started_object(start, t, raw_labels, surface, true_poses, scene.clip)
+            o = started_object(start, t, raw_labels, true_poses, scene.clip, place)
             if o is None:
                 unmatched += 1
                 continue
+            o.shape = transform(surface[o.body - 1], o.fit)
             o.run = body_poses(t, T, reference, o.shape, o.motions, scene, start, picker, o.log, colours[o.body - 1], looker, crops)
             objects.append(o)
             advance(o, None)
@@ -426,18 +415,13 @@ def owners(objects, poses, points, at):
     return owner
 
 
-def flows_made(args, paths):
-    model_of = cache(lambda: Pi4.from_pretrained("yyfz233/Pi4").cuda())
-    for clip, truth in stream(paths, args.inputs, "tracking"):
-        saved_pi4(model_of, lambda: clip.frames, args.cache, clip.name, args.max_size)
-
-
 def fitted_clip(job):
     path, args = job
     torch.set_num_threads(1)
     clip, truth = load(path, args.inputs, "tracking")
     raw_labels = np.load(args.cache / f"{clip.name}.labels.npy")
     find = Find(args.finder, args.cache, clip.name)
+    place = Place(args.cache / f"{clip.name}.meshes.npz")
     picker = load_picker(args.picker) if args.picker else None
     looker = load_looker(args.looker) if args.looker else None
     surface = np.load(args.cache / f"{clip.name}.surface.npy").astype(np.float64)
@@ -453,7 +437,7 @@ def fitted_clip(job):
     moving = [b + 1 for b in range(len(true_poses)) if turned(true_poses[b, 0], true_poses[b, -1]) > 1 or np.linalg.norm(true_poses[b, -1, :3, 3] - true_poses[b, 0, :3, 3]) > 0.01]
     lines = []
     for r in args.only or REFERENCES[args.inputs]:
-        objects, unmatched, repeated = tracked(r, scene, find, raw_labels, surface, true_poses, colours, picker, looker, crops)
+        objects, unmatched, repeated = tracked(r, scene, find, place, raw_labels, surface, true_poses, colours, picker, looker, crops)
         missed = len(set(moving) - {o.body for o in objects})
         poses = [o.poses for o in objects]
         poses.append(np.tile(np.eye(4), (T, 1, 1)))
@@ -495,7 +479,7 @@ def main():
     args = p.parse_args()
     for r in args.only or REFERENCES[args.inputs]:
         (args.out / r).mkdir(parents=True, exist_ok=True)
-    keep_settings(args.out, f"stage 1: Pi4 (released) flow at max side {args.max_size}, {args.inputs} depth and camera, each frame the finder (Pi4 features, raw flow from the last frame, the window of each tracked object under its constant-speed and keyframe-flow poses) gives each tracked object its mask (the cells correct fits to) and new masks start new objects (no true mask), each given the true mesh of the body it overlaps most, placed by ICP from the 24 cube turns, the turn explaining most points refitted twice (no true start pose); points owned by the nearest object under its pose, else static; "
+    keep_settings(args.out, f"stage 1: Pi4 (released) flow at max side {args.max_size}, {args.inputs} depth and camera, each frame the finder (Pi4 features, raw flow from the last frame, the window of each tracked object under its constant-speed and keyframe-flow poses) gives each tracked object its mask (the cells correct fits to) and new masks start new objects (no true mask), each given the true mesh of the body it overlaps most, placed by FoundationPose's register as released (no true start pose); points owned by the nearest object under its pose, else static; "
                             f"anchor: Kabsch on flow matches from frame 0; keyframe: the flow from the last keyframe after its pose, "
                             f"then ICP of the seen depth points to the mesh, a new keyframe once turned {REANCHOR_DEG} deg; multistart: also ICP from the t-1 flow fit "
                             f"and the 24 cube turns of the last pose, picked by depth gap + keyframe flow gap + free-space and off-mask shares (multistart), "
@@ -503,10 +487,9 @@ def main():
                             f"{MIN_POINTS} depth points are seen, else constant speed; true_bridged: hidden stretches between seen frames joined (slerp); "
                             f"constant speed under {MIN_POINTS} matches; tracking mode")
     paths = split(args.data, "val")[: args.clips]
-    flows_made(args, paths)
     for path in paths:
         saved_flow(args.cache, path.name)
-    with Pool(args.workers) as pool:
+    with get_context("spawn").Pool(args.workers) as pool:
         for lines in pool.imap_unordered(fitted_clip, [(path, args) for path in paths]):
             print("\n".join(lines), flush=True)
     for r in args.only or REFERENCES[args.inputs]:
