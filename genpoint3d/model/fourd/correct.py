@@ -100,14 +100,15 @@ def crop_windows(poses, K, radius):
 
 
 class Correct:
-    def __init__(self, meshes_path, refiner_weights=None):
+    def __init__(self, meshes_path, refiner_weights=None, shapes=COLOURED):
         saved = np.load(meshes_path)
+        self.shapes = shapes
         self.assets, self.scales, self.turns = saved["asset"], saved["scale"], saved["turn"]
         self.refiner, self.scorer, self.glctx = networks(*([refiner_weights] if refiner_weights else []))
 
     @cache
     def body(self, b):
-        unit, scale, turn = unit_mesh(str(self.assets[b - 1])), float(self.scales[b - 1]), self.turns[b - 1]
+        unit, scale, turn = np.load(self.shapes / f"{self.assets[b - 1]}.npz"), float(self.scales[b - 1]), self.turns[b - 1]
         vertices = unit["vertices"] * scale @ turn.T
         centre = (vertices.max(0) + vertices.min(0)) / 2
         tensors = {"pos": torch.tensor(vertices - centre, dtype=torch.float32, device="cuda"),
