@@ -295,7 +295,9 @@ def body_poses(anchor, T, reference, shape, motions, scene, start, picker=None, 
     radius = np.linalg.norm(shape - shape.mean(0), axis=1).max()
     window = lambda candidates, t: near(tree, radius, candidates, scene.cells[t]).reshape(start.shape)
     if reference in ("true_seen", "true_bridged"):
-        seen = {t: len(observed(window([motions[t]], t), t, clip)) >= MIN_POINTS for t in range(anchor + 1, T)}
+        seen = {}
+        for t in range(anchor + 1, T):
+            seen[t] = len(observed((yield window([motions[t]], t)), t, clip)) >= MIN_POINTS
         poses = (coasted if reference == "true_seen" else bridged)(motions, seen, anchor, T)
         return np.stack([poses.get(t, np.eye(4)) for t in range(T)])
     own = np.zeros((T, *start.shape), bool)
