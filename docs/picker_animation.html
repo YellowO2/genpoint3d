@@ -10,7 +10,7 @@
   .row { display: flex; gap: 18px; flex-wrap: wrap; }
   .panel { background: #fff; border: 1px solid #ddd; border-radius: 10px; padding: 10px; width: 320px; }
   .panel h2 { font-size: 15px; margin: 2px 0 6px; }
-  .note { font-size: 13px; min-height: 36px; color: #444; }
+  .note { font-size: 13px; height: 54px; overflow: hidden; color: #444; }
   canvas { display: block; }
   .bar { margin: 14px 0; display: flex; gap: 10px; align-items: center; }
   button { font-size: 14px; padding: 5px 12px; border-radius: 6px; border: 1px solid #bbb; background: #fff; cursor: pointer; }
@@ -39,7 +39,7 @@ const CAMERA = Math.PI / 2;
 const canvases = ["truth", "old", "new"].map(id => document.getElementById(id).getContext("2d"));
 const notes = ["n0", "n1", "n2"].map(id => document.getElementById(id));
 let t = 0, last = null, running = true;
-let oldGuess = 0, newGuess = 0, wasHidden = false, pickedAt = -10;
+let oldGuess = 0, newGuess = 0, stale = 0, wasHidden = false, pickedAt = -10;
 
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 const visible = a => Math.abs(wrap(a - CAMERA)) < 110 * Math.PI / 180;
@@ -66,16 +66,15 @@ function handle(g, a, colour, width, dashed) {
 }
 
 function frame(now) {
-  if (last !== null && running) t += (now - last) / 1000;
+  if (last !== null && running) t += Math.min(now - last, 50) / 1000;
   last = now;
   const real = wrap(t * SPEED);
   const seen = visible(real);
 
   if (seen && Math.abs(wrap(real - oldGuess)) < PULL) oldGuess = real;
-  if (seen) {
-    if (wasHidden || Math.abs(wrap(real - newGuess)) > PULL) pickedAt = t;
-    newGuess = real;
-  }
+  if (seen && wasHidden) { pickedAt = t; stale = newGuess; }
+  const phase = t - pickedAt;
+  if (seen) newGuess = phase < 0.9 ? stale : phase < 1.6 ? stale + wrap(real - stale) * (phase - 0.9) / 0.7 : real;
   wasHidden = !seen;
 
   drawScene(canvases[0]);
@@ -90,18 +89,19 @@ function frame(now) {
     oldOff ? "Handle is back, but far from its guess: too far to pull, so it stays wrong." : "Tracking fine.";
 
   drawScene(canvases[2]);
-  const fresh = t - pickedAt < 1.2;
-  if (fresh) for (let k = 0; k < TRIES; k++) handle(canvases[2], real + k * 2 * Math.PI / TRIES, "#ccc", 2, true);
+  const fresh = seen && phase < 2.2;
+  if (fresh) for (let k = 1; k < TRIES; k++) handle(canvases[2], real + k * 2 * Math.PI / TRIES, "#bbb", 2, true);
+  if (fresh && phase > 0.5) handle(canvases[2], real, "#e67e22", 8, false);
   if (seen) handle(canvases[2], real, "#2b7a3d", 4, false);
   handle(canvases[2], newGuess, "#c0392b", 4, false);
   notes[2].textContent = !seen ? "Cannot see it, so the guess stops (same as old)." :
-    fresh ? "Handle is back: try it facing every way, the net picks the one that matches. Jumps to the right answer." : "Tracking fine.";
+    fresh ? (phase < 0.5 ? "Handle is back: try the cup facing every way (grey)." : phase < 1.6 ? "The net picks the one that matches what the camera sees (orange). The guess moves there." : "Fixed.") : "Tracking fine.";
 
   requestAnimationFrame(frame);
 }
 
 document.getElementById("play").onclick = e => { running = !running; e.target.textContent = running ? "Pause" : "Play"; };
-document.getElementById("restart").onclick = () => { t = 0; oldGuess = 0; newGuess = 0; wasHidden = false; pickedAt = -10; };
+document.getElementById("restart").onclick = () => { t = 0; oldGuess = 0; newGuess = 0; stale = 0; wasHidden = false; pickedAt = -10; };
 requestAnimationFrame(frame);
 </script>
 </body>
