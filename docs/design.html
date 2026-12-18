@@ -231,7 +231,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="1030" y="881" class="s">given for now</text>
 </svg>
 </figure>
-<h2>Proposed <small>(the last 8 frames; lift every pixel to 3D first, so the background stands still and objects move; find and follow become one part)</small></h2>
+<h2>Proposed <small>(the last 8 frames; find reads the raw flow and Pi4's features, as the leading motion finders do; lift only gives correct its 3D points; find and follow become one part)</small></h2>
 <figure id="proposed">
 <svg viewBox="0 0 1500 900" role="img" aria-label="The design: Pi4 sees the video; the finder gives object masks; every frame each object is matched, corrected and predicted; out: object poses and point tracks">
 <defs>
@@ -321,17 +321,16 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="689" y="416" text-anchor="middle" class="s">features</text>
 <rect class="h" x="720" y="390" width="160" height="82" rx="8"/>
 <text x="800" y="413" text-anchor="middle" class="t ht">find</text>
-<text x="800" y="433" text-anchor="middle" class="ht" style="font-size:13px">3D motion, features,</text>
+<text x="800" y="433" text-anchor="middle" class="ht" style="font-size:13px">flow, features,</text>
 <text x="800" y="448" text-anchor="middle" class="ht" style="font-size:13px">what it expects;</text>
 <text x="800" y="463" text-anchor="middle" class="ht" style="font-size:13px">new mask: new object</text>
 <rect class="tag" x="816" y="378" width="58" height="20" rx="10"/><text x="845" y="392" text-anchor="middle" class="tagt">trained</text>
 <rect class="b" x="690" y="496" width="180" height="64" rx="8"/>
 <text x="780" y="517" text-anchor="middle" class="t" style="font-size:14px">lift to 3D</text>
-<text x="780" y="535" text-anchor="middle" class="s" style="font-size:12px">every pixel and its flow:</text>
-<text x="780" y="550" text-anchor="middle" class="s" style="font-size:12px">background still, objects move</text>
+<text x="780" y="535" text-anchor="middle" class="s" style="font-size:12px">every pixel and its flow,</text>
+<text x="780" y="550" text-anchor="middle" class="s" style="font-size:12px">full size, seen flags kept</text>
 <path class="a" d="M670 605 H760 V562" marker-end="url(#ar)"/>
-<line class="a" x1="780" y1="496" x2="780" y2="474" marker-end="url(#ar)"/>
-<text x="786" y="489" class="s" style="font-size:11px">3D motion</text>
+<path class="a" d="M680 605 V455 H718" marker-end="url(#ar)"/>
 <path class="a" d="M880 430 H1000 V608" marker-end="url(#ar)"/>
 <text x="885" y="448" class="s" style="font-size:12px">this frame's masks</text>
 <path class="a" d="M1170 430 H1100 V372 H760 V388" marker-end="url(#ar)"/>
@@ -365,7 +364,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="1250" y="438" text-anchor="middle" class="ht" style="font-size:13px">looker: 8 likely poses</text>
 <text x="1250" y="453" text-anchor="middle" class="ht" style="font-size:13px">(later: physics)</text>
 <rect class="tag" x="1266" y="378" width="58" height="20" rx="10"/><text x="1295" y="392" text-anchor="middle" class="tagt">trained</text>
-<text x="900" y="730" fill="#e6194b" style="font-size:13px;font-weight:700">no window, once per frame: lift, find, correct, predict</text>
+<text x="900" y="730" fill="#e6194b" style="font-size:13px;font-weight:700">no window, once per frame: find, lift, correct, predict</text>
 
 <path class="a d" d="M1125 268 V512 H872" marker-end="url(#ar)"/>
 <text x="1133" y="300" class="s">now: true depth, camera</text>
