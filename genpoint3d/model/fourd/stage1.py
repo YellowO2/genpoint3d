@@ -10,6 +10,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation, Slerp
 import torch
+import trimesh
 
 from genpoint3d.data.clips import keep_settings, load, split, stream
 from genpoint3d.evaluate.score import score, transform
@@ -201,6 +202,15 @@ def owners(objects, poses, points, at):
     return owner
 
 
+def shape_points(folder, meshes_path, count):
+    saved = np.load(meshes_path)
+    points = []
+    for asset, scale, turn in zip(saved["asset"], saved["scale"].astype(np.float64), saved["turn"].astype(np.float64)):
+        mesh = np.load(folder / f"{asset}.npz")
+        points.append(trimesh.sample.sample_surface(trimesh.Trimesh(mesh["vertices"] * scale @ turn.T, mesh["faces"], process=False), count, seed=0)[0])
+    return np.stack(points)
+
+
 def fitted_clip(job):
     path, args = job
     torch.set_num_threads(1)
@@ -209,6 +219,8 @@ def fitted_clip(job):
     find = Find(args.finder, args.cache, clip.name)
     refine = Correct(args.cache / f"{clip.name}.meshes.npz", args.correct, args.shapes / clip.name if args.shapes_by_clip else args.shapes) if "refined" in (args.only or REFERENCES[args.inputs]) else None
     surface = np.load(args.cache / f"{clip.name}.surface.npy").astype(np.float64)
+    if args.shapes_by_clip:
+        surface = shape_points(args.shapes / clip.name, args.cache / f"{clip.name}.meshes.npz", surface.shape[1])
     true_poses = np.linalg.inv(clip.world_to_cam[0]) @ np.load(args.cache / f"{clip.name}.poses.npy").astype(np.float64)
     T = len(clip.frames)
     H0, W0 = clip.frames.shape[1:3]
@@ -258,7 +270,7 @@ def main():
     p.add_argument("--finder", type=Path, required=True)
     p.add_argument("--correct", type=Path, help="the trained refiner; none: FoundationPose's released one")
     p.add_argument("--shapes", type=Path, default=COLOURED, help="each asset's mesh with colours: the true ones, or decoded from its cube (decode.py)")
-    p.add_argument("--shapes-by-clip", action="store_true", help="--shapes holds a folder for each clip, as build.py's shapes made from the frames")
+    p.add_argument("--shapes-by-clip", action="store_true", help="--shapes holds a folder for each clip, as build.py's shapes made from the frames; they also give the points each object owns")
     args = p.parse_args()
     for r in args.only or REFERENCES[args.inputs]:
         (args.out / r).mkdir(parents=True, exist_ok=True)
