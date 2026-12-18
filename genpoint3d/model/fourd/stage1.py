@@ -1,7 +1,7 @@
 # stage 1 and its ceilings: each frame, find gives each tracked object its mask and starts new ones; Pi4's flow from a keyframe and ICP to the mesh fix each body's pose, constant speed when too few points
 import argparse
 import json
-from itertools import permutations, product
+from itertools import combinations, permutations, product
 from multiprocessing import get_context
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,7 +13,7 @@ import torch
 
 from genpoint3d.data.clips import keep_settings, load, split, stream
 from genpoint3d.evaluate.score import score, transform
-from genpoint3d.model.fourd.finder import OUT, Find, saved_flow
+from genpoint3d.model.fourd.finder import OUT, OVERLAP, Find, saved_flow
 from genpoint3d.model.fourd.data import SavedFlows, padded, pi4_size
 from genpoint3d.model.fourd.parts import KEEP, FrameFeatures, Memory, sampled
 from genpoint3d.model.fourd.correct import Correct
@@ -390,6 +390,7 @@ def tracked(reference, scene, find, raw_labels, surface, true_poses, colours, pi
         for o, mask in zip(shown, masks):
             o.found = mask
         for o in waiting:
+            o.seen += o.found.sum()
             advance(o, o.found)
         for start in new:
             if any((start & e).sum() > start.sum() / 2 for e in expected):
@@ -402,8 +403,15 @@ def tracked(reference, scene, find, raw_labels, surface, true_poses, colours, pi
             o.shape = transform(surface[o.body - 1], o.fit)
             fitted = lambda starts, t, mask, o=o: refine(o.body, [s @ o.fit for s in starts], t, scene.clip, mask) @ np.linalg.inv(o.fit)
             o.run = body_poses(t, T, reference, o.shape, o.motions, scene, start, picker, o.log, colours[o.body - 1], looker, crops, fitted)
+            o.seen = start.sum()
             objects.append(o)
             advance(o, None)
+        dropped = set()
+        for a, b in combinations([o for o in objects if o.expected is not None and o.expected.any()], 2):
+            if not {id(a), id(b)} & dropped and (a.expected & b.expected).sum() > OVERLAP * (a.expected | b.expected).sum():
+                dropped.add(id(min(a, b, key=lambda o: o.seen)))
+        objects = [o for o in objects if id(o) not in dropped]
+        repeated += len(dropped)
     return objects, unmatched, repeated
 
 
