@@ -13,7 +13,7 @@ from torchvision.ops import generalized_box_iou_loss, sigmoid_focal_loss
 from genpoint3d.data.clips import split, stream
 from genpoint3d.data.kubric_models import poses
 from genpoint3d.evaluate.score import OUTPUTS, SEED, mean, objects_to_points, scored, seed_everything, summary, table
-from genpoint3d.inputs.object_truth import true_mesh
+from genpoint3d.inputs.surface import true_mesh
 from genpoint3d.model.tracker.data import DEPTH, STRIDE, cached, cell_depth, clip_inputs, collate, example, scene, starts_from
 from genpoint3d.model.tracker.network import CNN_PIXEL, GRID, SAVES_MEMORY, Tracker, crop, on_image_at, sampled
 

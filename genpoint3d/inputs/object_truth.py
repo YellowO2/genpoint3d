@@ -2,7 +2,6 @@
 
 import argparse
 import multiprocessing as mp
-from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -10,20 +9,14 @@ import torch
 import trimesh
 from scipy.spatial import cKDTree
 
-from genpoint3d.data.kubric_models import FINE, poses, shape
+from genpoint3d.data.kubric_models import poses
+from genpoint3d.inputs.surface import SURFACE_POINTS, sampled, true_mesh
 from genpoint3d.model.tracker.data import CACHES, CNN, STRIDE
 
-SURFACE, LABELS, POSES = ".surface.npy", ".labels.npy", ".poses.npy"
-SURFACE_POINTS = 2048
+SURFACE, SURFACE_RGB, LABELS, POSES = ".surface.npy", ".surface_rgb.npy", ".labels.npy", ".poses.npy"
 PIXEL_SHIFTS, FRAME_SHIFTS = (-0.5, 0.0, 0.5), (-1, 0, 1)
 PIXEL_SHIFT = 0.0
 CENTRE_M, OFF_MESH_M = 0.001, 0.001
-
-
-@lru_cache(maxsize=64)
-def true_mesh(asset, size, gso):
-    corners, walls = shape(asset, Path(gso), size, FINE)
-    return trimesh.Trimesh(corners, np.array(walls), process=False)
 
 
 def mesh_distance(mesh, points):
@@ -56,11 +49,13 @@ def surfaces(name, saved, twin, turn, place, gso):
     K = len(twin["asset"])
     if segment.max() > K:
         raise ValueError(f"{name}: segment id {segment.max()} but the twin has {K} objects")
-    surface, on_mesh = np.zeros((K, SURFACE_POINTS, 3), np.float32), {}
+    surface, rgb, on_mesh = np.zeros((K, SURFACE_POINTS, 3), np.float32), np.zeros((K, SURFACE_POINTS, 3), np.uint8), {}
     for k in range(1, K + 1):
-        mesh = true_mesh(str(twin["asset"][k - 1]), float(twin["scale"][k - 1]), gso)
+        asset, size = str(twin["asset"][k - 1]), float(twin["scale"][k - 1])
+        mesh = true_mesh(asset, size, gso)
         rotation = turn[k - 1, 0]
-        surface[k - 1] = trimesh.sample.sample_surface(mesh, SURFACE_POINTS, seed=int(name) * 100 + k)[0] @ rotation.T
+        points, rgb[k - 1] = sampled(asset, size, gso, int(name) * 100 + k)
+        surface[k - 1] = points @ rotation.T
         own = np.flatnonzero(segment == k)
         if len(own):
             centre = centre0[own[0]]
@@ -68,7 +63,7 @@ def surfaces(name, saved, twin, turn, place, gso):
             if off > CENTRE_M:
                 raise ValueError(f"{name}: object {k}'s cached centre is {off * 100:.2f} cm from the twin's position at frame 0")
             on_mesh[k] = mesh_distance(mesh, (traj0[own] - centre) @ rotation)
-    return surface, on_mesh
+    return surface, rgb, on_mesh
 
 
 def object_poses(name, saved, turn, place):
@@ -125,7 +120,7 @@ def clip_truth(job):
     twin = np.load(objects / f"{name}.npz")
     cnn = np.load(frames_dir / f"{name}{CNN}", mmap_mode="r").shape
     turn, place = poses(twin)
-    surface, on_mesh = surfaces(name, saved, twin, turn, place, gso)
+    surface, rgb, on_mesh = surfaces(name, saved, twin, turn, place, gso)
     pose, landing = object_poses(name, saved, turn, place)
     label = labels(twin, (cnn[0], cnn[2], cnn[3]))
     agree, seen = alignment(saved, twin)
@@ -135,7 +130,7 @@ def clip_truth(job):
     worst = max((float(np.median(d)) for d in landing.values()), default=0.0)
     if worst > OFF_MESH_M:
         return {"name": name, "failed": f"an object's frame-0 points moved by its pose land {worst * 1000:.1f} mm (median) off its tracks", "on_mesh": on_mesh, "landing": landing}
-    for suffix, array in ((SURFACE, surface), (LABELS, label), (POSES, pose)):
+    for suffix, array in ((SURFACE, surface), (SURFACE_RGB, rgb), (LABELS, label), (POSES, pose)):
         unfinished = frames_dir / f".{name}{suffix}"
         np.save(unfinished, array)
         unfinished.rename(frames_dir / f"{name}{suffix}")
@@ -150,7 +145,7 @@ def main():
     p.add_argument("--workers", type=int, default=16)
     args = p.parse_args()
     jobs = [(c.stem, cache, frames_dir, args.objects, args.gso) for cache, frames_dir in CACHES.items() for c in sorted(cache.glob("*.pt"))
-            if (args.objects / f"{c.stem}.npz").exists() and not all((frames_dir / f"{c.stem}{s}").exists() for s in (SURFACE, LABELS, POSES))]
+            if (args.objects / f"{c.stem}.npz").exists() and not all((frames_dir / f"{c.stem}{s}").exists() for s in (SURFACE, SURFACE_RGB, LABELS, POSES))]
     print(f"{len(jobs)} clips with a twin to do", flush=True)
     jobs = jobs[: args.limit]
     object_medians, clip_medians, points, landing_medians, landing_max, landing_over, landing_count, agree, seen, failed, skipped = [], [], [], [], [], 0, 0, 0, 0, [], []

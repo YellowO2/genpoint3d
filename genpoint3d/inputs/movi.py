@@ -9,21 +9,20 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import trimesh
 
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
 import tensorflow as tf  # noqa: E402
 import tensorflow_datasets as tfds  # noqa: E402
 
 from genpoint3d.data.KubricSequenceDataset import _distance_to_depth  # noqa: E402
-from genpoint3d.data.kubric_models import FINE, FLIP, poses, shape, turns  # noqa: E402
+from genpoint3d.data.kubric_models import FLIP, poses, turns  # noqa: E402
+from genpoint3d.inputs.surface import SURFACE_POINTS, sampled  # noqa: E402
 from genpoint3d.week14.tools.cell_depth import cell_depth  # noqa: E402
 
 RES = 384
 FIRST_TRAIN = 700
 OUT = Path.home() / "scratch" / "cache" / "movi_f384"
 GSO = Path.home() / "data" / "gso"
-SURFACE_POINTS = 2048
 
 
 def name(record):
@@ -51,11 +50,11 @@ def object_poses(turn, place):
 
 
 def surfaces(inst, turn, gso, record):
-    surface = np.zeros((len(turn), SURFACE_POINTS, 3), np.float32)
+    surface, rgb = np.zeros((len(turn), SURFACE_POINTS, 3), np.float32), np.zeros((len(turn), SURFACE_POINTS, 3), np.uint8)
     for k, (asset, scale) in enumerate(zip(inst["asset_id"], inst["scale"])):
-        mesh = trimesh.Trimesh(*shape(asset.decode(), gso, float(scale), FINE), process=False)
-        surface[k] = trimesh.sample.sample_surface(mesh, SURFACE_POINTS, seed=record * 100 + k + 1)[0] @ turn[k, 0].T
-    return surface
+        points, rgb[k] = sampled(asset.decode(), float(scale), gso, record * 100 + k + 1)
+        surface[k] = points @ turn[k, 0].T
+    return surface, rgb
 
 
 def written(path, write):
@@ -73,11 +72,12 @@ def save(ex, out, clip, gso, record):
     inst, cam = ex["instances"], ex["camera"]
     turn, place = poses({"quaternions": inst["quaternions"], "positions": inst["positions"],
                          "camera_quaternions": cam["quaternions"], "camera_positions": cam["positions"]})
+    surface, rgb = surfaces(inst, turn, gso, record)
     arrays = {".npy": np.stack([cv2.resize(f, (RES, RES), interpolation=cv2.INTER_AREA) for f in ex["video"]]),
               ".depth.npy": cell_depth(_distance_to_depth(distance, K), RES),
               ".labels.npy": cell_depth(ex["segmentations"][..., 0], RES).astype(np.uint8),
               ".poses.npy": object_poses(turn, place),
-              ".surface.npy": surfaces(inst, turn, gso, record)}
+              ".surface.npy": surface, ".surface_rgb.npy": rgb}
     for suffix, array in arrays.items():
         written(out / f"{clip}{suffix}", lambda f: np.save(f, array))
     written(out / f"{clip}.camera.npz", lambda f: np.savez(f, intrinsics=K, extrinsics=E, hw=np.array(hw), video=int(ex["metadata"]["video_name"])))
