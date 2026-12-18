@@ -16,9 +16,8 @@ from genpoint3d.model.fourd.data import COLOURED, KUBRIC_VAL, MOVI, movi_clips
 CUBES = Path.home() / "scratch" / "cache" / "gso_cubes"
 LOOKS = Path.home() / "scratch" / "cache" / "build_looks"
 GRID, TOKENS = 64, 16
-PATCH = GRID // TOKENS
 LATENT = 64
-EVIDENCE = 6
+EVIDENCE = 10
 TRUNCATION = 3.0
 MIN_CELLS = 8
 POS_WEIGHT = 5.0
@@ -108,8 +107,28 @@ def fused(clip, b, frames, box):
     weight, near = valid.sum(0).float(), surface.sum(0).float()
     signed = ((gap / tau).clamp(-1, 1) * valid).sum(0) / weight.clamp(min=1)
     painted = (colour * surface[..., None]).sum(0) / near.clamp(min=1)[:, None]
-    grid = torch.cat([signed[:, None], torch.log1p(weight)[:, None], painted, (near > 0).float()[:, None]], 1)
+    grid = torch.cat([signed[:, None], torch.log1p(weight)[:, None], painted, (near > 0).float()[:, None], points_in_cells(clip, b, frames, box, depth, labels, K)], 1)
     return grid.T.reshape(EVIDENCE, GRID, GRID, GRID)
+
+
+def points_in_cells(clip, b, frames, box, depth, labels, K):
+    centre, scale = box
+    H, W = depth.shape[1:]
+    mine = labels[:, torch.arange(H, device="cuda")[:, None] * labels.shape[1] // H, torch.arange(W, device="cuda")[None] * labels.shape[2] // W] == b + 1
+    t, v, u = torch.nonzero(mine & (depth > 0), as_tuple=True)
+    z = depth[t, v, u]
+    cam = torch.stack([(u + 0.5 - K[t, 0, 2]) * z / K[t, 0, 0], (v + 0.5 - K[t, 1, 2]) * z / K[t, 1, 1], z], 1)
+    back = torch.linalg.inv(torch.from_numpy(clip.in_cam[b, frames]).float().cuda())[t]
+    local = (back[:, :3, :3] @ cam[:, :, None])[..., 0] + back[:, :3, 3]
+    turn = torch.from_numpy(clip.turns[b]).float().cuda()
+    at = ((local @ turn / clip.scales[b] - torch.from_numpy(centre).float().cuda()) * scale + 0.5) * GRID
+    cell = at.floor().long()
+    inside = ((cell >= 0) & (cell < GRID)).all(1)
+    cell, offset = cell[inside], (at - at.floor() - 0.5)[inside]
+    index = (cell[:, 0] * GRID + cell[:, 1]) * GRID + cell[:, 2]
+    count = torch.zeros(GRID ** 3, device="cuda").index_add_(0, index, torch.ones(len(index), device="cuda"))
+    where = torch.zeros(GRID ** 3, 3, device="cuda").index_add_(0, index, offset)
+    return torch.cat([torch.log1p(count)[:, None], where / count.clamp(min=1)[:, None]], 1)
 
 
 def look(clip, b, frames):
@@ -120,17 +139,25 @@ def look(clip, b, frames):
 class Build(nn.Module):
     def __init__(self, width=256, layers=6, heads=8):
         super().__init__()
-        self.down = nn.Sequential(nn.Conv3d(EVIDENCE, 32, 3, padding=1), nn.GELU(), nn.Conv3d(32, 64, 2, stride=2), nn.GELU(), nn.Conv3d(64, width, 2, stride=2))
+        self.stem = nn.Sequential(nn.Conv3d(EVIDENCE, 32, 3, padding=1), nn.GELU())
+        self.down_half = nn.Sequential(nn.Conv3d(32, 64, 2, stride=2), nn.GELU(), nn.Conv3d(64, 64, 3, padding=1), nn.GELU())
+        self.down_quarter = nn.Conv3d(64, width, 2, stride=2)
         self.where = nn.Parameter(torch.randn(1, TOKENS ** 3, width) * 0.02)
         self.look = nn.Linear(1024, width)
         self.blocks = nn.TransformerEncoder(nn.TransformerEncoderLayer(width, heads, 4 * width, dropout=0.0, activation="gelu", batch_first=True, norm_first=True), layers)
-        self.out = nn.Linear(width, PATCH ** 3 * (1 + LATENT))
+        self.up_half = nn.ConvTranspose3d(width, 64, 2, stride=2)
+        self.mix_half = nn.Sequential(nn.Conv3d(128, 64, 3, padding=1), nn.GELU())
+        self.up_full = nn.ConvTranspose3d(64, 32, 2, stride=2)
+        self.mix_full = nn.Sequential(nn.Conv3d(64, 64, 3, padding=1), nn.GELU(), nn.Conv3d(64, 1 + LATENT, 1))
 
     def forward(self, evidence, look):
-        x = self.down(evidence).flatten(2).transpose(1, 2) + self.where
+        full = self.stem(evidence)
+        half = self.down_half(full)
+        x = self.down_quarter(half).flatten(2).transpose(1, 2) + self.where
         x = self.blocks(torch.cat([self.look(look)[:, None], x], 1))[:, 1:]
-        y = self.out(x).view(len(x), TOKENS, TOKENS, TOKENS, PATCH, PATCH, PATCH, 1 + LATENT)
-        y = y.permute(0, 7, 1, 4, 2, 5, 3, 6).reshape(len(x), 1 + LATENT, GRID, GRID, GRID)
+        x = x.transpose(1, 2).reshape(len(x), -1, TOKENS, TOKENS, TOKENS)
+        x = self.mix_half(torch.cat([self.up_half(x), half], 1))
+        y = self.mix_full(torch.cat([self.up_full(x), full], 1))
         return y[:, 0], y[:, 1:]
 
 
