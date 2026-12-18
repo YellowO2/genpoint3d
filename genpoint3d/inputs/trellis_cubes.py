@@ -1,6 +1,5 @@
-# stage 3's training targets: each object's true mesh as its TRELLIS.2 cube (shape and colour latents), by TRELLIS.2's data_toolkit path (dual_grid + encode_shape_latent, voxelize_pbr + encode_pbr_latent)
+# stage 3's training targets: each object's true mesh as its TRELLIS.2 cube (shape and colour latents) in a given box, by TRELLIS.2's data_toolkit path (dual_grid + encode_shape_latent, voxelize_pbr + encode_pbr_latent)
 import sys
-from collections import deque
 import time
 from multiprocessing import get_context
 from pathlib import Path
@@ -15,20 +14,28 @@ import trellis2.models as models
 import trellis2.modules.sparse as sp
 from genpoint3d.inputs.surface import texture
 
+CACHE = Path.home() / "scratch" / "cache"
 GSO = Path.home() / "scratch" / "gso"
-COLOURED = Path.home() / "scratch" / "cache" / "gso_coloured"
-CUBES = Path.home() / "scratch" / "cache" / "gso_cubes"
+COLOURED = CACHE / "gso_coloured"
+CUBES = CACHE / "gso_cubes"
+VOXELS = {"gso": CACHE / "gso_voxels", "objects": CACHE / "object_voxels"}
+OUT = {"gso": CUBES, "objects": CACHE / "object_cubes"}
 CKPTS = "microsoft/TRELLIS.2-4B/ckpts/"
 RES = 1024
 BOX = [[-0.5] * 3, [0.5] * 3]
 PBR = ["base_color", "metallic", "roughness", "alpha"]
 
 
-def normalised(vertices):
-    low, high = vertices.min(0), vertices.max(0)
-    center = (low + high) / 2
-    scale = 0.99999 / (high - low).max()
-    return (vertices - center) * scale, center, scale
+def gso_boxes():
+    for path in sorted(COLOURED.glob("*.npz")):
+        vertices = np.load(path)["vertices"]
+        low, high = vertices.min(0), vertices.max(0)
+        yield path.stem, path.stem, (low + high) / 2, np.eye(3), 0.99999 / (high - low).max()
+
+
+def object_boxes():
+    boxes = np.load(CACHE / "build_boxes.npz")
+    yield from zip(boxes["name"], boxes["asset"], boxes["center"], boxes["rotation"], boxes["scale"])
 
 
 def sparse(feats, coords):
@@ -55,12 +62,29 @@ def pbr_voxels(vertices, faces, asset):
     return coords, torch.cat([attr[k] for k in PBR], -1)
 
 
-def voxelised(asset):
+def voxelised(row):
+    kind, name, asset, center, rotation, scale = row
     start = time.time()
     torch.set_num_threads(1)
     mesh = np.load(COLOURED / f"{asset}.npz")
-    vertices, center, scale = normalised(mesh["vertices"])
-    return asset, center, scale, dual_grid(vertices, mesh["faces"]), pbr_voxels(vertices, mesh["faces"], asset), start
+    vertices = (mesh["vertices"] - center) @ rotation * scale
+    indices, dual, intersected = dual_grid(vertices, mesh["faces"])
+    pbr_coords, pbr = pbr_voxels(vertices, mesh["faces"], asset)
+    unfinished = VOXELS[kind] / f".{name}.npz"
+    with open(unfinished, "wb") as f:
+        np.savez(f, indices=indices.numpy(), dual=dual.numpy(), intersected=intersected.numpy(), pbr_coords=pbr_coords.numpy(),
+                 pbr=pbr.numpy(), center=center, rotation=rotation, scale=scale)
+    unfinished.rename(VOXELS[kind] / f"{name}.npz")
+    return name, len(indices), time.time() - start
+
+
+def voxelise(kind, workers):
+    VOXELS[kind].mkdir(parents=True, exist_ok=True)
+    boxes = gso_boxes() if kind == "gso" else object_boxes()
+    todo = [(kind, *box) for box in boxes if not (VOXELS[kind] / f"{box[0]}.npz").exists() and not (OUT[kind] / f"{box[0]}.npz").exists()]
+    with get_context("spawn").Pool(workers, maxtasksperchild=20) as pool:
+        for name, cells, seconds in pool.imap_unordered(voxelised, todo):
+            print(name, cells, f"{seconds:.1f}s", flush=True)
 
 
 def encoded(encoder, *inputs):
@@ -73,42 +97,33 @@ def in_order(coords, feats):
     return coords[order], feats[order]
 
 
-def at_most_ahead(pool, assets, ahead):
-    waiting = deque()
-    for asset in assets:
-        waiting.append(pool.apply_async(voxelised, (asset,)))
-        if len(waiting) == ahead:
-            yield waiting.popleft().get()
-    while waiting:
-        yield waiting.popleft().get()
-
-
 @torch.no_grad()
-def main(assets, workers=6):
-    CUBES.mkdir(parents=True, exist_ok=True)
-    too_big = (CUBES / "too_big.txt").read_text().split()[::2] if (CUBES / "too_big.txt").exists() else []
-    todo = [a for a in assets if not (CUBES / f"{a}.npz").exists() and a not in too_big]
+def encode(kind):
+    OUT[kind].mkdir(parents=True, exist_ok=True)
     shape_encoder = models.from_pretrained(CKPTS + "shape_enc_next_dc_f16c32_fp16").eval().cuda()
     colour_encoder = models.from_pretrained(CKPTS + "tex_enc_next_dc_f16c32_fp16").eval().cuda()
-    pool = get_context("spawn").Pool(workers, maxtasksperchild=20)
-    for asset, center, scale, (indices, dual, intersected), (pbr_coords, pbr), start in at_most_ahead(pool, todo, 2 * workers):
+    for path in sorted(VOXELS[kind].glob("[!.]*.npz")):
+        start = time.time()
+        v = np.load(path)
         try:
-            coords, shape = encoded(shape_encoder, sparse(dual / 255.0, indices), sparse(intersected, indices))
-            colour_coords, colour = encoded(colour_encoder, sparse(pbr / 255.0 * 2 - 1, pbr_coords))
+            coords, shape = encoded(shape_encoder, sparse(torch.from_numpy(v["dual"]) / 255.0, v["indices"]), sparse(torch.from_numpy(v["intersected"]), v["indices"]))
+            colour_coords, colour = encoded(colour_encoder, sparse(torch.from_numpy(v["pbr"]) / 255.0 * 2 - 1, v["pbr_coords"]))
         except torch.OutOfMemoryError:
             torch.cuda.empty_cache()
-            with open(CUBES / "too_big.txt", "a") as f:
-                print(asset, len(indices), file=f)
-            print(asset, len(indices), "cells at 1024: out of GPU memory, listed in too_big.txt", flush=True)
+            with open(OUT[kind] / "too_big.txt", "a") as f:
+                print(path.stem, len(v["indices"]), file=f)
+            print(path.stem, len(v["indices"]), "cells at 1024: out of GPU memory, listed in too_big.txt", flush=True)
             continue
-        assert np.array_equal(coords, colour_coords), f"{asset}: {len(coords)} shape cells, {len(colour_coords)} colour cells"
-        unfinished = CUBES / f".{asset}.npz"
+        assert np.array_equal(coords, colour_coords), f"{path.stem}: {len(coords)} shape cells, {len(colour_coords)} colour cells"
+        unfinished = OUT[kind] / f".{path.stem}.npz"
         with open(unfinished, "wb") as f:
-            np.savez_compressed(f, coords=coords.astype(np.uint8), shape=shape, colour=colour, center=center, scale=scale)
-        unfinished.rename(CUBES / f"{asset}.npz")
+            np.savez_compressed(f, coords=coords.astype(np.uint8), shape=shape, colour=colour, center=v["center"], rotation=v["rotation"], scale=v["scale"])
+        unfinished.rename(OUT[kind] / f"{path.stem}.npz")
+        path.unlink()
         torch.cuda.empty_cache()
-        print(asset, len(coords), f"{time.time() - start:.1f}s", flush=True)
+        print(path.stem, len(coords), f"{time.time() - start:.1f}s", flush=True)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:] or sorted(p.stem for p in COLOURED.glob("*.npz")))
+    step, kind = sys.argv[1:3]
+    voxelise(kind, int(sys.argv[3])) if step == "voxelise" else encode(kind)

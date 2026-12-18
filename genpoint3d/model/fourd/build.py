@@ -253,7 +253,7 @@ def first_sight_box(clip, b):
     points = seen_points(clip, b, [t])
     to_cam = clip.in_cam[b, t]
     in_cam = points @ to_cam[:3, :3].T + to_cam[:3, 3]
-    low, high = in_cam.min(0), in_cam.max(0)
+    low, high = np.percentile(in_cam, 5, axis=0), np.percentile(in_cam, 95, axis=0)
     side = BOX_MARGIN * float((high - low).max())
     back = np.linalg.inv(to_cam)
     rotation = back[:3, :3]
@@ -264,7 +264,7 @@ def first_sight_box(clip, b):
 
 def made_boxes(args):
     clips = val_clips(args.data) + [Clip(n, args.data) for n in movi_clips()]
-    rows = [(f"{c.name}_{b}", c.assets[b], first_sight_box(c, b)) for c, b in objects(clips, made_keys("true"), "true")]
+    rows = [(f"{c.name}_{b}", c.assets[b], first_sight_box(c, b)) for c, b in objects(clips, {p.stem for p in COLOURED.glob("*.npz")}, "true")]
     np.savez(BOXES, name=[r[0] for r in rows], asset=[r[1] for r in rows], center=np.stack([r[2]["center"] for r in rows]),
              rotation=np.stack([r[2]["rotation"] for r in rows]), scale=np.array([r[2]["scale"] for r in rows]))
     print(len(rows), "boxes in", BOXES, flush=True)
