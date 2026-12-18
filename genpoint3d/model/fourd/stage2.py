@@ -1,4 +1,4 @@
-# stage 2: the learned correct, a net that picks one of the refined pose guesses
+# stage 2: the correct, a net that picks one of the refined pose guesses when the drawn object looks wrong
 import argparse
 import time
 from multiprocessing import Pool
@@ -14,11 +14,11 @@ from genpoint3d.model.fourd.data import MOVI, movi_clips
 from genpoint3d.model.fourd.flows import SavedFlows
 from genpoint3d.model.fourd.stage1 import MIN_POINTS, body_pairs, body_poses, interior, load_picker, matches, observed, view_of
 
-FEATURES = 15
+FEATURES = 16
 SOFTNESS = 0.05
 
 
-GROUPS = {"depth": (0, 1), "flow": (2, 3, 4, 5), "render": (6, 7), "motion": (8, 9, 10, 11), "counts": (12, 13, 14)}
+GROUPS = {"depth": (0, 1), "flow": (2, 3, 4, 5), "render": (6, 7), "motion": (8, 9, 10, 11), "counts": (12, 13, 14), "colour": (15,)}
 
 
 class Picker(nn.Module):
@@ -43,13 +43,14 @@ def movi_clip(name):
     K[:2] *= frames.shape[1] / saved["hw"][0]
     depth = np.load(MOVI / f"{name}.depth.npy").astype(np.float64).repeat(cell, 1).repeat(cell, 2)
     clip = SimpleNamespace(name=name, frames=frames, depth=depth, intrinsics=K, world_to_cam=saved["extrinsics"].astype(np.float64))
-    return clip, np.load(MOVI / f"{name}.labels.npy"), np.load(MOVI / f"{name}.surface.npy").astype(np.float64), np.load(MOVI / f"{name}.poses.npy").astype(np.float64)
+    return (clip, np.load(MOVI / f"{name}.labels.npy"), np.load(MOVI / f"{name}.surface.npy").astype(np.float64),
+            np.load(MOVI / f"{name}.surface_rgb.npy"), np.load(MOVI / f"{name}.poses.npy").astype(np.float64))
 
 
 def dumped(job):
     name, reference, picker_path, out = job
     torch.set_num_threads(1)
-    clip, raw_labels, surface, true = movi_clip(name)
+    clip, raw_labels, surface, colours, true = movi_clip(name)
     labels = interior(raw_labels)
     flows = SavedFlows(MOVI / f"{name}.flows384all.npz")
     picker = load_picker(picker_path) if picker_path else None
@@ -65,7 +66,7 @@ def dumped(job):
         log = []
         body_poses(anchor, T, reference, body_pairs(b, anchor, T, flows, labels, clip, 1.0), shape, motions,
                    lambda a, t, b=b: matches(b, a, t, *flows[(a, t)], labels, clip, 1.0),
-                   lambda t, b=b: view_of(clip, raw_labels, b, t), picker, log)
+                   lambda t, b=b: view_of(clip, raw_labels, b, t), picker, log, colours[b - 1])
         rows += [(b, t, f, e) for t, f, e in log]
     np.savez(out / f"{name}.npz", where=np.array([(b, t) for b, t, _, _ in rows]).reshape(-1, 2),
              features=np.stack([f for *_, f, _ in rows]) if rows else np.zeros((0, 26, FEATURES), np.float32),
