@@ -103,12 +103,17 @@ class Correct:
     def __init__(self, meshes_path, refiner_weights=None, shapes=COLOURED):
         saved = np.load(meshes_path)
         self.shapes = shapes
+        self.ages = sorted(int(f.name) for f in shapes.iterdir() if f.is_dir())
         self.assets, self.scales, self.turns = saved["asset"], saved["scale"], saved["turn"]
         self.refiner, self.scorer, self.glctx = networks(*([refiner_weights] if refiner_weights else []))
 
+    def age(self, frames_seen):
+        return max(a for a in self.ages if a <= frames_seen) if self.ages else None
+
     @cache
-    def body(self, b):
-        unit, scale, turn = np.load(self.shapes / f"{self.assets[b - 1]}.npz"), float(self.scales[b - 1]), self.turns[b - 1]
+    def body(self, b, age=None):
+        folder = self.shapes / str(age) if age else self.shapes
+        unit, scale, turn = np.load(folder / f"{self.assets[b - 1]}.npz"), float(self.scales[b - 1]), self.turns[b - 1]
         vertices = unit["vertices"] * scale @ turn.T
         centre = (vertices.max(0) + vertices.min(0)) / 2
         tensors = {"pos": torch.tensor(vertices - centre, dtype=torch.float32, device="cuda"),
@@ -152,8 +157,8 @@ class Correct:
         return sides
 
     @torch.inference_mode()
-    def __call__(self, b, starts, t, clip, mask):
-        mesh, diameter, centre = self.body(b)
+    def __call__(self, b, starts, t, clip, mask, frames_seen):
+        mesh, diameter, centre = self.body(b, self.age(frames_seen))
         radius = diameter / 2
         rgb, xyz, K = frame(clip.frames[t], clip.depth[t], clip.intrinsics)
         to_centre = np.eye(4)

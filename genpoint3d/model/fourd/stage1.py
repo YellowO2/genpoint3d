@@ -175,7 +175,7 @@ def tracked(reference, scene, find, raw_labels, surface, true_poses, refine):
                 unmatched += 1
                 continue
             o.shape = transform(surface[o.body - 1], o.fit)
-            fitted = lambda starts, t, mask, o=o: refine(o.body, [s @ o.fit for s in starts], t, scene.clip, mask) @ np.linalg.inv(o.fit)
+            fitted = lambda starts, t, mask, o=o: refine(o.body, [s @ o.fit for s in starts], t, scene.clip, mask, t - o.anchor + 1) @ np.linalg.inv(o.fit)
             o.run = body_poses(t, T, reference, o.shape, o.motions, scene, start, fitted)
             o.seen = start.sum()
             objects.append(o)
@@ -202,6 +202,11 @@ def owners(objects, poses, points, at):
     return owner
 
 
+def newest(folder):
+    ages = sorted(int(f.name) for f in folder.iterdir() if f.is_dir())
+    return folder / str(ages[-1]) if ages else folder
+
+
 def shape_points(folder, meshes_path, count):
     saved = np.load(meshes_path)
     points = []
@@ -220,7 +225,7 @@ def fitted_clip(job):
     refine = Correct(args.cache / f"{clip.name}.meshes.npz", args.correct, args.shapes / clip.name if args.shapes_by_clip else args.shapes) if "refined" in (args.only or REFERENCES[args.inputs]) else None
     surface = np.load(args.cache / f"{clip.name}.surface.npy").astype(np.float64)
     if args.shapes_by_clip:
-        surface = shape_points(args.shapes / clip.name, args.cache / f"{clip.name}.meshes.npz", surface.shape[1])
+        surface = shape_points(newest(args.shapes / clip.name), args.cache / f"{clip.name}.meshes.npz", surface.shape[1])
     true_poses = np.linalg.inv(clip.world_to_cam[0]) @ np.load(args.cache / f"{clip.name}.poses.npy").astype(np.float64)
     T = len(clip.frames)
     H0, W0 = clip.frames.shape[1:3]
@@ -270,7 +275,7 @@ def main():
     p.add_argument("--finder", type=Path, required=True)
     p.add_argument("--correct", type=Path, help="the trained refiner; none: FoundationPose's released one")
     p.add_argument("--shapes", type=Path, default=COLOURED, help="each asset's mesh with colours: the true ones, or decoded from its cube (decode.py)")
-    p.add_argument("--shapes-by-clip", action="store_true", help="--shapes holds a folder for each clip, as build.py's shapes made from the frames; they also give the points each object owns")
+    p.add_argument("--shapes-by-clip", action="store_true", help="--shapes holds a folder for each clip, as build.py's shapes made from the frames; they also give the points each object owns. A clip folder may hold one folder per number of frames seen (1, 2, 4, ...): correct then draws the shape built from as many frames as the object has been seen in")
     args = p.parse_args()
     for r in args.only or REFERENCES[args.inputs]:
         (args.out / r).mkdir(parents=True, exist_ok=True)
