@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from scipy.ndimage import binary_erosion
 import torch.nn as nn
 import torch.nn.functional as F
 
@@ -333,12 +334,15 @@ def make(args):
         print(c.name, b, c.assets[b], len(cells), "cells,", len(frames), "frames", flush=True)
 
 
-def seen_points(clip, b, frames):
+def seen_points(clip, b, frames, inner=False):
     points = []
     for t in frames:
         depth = np.asarray(clip.depth[t], np.float64)
         H, W = depth.shape
-        v, u = np.nonzero((clip.labels[t][np.arange(H)[:, None] * clip.labels.shape[1] // H, np.arange(W)[None] * clip.labels.shape[2] // W] == b + 1) & (depth > 0))
+        mine = clip.labels[t] == b + 1
+        if inner:
+            mine = binary_erosion(mine)
+        v, u = np.nonzero(mine[np.arange(H)[:, None] * clip.labels.shape[1] // H, np.arange(W)[None] * clip.labels.shape[2] // W] & (depth > 0))
         z = depth[v, u]
         K = clip.K[t]
         cam = np.stack([(u + 0.5 - K[0, 2]) * z / K[0, 0], (v + 0.5 - K[1, 2]) * z / K[1, 1], z, np.ones_like(z)], 1)
@@ -374,7 +378,7 @@ def scoring_clips(data):
 def scored_one(job):
     clip_name, b, frames, decoded, nearest_asset = job
     c = SCORED[clip_name]
-    seen = seen_points(c, b, frames)
+    seen = seen_points(c, b, frames, inner=True)
     true_mesh = np.load(COLOURED / f"{c.assets[b]}.npz")
     size = float(true_mesh["diameter"]) * c.scales[b]
     true = surface(*placed(true_mesh, c, b))
