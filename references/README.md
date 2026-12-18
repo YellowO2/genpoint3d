@@ -483,8 +483,8 @@ Bri3D tab:scene_metrics, 3D-FRONT (newest wide table; CD x100, lower better; F a
 | MIDI-3D | 2.14 | 2.81 | 92.20 | 89.57 | 0.624 | one network, attention across objects | image + masks | Apache-2.0 weights, no training code |
 | SceneGen | 6.11 | 7.07 | 87.72 | 87.73 | 0.538 | one network, one pass | image + masks | MIT |
 | PartCrafter | 7.05 | - | 85.66 | - | - | one network, parts as objects | image | MIT |
-| Gen3DSR | 8.21 | 17.18 | 79.07 | 60.41 | 0.446 | chain | image | open |
-| DepR | 9.07 | 18.81 | 78.91 | 56.15 | 0.394 | chain, depth-guided | image | |
+| Gen3DSR | 8.21 | 17.18 | 79.07 | 60.41 | 0.446 | chain | image | not checked |
+| DepR | 9.07 | 18.81 | 78.91 | 56.15 | 0.394 | chain, depth-guided | image | not checked |
 
 DistScene tab:indoor_geometry, 3D-FRONT (adds 3D-Fixer and TRELLIS.2): CD-S / F-S / CD-O / F-O / IoU: DistScene 0.088 / 71.59 / 0.153 / 51.64 / 0.369; 3D-Fixer 0.130 / 65.08 / 0.170 / 48.10 / 0.353; SAM 3D 0.149 / 59.79 / 0.161 / 49.72 / 0.210; TRELLIS.2 0.144 / 54.19 / 0.248 / 31.07 / 0.147; SceneGen 0.150 / 51.40 / 0.190 / 40.88 / 0.122; MIDI 0.155 / 53.46 / 0.216 / 36.26 / 0.164; Gen3DSR 0.380 / 26.45 / 0.261 / 28.73 / 0.071. DistScene (2610.06960) is one TRELLIS.2 + LoRA model that makes the room and all objects in one frame, then refines each object; it outputs the floor and walls too; project page only.
 
