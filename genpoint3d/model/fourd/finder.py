@@ -1,4 +1,4 @@
-# object masks box: object queries read Pi4's motion-decoder features and give one mask per object, in place of a given mask
+# find box: object queries read Pi4's motion-decoder features (the 384 pass the flows come from) and give one mask per object
 import argparse
 from pathlib import Path
 
@@ -8,45 +8,20 @@ import torch.nn.functional as F
 from scipy.optimize import linear_sum_assignment
 from torch import nn
 
-GRID = 32
 OUT = 96
 QUERIES = 24
 WIDTH = 256
 LAYERS = 3
 MEAN = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)
 STD = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1)
-VAL = Path.home() / "scratch/cache/kubric_frames384"
-
-
-def pi4_features(model, rgb):
-    from pi4.models.layers import patch_positions
-    video = torch.from_numpy(np.asarray(rgb)).permute(0, 3, 1, 2).float().div(255)
-    video = F.interpolate(video, size=(GRID * 16, GRID * 16), mode="bicubic", align_corners=False, antialias=True).clamp(0, 1)
-    video = ((video - MEAN) / STD).cuda()
-    frames = len(video)
-    positions = patch_positions(frames, GRID, GRID, video.device)
-    with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
-        tokens = model.encoder(video)
-        geometry, initial = model.geometry_decoder(tokens, positions, 1, frames)
-        motion = model.motion_decoder(initial, geometry, positions, 1, frames)
-    return motion[:, 5:].float().reshape(frames, GRID, GRID, -1).half().cpu().numpy()
-
-
-def cache(names, folder):
-    from pi4 import Pi4
-    model = Pi4.from_pretrained("yyfz233/Pi4").cuda().eval()
-    for name in names:
-        out = folder / f"{name}.pi4motion.npy"
-        if not out.exists():
-            np.save(out, pi4_features(model, np.load(folder / f"{name}.npy", mmap_mode="r")))
-        print(name, flush=True)
 
 
 class Finder(nn.Module):
-    def __init__(self, channels):
+    def __init__(self, channels, grid):
         super().__init__()
+        self.grid = grid
         self.project = nn.Linear(channels, WIDTH)
-        self.position = nn.Parameter(torch.randn(GRID * GRID, WIDTH) * 0.02)
+        self.position = nn.Parameter(torch.randn(grid * grid, WIDTH) * 0.02)
         self.image = nn.Sequential(nn.Conv2d(3, 64, 3, padding=1), nn.GELU(), nn.Conv2d(64, WIDTH, 3, padding=1))
         self.pixel = nn.Sequential(nn.Conv2d(WIDTH, WIDTH, 3, padding=1), nn.GELU(), nn.Conv2d(WIDTH, WIDTH, 1))
         self.queries = nn.Parameter(torch.randn(QUERIES, WIDTH) * 0.02)
@@ -57,7 +32,7 @@ class Finder(nn.Module):
 
     def forward(self, features, rgb):
         tokens = self.project(features.flatten(1, 2)) + self.position
-        grid = tokens.transpose(1, 2).reshape(len(tokens), WIDTH, GRID, GRID)
+        grid = tokens.transpose(1, 2).reshape(len(tokens), WIDTH, self.grid, self.grid)
         pixels = self.pixel(F.interpolate(grid, size=(OUT, OUT), mode="bilinear", align_corners=False) + self.image(rgb))
         query = self.queries.expand(len(tokens), -1, -1)
         out = []
@@ -100,7 +75,7 @@ def matched_loss(is_object, masks, target):
 def loaded(folder, names):
     features, rgb, labels = [], [], []
     for name in names:
-        features.append(np.load(folder / f"{name}.pi4motion.npy", mmap_mode="r"))
+        features.append(np.load(folder / f"{name}.pi4motion384.npy", mmap_mode="r"))
         rgb.append(small_rgb(np.load(folder / f"{name}.npy", mmap_mode="r")))
         labels.append(np.load(folder / f"{name}.labels.npy"))
     return features, torch.cat(rgb), np.concatenate(labels)
@@ -121,7 +96,7 @@ def found(model, features, rgb):
 
 def saved_found(folder, names, model_path):
     features, rgb, _ = loaded(folder, names)
-    model = Finder(features[0].shape[-1]).cuda()
+    model = Finder(features[0].shape[-1], features[0].shape[1]).cuda()
     model.load_state_dict(torch.load(model_path))
     model.eval()
     for i, name in enumerate(names):
@@ -148,11 +123,11 @@ def found_share(segments, labels):
 
 
 def train(train_names, val_names, steps, out):
-    from genpoint3d.model.fourd.data import MOVI
+    from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI
     features, rgb, labels = loaded(MOVI, train_names)
     goal = targets(labels)
-    val_features, val_rgb, val_labels = loaded(VAL, val_names)
-    model = Finder(features[0].shape[-1]).cuda()
+    val_features, val_rgb, val_labels = loaded(KUBRIC_VAL, val_names)
+    model = Finder(features[0].shape[-1], features[0].shape[1]).cuda()
     optimizer = torch.optim.AdamW(model.parameters(), 1e-4, weight_decay=0.05)
     for step in range(steps + 1):
         batch = torch.randint(len(rgb), (16,))
@@ -170,19 +145,13 @@ def train(train_names, val_names, steps, out):
 
 
 def main():
-    from genpoint3d.model.fourd.data import MOVI, movi_clips
+    from genpoint3d.model.fourd.data import movi_clips
     p = argparse.ArgumentParser()
-    p.add_argument("action", choices=("cache", "train"))
-    p.add_argument("--clips", type=int, default=200)
+    p.add_argument("--clips", type=int, default=300)
     p.add_argument("--steps", type=int, default=4000)
-    p.add_argument("--out", type=Path)
+    p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
-    val = [f"{i:06d}" for i in range(10)]
-    if args.action == "cache":
-        cache(val, VAL)
-        cache(movi_clips()[: args.clips], MOVI)
-    else:
-        train(movi_clips()[: args.clips], val, args.steps, args.out)
+    train(movi_clips()[: args.clips], [f"{i:06d}" for i in range(10)], args.steps, args.out)
 
 
 if __name__ == "__main__":

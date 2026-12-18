@@ -4,6 +4,7 @@ import torch
 from genpoint3d.model.tracker.data import SCRATCH, cell_xyz, image_projection, source
 
 MOVI = SCRATCH / "cache" / "movi_f384"
+KUBRIC_VAL = SCRATCH / "cache" / "kubric_frames384"
 
 
 def movi_clips():

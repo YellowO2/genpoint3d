@@ -1,6 +1,7 @@
 # stage 1 and its ceilings: Pi4's flow from a keyframe and ICP to the mesh fix each body's pose, constant speed when too few points
 import argparse
 import json
+from functools import cache
 from itertools import permutations, product
 from multiprocessing import Pool
 from pathlib import Path
@@ -16,7 +17,7 @@ from genpoint3d.data.clips import keep_settings, load, split, stream
 from genpoint3d.evaluate.score import score, transform
 from genpoint3d.external.pi4.score_on_harness import padded, pi4_size
 from genpoint3d.model.fourd.finder import saved_found
-from genpoint3d.model.fourd.flows import SavedFlows, measured_flows
+from genpoint3d.model.fourd.flows import SavedFlows, saved_pi4
 from genpoint3d.model.fourd.parts import KEEP, FrameFeatures, Memory, sampled
 from genpoint3d.week14.train.tools.kabsch import kabsch
 
@@ -393,14 +394,9 @@ def owners(objects, poses, points, at):
 
 
 def flows_made(args, paths):
-    model = None
+    model_of = cache(lambda: Pi4.from_pretrained("yyfz233/Pi4").cuda())
     for clip, truth in stream(paths, args.inputs, "tracking"):
-        saved = args.cache / f"{clip.name}.flows{args.max_size}all.npz"
-        if not saved.exists():
-            model = model or Pi4.from_pretrained("yyfz233/Pi4").cuda()
-            flows, motion = measured_flows(model, clip.frames, range(len(clip.frames)), args.max_size)
-            np.save(args.cache / f"{clip.name}.pi4motion{args.max_size}.npy", motion)
-            np.savez(saved, **flows)
+        saved_pi4(model_of, lambda: clip.frames, args.cache, clip.name, args.max_size)
 
 
 def fitted_clip(job):

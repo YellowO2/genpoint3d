@@ -1,6 +1,7 @@
 # Pi4's track head: the measured flow from every frame to every other frame
 import argparse
 import time
+from functools import cache
 
 import numpy as np
 import torch
@@ -8,7 +9,7 @@ from PIL import Image
 from pi4 import Pi4
 
 from genpoint3d.external.pi4.score_on_harness import pi4_flows, pi4_motion, pi4_size
-from genpoint3d.model.fourd.data import MOVI, movi_clips
+from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI, movi_clips
 
 
 def pi4_input(frames, max_size):
@@ -52,27 +53,34 @@ def written(path, write):
     unfinished.rename(path)
 
 
+def saved_pi4(model_of, frames_of, folder, name, max_size):
+    flows_path = folder / f"{name}.flows{max_size}all.npz"
+    motion_path = folder / f"{name}.pi4motion{max_size}.npy"
+    if flows_path.exists() and motion_path.exists():
+        return False
+    frames = frames_of()
+    if flows_path.exists():
+        images = pi4_input(frames, max_size)
+        with torch.inference_mode():
+            motion = motion_saved(pi4_motion(model_of(), images), images)
+    else:
+        flows, motion = measured_flows(model_of(), frames, range(len(frames)), max_size)
+        written(flows_path, lambda f: np.savez(f, **flows))
+    written(motion_path, lambda f: np.save(f, motion))
+    return True
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--max-size", type=int, default=384)
+    p.add_argument("--val", action="store_true")
     args = p.parse_args()
-    model = Pi4.from_pretrained("yyfz233/Pi4").cuda()
-    for name in movi_clips():
-        saved = MOVI / f"{name}.flows{args.max_size}all.npz"
-        motion_path = MOVI / f"{name}.pi4motion{args.max_size}.npy"
-        if motion_path.exists():
-            continue
+    model_of = cache(lambda: Pi4.from_pretrained("yyfz233/Pi4").cuda())
+    folder, names = (KUBRIC_VAL, [f"{i:06d}" for i in range(10)]) if args.val else (MOVI, movi_clips())
+    for name in names:
         start = time.time()
-        frames = np.load(MOVI / f"{name}.npy")
-        if saved.exists():
-            images = pi4_input(frames, args.max_size)
-            with torch.inference_mode():
-                motion = motion_saved(pi4_motion(model, images), images)
-        else:
-            flows, motion = measured_flows(model, frames, range(len(frames)), args.max_size)
-            written(saved, lambda f: np.savez(f, **flows))
-        written(motion_path, lambda f: np.save(f, motion))
-        print(name, f"{time.time() - start:.1f}s", flush=True)
+        if saved_pi4(model_of, lambda: np.load(folder / f"{name}.npy"), folder, name, args.max_size):
+            print(name, f"{time.time() - start:.1f}s", flush=True)
 
 
 if __name__ == "__main__":
