@@ -1,4 +1,4 @@
-# find box: each frame, object queries read Pi4's motion-decoder features, the raw flow from the last frame and where each tracked object should be; one mask per tracked object, and one per new object
+# find box: each frame, object queries read Pi4's motion-decoder features, the raw flow from the last frame and where each tracked object should be; one mask per tracked object, and one per new object (Mask2Former's panoptic merge: a mask kept only if it keeps half its pixels)
 import argparse
 from pathlib import Path
 
@@ -17,6 +17,7 @@ WIDTH = 256
 LAYERS = 3
 DROPPED = 0.3
 SHIFT = 4
+OVERLAP = 0.5
 MEAN = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)
 STD = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1)
 
@@ -154,10 +155,14 @@ def found(model, features, rgb, flow, expected):
     expected = expected.to(device)
     with torch.no_grad():
         is_object, masks = model(features.to(device).float(), rgb.to(device), flow.to(device).float(), expected)[-1]
-    keep = (is_object.sigmoid() > 0.5) & torch.cat([torch.ones(len(expected), QUERIES, dtype=torch.bool, device=device), expected.sum((2, 3)) > 0], 1)
-    scores = torch.where(keep[..., None, None], masks.sigmoid(), torch.zeros_like(masks))
-    best = scores.max(1)
-    return torch.where(best.values > 0.5, best.indices + 1, 0).cpu().numpy()
+    score = is_object.sigmoid()
+    prob = masks.sigmoid()
+    keep = (score > 0.5) & torch.cat([torch.ones(len(expected), QUERIES, dtype=torch.bool, device=device), expected.sum((2, 3)) > 0], 1)
+    top = torch.where(keep[..., None, None], prob * score[..., None, None], torch.zeros_like(prob)).argmax(1, keepdim=True)
+    own = (top == torch.arange(prob.shape[1], device=device)[None, :, None, None]) & (prob >= 0.5) & keep[..., None, None]
+    whole = (prob >= 0.5).sum((2, 3))
+    kept = own & (own.sum((2, 3)) >= OVERLAP * whole).logical_and(whole > 0)[..., None, None]
+    return (kept * torch.arange(1, prob.shape[1] + 1, device=device)[None, :, None, None]).amax(1).cpu().numpy()
 
 
 class Find:
