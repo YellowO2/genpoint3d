@@ -40,7 +40,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <h1>Pi4, DA3, Depth Pro 2 and our plan <small>(one video of 24 frames at 384×384)</small></h1>
 <h2>Our plan, before and after <small>left: before, a pipeline (track pixels, lift, fit a pose, shape apart); right: after, one state per object, predict then correct every frame</small></h2>
 <div id="sbs" style="display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start">
-<svg viewBox="0 0 1500 800" role="img" aria-label="Our plan: Pi4 up to the lift to 3D, with its motion decoder and track head trained by us. Our object fit takes each object's mask and fits one rigid move per frame to its visible points, giving each object's moves and every point's 3D path. Below, each object's mask picks its tokens from the motion decoder; they update one object code per object every frame, and a frozen shape decoder, TRELLIS.2's (picked), turns it into the full shape, back included, compared with the true full mesh from Kubric.">
+<svg viewBox="0 0 1500 800" role="img" aria-label="Our plan: Pi4 up to the lift to 3D, with its motion decoder and track head trained by us. Our object fit takes each object's mask and fits one rigid move per frame to its visible points, giving each object's moves and every point's 3D path. Below, each object's mask picks its tokens from the motion decoder; they update one object code per object every frame, and frozen shape and colour decoders, TRELLIS.2's (picked), turn it into the full shape with its colours, back included, compared with the true full mesh from Kubric.">
 <path class="dm" d="M205 28 H1232 V275 H375 V542 H205 Z"/>
 <text x="215" y="50" class="t" style="font-size:15px">depth model: the same job as DA3 and Depth Pro 2 below</text>
 <path class="fm" d="M392 330 H1005 V548 H392 Z"/>
@@ -175,7 +175,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="870" y="738" text-anchor="middle" class="s">one per object</text>
 <line class="a" x1="910" y1="650" x2="958" y2="650" marker-end="url(#ar)"/>
 <rect class="b" x="960" y="610" width="190" height="80" rx="8"/>
-<text x="1055" y="640" text-anchor="middle" class="t">shape decoder, frozen</text>
+<text x="1055" y="640" text-anchor="middle" class="t">shape + colour decoders, frozen</text>
 <text x="1055" y="662" text-anchor="middle" class="s">TRELLIS.2's (picked)</text>
 <text x="1055" y="710" text-anchor="middle" class="s">compared with the true</text>
 <text x="1055" y="726" text-anchor="middle" class="s">full mesh (Kubric)</text>
@@ -454,7 +454,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 </figure>
 <h2>4. Our plan <small>(Pi4 to see and to measure flow; one state per object, predict then correct every frame by the flow; ours in yellow)</small></h2>
 <figure id="plan">
-<svg viewBox="0 0 1500 780" role="img" aria-label="Our plan: Pi4 to see, its motion decoder trained by us. Each object has one state, started from its mask, holding its shape code, pose and motion. Every frame a predict step guesses where each object goes next from its state alone (later physics), then a correct step compares the flow the guess implies with the flow Pi4's track head measures from frame t−1 to t, using Pi4's depth, camera and scale, and fixes the guess. From the state, the frozen TRELLIS.2 decoder gives the full shape, back included; the pose, put in the world with Pi4's camera, gives each object's pose per frame; any point of the shape moved by the pose gives point tracks, hidden ones too.">
+<svg viewBox="0 0 1500 780" role="img" aria-label="Our plan: Pi4 to see, its motion decoder trained by us. Each object has one state, started from its mask, holding its shape and colour codes, pose and motion. Every frame a predict step guesses where each object goes next from its state alone (later physics), then a correct step fixes the guess with the flow Pi4's track head measures from the last keyframe to t, using Pi4's depth, camera and scale, then draws the object at the guess and compares it with the image; only if it looks wrong does it re-guess. From the state, the frozen TRELLIS.2 decoders give the full shape with its colours, back included; the pose, put in the world with Pi4's camera, gives each object's pose per frame; any point of the shape moved by the pose gives point tracks, hidden ones too.">
 <path class="dm" d="M205 28 H1232 V275 H375 V542 H205 Z"/>
 <text x="215" y="50" class="t" style="font-size:15px">depth model: the same job as DA3 and Depth Pro 2 below</text>
 <path class="fm" d="M392 330 H676 V548 H392 Z"/>
@@ -537,14 +537,14 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="689" y="416" text-anchor="middle" class="s">features</text>
 <rect class="h" x="720" y="405" width="150" height="70" rx="8"/>
 <text x="795" y="432" text-anchor="middle" class="t ht">correct</text>
-<text x="795" y="452" text-anchor="middle" class="ht" style="font-size:13px">guess's flow vs seen,</text>
-<text x="795" y="467" text-anchor="middle" class="ht" style="font-size:13px">fix the guess</text>
+<text x="795" y="452" text-anchor="middle" class="ht" style="font-size:13px">flow fixes the guess;</text>
+<text x="795" y="467" text-anchor="middle" class="ht" style="font-size:13px">looks wrong: re-guess</text>
 <line class="a" x1="870" y1="440" x2="928" y2="440" marker-end="url(#ar)"/>
 <rect class="h" x="930" y="390" width="140" height="100" rx="8"/>
 <rect class="tok" x="955" y="402" width="40" height="11" rx="2"/><rect class="tok" x="955" y="417" width="40" height="11" rx="2"/><rect class="tok" x="955" y="432" width="40" height="11" rx="2"/><rect class="tok" x="955" y="447" width="40" height="11" rx="2"/><rect class="tok" x="955" y="462" width="40" height="11" rx="2"/>
 <g class="fr"><rect x="1012" y="410" width="22" height="22"/><rect x="1030" y="440" width="22" height="22" transform="rotate(20 1041 451)"/></g>
 <text x="1000" y="512" text-anchor="middle" class="t">object state</text>
-<text x="1000" y="530" text-anchor="middle" class="s">shape code + pose + motion,</text>
+<text x="1000" y="530" text-anchor="middle" class="s">shape, colour + pose + motion,</text>
 <text x="1000" y="546" text-anchor="middle" class="s">one per object</text>
 <text x="1000" y="360" text-anchor="middle" class="s">object masks</text>
 <line class="a" x1="1000" y1="368" x2="1000" y2="388" marker-end="url(#ar)"/>
@@ -559,11 +559,13 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="740" y="662" text-anchor="start" class="s">every frame: predict, then correct</text>
 <line class="a" x1="1070" y1="420" x2="1118" y2="420" marker-end="url(#ar)"/>
 <rect class="b" x="1120" y="385" width="190" height="70" rx="8"/>
-<text x="1215" y="413" text-anchor="middle" class="t">shape decoder, frozen</text>
-<text x="1215" y="435" text-anchor="middle" class="s">TRELLIS.2's</text>
+<text x="1215" y="413" text-anchor="middle" class="t">shape + colour decoders</text>
+<text x="1215" y="435" text-anchor="middle" class="s">frozen, TRELLIS.2's</text>
 <line class="a" x1="1310" y1="420" x2="1348" y2="420" marker-end="url(#ar)"/>
+<path class="a" d="M1215 385 V372 H810 V403" marker-end="url(#ar)"/>
+<text x="1110" y="366" text-anchor="start" class="s">drawn object, vs the image</text>
 <g class="fr"><path d="M1352 397 L1392 377 L1432 397 L1432 442 L1392 462 L1352 442 Z"/><path d="M1352 397 L1392 417 L1432 397 M1392 417 V462"/></g>
-<text x="1392" y="486" text-anchor="middle" class="t">full shape</text>
+<text x="1392" y="486" text-anchor="middle" class="t">full shape + colour</text>
 <text x="1392" y="504" text-anchor="middle" class="s">back included;</text>
 <text x="1392" y="520" text-anchor="middle" class="s">against the true mesh</text>
 <path class="a" d="M1070 470 H1100 V590 H1118" marker-end="url(#ar)"/>
@@ -637,15 +639,15 @@ const STATE = (on, a, b) => [930, 390, on, [[1000, 512, "object state", 1], [100
 const SHAPE = (on, a, b) => [1120, 385, on, [[1215, 413, a, 1], [1215, 435, b]]];
 const STAGES = [
   [CORRECT(1, "fit the pose to the", "flow (math)"), PREDICT(0, "same speed", "as before"), STATE(1, "pose + motion,", "one per object"), SHAPE(0, "the true mesh", "given (Kubric)")],
-  [CORRECT(1, "learned: guess's flow", "vs seen, fix the guess"), PREDICT(0, "same speed", "as before"), STATE(0, "pose + motion,", "one per object"), SHAPE(0, "the true mesh", "given (Kubric)")],
-  [CORRECT(0, "learned: guess's flow", "vs seen, fix the guess"), PREDICT(0, "same speed", "as before"), STATE(1, "+ shape code,", "one per object"), SHAPE(1, "shape decoder, frozen", "TRELLIS.2's")],
-  [CORRECT(0, "learned: guess's flow", "vs seen, fix the guess"), PREDICT(1, "learned: where it", "goes next (later: physics)"), STATE(0, "shape code + pose", "+ motion, one per object"), SHAPE(0, "shape decoder, frozen", "TRELLIS.2's")],
+  [CORRECT(1, "+ draw it, vs image;", "looks wrong: re-guess"), PREDICT(0, "same speed", "as before"), STATE(0, "pose + motion,", "one per object"), SHAPE(1, "the true mesh", "+ its colours (Kubric)")],
+  [CORRECT(0, "flow fixes the guess;", "looks wrong: re-guess"), PREDICT(0, "same speed", "as before"), STATE(1, "+ shape, colour codes,", "one per object"), SHAPE(1, "shape + colour decoders", "frozen, TRELLIS.2's")],
+  [CORRECT(0, "flow fixes the guess;", "looks wrong: re-guess"), PREDICT(1, "learned: where it", "goes next (later: physics)"), STATE(0, "shape, colour + pose", "+ motion, one per object"), SHAPE(0, "shape + colour decoders", "frozen, TRELLIS.2's")],
 ];
 STAGES.forEach((edits, k) => {
   const svg = plan.cloneNode(true);
   for (const e of edits) box(svg, ...e);
   if (k < 2) svg.querySelectorAll('rect.tok[x="955"]').forEach(r => r.remove());
-  if (k === 0) { svg.querySelector('line[x1="660"][y1="425"]').remove(); svg.querySelector('text[x="689"][y="416"]').remove(); }
+  if (k === 0) { svg.querySelector('line[x1="660"][y1="425"]').remove(); svg.querySelector('text[x="689"][y="416"]').remove(); svg.querySelector('path[d="M1215 385 V372 H810 V403"]').remove(); svg.querySelector('text[x="1110"][y="366"]').remove(); }
   if (k === 0) for (const [x, y] of [[598, 364], [530, 568]]) {
     const tag = svg.querySelector(`rect.tag[x="${x}"][y="${y}"]`);
     tag.nextElementSibling.remove(); tag.remove();
@@ -653,7 +655,7 @@ STAGES.forEach((edits, k) => {
   document.getElementById(`stage${k + 1}`).appendChild(svg);
 });
 
-const LABELS = [["1", "flow fixes the pose", "nothing trained; the true mesh given; check: tracking score on Kubric val, hidden points too"],["2", "learned correct", "check: beats stage 1"],["3", "its own shape", "check: shape against the true mesh, and tracking holds"],["4", "learned predict, later physics", "check: forecasting score, the last 25% held back"]];
+const LABELS = [["1", "flow fixes the pose", "nothing trained; the true mesh given; check: tracking score on Kubric val, hidden points too"],["2", "re-guess when it looks wrong", "check: beats stage 1"],["3", "its own shape and colours", "check: shape against the true mesh, and tracking holds"],["4", "learned predict, later physics", "check: forecasting score, the last 25% held back"]];
 let step = 0;
 function show(k) {
   step = Math.max(0, Math.min(3, k));

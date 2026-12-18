@@ -21,7 +21,7 @@ MIN_POINTS = 16
 STRIDE = 2
 VISIBLE = 0.5
 DEPTH_SLACK = 1.03
-REFERENCES = {"true": ("anchor", "keyframe", "multistart", "multistart_oracle", "learned", "true_start", "true_seen", "true_bridged"), "estimated": ("anchor",)}
+REFERENCES = {"true": ("anchor", "keyframe", "multistart", "multistart_oracle", "learned", "checked", "true_start", "true_seen", "true_bridged"), "estimated": ("anchor",)}
 ICP_STEPS = 10
 OUTLIER = 3.0
 REANCHOR_DEG = 30
@@ -30,6 +30,10 @@ MULTISTART = ("multistart", "multistart_oracle", "learned")
 CUBE_TURNS = [np.array(m) for m in {tuple(map(tuple, np.diag(signs) @ np.eye(3)[list(order)]))
               for order in permutations(range(3)) for signs in product((1, -1), repeat=3)}
               if np.linalg.det(np.array(m)) > 0]
+TURNS = list(Rotation.random(255, random_state=0).as_matrix())
+LOOKS_RIGHT = (0.058, 0.409, 0.557, 0.2)
+COLOUR_WEIGHT = 0.03
+CLEARLY_BETTER = 0.1
 
 
 def lift(xy, t, clip):
@@ -81,13 +85,13 @@ def fitted_to_shape(shape, seen, guess):
     return fitted_many(shape, seen, [guess])[0]
 
 
-def fitted_many(shape, seen, starts):
-    tree = cKDTree(shape)
+def fitted_many(shape, seen, starts, colour=None):
+    tree = cKDTree(shape if colour is None else np.concatenate([shape, colour[0]], 1))
     poses = np.stack(starts)
     for _ in range(ICP_STEPS):
         inverse = np.linalg.inv(poses)
         local = np.einsum("sij,nj->sni", inverse[:, :3, :3], seen) + inverse[:, None, :3, 3]
-        distance, nearest = tree.query(local)
+        distance, nearest = tree.query(local if colour is None else np.concatenate([local, np.broadcast_to(colour[1], local.shape)], 2))
         close = distance <= OUTLIER * np.maximum(np.median(distance, 1, keepdims=True), 1e-3)
         R, ms, md, _ = kabsch(torch.from_numpy(close.astype(np.float64)), torch.from_numpy(shape[nearest]), torch.from_numpy(seen))
         poses = np.tile(np.eye(4), (len(poses), 1, 1))
@@ -127,7 +131,7 @@ def pair_gap(pose, pairs):
 
 
 def fit_features(fits, shape, seen, key_pairs, last_pairs, key_guess, view):
-    K, world_to_cam, depth, inside_body = view
+    K, world_to_cam, depth, inside_body, _ = view
     radius = np.linalg.norm(shape - shape.mean(0), axis=1).max()
     last = last_pairs[2]
     rows = []
@@ -154,7 +158,56 @@ def fit_features(fits, shape, seen, key_pairs, last_pairs, key_guess, view):
 
 def view_of(clip, labels, body, t):
     H, W = clip.depth.shape[1:]
-    return clip.intrinsics, clip.world_to_cam[t], clip.depth[t], lambda px: labels[t][px[:, 1] * labels.shape[1] // H, px[:, 0] * labels.shape[2] // W] == body
+    return (clip.intrinsics, clip.world_to_cam[t], clip.depth[t],
+            lambda px: labels[t][px[:, 1] * labels.shape[1] // H, px[:, 0] * labels.shape[2] // W] == body, clip.frames[t])
+
+
+def looks(fits, shape, colours, seen, view):
+    K, world_to_cam, depth, inside_body, frame = view
+    radius = np.linalg.norm(shape - shape.mean(0), axis=1).max()
+    tree = cKDTree(shape)
+    rows = []
+    for fit in fits:
+        inverse = np.linalg.inv(fit)
+        gap = tree.query(seen @ inverse[:3, :3].T + inverse[:3, 3])[0] / radius
+        cam = transform(transform(shape, fit), world_to_cam)
+        xy = cam[:, :2] / cam[:, 2:] * K[[0, 1], [0, 1]] + K[:2, 2]
+        H, W = depth.shape
+        shown = (cam[:, 2] > 0) & (xy >= 0).all(1) & (xy < [W, H]).all(1)
+        px = xy[shown].astype(int)
+        z, measured = cam[shown, 2], depth[px[:, 1], px[:, 0]]
+        front = z < measured * (1 - FREE_SPACE_SLACK)
+        visible = z <= measured * (1 + FREE_SPACE_SLACK)
+        on_body = visible.copy()
+        on_body[visible] = inside_body(px[visible])
+        drawn = colours[shown][on_body].astype(np.float64)
+        pixels = frame[px[on_body, 1], px[on_body, 0]].astype(np.float64)
+        drawn, pixels = drawn - drawn.mean(0), pixels - pixels.mean(0)
+        agree = (drawn * pixels).sum() / np.sqrt((drawn ** 2).sum() * (pixels ** 2).sum() + 1e-9) if on_body.sum() >= MIN_POINTS else -1.0
+        rows.append((np.percentile(gap, 90), front.mean() if len(z) else 0.0,
+                     1 - on_body.sum() / visible.sum() if visible.any() else 0.0, agree))
+    return np.array(rows)
+
+
+def standardised(rgb):
+    rgb = rgb.astype(np.float64)
+    return (rgb - rgb.mean(0)) / (rgb.std(0) + 1e-6)
+
+
+def seen_colours(seen, view):
+    K, world_to_cam, depth, _, frame = view
+    cam = transform(seen, world_to_cam)
+    xy = (cam[:, :2] / cam[:, 2:] * K[[0, 1], [0, 1]] + K[:2, 2]).astype(int)
+    return frame[np.clip(xy[:, 1], 0, depth.shape[0] - 1), np.clip(xy[:, 0], 0, depth.shape[1] - 1)]
+
+
+def looks_right(marks):
+    return (marks[:, 0] < LOOKS_RIGHT[0]) & (marks[:, 1] < LOOKS_RIGHT[1]) & (marks[:, 2] < LOOKS_RIGHT[2]) & (marks[:, 3] >= LOOKS_RIGHT[3])
+
+
+def best_looking(marks):
+    better = looks_right(marks) & (marks[:, 3] > marks[0, 3] + CLEARLY_BETTER)
+    return int(np.argmax(np.where(better, marks[:, 3], -2.0))) if better.any() else 0
 
 
 def load_picker(path):
@@ -199,7 +252,7 @@ def coasted(motions, seen, anchor, T):
     return poses
 
 
-def body_poses(anchor, T, reference, pairs, shape, motions, match, view=None, picker=None, log=None):
+def body_poses(anchor, T, reference, pairs, shape, motions, match, view=None, picker=None, log=None, colours=None):
     if reference in ("true_seen", "true_bridged"):
         seen = {t: len(pairs[t][2]) >= MIN_POINTS for t in range(anchor + 1, T)}
         poses = (coasted if reference == "true_seen" else bridged)(motions, seen, anchor, T)
@@ -224,6 +277,18 @@ def body_poses(anchor, T, reference, pairs, shape, motions, match, view=None, pi
                 if log is not None:
                     log.append((t, features, errors))
                 guess = fits[picked(reference, features, errors, picker)]
+            elif reference == "checked":
+                fit = fitted_to_shape(shape, seen, guess)
+                tracked = fit_error(fit, motions[t], shape)
+                marks = looks([fit], shape, colours, seen, view(t))
+                reachable = tracked
+                if not looks_right(marks)[0]:
+                    fits = [fit, *fitted_many(shape, seen, turned_about(shape, fit, TURNS))]
+                    fit = fits[best_looking(looks(fits, shape, colours, seen, view(t)))]
+                    reachable = min(fit_error(f, motions[t], shape) for f in fits)
+                if log is not None:
+                    log.append((t, marks[0], tracked, fit_error(fit, motions[t], shape), reachable, fit_error(fitted_to_shape(shape, seen, motions[t]), motions[t], shape), len(seen)))
+                guess = fit
             else:
                 guess = fitted_to_shape(shape, seen, motions[t] if reference == "true_start" else guess)
         poses[t] = guess
@@ -263,13 +328,16 @@ def fitted_clip(job):
     flows = SavedFlows(args.cache / f"{clip.name}.flows{args.max_size}all.npz")
     pairs = {b: body_pairs(b, anchors[b], T, flows, labels, clip, W0 / W) for b in bodies}
     starts = transform(clip.query_xyz, np.linalg.inv(clip.world_to_cam[0]))
+    colours = np.load(args.cache / f"{clip.name}.surface_rgb.npy") if "checked" in (args.only or ()) else None
     shapes = {b: transform(surface[b - 1], true_poses[b - 1, anchors[b]]) if b > 0 else None for b in bodies}
     motions = {b: true_poses[b - 1] @ np.linalg.inv(true_poses[b - 1, anchors[b]]) if b > 0 else np.broadcast_to(np.eye(4), (T, 4, 4)) for b in bodies}
     lines = []
     for r in args.only or REFERENCES[args.inputs]:
+        log = []
         poses = {b: body_poses(anchors[b], T, r, pairs[b], shapes[b], motions[b],
                                lambda a, t, b=b: matches(b, a, t, *flows[(a, t)], labels, clip, W0 / W),
-                               lambda t, b=b: view_of(clip, raw_labels, b, t), picker) for b in bodies}
+                               lambda t, b=b: view_of(clip, raw_labels, b, t), picker, log if r == "checked" else None,
+                               colours=colours[b - 1] if colours is not None and b > 0 else None) for b in bodies}
         world = np.empty((T, len(body), 3))
         for b in bodies:
             n = body == b
@@ -286,6 +354,8 @@ def fitted_clip(job):
         s = score(pred, vis, clip.world_to_cam, truth, args.inputs, False)
         np.savez(args.out / r / f"{clip.name}.npz", tracks=pred, visible=vis, poses=np.stack([poses[b] for b in bodies]), bodies=bodies)
         (args.out / r / f"{clip.name}.json").write_text(json.dumps(s))
+        if log:
+            np.save(args.out / r / f"{clip.name}.log.npy", np.array([(t, *m, *rest) for t, m, *rest in log]))
         lines.append(f"{clip.name} {r} {({k: round(v, 3) for k, v in s.items() if not k.endswith('_n')})}")
     return lines
 
