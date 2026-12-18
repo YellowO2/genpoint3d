@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Why stage 2 tries many turns</title>
+<style>
+  body { font-family: -apple-system, system-ui, sans-serif; background: #fafaf7; color: #222; margin: 24px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p.lead { margin: 0 0 16px; color: #555; }
+  .row { display: flex; gap: 18px; flex-wrap: wrap; }
+  .panel { background: #fff; border: 1px solid #ddd; border-radius: 10px; padding: 10px; width: 320px; }
+  .panel h2 { font-size: 15px; margin: 2px 0 6px; }
+  .note { font-size: 13px; min-height: 36px; color: #444; }
+  canvas { display: block; }
+  .bar { margin: 14px 0; display: flex; gap: 10px; align-items: center; }
+  button { font-size: 14px; padding: 5px 12px; border-radius: 6px; border: 1px solid #bbb; background: #fff; cursor: pointer; }
+  .key { font-size: 13px; color: #555; }
+  .key span { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin: 0 4px 0 12px; }
+</style>
+</head>
+<body>
+<h1>A cup spinning on a table, seen from above. The camera is at the bottom.</h1>
+<p class="lead">The cup is plain, so only its handle shows how far it has turned. The handle hides when it swings to the back.<br>On our 10 val clips, moving points: seen 88% → 91%, hidden 67% → 75%.</p>
+<div class="bar">
+  <button id="play">Pause</button>
+  <button id="restart">Restart</button>
+  <span class="key"><span style="background:#2b7a3d"></span>real handle<span style="background:#c0392b"></span>our guess<span style="background:#bbb"></span>turns we try</span>
+</div>
+<div class="row">
+  <div class="panel"><h2>What really happens</h2><canvas id="truth" width="300" height="300"></canvas><div class="note" id="n0"></div></div>
+  <div class="panel"><h2>Old: only nudges its last guess</h2><canvas id="old" width="300" height="300"></canvas><div class="note" id="n1"></div></div>
+  <div class="panel"><h2>New (stage 2): tries many turns, the net picks</h2><canvas id="new" width="300" height="300"></canvas><div class="note" id="n2"></div></div>
+</div>
+<script>
+const SPEED = 2 * Math.PI / 9;
+const PULL = 25 * Math.PI / 180;
+const TRIES = 8;
+const CAMERA = Math.PI / 2;
+const canvases = ["truth", "old", "new"].map(id => document.getElementById(id).getContext("2d"));
+const notes = ["n0", "n1", "n2"].map(id => document.getElementById(id));
+let t = 0, last = null, running = true;
+let oldGuess = 0, newGuess = 0, wasHidden = false, pickedAt = -10;
+
+const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+const visible = a => Math.abs(wrap(a - CAMERA)) < 110 * Math.PI / 180;
+
+function drawScene(g, hidden) {
+  g.clearRect(0, 0, 300, 300);
+  g.fillStyle = "#f1efe8";
+  g.beginPath(); g.moveTo(150, 150); g.arc(150, 150, 140, -Math.PI / 2 - 70 * Math.PI / 180, -Math.PI / 2 + 70 * Math.PI / 180); g.closePath(); g.fill();
+  g.fillStyle = "#999"; g.font = "12px system-ui"; g.textAlign = "center";
+  g.fillText("back: the camera cannot see here", 150, 22);
+  g.fillStyle = "#333"; g.beginPath(); g.moveTo(150, 278); g.lineTo(140, 296); g.lineTo(160, 296); g.closePath(); g.fill();
+  g.fillText("camera", 150, 272);
+  g.fillStyle = "#fff"; g.strokeStyle = "#555"; g.lineWidth = 2;
+  g.beginPath(); g.arc(150, 150, 60, 0, 2 * Math.PI); g.fill(); g.stroke();
+}
+
+function handle(g, a, colour, width, dashed) {
+  const x = 150 + Math.cos(a) * 60, y = 150 + Math.sin(a) * 60;
+  const x2 = 150 + Math.cos(a) * 92, y2 = 150 + Math.sin(a) * 92;
+  g.strokeStyle = colour; g.lineWidth = width; g.setLineDash(dashed ? [5, 4] : []);
+  g.beginPath(); g.moveTo(x, y); g.lineTo(x2, y2); g.stroke();
+  g.beginPath(); g.arc(x2, y2, 9, 0, 2 * Math.PI); g.stroke();
+  g.setLineDash([]);
+}
+
+function frame(now) {
+  if (last !== null && running) t += (now - last) / 1000;
+  last = now;
+  const real = wrap(t * SPEED);
+  const seen = visible(real);
+
+  if (seen && Math.abs(wrap(real - oldGuess)) < PULL) oldGuess = real;
+  if (seen) {
+    if (wasHidden || Math.abs(wrap(real - newGuess)) > PULL) pickedAt = t;
+    newGuess = real;
+  }
+  wasHidden = !seen;
+
+  drawScene(canvases[0]);
+  handle(canvases[0], real, seen ? "#2b7a3d" : "#9cc5a6", 5, !seen);
+  notes[0].textContent = seen ? "The camera sees the handle." : "Handle at the back: the camera cannot tell how far it turned.";
+
+  drawScene(canvases[1]);
+  if (seen) handle(canvases[1], real, "#2b7a3d", 4, false);
+  handle(canvases[1], oldGuess, "#c0392b", 4, false);
+  const oldOff = Math.abs(wrap(real - oldGuess)) > PULL;
+  notes[1].textContent = !seen ? "Cannot see it, so the guess stops." :
+    oldOff ? "Handle is back, but far from its guess: too far to pull, so it stays wrong." : "Tracking fine.";
+
+  drawScene(canvases[2]);
+  const fresh = t - pickedAt < 1.2;
+  if (fresh) for (let k = 0; k < TRIES; k++) handle(canvases[2], real + k * 2 * Math.PI / TRIES, "#ccc", 2, true);
+  if (seen) handle(canvases[2], real, "#2b7a3d", 4, false);
+  handle(canvases[2], newGuess, "#c0392b", 4, false);
+  notes[2].textContent = !seen ? "Cannot see it, so the guess stops (same as old)." :
+    fresh ? "Handle is back: try it facing every way, the net picks the one that matches. Jumps to the right answer." : "Tracking fine.";
+
+  requestAnimationFrame(frame);
+}
+
+document.getElementById("play").onclick = e => { running = !running; e.target.textContent = running ? "Pause" : "Play"; };
+document.getElementById("restart").onclick = () => { t = 0; oldGuess = 0; newGuess = 0; wasHidden = false; pickedAt = -10; };
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
