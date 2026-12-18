@@ -14,13 +14,16 @@ from trellis2.representations.mesh.base import MeshWithVoxel
 from genpoint3d.inputs.trellis_cubes import CKPTS, CUBES, RES, sparse
 
 DECODED = Path.home() / "scratch" / "cache" / "gso_decoded"
+FACES = 200_000
 
 
 def decoded(shape_decoder, colour_decoder, cube):
     meshes, subs = shape_decoder(sparse(torch.from_numpy(cube["shape"]), cube["coords"]), return_subs=True)
     voxels = colour_decoder(sparse(torch.from_numpy(cube["colour"]), cube["coords"]), guide_subs=subs) * 0.5 + 0.5
+    del subs
+    torch.cuda.empty_cache()
     mesh = meshes[0]
-    mesh.fill_holes()
+    mesh.simplify(FACES)
     coloured = MeshWithVoxel(mesh.vertices, mesh.faces, [-0.5] * 3, 1 / RES, voxels.coords[:, 1:], voxels.feats,
                              torch.Size([*voxels.shape, *voxels.spatial_shape]))
     colours = (coloured.query_attrs(mesh.vertices)[:, :3].clamp(0, 1) * 255).byte().cpu().numpy()
