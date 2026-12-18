@@ -15,22 +15,25 @@ from genpoint3d.data.clips import keep_settings, load, split, stream
 from genpoint3d.evaluate.score import score, transform
 from genpoint3d.external.pi4.score_on_harness import padded, pi4_size
 from genpoint3d.model.fourd.flows import SavedFlows, measured_flows
+from genpoint3d.model.fourd.parts import KEEP, CropFeatures, Memory, sampled
 from genpoint3d.week14.train.tools.kabsch import kabsch
 
 MIN_POINTS = 16
 STRIDE = 2
 VISIBLE = 0.5
 DEPTH_SLACK = 1.03
-REFERENCES = {"true": ("anchor", "keyframe", "multistart", "multistart_oracle", "learned", "checked", "looked", "looked_oracle", "both_oracle", "true_start", "true_seen", "true_bridged"), "estimated": ("anchor",)}
+REFERENCES = {"true": ("anchor", "keyframe", "multistart", "multistart_oracle", "learned", "checked", "looked", "looked_oracle", "both_oracle", "matched", "matched_oracle", "true_start", "true_seen", "true_bridged"), "estimated": ("anchor",)}
 ICP_STEPS = 10
 OUTLIER = 3.0
 REANCHOR_DEG = 30
 FREE_SPACE_SLACK = 0.03
-MULTISTART = ("multistart", "multistart_oracle", "learned", "checked", "looked", "looked_oracle", "both_oracle")
+MULTISTART = ("multistart", "multistart_oracle", "learned", "checked", "looked", "looked_oracle", "both_oracle", "matched", "matched_oracle")
 CUBE_TURNS = [np.array(m) for m in {tuple(map(tuple, np.diag(signs) @ np.eye(3)[list(order)]))
               for order in permutations(range(3)) for signs in product((1, -1), repeat=3)}
               if np.linalg.det(np.array(m)) > 0]
 LOOKS_RIGHT = (0.058, 0.409, 0.557, 0.2)
+LOOKING = ("looked", "looked_oracle", "both_oracle", "matched", "matched_oracle")
+MATCHING = ("matched", "matched_oracle")
 
 
 def lift(xy, t, clip):
@@ -160,6 +163,25 @@ def view_of(clip, labels, body, t):
             lambda px: labels[t][px[:, 1] * labels.shape[1] // H, px[:, 0] * labels.shape[2] // W] == body, clip.frames[t])
 
 
+def on_body(shape, pose, view):
+    K, world_to_cam, depth, inside_body, _ = view
+    cam = transform(transform(shape, pose), world_to_cam)
+    xy = cam[:, :2] / cam[:, 2:] * K[[0, 1], [0, 1]] + K[:2, 2]
+    H, W = depth.shape
+    index = np.flatnonzero((cam[:, 2] > 0) & (xy >= 0).all(1) & (xy < [W, H]).all(1))
+    px = xy[index].astype(int)
+    front = cam[index, 2] <= depth[px[:, 1], px[:, 0]] * (1 + FREE_SPACE_SLACK)
+    index, xy = index[front], xy[index][front]
+    keep = inside_body(xy.astype(int))
+    return index[keep], xy[keep]
+
+
+def pixels_of(points, view):
+    K, world_to_cam = view[:2]
+    cam = transform(points, world_to_cam)
+    return cam[:, :2] / cam[:, 2:] * K[[0, 1], [0, 1]] + K[:2, 2]
+
+
 def looks(fits, shape, colours, seen, view):
     K, world_to_cam, depth, inside_body, frame = view
     radius = np.linalg.norm(shape - shape.mean(0), axis=1).max()
@@ -258,7 +280,7 @@ def coasted(motions, seen, anchor, T):
     return poses
 
 
-def body_poses(anchor, T, reference, pairs, shape, motions, match, view=None, picker=None, log=None, colours=None, looker=None):
+def body_poses(anchor, T, reference, pairs, shape, motions, match, view=None, picker=None, log=None, colours=None, looker=None, crops=None):
     if reference in ("true_seen", "true_bridged"):
         seen = {t: len(pairs[t][2]) >= MIN_POINTS for t in range(anchor + 1, T)}
         poses = (coasted if reference == "true_seen" else bridged)(motions, seen, anchor, T)
@@ -267,6 +289,16 @@ def body_poses(anchor, T, reference, pairs, shape, motions, match, view=None, pi
     step = np.eye(4)
     key = anchor
     seen_frames = [anchor]
+    memory = Memory(len(shape), 1024) if reference in MATCHING and shape is not None else None
+    rng = np.random.default_rng(0)
+
+    def remember(t):
+        crop = crops(t)
+        if crop is not None:
+            index, xy = on_body(shape, poses[t], view(t))
+            memory.write(index, sampled(crop, xy))
+    if memory is not None:
+        remember(anchor)
     for t in range(anchor + 1, T):
         src, dst, seen, src_last, dst_last = pairs[t]
         coasting = step @ poses[t - 1]
@@ -281,9 +313,14 @@ def body_poses(anchor, T, reference, pairs, shape, motions, match, view=None, pi
             elif reference in MULTISTART:
                 src_key, dst_key = (src, dst) if key == anchor else match(key, t)
                 chained = move(src_last, dst_last) @ poses[t - 1] if len(src_last) >= MIN_POINTS else coasting
-                turns = turned_about(shape, poses[t - 1], CUBE_TURNS) if reference not in ("looked", "looked_oracle") else []
-                looked = looker(shape, poses, seen_frames, t) if reference in ("looked", "looked_oracle", "both_oracle") else []
-                fits = fitted_many(shape, seen, [guess, chained, *turns, *looked])
+                turns = turned_about(shape, poses[t - 1], CUBE_TURNS) if reference not in LOOKING or reference == "both_oracle" else []
+                looked = looker(shape, poses, seen_frames, t) if reference in LOOKING else []
+                found = []
+                if memory is not None:
+                    crop = crops(t)
+                    found = memory.guesses(shape, seen, sampled(crop, pixels_of(seen, view(t))), rng) if crop is not None else []
+                    found = (found + [guess] * KEEP)[:KEEP]
+                fits = fitted_many(shape, seen, [guess, chained, *turns, *looked, *found])
                 features = fit_features(fits, shape, seen, (src_key, dst_key, poses[key]), (src_last, dst_last, poses[t - 1]), guess, view(t), colours)
                 errors = np.array([fit_error(fit, motions[t], shape) for fit in fits])
                 if log is not None:
@@ -294,6 +331,8 @@ def body_poses(anchor, T, reference, pairs, shape, motions, match, view=None, pi
         poses[t] = guess
         if len(seen) >= MIN_POINTS:
             seen_frames.append(t)
+            if memory is not None and looks_right(looks([guess], shape, colours, seen, view(t)))[0]:
+                remember(t)
         step = poses[t] @ np.linalg.inv(poses[t - 1])
         if reference != "anchor" and shape is not None and len(seen) >= MIN_POINTS and turned(poses[key], poses[t]) > REANCHOR_DEG:
             key = t
@@ -322,6 +361,7 @@ def fitted_clip(job):
     labels = interior(raw_labels)
     picker = load_picker(args.picker) if args.picker else None
     looker = load_looker(args.looker) if args.looker else None
+    crops = CropFeatures(args.cache / clip.name)
     surface = np.load(args.cache / f"{clip.name}.surface.npy").astype(np.float64)
     true_poses = np.linalg.inv(clip.world_to_cam[0]) @ np.load(args.cache / f"{clip.name}.poses.npy").astype(np.float64)
     T = len(clip.frames)
@@ -339,7 +379,8 @@ def fitted_clip(job):
         poses = {b: body_poses(anchors[b], T, r, pairs[b], shapes[b], motions[b],
                                lambda a, t, b=b: matches(b, a, t, *flows[(a, t)], labels, clip, W0 / W),
                                lambda t, b=b: view_of(clip, raw_labels, b, t), picker,
-                               colours=colours[b - 1] if b > 0 else None, looker=looker) for b in bodies}
+                               colours=colours[b - 1] if b > 0 else None, looker=looker,
+                               crops=lambda t, b=b: crops(b, t)) for b in bodies}
         world = np.empty((T, len(body), 3))
         for b in bodies:
             n = body == b
