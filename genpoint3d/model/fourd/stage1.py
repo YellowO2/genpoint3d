@@ -1,7 +1,7 @@
-# stage 1 and its ceilings: each frame, find gives each tracked object its mask and starts new ones; Pi4's flow from a keyframe and ICP to the mesh fix each body's pose, constant speed when too few points
+# stage 1 and its ceilings: each frame, find gives each tracked object its mask and starts new ones; correct fixes each body's pose from its last pose, constant speed when too few points
 import argparse
 import json
-from itertools import combinations, permutations, product
+from itertools import combinations
 from multiprocessing import get_context
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,7 +15,6 @@ from genpoint3d.data.clips import keep_settings, load, split, stream
 from genpoint3d.evaluate.score import score, transform
 from genpoint3d.model.fourd.finder import OUT, OVERLAP, Find, saved_flow
 from genpoint3d.model.fourd.data import SavedFlows, padded, pi4_size
-from genpoint3d.model.fourd.parts import KEEP, FrameFeatures, Memory, sampled
 from genpoint3d.model.fourd.correct import Correct
 from genpoint3d.week14.train.tools.kabsch import kabsch
 
@@ -23,21 +22,9 @@ MIN_POINTS = 16
 STRIDE = 2
 VISIBLE = 0.5
 DEPTH_SLACK = 1.03
-REFERENCES = {"true": ("anchor", "keyframe", "multistart", "multistart_oracle", "learned", "checked", "looked", "looked_oracle", "both_oracle", "matched", "matched_oracle", "true_start", "true_seen", "true_bridged", "refined"), "estimated": ("anchor",)}
-ICP_STEPS = 10
-OUTLIER = 3.0
+REFERENCES = {"true": ("true_seen", "true_bridged", "refined"), "estimated": ("refined",)}
 REANCHOR_DEG = 30
-FREE_SPACE_SLACK = 0.03
-MULTISTART = ("multistart", "multistart_oracle", "learned", "checked", "looked", "looked_oracle", "both_oracle", "matched", "matched_oracle")
-CUBE_TURNS = [np.array(m) for m in {tuple(map(tuple, np.diag(signs) @ np.eye(3)[list(order)]))
-              for order in permutations(range(3)) for signs in product((1, -1), repeat=3)}
-              if np.linalg.det(np.array(m)) > 0]
-LOOKS_RIGHT = (0.058, 0.409, 0.557, 0.2)
 NEAR = 0.08
-LOOKING = ("looked", "looked_oracle", "both_oracle", "matched", "matched_oracle")
-MATCHING = ("matched", "matched_oracle")
-
-
 def lift(xy, t, clip):
     z = clip.depth[t, xy[:, 1].astype(int), xy[:, 0].astype(int)]
     cam = np.concatenate([xy + 0.5, np.ones((len(xy), 1))], 1) @ np.linalg.inv(clip.intrinsics).T * z[:, None]
@@ -78,29 +65,6 @@ def observed(on_t, t, clip):
     return points[ok]
 
 
-def fitted_to_shape(shape, seen, guess):
-    return fitted_many(shape, seen, [guess])[0]
-
-
-def fitted_many(shape, seen, starts):
-    tree = cKDTree(shape)
-    poses = np.stack(starts)
-    for _ in range(ICP_STEPS):
-        inverse = np.linalg.inv(poses)
-        local = np.einsum("sij,nj->sni", inverse[:, :3, :3], seen) + inverse[:, None, :3, 3]
-        distance, nearest = tree.query(local)
-        close = distance <= OUTLIER * np.maximum(np.median(distance, 1, keepdims=True), 1e-3)
-        R, ms, md, _ = kabsch(torch.from_numpy(close.astype(np.float64)), torch.from_numpy(shape[nearest]), torch.from_numpy(seen))
-        poses = np.tile(np.eye(4), (len(poses), 1, 1))
-        poses[:, :3, :3] = R.numpy()
-        poses[:, :3, 3] = md.numpy() - (R @ ms[..., None])[..., 0].numpy()
-    return list(poses)
-
-
-def shape_gap(shape, seen, pose):
-    return torch.cdist(torch.from_numpy(seen), torch.from_numpy(transform(shape, pose))).min(1)
-
-
 def cell_points(clip, shape):
     gh, gw = shape
     H, W = clip.frames.shape[1:3]
@@ -115,151 +79,6 @@ def near(tree, radius, poses, cells):
     for pose in poses:
         hit |= tree.query((points - pose[:3, 3]) @ pose[:3, :3], distance_upper_bound=NEAR * radius)[0] < NEAR * radius
     return hit & ok
-
-
-def turned_about(shape, pose, turns):
-    centre = transform(shape, pose).mean(0)
-    out = []
-    for turn in turns:
-        about = np.eye(4)
-        about[:3, :3] = turn
-        about[:3, 3] = centre - turn @ centre
-        out.append(about @ pose)
-    return out
-
-
-def fit_error(fit, truth, shape):
-    radius = np.linalg.norm(shape - shape.mean(0), axis=1).max()
-    return np.linalg.norm(transform(shape, fit) - transform(shape, truth), axis=1).mean() / radius
-
-
-def pair_gap(pose, pairs):
-    src, dst, at = pairs
-    return np.linalg.norm(transform(src, pose @ np.linalg.inv(at)) - dst, axis=1) if len(src) else np.zeros(0)
-
-
-def fit_features(fits, shape, seen, key_pairs, last_pairs, key_guess, view, colours):
-    K, world_to_cam, depth, inside_body, _ = view
-    radius = np.linalg.norm(shape - shape.mean(0), axis=1).max()
-    last = last_pairs[2]
-    rows = []
-    agree = looks(fits, shape, colours, seen, view)[:, 3]
-    for fit, colour in zip(fits, agree):
-        gap = shape_gap(shape, seen, fit).values.numpy() / radius
-        key_gap, last_gap = pair_gap(fit, key_pairs) / radius, pair_gap(fit, last_pairs) / radius
-        cam = transform(transform(shape, fit), world_to_cam)
-        xy = cam[:, :2] / cam[:, 2:] * K[[0, 1], [0, 1]] + K[:2, 2]
-        H, W = depth.shape
-        shown = (cam[:, 2] > 0) & (xy >= 0).all(1) & (xy < [W, H]).all(1)
-        px = xy[shown].astype(int)
-        z, measured = cam[shown, 2], depth[px[:, 1], px[:, 0]]
-        front = z < measured * (1 - FREE_SPACE_SLACK)
-        visible = z <= measured * (1 + FREE_SPACE_SLACK)
-        rows.append([np.median(gap), np.percentile(gap, 90),
-                     np.median(key_gap) if len(key_gap) else 0.0, float(len(key_gap) > 0),
-                     np.median(last_gap) if len(last_gap) else 0.0, float(len(last_gap) > 0),
-                     front.mean() if len(z) else 0.0, (~inside_body(px[visible])).mean() if visible.any() else 0.0,
-                     turned(last, fit) / 180, np.linalg.norm(fit[:3, 3] - last[:3, 3]) / radius,
-                     turned(key_guess, fit) / 180, np.linalg.norm(fit[:3, 3] - key_guess[:3, 3]) / radius,
-                     np.log1p(len(seen)), np.log1p(len(key_gap)), np.log1p(len(last_gap)), colour])
-    return np.array(rows, np.float32)
-
-
-def view_of(clip, on_t, t):
-    H, W = clip.depth.shape[1:]
-    return (clip.intrinsics, clip.world_to_cam[t], clip.depth[t],
-            lambda px: on_t[px[:, 1] * on_t.shape[0] // H, px[:, 0] * on_t.shape[1] // W], clip.frames[t])
-
-
-def on_body(shape, pose, view):
-    K, world_to_cam, depth, inside_body, _ = view
-    cam = transform(transform(shape, pose), world_to_cam)
-    xy = cam[:, :2] / cam[:, 2:] * K[[0, 1], [0, 1]] + K[:2, 2]
-    H, W = depth.shape
-    index = np.flatnonzero((cam[:, 2] > 0) & (xy >= 0).all(1) & (xy < [W, H]).all(1))
-    px = xy[index].astype(int)
-    front = cam[index, 2] <= depth[px[:, 1], px[:, 0]] * (1 + FREE_SPACE_SLACK)
-    index, xy = index[front], xy[index][front]
-    keep = inside_body(xy.astype(int))
-    return index[keep], xy[keep]
-
-
-def pixels_of(points, view):
-    K, world_to_cam = view[:2]
-    cam = transform(points, world_to_cam)
-    return cam[:, :2] / cam[:, 2:] * K[[0, 1], [0, 1]] + K[:2, 2]
-
-
-def looks(fits, shape, colours, seen, view):
-    K, world_to_cam, depth, inside_body, frame = view
-    radius = np.linalg.norm(shape - shape.mean(0), axis=1).max()
-    tree = cKDTree(shape)
-    rows = []
-    for fit in fits:
-        inverse = np.linalg.inv(fit)
-        gap = tree.query(seen @ inverse[:3, :3].T + inverse[:3, 3])[0] / radius
-        cam = transform(transform(shape, fit), world_to_cam)
-        xy = cam[:, :2] / cam[:, 2:] * K[[0, 1], [0, 1]] + K[:2, 2]
-        H, W = depth.shape
-        shown = (cam[:, 2] > 0) & (xy >= 0).all(1) & (xy < [W, H]).all(1)
-        px = xy[shown].astype(int)
-        z, measured = cam[shown, 2], depth[px[:, 1], px[:, 0]]
-        front = z < measured * (1 - FREE_SPACE_SLACK)
-        visible = z <= measured * (1 + FREE_SPACE_SLACK)
-        on_body = visible.copy()
-        on_body[visible] = inside_body(px[visible])
-        drawn = colours[shown][on_body].astype(np.float64)
-        pixels = frame[px[on_body, 1], px[on_body, 0]].astype(np.float64)
-        drawn, pixels = drawn - drawn.mean(0), pixels - pixels.mean(0)
-        agree = (drawn * pixels).sum() / np.sqrt((drawn ** 2).sum() * (pixels ** 2).sum() + 1e-9) if on_body.sum() >= MIN_POINTS else -1.0
-        rows.append((np.percentile(gap, 90), front.mean() if len(z) else 0.0,
-                     1 - on_body.sum() / visible.sum() if visible.any() else 0.0, agree))
-    return np.array(rows)
-
-
-def looks_right(marks):
-    return (marks[:, 0] < LOOKS_RIGHT[0]) & (marks[:, 1] < LOOKS_RIGHT[1]) & (marks[:, 2] < LOOKS_RIGHT[2]) & (marks[:, 3] >= LOOKS_RIGHT[3])
-
-
-def load_picker(path):
-    from genpoint3d.model.fourd.stage2 import Picker
-    model = Picker()
-    model.load_state_dict(torch.load(path))
-    model.eval()
-    return lambda features: int(model(torch.from_numpy(features)[None])[0].argmax())
-
-
-def load_looker(path):
-    from genpoint3d.model.fourd.stage2 import HISTORY, Looker, look_inputs
-    model = Looker()
-    model.load_state_dict(torch.load(path))
-    model.eval()
-
-    def looks_at(shape, poses, seen_frames, t):
-        mean = shape.mean(0)
-        radius = np.linalg.norm(shape - mean, axis=1).max()
-        frames = ([seen_frames[0]] * HISTORY + seen_frames)[-HISTORY:]
-        turns = np.stack([poses[f][:3, :3] for f in frames])
-        centres = np.stack([poses[f][:3, :3] @ mean + poses[f][:3, 3] for f in frames]) / radius
-        f = lambda x: torch.tensor(np.asarray(x), dtype=torch.float32)
-        with torch.no_grad():
-            R, shift = model(look_inputs(f(turns), f(centres), f(frames[-1] - np.array(frames)), f(t - frames[-1])))
-        out = []
-        for turn, move in zip(R.double().numpy() @ turns[-1], shift.double().numpy()):
-            guess = np.eye(4)
-            guess[:3, :3] = turn
-            guess[:3, 3] = (centres[-1] + move) * radius - turn @ mean
-            out.append(guess)
-        return out
-    return looks_at
-
-
-def picked(reference, features, errors, picker):
-    if reference.endswith("_oracle"):
-        return int(np.argmin(errors))
-    if reference == "multistart":
-        return int(np.argmin(features[:, 0] + features[:, 2] + features[:, 6] + features[:, 7]))
-    return picker(features)
 
 
 def turned(a, b):
@@ -288,9 +107,7 @@ def coasted(motions, seen, anchor, T):
     return poses
 
 
-def body_poses(anchor, T, reference, shape, motions, scene, start, picker=None, log=None, colours=None, looker=None, crops=None, refine=None):
-    if shape is None:
-        return np.tile(np.eye(4), (T, 1, 1))
+def body_poses(anchor, T, reference, shape, motions, scene, start, refine):
     clip = scene.clip
     tree = cKDTree(shape)
     radius = np.linalg.norm(shape - shape.mean(0), axis=1).max()
@@ -303,63 +120,19 @@ def body_poses(anchor, T, reference, shape, motions, scene, start, picker=None, 
         return np.stack([poses.get(t, np.eye(4)) for t in range(T)])
     own = np.zeros((T, *start.shape), bool)
     own[anchor] = start
-    pair = lambda a, t, on_t: matches(own[a], on_t, a, t, *scene.flows[(a, t)], clip, scene.scale)
-    view = lambda t: view_of(clip, own[t], t)
+    pair = lambda a, t: matches(own[a], None, a, t, *scene.flows[(a, t)], clip, scene.scale)
     poses = {anchor: np.eye(4)}
     step = np.eye(4)
     key = anchor
-    seen_frames = [anchor]
-    memory = Memory(len(shape), 1024) if reference in MATCHING else None
-    rng = np.random.default_rng(0)
-
-    def remember(t):
-        crop = crops(t)
-        if crop is not None:
-            index, xy = on_body(shape, poses[t], view(t))
-            memory.write(index, sampled(crop, xy))
-    if memory is not None:
-        remember(anchor)
     for t in range(anchor + 1, T):
         coasting = step @ poses[t - 1]
-        src, dst = pair(key, t, None)
+        src, dst = pair(key, t)
         keyed = move(src, dst) @ poses[key] if len(src) >= MIN_POINTS else coasting
-        looked = looker(shape, poses, seen_frames, t) if reference in LOOKING else []
         own[t] = yield window([coasting, keyed], t)
-        seen = observed(own[t], t, clip)
-        src_key, dst_key = pair(key, t, own[t])
-        guess = move(src_key, dst_key) @ poses[key] if len(src_key) >= MIN_POINTS else coasting
-        if reference == "refined":
-            guess = refine([poses[t - 1], coasting], t, own[t]) if len(seen) >= MIN_POINTS else coasting
-        elif reference != "anchor" and len(seen) >= MIN_POINTS:
-            fitted = fitted_to_shape(shape, seen, guess) if reference == "checked" else None
-            if fitted is not None and looks_right(looks([fitted], shape, colours, seen, view(t)))[0]:
-                guess = fitted
-            elif reference in MULTISTART:
-                src_last, dst_last = pair(t - 1, t, own[t])
-                chained = move(src_last, dst_last) @ poses[t - 1] if len(src_last) >= MIN_POINTS else coasting
-                turns = turned_about(shape, poses[t - 1], CUBE_TURNS) if reference not in LOOKING or reference == "both_oracle" else []
-                found = []
-                if memory is not None:
-                    crop = crops(t)
-                    found = memory.guesses(shape, seen, sampled(crop, pixels_of(seen, view(t))), rng) if crop is not None else []
-                    found = (found + [guess] * KEEP)[:KEEP]
-                fits = fitted_many(shape, seen, [guess, chained, *turns, *looked, *found])
-                features = fit_features(fits, shape, seen, (src_key, dst_key, poses[key]), (src_last, dst_last, poses[t - 1]), guess, view(t), colours)
-                errors = np.array([fit_error(fit, motions[t], shape) for fit in fits])
-                if log is not None:
-                    log.append((t, features, errors))
-                guess = fits[picked(reference, features, errors, picker)]
-            else:
-                guess = fitted_to_shape(shape, seen, motions[t] if reference == "true_start" else guess)
-        poses[t] = guess
-        own[t] = window([guess], t)
-        shown = observed(own[t], t, clip)
-        if len(shown) >= MIN_POINTS:
-            seen_frames.append(t)
-            if memory is not None and looks_right(looks([guess], shape, colours, shown, view(t)))[0]:
-                remember(t)
-            if reference != "anchor" and turned(poses[key], poses[t]) > REANCHOR_DEG:
-                key = t
+        poses[t] = refine([poses[t - 1], coasting], t, own[t]) if len(observed(own[t], t, clip)) >= MIN_POINTS else coasting
+        own[t] = window([poses[t]], t)
+        if len(observed(own[t], t, clip)) >= MIN_POINTS and turned(poses[key], poses[t]) > REANCHOR_DEG:
+            key = t
         step = poses[t] @ np.linalg.inv(poses[t - 1])
     return np.stack([poses.get(t, np.eye(4)) for t in range(T)])
 
@@ -368,10 +141,10 @@ def started_object(start, t, raw_labels, true_poses, clip):
     b = int(np.bincount(raw_labels[t][start]).argmax())
     if b == 0 or len(observed(start, t, clip)) < MIN_POINTS:
         return None
-    return SimpleNamespace(start=start, anchor=t, body=b, fit=true_poses[b - 1, t], motions=true_poses[b - 1] @ np.linalg.inv(true_poses[b - 1, t]), log=[])
+    return SimpleNamespace(start=start, anchor=t, body=b, fit=true_poses[b - 1, t], motions=true_poses[b - 1] @ np.linalg.inv(true_poses[b - 1, t]))
 
 
-def tracked(reference, scene, find, raw_labels, surface, true_poses, colours, picker=None, looker=None, crops=None, refine=None):
+def tracked(reference, scene, find, raw_labels, surface, true_poses, refine):
     T = len(scene.clip.frames)
     objects, unmatched, repeated = [], 0, 0
 
@@ -402,7 +175,7 @@ def tracked(reference, scene, find, raw_labels, surface, true_poses, colours, pi
                 continue
             o.shape = transform(surface[o.body - 1], o.fit)
             fitted = lambda starts, t, mask, o=o: refine(o.body, [s @ o.fit for s in starts], t, scene.clip, mask) @ np.linalg.inv(o.fit)
-            o.run = body_poses(t, T, reference, o.shape, o.motions, scene, start, picker, o.log, colours[o.body - 1], looker, crops, fitted)
+            o.run = body_poses(t, T, reference, o.shape, o.motions, scene, start, fitted)
             o.seen = start.sum()
             objects.append(o)
             advance(o, None)
@@ -435,22 +208,18 @@ def fitted_clip(job):
     raw_labels = np.load(args.cache / f"{clip.name}.labels.npy")
     find = Find(args.finder, args.cache, clip.name)
     refine = Correct(args.cache / f"{clip.name}.meshes.npz", args.correct) if "refined" in (args.only or REFERENCES[args.inputs]) else None
-    picker = load_picker(args.picker) if args.picker else None
-    looker = load_looker(args.looker) if args.looker else None
     surface = np.load(args.cache / f"{clip.name}.surface.npy").astype(np.float64)
     true_poses = np.linalg.inv(clip.world_to_cam[0]) @ np.load(args.cache / f"{clip.name}.poses.npy").astype(np.float64)
     T = len(clip.frames)
     H0, W0 = clip.frames.shape[1:3]
     W, H = pi4_size(H0, W0, args.max_size)
-    crops = FrameFeatures(args.cache / clip.name, W0)
     flows = SavedFlows(args.cache / f"{clip.name}.flows{args.max_size}all.npz")
     scene = SimpleNamespace(clip=clip, flows=flows, scale=W0 / W, cells=cell_points(clip, (OUT, OUT)))
     starts = transform(clip.query_xyz, np.linalg.inv(clip.world_to_cam[0]))
-    colours = np.load(args.cache / f"{clip.name}.surface_rgb.npy")
     moving = [b + 1 for b in range(len(true_poses)) if turned(true_poses[b, 0], true_poses[b, -1]) > 1 or np.linalg.norm(true_poses[b, -1, :3, 3] - true_poses[b, 0, :3, 3]) > 0.01]
     lines = []
     for r in args.only or REFERENCES[args.inputs]:
-        objects, unmatched, repeated = tracked(r, scene, find, raw_labels, surface, true_poses, colours, picker, looker, crops, refine)
+        objects, unmatched, repeated = tracked(r, scene, find, raw_labels, surface, true_poses, refine)
         missed = len(set(moving) - {o.body for o in objects})
         poses = [o.poses for o in objects]
         poses.append(np.tile(np.eye(4), (T, 1, 1)))
@@ -486,20 +255,14 @@ def main():
     p.add_argument("--inputs", choices=tuple(REFERENCES), default="true")
     p.add_argument("--only", nargs="+")
     p.add_argument("--workers", type=int, default=5)
-    p.add_argument("--picker", type=Path)
-    p.add_argument("--looker", type=Path)
     p.add_argument("--finder", type=Path, required=True)
     p.add_argument("--correct", type=Path, help="the trained refiner; none: FoundationPose's released one")
     args = p.parse_args()
     for r in args.only or REFERENCES[args.inputs]:
         (args.out / r).mkdir(parents=True, exist_ok=True)
-    keep_settings(args.out, f"stage 1: Pi4 (released) flow at max side {args.max_size}, {args.inputs} depth and camera, each frame the finder (Pi4 features, raw flow from the last frame, the window of each tracked object under its constant-speed and keyframe-flow poses) gives each tracked object its mask (the cells correct fits to) and new masks start new objects (no true mask), each given the true mesh of the body it overlaps most at its true pose in that frame (the stand-in for stage 3, which makes the shape where it is first seen); points owned by the nearest object under its pose, else static; "
-                            f"anchor: Kabsch on flow matches from frame 0; keyframe: the flow from the last keyframe after its pose, "
-                            f"then ICP of the seen depth points to the mesh, a new keyframe once turned {REANCHOR_DEG} deg; multistart: also ICP from the t-1 flow fit "
-                            f"and the 24 cube turns of the last pose, picked by depth gap + keyframe flow gap + free-space and off-mask shares (multistart), "
-                            f"the picker net (learned) or the true pose (multistart_oracle); true_start: ICP from the true pose; true_seen: the true pose when "
-                            f"{MIN_POINTS} depth points are seen, else constant speed; true_bridged: hidden stretches between seen frames joined (slerp); "
-                            f"constant speed under {MIN_POINTS} matches; tracking mode")
+    keep_settings(args.out, f"stage 1: Pi4 (released) flow at max side {args.max_size}, {args.inputs} depth and camera; each frame the finder (Pi4 features, raw flow from the last frame, the window of each tracked object under its constant-speed and keyframe-flow poses) gives each tracked object its mask, and new masks start new objects; two objects whose windows overlap over half are one; each new object gets the true mesh of the body it overlaps most at its true pose in that frame (the stand-in for stage 3); "
+                            f"refined: correct (correct.py) from the last pose, constant speed and the last turn at the mask's centre, the scorer keeps the best, constant speed under {MIN_POINTS} seen points; "
+                            f"true_seen: the true pose when {MIN_POINTS} depth points are seen, else constant speed; true_bridged: hidden stretches between seen frames joined (slerp); points owned by the nearest object under its pose, else static; tracking mode")
     paths = split(args.data, "val")[: args.clips]
     for path in paths:
         saved_flow(args.cache, path.name)
