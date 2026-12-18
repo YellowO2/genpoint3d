@@ -41,7 +41,7 @@ Seen point-frames use the official formula, while hidden and future point-frames
 
 ## Agents
 
-The user and the orchestrator design the model. The orchestrator writes the model's code itself, in the conversation, so the user sees every change. Before a long training run (not an overfit or other check) it shows the user the exact setup in a few lines (the data, the model's inputs and outputs, how each example starts, each loss term, the val check, the stop rule), each naming the standard it copies or saying it is our own, and starts it once the user agrees.
+The user and the orchestrator design the model. The orchestrator writes the model's code itself, in the conversation, so the user sees every change.
 
 | Agent | Owns | What it is for |
 |---|---|---|
@@ -92,7 +92,7 @@ What we will keep using (a venv, weights, data), not a one-off test, is set up o
 - Designing a new piece of the model, and turning research into ideas for it, is checked by the verifier (see Agents), kept across the discussion.
 - No memory files or other new notes files: what should be remembered goes in this file, or in a skill when it is a procedure. 
 - Commit and push without asking.
-- Never ask the user to say go, except for a training run's setup (see Agents). Once the plan is settled (verifier done, own doubts settled), start it and say what started. Ask only when blocked on a choice that is truly the user's.
+- Never ask the user to say go. Once the plan is settled (verifier done, own doubts settled), start it and say what started. Ask only when blocked on a choice that is truly the user's.
 - Keep the user's own phrasing in docs. Change it only for an error. When adding or editing text in the design or any doc, keep it as simple as possible, or write it the way the user writes (their words, sentence style and tone).
 
 ## Habits
@@ -106,7 +106,6 @@ Timed jobs. They live only in a session, so the orchestrator sets them again (Cr
 
 - Answer as simply and as shortly as possible: when there is a simple direct answer, give only that. Do not lecture: no moral commentary, useless disclaimers, or explanations the user did not ask for, such as "One honest caveat".
 - When showing the user a file (an image, a GIF, a page), show it in Finder on the Mac (open -R).
-- The user is the captain. Before a long training run (not an overfit or other check), the user writes its question in their own words: what we test, what they expect, and what they do if it is right or wrong. Without it, nothing runs; push back when it is vague.
 - When the user may not understand something, or says "ok" to something they may not follow, ask one short, simple question that makes them think it through (Socratic), instead of explaining.
 - When a background result comes in on a topic the user is not on now, say only that it finished. Bring it up once the current thought is settled, so the train of thought is not broken.
 - The user's phrasing can be unclear. When not sure what the user means, restate their point in one line and ask, before answering or acting on a guess. Another agent asks the orchestrator, who asks the user.
