@@ -314,22 +314,45 @@ def placed(mesh, clip, b):
     return mesh["vertices"] * clip.scales[b] @ clip.turns[b].T, mesh["faces"]
 
 
+def look_of(clip, b, frames):
+    v = look(clip, b, frames).numpy()
+    return v / max(np.linalg.norm(v), 1e-9)
+
+
+def boxed(vertices):
+    low, high = vertices.min(0), vertices.max(0)
+    return (vertices - (low + high) / 2) * 0.99999 / (high - low).max()
+
+
+def retrieved(asset, box):
+    mesh = np.load(COLOURED / f"{asset}.npz")
+    centre, scale = box
+    return {"vertices": boxed(mesh["vertices"]) / scale + centre, "faces": mesh["faces"]}
+
+
 def scored(args):
     clips = val_clips(args.data)
+    val_assets = {a for c in clips for a in c.assets}
+    taught = [(c, b) for c in (Clip(n, args.data) for n in movi_clips()) for b in range(len(c.assets)) if c.assets[b] not in val_assets and c.first_seen(b) is not None]
+    library = np.stack([look_of(c, b, prefix(c, b, len(c.labels))) for c, b in taught])
     rows = []
     for c, b in objects(clips, {p.stem for p in CUBES.glob("*.npz")}):
         name = f"{c.name}_{b}"
         if not (args.out / "decoded" / f"{name}.npz").exists():
             continue
-        seen = seen_points(c, b, prefix(c, b, args.frames))
+        frames = prefix(c, b, args.frames)
+        seen = seen_points(c, b, frames)
         true_mesh = np.load(COLOURED / f"{c.assets[b]}.npz")
         size = float(true_mesh["diameter"]) * c.scales[b]
         true = surface(*placed(true_mesh, c, b))
-        made = score(surface(*placed(np.load(args.out / "decoded" / f"{name}.npz"), c, b)), true, seen, size)
-        rows.append((made, score(surface(*hull(seen)), true, seen, size)))
-        print(name, c.assets[b], f"made {made.unseen:.3f} / {made.chamfer:.3f}, hull {rows[-1][1].unseen:.3f} / {rows[-1][1].chamfer:.3f} (never-seen side / all chamfer, share of size)", flush=True)
-    for label, i in (("made", 0), ("hull", 1)):
-        print(f"{label} {len(rows)} bodies, {args.frames} frames: never-seen chamfer {np.nanmean([r[i].unseen for r in rows]):.3f} (median {np.nanmedian([r[i].unseen for r in rows]):.3f}), "
+        nearest = taught[int(np.argmax(library @ look_of(c, b, frames)))]
+        centre, scale = np.load(CUBES / f"{c.assets[b]}.npz")["center"], float(np.load(CUBES / f"{c.assets[b]}.npz")["scale"])
+        rows.append((score(surface(*placed(np.load(args.out / "decoded" / f"{name}.npz"), c, b)), true, seen, size),
+                     score(surface(*hull(seen)), true, seen, size),
+                     score(surface(*placed(retrieved(nearest[0].assets[nearest[1]], (centre, scale)), c, b)), true, seen, size)))
+        print(name, c.assets[b], " ".join(f"{label} {r.unseen:.3f}/{r.chamfer:.3f}" for label, r in zip(("made", "hull", "nearest"), rows[-1])), "(never-seen side / all chamfer, share of size)", flush=True)
+    for label, i in (("made", 0), ("hull", 1), ("nearest train object by Pi4 look", 2)):
+        print(f"{label}: {len(rows)} bodies, {args.frames} frames: never-seen chamfer {np.nanmean([r[i].unseen for r in rows]):.3f} (median {np.nanmedian([r[i].unseen for r in rows]):.3f}), "
               f"covered {np.nanmean([r[i].covered for r in rows]):.2f}, chamfer {np.mean([r[i].chamfer for r in rows]):.3f}, IoU {np.mean([r[i].iou for r in rows]):.3f}", flush=True)
     shapes = args.out / "shapes"
     for c in clips:
