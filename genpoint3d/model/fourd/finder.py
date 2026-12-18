@@ -1,4 +1,4 @@
-# find box: each frame, object queries read Pi4's motion-decoder features, the raw flow from the last frame and where each tracked object should be; one mask per tracked object, and one per new object (Mask2Former's panoptic merge: a mask kept only if it keeps half its pixels)
+# find box: each frame, object queries read Pi4's motion-decoder features, the raw flow from the last frame (frame 0: its flow to frame 1, so objects start one frame late) and where each tracked object should be; one mask per tracked object, and one per new object (Mask2Former's panoptic merge: a mask kept only if it keeps half its pixels)
 import argparse
 from pathlib import Path
 
@@ -60,15 +60,14 @@ def small_rgb(rgb):
 
 
 def flow_at(flows, t):
-    out = np.zeros((3, OUT, OUT), np.float32)
-    if t == 0:
-        return out
-    flow, seen = flows[(t - 1, t)]
+    flow, seen = flows[(0, 1)] if t == 0 else flows[(t - 1, t)]
     H, W = seen.shape
     v, u = np.mgrid[0:H, 0:W]
     keep = (seen >= 0.5) & (flow[..., 0] >= 0) & (flow[..., 0] < W) & (flow[..., 1] >= 0) & (flow[..., 1] < H)
-    cell = (flow[keep][:, 1] * OUT // H).astype(int) * OUT + (flow[keep][:, 0] * OUT // W).astype(int)
+    at = np.stack([u, v], -1) if t == 0 else flow
+    cell = (at[keep][:, 1] * OUT // H).astype(int) * OUT + (at[keep][:, 0] * OUT // W).astype(int)
     count = np.bincount(cell, minlength=OUT * OUT)
+    out = np.zeros((3, OUT, OUT), np.float32)
     for c, moved in enumerate((flow[..., 0] - u, flow[..., 1] - v)):
         out[c] = (np.bincount(cell, moved[keep], OUT * OUT) / np.maximum(count, 1)).reshape(OUT, OUT) / 16
     out[2] = (count > 0).reshape(OUT, OUT)
@@ -76,7 +75,7 @@ def flow_at(flows, t):
 
 
 def saved_flow(folder, name):
-    path = folder / f"{name}.flow{OUT}.npy"
+    path = folder / f"{name}.flowin{OUT}.npy"
     if not path.exists():
         flows = SavedFlows(folder / f"{name}.flows384all.npz")
         T = len(np.load(folder / f"{name}.labels.npy", mmap_mode="r"))
