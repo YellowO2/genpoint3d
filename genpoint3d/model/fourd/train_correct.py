@@ -67,7 +67,7 @@ def losses(refiner, inputs):
     with torch.autocast("cuda", dtype=torch.bfloat16):
         out = refiner(A, B)
     move, turn = steps(out, radius[:, None])
-    return (((move - wanted_move) / radius[:, None]) ** 2).sum(-1) + ((turn - wanted_turn) ** 2).sum(-1), move, turn
+    return ((move - wanted_move) / radius[:, None]).abs().sum(-1) + (turn - wanted_turn).abs().sum(-1), move, turn
 
 
 @torch.no_grad()
@@ -79,7 +79,7 @@ def checked(refiner, val):
         loss.append(each.cpu().numpy())
         turned.append(np.degrees((Rotation.from_rotvec(turn.double().cpu().numpy()).inv() * Rotation.from_rotvec(wanted_turn.double().cpu().numpy())).magnitude()))
         moved.append((torch.linalg.norm(move - wanted_move, dim=-1) / radius).cpu().numpy())
-    return float(np.concatenate(loss).mean()), float(np.median(np.concatenate(turned))), float(np.median(np.concatenate(moved)))
+    return float(np.median(np.concatenate(loss))), float(np.median(np.concatenate(turned))), float(np.median(np.concatenate(moved)))
 
 
 def main():
@@ -100,7 +100,7 @@ def main():
     val_rng = np.random.default_rng(1)
     val = [batch(picked[i:i + BATCH], val_rng) for i in range(0, len(picked), BATCH)]
     best = checked(refiner, val)
-    print(f"{len(train)} train clips, {sum(len(c.pairs) for c in train)} body-frames; step 0 val loss {best[0]:.5f}, {best[1]:.2f} deg, {best[2]:.4f} radii off", flush=True)
+    print(f"{len(train)} train clips, {sum(len(c.pairs) for c in train)} body-frames; step 0 val median loss {best[0]:.5f}, {best[1]:.2f} deg, {best[2]:.4f} radii off", flush=True)
     optimiser = torch.optim.Adam(refiner.parameters(), lr=args.lr)
     rng, seen, began, best_step = np.random.default_rng(2), [], time.time(), 0
     for step in range(1, args.steps + 1):
@@ -111,7 +111,7 @@ def main():
         seen.append(each.mean().item())
         if step % args.every == 0:
             result = checked(refiner, val)
-            print(f"step {step} ({(time.time() - began) / step:.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB) train loss {np.mean(seen):.5f}, val loss {result[0]:.5f}, {result[1]:.2f} deg, {result[2]:.4f} radii off", flush=True)
+            print(f"step {step} ({(time.time() - began) / step:.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB) train loss {np.mean(seen):.5f}, val median loss {result[0]:.5f}, {result[1]:.2f} deg, {result[2]:.4f} radii off", flush=True)
             seen = []
             if result[0] < best[0]:
                 best, best_step = result, step
