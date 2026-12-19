@@ -1,4 +1,4 @@
-# stage 1 and its ceilings: each frame, find gives each tracked object its mask and starts new ones; correct (refined) fixes each body's pose, constant speed when too few points
+# stage 1 and its ceilings: each frame, find gives each tracked object its mask and starts new ones, each traced back to frame 0 the moment it starts; correct (refined) fixes each body's pose, constant speed when too few points
 import argparse
 import json
 from itertools import combinations
@@ -44,18 +44,19 @@ def move(src, dst):
     return out
 
 
-def matches(on_a, a, t, flow, seen, clip, scale):
+def matches(on_a, a, t, flows, clip, scale):
+    flow, seen = flows[(min(a, t), max(a, t))]
     H, W = flow.shape[:2]
     v, u = np.mgrid[0:H:STRIDE, 0:W:STRIDE].reshape(2, -1)
     src = np.stack([u, v], 1) * scale
-    cell = lambda xy: (xy * np.array(on_a.shape[::-1]) / np.array(clip.frames.shape[1:3][::-1])).astype(int)
-    on = on_a[tuple(cell(src).T[::-1])]
     dst = (flow[v, u] + 0.5) * scale - 0.5
     inside = (dst >= 0).all(1) & (dst < np.array(clip.frames.shape[1:3][::-1]) - 1).all(1)
     dst = np.where(inside[:, None], dst, 0)
-    keep = on & inside & (seen[v, u] >= VISIBLE)
-    a_world, a_ok = lift(src[keep], a, clip)
-    t_world, t_ok = lift(dst[keep], t, clip)
+    at_a, at_t = (src, dst) if a < t else (dst, src)
+    cell = lambda xy: (xy * np.array(on_a.shape[::-1]) / np.array(clip.frames.shape[1:3][::-1])).astype(int)
+    keep = on_a[tuple(cell(at_a).T[::-1])] & inside & (seen[v, u] >= VISIBLE)
+    a_world, a_ok = lift(at_a[keep], a, clip)
+    t_world, t_ok = lift(at_t[keep], t, clip)
     ok = a_ok & t_ok
     return a_world[ok], t_world[ok]
 
@@ -125,7 +126,7 @@ def coasted(motions, seen, anchor, T):
     return poses
 
 
-def body_poses(anchor, T, reference, shape, motions, scene, start, refine):
+def body_poses(anchor, T, reference, shape, motions, scene, start, refine, look_back):
     clip = scene.clip
     tree = cKDTree(shape)
     radius = np.linalg.norm(shape - shape.mean(0), axis=1).max()
@@ -138,21 +139,27 @@ def body_poses(anchor, T, reference, shape, motions, scene, start, refine):
         return np.stack([poses.get(t, np.eye(4)) for t in range(T)])
     own = np.zeros((T, *start.shape), bool)
     own[anchor] = start
-    pair = lambda a, t: matches(own[a], a, t, *scene.flows[(a, t)], clip, scene.scale)
+    pair = lambda a, t: matches(own[a], a, t, scene.flows, clip, scene.scale)
     poses = {anchor: np.eye(4)}
-    step = np.eye(4)
-    key = anchor
     rng = np.random.default_rng(0)
-    for t in range(anchor + 1, T):
-        coasting = step @ poses[t - 1]
-        src, dst = pair(key, t)
-        keyed = ransac(transform(src, np.linalg.inv(poses[key])), dst, INLIER * radius, rng)[0] if len(src) >= MIN_POINTS else coasting
-        own[t] = yield window([coasting, keyed], t)
-        poses[t] = coasting if len(observed(own[t], t, clip)) < MIN_POINTS else refine([poses[t - 1], coasting], t, own[t])
-        own[t] = window([poses[t]], t)
-        if len(observed(own[t], t, clip)) >= MIN_POINTS and turned(poses[key], poses[t]) > REANCHOR_DEG:
-            key = t
-        step = poses[t] @ np.linalg.inv(poses[t - 1])
+
+    def walked(frames, step, mask_at=None):
+        key, before = anchor, anchor
+        for t in frames:
+            coasting = step @ poses[before]
+            src, dst = pair(key, t)
+            keyed = ransac(transform(src, np.linalg.inv(poses[key])), dst, INLIER * radius, rng)[0] if len(src) >= MIN_POINTS else coasting
+            expected = window([coasting, keyed], t)
+            own[t] = mask_at(t, expected) if mask_at else (yield expected)
+            poses[t] = coasting if len(observed(own[t], t, clip)) < MIN_POINTS else refine([poses[before], coasting], t, own[t])
+            own[t] = window([poses[t]], t)
+            if len(observed(own[t], t, clip)) >= MIN_POINTS and turned(poses[key], poses[t]) > REANCHOR_DEG:
+                key = t
+            step = poses[t] @ np.linalg.inv(poses[before])
+            before = t
+
+    next(walked(range(anchor - 1, -1, -1), np.eye(4), look_back), None)
+    yield from walked(range(anchor + 1, T), poses[anchor] @ np.linalg.inv(poses[anchor - 1]) if anchor > 0 else np.eye(4))
     return np.stack([poses.get(t, np.eye(4)) for t in range(T)])
 
 
@@ -198,8 +205,9 @@ def tracked(reference, scene, find, raw_labels, surface, true_poses, refine):
                 unmatched += 1
                 continue
             o.shape = transform(surface[o.body - 1], o.fit)
-            fitted = lambda starts, t, mask, o=o: refine(o.body, [s @ o.fit for s in starts], t, scene.clip, mask, t - o.anchor + 1) @ np.linalg.inv(o.fit)
-            o.run = body_poses(t, T, reference, o.shape, o.motions, scene, start, fitted)
+            fitted = lambda starts, f, mask, o=o: refine(o.body, [s @ o.fit for s in starts], f, scene.clip, mask, abs(f - o.anchor) + 1) @ np.linalg.inv(o.fit)
+            looked_back = (lambda f, expected, o=o: raw_labels[f] == o.body) if reference == "refined_true_find" else (lambda f, expected: find(f, [expected])[0][0])
+            o.run = body_poses(t, T, reference, o.shape, o.motions, scene, start, fitted, looked_back)
             o.seen = start.sum()
             objects.append(o)
             advance(o, None)
@@ -306,7 +314,7 @@ def main():
     for r in args.only or REFERENCES[args.inputs]:
         (args.out / r).mkdir(parents=True, exist_ok=True)
     keep_settings(args.out, f"stage 1: Pi4 (released) flow at max side {args.max_size}, {args.inputs} depth and camera; each frame the finder (Pi4 features, raw flow from the last frame, the window of each tracked object under its constant-speed and keyframe-flow poses) gives each tracked object its mask, and new masks start new objects; two objects whose windows overlap over half are one; each new object gets the true mesh of the body it overlaps most at its true pose in that frame (the stand-in for stage 3); "
-                            f"refined: correct (correct.py) from the last pose, constant speed and the last turn at the mask's centre, the scorer keeps the best, constant speed under {MIN_POINTS} seen points; refined_true_find: the same, each body started from its true mask the first frame it shows and given its true mask every frame (find's ceiling); "
+                            f"refined: an object started after frame 0 is first traced back to frame 0 (find's mask of its window and correct each frame, time running backwards); correct (correct.py) from the last pose, constant speed and the last turn at the mask's centre, the scorer keeps the best, constant speed under {MIN_POINTS} seen points; refined_true_find: the same, each body started from its true mask the first frame it shows and given its true mask every frame (find's ceiling); "
                             f"true_seen: the true pose when {MIN_POINTS} depth points are seen, else constant speed; true_bridged: hidden stretches between seen frames joined (slerp); points owned by the nearest object under its pose, else static; tracking mode")
     paths = split(args.data, "val")[: args.clips]
     for path in paths:

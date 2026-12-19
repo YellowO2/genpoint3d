@@ -196,7 +196,7 @@ class Find:
         self.rgb = small_rgb(np.load(folder / f"{name}.npy", mmap_mode="r"))
         self.flow = torch.from_numpy(saved_flow(folder, name))
         self.model = Finder(self.features.shape[-1], self.features.shape[1]).cuda()
-        self.model.load_state_dict(torch.load(model_path, map_location="cpu"))
+        grown(self.model, torch.load(model_path, map_location="cuda"))
         self.model.eval()
 
     def __call__(self, t, expected):
