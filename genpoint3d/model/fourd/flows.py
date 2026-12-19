@@ -1,4 +1,4 @@
-# Pi4's track head: the measured flow from every frame to every other frame
+# Pi4's track head: the measured flow from every frame to every other frame, and the fine feature map it matches (--looks)
 import argparse
 import time
 from functools import cache
@@ -8,7 +8,7 @@ import torch
 from PIL import Image
 from pi4 import Pi4
 
-from genpoint3d.external.pi4.score_on_harness import pi4_flows, pi4_motion
+from genpoint3d.external.pi4.score_on_harness import pi4_flows, pi4_motion, tracker_features
 from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI, movi_clips, pi4_size
 
 
@@ -61,16 +61,30 @@ def saved_pi4(model_of, frames_of, folder, name, max_size):
     return True
 
 
+def saved_looks(model_of, frames_of, folder, name, max_size):
+    path = folder / f"{name}.looks{max_size}.npy"
+    if path.exists():
+        return False
+    images = pi4_input(frames_of(), max_size)
+    with torch.inference_mode():
+        motion = pi4_motion(model_of(), images)
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            looks = tracker_features(model_of().tracker, motion, images[0])
+    written(path, lambda f: np.save(f, looks.half().cpu().numpy()))
+    return True
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--max-size", type=int, default=384)
     p.add_argument("--val", action="store_true")
+    p.add_argument("--looks", action="store_true")
     args = p.parse_args()
     model_of = cache(lambda: Pi4.from_pretrained("yyfz233/Pi4").cuda())
     folder, names = (KUBRIC_VAL, [f"{i:06d}" for i in range(10)]) if args.val else (MOVI, movi_clips())
     for name in names:
         start = time.time()
-        if saved_pi4(model_of, lambda: np.load(folder / f"{name}.npy"), folder, name, args.max_size):
+        if (saved_looks if args.looks else saved_pi4)(model_of, lambda: np.load(folder / f"{name}.npy"), folder, name, args.max_size):
             print(name, f"{time.time() - start:.1f}s", flush=True)
 
 
