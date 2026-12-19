@@ -230,13 +230,23 @@ def body_poses(anchor, T, reference, shape, motions, scene, start, refine):
             poses[t] = fitted_to_shape(shape, seen, motions[t])
         else:
             src, dst = matches(own[key], own[t], key, t, *scene.flows[(key, t)], clip, scene.scale)
-            if len(src) < MIN_POINTS:
+            if reference == "three_starts":
+                starts = [coasting]
+                for a in {key, t - 1}:
+                    pa, pt = matches(own[a], own[t], a, t, *scene.flows[(a, t)], clip, scene.scale)
+                    if len(pa) >= MIN_POINTS:
+                        starts.append(ransac(transform(pa, np.linalg.inv(poses[a])), pt, INLIER * radius, rng)[0])
+                fits = [fitted_to_shape(shape, seen, g) for g in starts]
+                gaps = [np.median(cKDTree(transform(shape, f)).query(seen)[0]) for f in fits]
+                poses[t] = fits[int(np.argmin(gaps))]
+            elif len(src) < MIN_POINTS:
                 flowed = coasting
             elif reference == "keyframe_ransac":
                 flowed = ransac(transform(src, np.linalg.inv(poses[key])), dst, INLIER * radius, rng)[0]
             else:
                 flowed = move(src, dst) @ poses[key]
-            poses[t] = flowed if reference == "flow_only" else fitted_to_shape(shape, seen, flowed)
+            if reference != "three_starts":
+                poses[t] = flowed if reference == "flow_only" else fitted_to_shape(shape, seen, flowed)
         own[t] = window([poses[t]], t)
         if len(observed(own[t], t, clip)) >= MIN_POINTS and turned(poses[key], poses[t]) > REANCHOR_DEG:
             key = t
