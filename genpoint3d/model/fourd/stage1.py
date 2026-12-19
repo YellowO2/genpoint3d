@@ -26,6 +26,8 @@ DEPTH_SLACK = 1.03
 TRUE_FIND = ("refined_true_find", "refined_true_start")
 REFERENCES = {"true": ("true_seen", "true_bridged", "refined"), "estimated": ("refined",)}
 REANCHOR_DEG = 30
+GRAVITY = 9.81
+KUBRIC_UP = np.array([0.0, 0.0, 1.0])
 NEAR = 0.08
 HYPOTHESES = 128
 INLIER = 0.05
@@ -127,6 +129,14 @@ def coasted(motions, seen, anchor, T):
     return poses
 
 
+def fallen(pose, shape, scene):
+    pose = pose.copy()
+    pose[:3, 3] -= scene.fall * scene.up
+    lowest = (transform(shape, pose) @ scene.up).min()
+    pose[:3, 3] += max(0.0, scene.floor - lowest) * scene.up
+    return pose
+
+
 def body_poses(anchor, T, reference, shape, motions, scene, start, refine, look_back):
     clip = scene.clip
     tree = cKDTree(shape)
@@ -144,10 +154,12 @@ def body_poses(anchor, T, reference, shape, motions, scene, start, refine, look_
     poses = {anchor: np.eye(4)}
     rng = np.random.default_rng(0)
 
-    def walked(frames, step, mask_at=None):
+    def walked(frames, step, mask_at=None, falls=False):
         key, before = anchor, anchor
         for t in frames:
             coasting = motions[t] if reference == "refined_true_start" else step @ poses[before]
+            if falls and scene.fall:
+                coasting = fallen(coasting, shape, scene)
             src, dst = pair(key, t)
             keyed = ransac(transform(src, np.linalg.inv(poses[key])), dst, INLIER * radius, rng)[0] if len(src) >= MIN_POINTS else coasting
             expected = window([coasting, keyed], t)
@@ -160,7 +172,7 @@ def body_poses(anchor, T, reference, shape, motions, scene, start, refine, look_
             before = t
 
     next(walked(range(anchor - 1, -1, -1), np.eye(4), look_back), None)
-    yield from walked(range(anchor + 1, T), poses[anchor] @ np.linalg.inv(poses[anchor - 1]) if anchor > 0 else np.eye(4))
+    yield from walked(range(anchor + 1, T), poses[anchor] @ np.linalg.inv(poses[anchor - 1]) if anchor > 0 else np.eye(4), falls=True)
     return np.stack([poses.get(t, np.eye(4)) for t in range(T)])
 
 
@@ -269,7 +281,9 @@ def fitted_clip(job):
     H0, W0 = clip.frames.shape[1:3]
     W, H = pi4_size(H0, W0, args.max_size)
     flows = SavedFlows(args.cache / f"{clip.name}.flows{args.max_size}all.npz")
-    scene = SimpleNamespace(clip=clip, flows=flows, scale=W0 / W, cells=cell_points(clip, (OUT, OUT)))
+    up = clip.world_to_cam[0, :3, :3].T @ truth.world_to_cam[0, :3, :3] @ KUBRIC_UP
+    floor = (np.einsum("otij,onj->otni", true_poses[..., :3, :3], surface) + true_poses[:, :, None, :3, 3]).reshape(-1, 3) @ up
+    scene = SimpleNamespace(clip=clip, flows=flows, scale=W0 / W, cells=cell_points(clip, (OUT, OUT)), up=up, floor=floor.min(), fall=GRAVITY / clip.fps**2 if args.predict == "gravity" else 0.0)
     starts = transform(clip.query_xyz, np.linalg.inv(clip.world_to_cam[0]))
     moving = [b + 1 for b in range(len(true_poses)) if turned(true_poses[b, 0], true_poses[b, -1]) > 1 or np.linalg.norm(true_poses[b, -1, :3, 3] - true_poses[b, 0, :3, 3]) > 0.01]
     lines = []
@@ -309,6 +323,7 @@ def main():
     p.add_argument("--max-size", type=int, default=384)
     p.add_argument("--inputs", choices=tuple(REFERENCES), default="true")
     p.add_argument("--only", nargs="+")
+    p.add_argument("--predict", choices=("constant", "gravity"), default="constant", help="the predicted pose: constant speed, or constant speed plus gravity stopped at the floor (true up and floor height, a stand-in)")
     p.add_argument("--workers", type=int, default=5)
     p.add_argument("--finder", type=Path, required=True)
     p.add_argument("--correct", type=Path, help="the trained refiner; none: FoundationPose's released one")
