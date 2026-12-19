@@ -24,7 +24,7 @@ MIN_POINTS = 16
 STRIDE = 2
 VISIBLE = 0.5
 DEPTH_SLACK = 1.03
-TRUE_FIND = ("refined_true_find", "refined_true_start")
+TRUE_FIND = ("refined_true_find", "refined_true_start", "refined_true_coast")
 REFERENCES = {"true": ("true_seen", "true_bridged", "refined"), "estimated": ("refined",)}
 REANCHOR_DEG = 30
 GRAVITY = 9.81
@@ -185,7 +185,7 @@ def body_poses(anchor, T, reference, shape, motions, scene, start, refine, look_
             keyed = ransac(transform(src, np.linalg.inv(poses[key])), dst, INLIER * radius, rng)[0] if len(src) >= MIN_POINTS else coasting
             expected = window([coasting, keyed], t)
             own[t] = mask_at(t, expected) if mask_at else (yield expected)
-            poses[t] = coasting if len(observed(own[t], t, clip)) < MIN_POINTS else refine([poses[before], coasting], t, own[t])
+            poses[t] = (motions[t] if reference == "refined_true_coast" else coasting) if len(observed(own[t], t, clip)) < MIN_POINTS else refine([poses[before], coasting], t, own[t])
             own[t] = window([poses[t]], t)
             if len(observed(own[t], t, clip)) >= MIN_POINTS and turned(poses[key], poses[t]) > REANCHOR_DEG:
                 key = t
@@ -362,7 +362,7 @@ def main():
     for r in args.only or REFERENCES[args.inputs]:
         (args.out / r).mkdir(parents=True, exist_ok=True)
     keep_settings(args.out, f"stage 1: Pi4 (released) flow at max side {args.max_size}, {args.inputs} depth and camera; each frame the finder (Pi4 features, raw flow from the last frame, the window of each tracked object under its constant-speed and keyframe-flow poses) gives each tracked object its mask, and new masks start new objects; two objects whose windows overlap over half are one; each new object gets the true mesh of the body it overlaps most at its true pose in that frame (the stand-in for stage 3); "
-                            f"refined: an object started after frame 0 is first traced back to frame 0 (find's mask of its window and correct each frame, time running backwards); correct (correct.py) from the last pose, constant speed and the last turn at the mask's centre, the scorer keeps the best, constant speed under {MIN_POINTS} seen points; refined_true_find: the same, each body started from its true mask the first frame it shows and given its true mask every frame (find's ceiling); refined_true_start: the same, and the predicted pose each frame is the true one (predict's ceiling); "
+                            f"refined: an object started after frame 0 is first traced back to frame 0 (find's mask of its window and correct each frame, time running backwards); correct (correct.py) from the last pose, constant speed and the last turn at the mask's centre, the scorer keeps the best, constant speed under {MIN_POINTS} seen points; refined_true_find: the same, each body started from its true mask the first frame it shows and given its true mask every frame (find's ceiling); refined_true_start: the same, and the predicted pose each frame is the true one (predict's ceiling); refined_true_coast: the true pose only while under {MIN_POINTS} points are seen (predict's ceiling for hidden bodies alone); "
                             f"true_seen: the true pose when {MIN_POINTS} depth points are seen, else constant speed; true_bridged: hidden stretches between seen frames joined (slerp); points owned by the nearest object under its pose, else static; tracking mode")
     paths = split(args.data, "val")[: args.clips]
     for path in paths:
