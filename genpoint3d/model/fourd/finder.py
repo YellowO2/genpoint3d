@@ -1,4 +1,4 @@
-# find box: each frame, object queries read Pi4's motion-decoder features, the raw flow from the last frame and where each tracked object should be (in training a fifth of these hints also hold a touching neighbour, which the mask must leave out); one mask per tracked object, and one per new object (Mask2Former's panoptic merge: a mask kept only if it keeps half its pixels)
+# find box: each frame, object queries read Pi4's motion-decoder features, the raw flow from the last frame and where each tracked object should be (in training a fifth of these hints also hold a touching neighbour, which the mask must leave out); one mask per tracked object, and one per new object (Mask2Former's panoptic merge: a mask kept only if it keeps half its pixels; trained with its poly learning-rate decay)
 import argparse
 from pathlib import Path
 
@@ -226,13 +226,16 @@ def val_report(model, features, rgb, labels, flows):
     return report
 
 
-def train(train_names, val_names, steps, out):
+def train(train_names, val_names, steps, out, init):
     from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI
     features, rgb, labels, flows = loaded(MOVI, train_names)
     goal = [objects_in(l) for l in labels]
     val = loaded(KUBRIC_VAL, val_names)
     model = Finder(features[0].shape[-1], features[0].shape[1]).cuda()
+    if init:
+        model.load_state_dict(torch.load(init))
     optimizer = torch.optim.AdamW(model.parameters(), 1e-4, weight_decay=0.05)
+    schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda step: (1 - step / (steps + 1)) ** 0.9)
     rng = np.random.default_rng(0)
     for step in range(steps + 1):
         frames = torch.randint(len(rgb), (16,))
@@ -242,6 +245,7 @@ def train(train_names, val_names, steps, out):
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
+        schedule.step()
         if step % (steps // 10) == 0:
             print(step, round(float(loss), 4), val_report(model, *val), flush=True)
             torch.save(model.state_dict(), out)
@@ -253,8 +257,9 @@ def main():
     p.add_argument("--clips", type=int, default=300)
     p.add_argument("--steps", type=int, default=4000)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--init", type=Path, help="finder weights to start from")
     args = p.parse_args()
-    train(movi_clips()[: args.clips], [f"{i:06d}" for i in range(10)], args.steps, args.out)
+    train(movi_clips()[: args.clips], [f"{i:06d}" for i in range(10)], args.steps, args.out, args.init)
 
 
 if __name__ == "__main__":
