@@ -9,7 +9,7 @@ from scipy.spatial.transform import Rotation
 
 from genpoint3d.data.clips import load, split
 from genpoint3d.model.fourd.correct import REFINE_CROP, Correct, frame, steps
-from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI
+from genpoint3d.model.fourd.data import COLOURED, KUBRIC_VAL, MOVI
 
 BATCH = 16
 NOISE_DEG, NOISE_RADII = 2.0, 0.02
@@ -18,7 +18,7 @@ VAL_SAMPLES = 256
 
 
 class Clip:
-    def __init__(self, name, data, weights):
+    def __init__(self, name, data, weights, shapes):
         if name.startswith("f"):
             camera = np.load(MOVI / f"{name}.camera.npz")
             self.rgb, self.depth = np.load(MOVI / f"{name}.npy", mmap_mode="r"), np.load(MOVI / f"{name}.depth384.npy", mmap_mode="r")
@@ -32,9 +32,10 @@ class Clip:
             self.K = np.repeat(clip.intrinsics[None], len(clip.frames), 0)
             self.in_cam = clip.world_to_cam[None] @ np.linalg.inv(clip.world_to_cam[0]) @ np.load(KUBRIC_VAL / f"{name}.poses.npy").astype(np.float64)
             self.labels, cache = np.load(KUBRIC_VAL / f"{name}.labels.npy"), KUBRIC_VAL
-        self.correct = Correct(cache / f"{name}.meshes.npz", weights)
+        self.correct = Correct(cache / f"{name}.meshes.npz", weights, shapes)
         cells = np.stack([(self.labels == b + 1).sum((1, 2)) for b in range(len(self.in_cam))], 1)
-        self.pairs = [(b + 1, t) for t in range(1, len(self.labels)) for b in range(len(self.in_cam)) if cells[t, b] >= MIN_CELLS]
+        shaped = [(shapes / f"{a}.npz").exists() for a in self.correct.assets]
+        self.pairs = [(b + 1, t) for t in range(1, len(self.labels)) for b in range(len(self.in_cam)) if cells[t, b] >= MIN_CELLS and shaped[b]]
 
     def example(self, b, t, rng):
         mesh, diameter, centre = self.correct.body(b)
@@ -91,10 +92,12 @@ def main():
     p.add_argument("--every", type=int, default=1000)
     p.add_argument("--lr", type=float, default=3e-5)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--init", type=Path, help="refiner weights to start from; default FoundationPose's released ones")
+    p.add_argument("--shapes", type=Path, default=COLOURED, help="each asset's mesh: the true ones, or blocks made from its cube's cells")
     args = p.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     val_names = args.val or [Path(c).name for c in split(args.data, "val") if (KUBRIC_VAL / f"{Path(c).name}.meshes.npz").exists()]
-    val_clips, train = [Clip(n, args.data, None) for n in val_names], [Clip(n, args.data, None) for n in args.train]
+    val_clips, train = [Clip(n, args.data, args.init, args.shapes) for n in val_names], [Clip(n, args.data, args.init, args.shapes) for n in args.train]
     refiner = train[0].correct.refiner
     picked = drawn(val_clips, VAL_SAMPLES, np.random.default_rng(0))
     val_rng = np.random.default_rng(1)
