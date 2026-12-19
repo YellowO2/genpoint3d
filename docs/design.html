@@ -133,11 +133,10 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="800" y="478" text-anchor="middle" class="ht" style="font-size:13px">same pixels: one object</text>
 <rect class="tag" x="816" y="378" width="58" height="20" rx="10"/><text x="845" y="392" text-anchor="middle" class="tagt">trained</text>
 <rect class="b" x="720" y="508" width="160" height="72" rx="8"/>
-<text x="800" y="526" text-anchor="middle" class="t" style="font-size:14px">crop</text>
-<text x="800" y="543" text-anchor="middle" class="s" style="font-size:12px">the frame's depth and the</text>
-<text x="800" y="558" text-anchor="middle" class="s" style="font-size:12px">track head's fine look map,</text>
-<text x="800" y="573" text-anchor="middle" class="s" style="font-size:12px">around each object</text>
-<path class="a" d="M680 565 H718" marker-end="url(#ar)"/>
+<text x="800" y="526" text-anchor="middle" class="t" style="font-size:14px">draw + crop</text>
+<text x="800" y="543" text-anchor="middle" class="s" style="font-size:12px">per start: draw the cells;</text>
+<text x="800" y="558" text-anchor="middle" class="s" style="font-size:12px">cut the frame's colour + 3D</text>
+<text x="800" y="573" text-anchor="middle" class="s" style="font-size:12px">points (depth, camera)</text>
 <path class="a" d="M680 605 V455 H718" marker-end="url(#ar)"/>
 <path class="a" d="M800 486 V506" marker-end="url(#ar)"/>
 <text x="806" y="500" class="s" style="font-size:12px">masks</text>
@@ -150,9 +149,9 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 
 <rect class="h" x="720" y="600" width="160" height="94" rx="8"/>
 <text x="800" y="626" text-anchor="middle" class="t ht">correct</text>
-<text x="800" y="646" text-anchor="middle" class="ht" style="font-size:13px">from 3 starts: match the</text>
-<text x="800" y="661" text-anchor="middle" class="ht" style="font-size:13px">cells' fine looks, fit depth</text>
-<text x="800" y="676" text-anchor="middle" class="ht" style="font-size:13px">(no drawing); keep the best</text>
+<text x="800" y="646" text-anchor="middle" class="ht" style="font-size:13px">drawn vs real window:</text>
+<text x="800" y="661" text-anchor="middle" class="ht" style="font-size:13px">turn and move (2 rounds);</text>
+<text x="800" y="676" text-anchor="middle" class="ht" style="font-size:13px">a scorer keeps the best start</text>
 <rect class="tag" x="726" y="588" width="58" height="20" rx="10"/><text x="755" y="602" text-anchor="middle" class="tagt">trained</text>
 <line class="a" x1="880" y1="640" x2="1158" y2="640" marker-end="url(#ar)"/>
 <text x="1019" y="632" text-anchor="middle" class="s" style="font-size:12px">pose</text>
@@ -175,7 +174,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="1250" y="418" text-anchor="middle" class="t ht">predict</text>
 <text x="1250" y="438" text-anchor="middle" class="ht" style="font-size:13px">constant speed</text>
 <text x="1250" y="453" text-anchor="middle" class="ht" style="font-size:13px">(later: physics)</text>
-<text x="720" y="717" fill="#e6194b" style="font-size:13px;font-weight:700">no window, once per frame: find, crop, correct, predict</text>
+<text x="720" y="717" fill="#e6194b" style="font-size:13px;font-weight:700">no window, once per frame: find, draw + crop, correct, predict</text>
 
 <path class="a d" d="M1060 268 V526 H882" marker-end="url(#ar)"/>
 <text x="1068" y="300" class="s">now: true depth, camera</text>
