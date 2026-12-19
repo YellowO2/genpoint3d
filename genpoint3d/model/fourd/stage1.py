@@ -1,4 +1,4 @@
-# stage 1 and its ceilings: each frame, find gives each tracked object its mask and starts new ones, each traced back to frame 0 the moment it starts; correct (refined) fixes each body's pose, constant speed when too few points
+# stage 1 and its ceilings: each frame, find gives each tracked object its mask (from where it should be and how it looked when last found) and starts new ones, each traced back to frame 0 the moment it starts; correct (refined) fixes each body's pose, constant speed when too few points
 import argparse
 import json
 from itertools import combinations
@@ -183,7 +183,7 @@ def tracked(reference, scene, find, raw_labels, surface, true_poses, refine):
         waiting = [o for o in objects if o.expected is not None]
         shown = [o for o in waiting if o.expected.any()]
         expected = [o.expected for o in shown]
-        masks, new = find(t, expected)
+        masks, new = find(t, expected, [o.memory for o in shown])
         for o in waiting:
             o.found = np.zeros_like(o.expected)
         for o, mask in zip(shown, masks):
@@ -194,6 +194,8 @@ def tracked(reference, scene, find, raw_labels, surface, true_poses, refine):
         if reference == "refined_true_find":
             new = [raw_labels[t] == b for b in np.unique(raw_labels[t]) if b > 0 and b not in {o.body for o in objects}]
         for o in waiting:
+            if len(observed(o.found, t, scene.clip)) >= MIN_POINTS:
+                o.memory = find.look_of(t, o.found)
             o.seen += o.found.sum()
             advance(o, o.found)
         for start in new:
@@ -206,9 +208,10 @@ def tracked(reference, scene, find, raw_labels, surface, true_poses, refine):
                 continue
             o.shape = transform(surface[o.body - 1], o.fit)
             fitted = lambda starts, f, mask, o=o: refine(o.body, [s @ o.fit for s in starts], f, scene.clip, mask, abs(f - o.anchor) + 1) @ np.linalg.inv(o.fit)
-            looked_back = (lambda f, expected, o=o: raw_labels[f] == o.body) if reference == "refined_true_find" else (lambda f, expected: find(f, [expected])[0][0])
+            looked_back = (lambda f, expected, o=o: raw_labels[f] == o.body) if reference == "refined_true_find" else (lambda f, expected, o=o: find(f, [expected], [o.memory])[0][0])
             o.run = body_poses(t, T, reference, o.shape, o.motions, scene, start, fitted, looked_back)
             o.seen = start.sum()
+            o.memory = find.look_of(t, start)
             objects.append(o)
             advance(o, None)
         dropped = set()

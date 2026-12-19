@@ -1,4 +1,4 @@
-# find box: each frame, object queries read Pi4's motion-decoder features, and each pixel the track head's fine look map, the raw flow from the last frame and where each tracked object should be (in training a fifth of these hints also hold a touching neighbour, which the mask must leave out); one mask per tracked object, and one per new object (Mask2Former's panoptic merge: a mask kept only if it keeps half its pixels; trained with its poly learning-rate decay)
+# find box: each frame, object queries read Pi4's motion-decoder features, and each pixel the track head's fine look map, the raw flow from the last frame and where each tracked object should be and what it looked like when last found (its fine look map averaged over its mask then; in training a third of hints land up to 24 cells off, so the look must carry it; a fifth of these hints also hold a touching neighbour, which the mask must leave out); one mask per tracked object, and one per new object (Mask2Former's panoptic merge: a mask kept only if it keeps half its pixels; trained with its poly learning-rate decay)
 import argparse
 from pathlib import Path
 
@@ -21,6 +21,9 @@ SHIFT = 4
 OVERLAP = 0.5
 JOINED = 0.2
 LOOK = 64
+FAR = 0.3
+REACH = 24
+GAP = 3
 MEAN = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)
 STD = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1)
 
@@ -35,19 +38,22 @@ class Finder(nn.Module):
         self.pixel = nn.Sequential(nn.Conv2d(WIDTH, WIDTH, 3, padding=1), nn.GELU(), nn.Conv2d(WIDTH, WIDTH, 1))
         self.queries = nn.Parameter(torch.randn(QUERIES, WIDTH) * 0.02)
         self.tracked = nn.Linear(WIDTH, WIDTH)
+        self.remember = nn.Linear(LOOK, WIDTH)
+        nn.init.zeros_(self.remember.weight)
+        nn.init.zeros_(self.remember.bias)
         self.layers = nn.ModuleList(nn.TransformerDecoderLayer(WIDTH, 8, 4 * WIDTH, batch_first=True, norm_first=True) for _ in range(LAYERS))
         self.norm = nn.LayerNorm(WIDTH)
         self.is_object = nn.Linear(WIDTH, 1)
         self.mask = nn.Sequential(nn.Linear(WIDTH, WIDTH), nn.GELU(), nn.Linear(WIDTH, WIDTH))
 
-    def forward(self, features, looks, rgb, flow, expected):
+    def forward(self, features, looks, rgb, flow, expected, memory):
         coarse = F.adaptive_avg_pool2d(flow, self.grid).flatten(2).transpose(1, 2)
         tokens = self.project(torch.cat([features.flatten(1, 2), coarse], -1)) + self.position
         grid = tokens.transpose(1, 2).reshape(len(tokens), WIDTH, self.grid, self.grid)
         pixels = self.pixel(F.interpolate(grid, size=(OUT, OUT), mode="bilinear", align_corners=False) + self.image(torch.cat([rgb, flow, looks], 1)))
         area = expected.sum((2, 3))
         pooled = torch.einsum("bkhw,bchw->bkc", expected, pixels) / area.clamp(min=1)[..., None]
-        query = torch.cat([self.queries.expand(len(tokens), -1, -1), self.tracked(pooled)], 1)
+        query = torch.cat([self.queries.expand(len(tokens), -1, -1), self.tracked(pooled) + self.remember(memory)], 1)
         ignored = torch.cat([torch.zeros(len(area), QUERIES, dtype=torch.bool, device=area.device), area == 0], 1)
         out = []
         for layer in self.layers:
@@ -106,7 +112,8 @@ def expected_from_truth(labels, t, rng):
             near = near[(near > 0) & (near != k)]
             if len(near):
                 hint = hint | (source == rng.choice(near))
-        expected[slot] = np.roll(hint, tuple(rng.integers(-SHIFT, SHIFT + 1, 2)), (0, 1))
+        reach = REACH if rng.random() < FAR else SHIFT
+        expected[slot] = np.roll(hint, tuple(rng.integers(-reach, reach + 1, 2)), (0, 1))
         tracked[slot] = k
     return expected, tracked
 
@@ -174,11 +181,11 @@ def grown(model, saved):
     model.load_state_dict(own)
 
 
-def found(model, features, looks, rgb, flow, expected):
+def found(model, features, looks, rgb, flow, expected, memory):
     device = next(model.parameters()).device
     expected = expected.to(device)
     with torch.no_grad():
-        is_object, masks = model(features.to(device).float(), looks.to(device), rgb.to(device), flow.to(device).float(), expected)[-1]
+        is_object, masks = model(features.to(device).float(), looks.to(device), rgb.to(device), flow.to(device).float(), expected, memory.to(device))[-1]
     score = is_object.sigmoid()
     prob = masks.sigmoid()
     keep = (score > 0.5) & torch.cat([torch.ones(len(expected), QUERIES, dtype=torch.bool, device=device), expected.sum((2, 3)) > 0], 1)
@@ -199,9 +206,13 @@ class Find:
         grown(self.model, torch.load(model_path, map_location="cuda"))
         self.model.eval()
 
-    def __call__(self, t, expected):
+    def look_of(self, t, mask):
+        return remembered(fine([self.looks], torch.tensor([t])), torch.from_numpy(mask[None, None]).float().cuda())[0, 0]
+
+    def __call__(self, t, expected, memories):
         slots = np.stack(expected)[None].astype(np.float32) if expected else np.zeros((1, 0, OUT, OUT), np.float32)
-        labels = found(self.model, torch.from_numpy(np.array(self.features[t]))[None], fine([self.looks], torch.tensor([t])), self.rgb[t : t + 1], self.flow[t : t + 1], torch.from_numpy(slots))[0]
+        memory = torch.stack(memories)[None] if memories else torch.zeros(1, 0, LOOK)
+        labels = found(self.model, torch.from_numpy(np.array(self.features[t]))[None], fine([self.looks], torch.tensor([t])), self.rgb[t : t + 1], self.flow[t : t + 1], torch.from_numpy(slots), memory)[0]
         return [labels == QUERIES + 1 + slot for slot in range(len(expected))], [labels == k for k in range(1, QUERIES + 1) if (labels == k).any()]
 
 
@@ -222,10 +233,16 @@ def found_share(segments, labels):
     return report
 
 
+def remembered(looks, masks):
+    return torch.einsum("bkhw,bchw->bkc", masks, looks) / masks.sum((2, 3)).clamp(min=1)[..., None]
+
+
 def batch_from(features, looks, rgb, flows, labels, frames, rng):
     made = [expected_from_truth(labels[f - f % 24 : f - f % 24 + 24], f % 24, rng) for f in frames.tolist()]
+    before = torch.tensor([f - min(int(rng.integers(1, GAP + 1)), f % 24) for f in frames.tolist()])
+    masks = torch.from_numpy(np.stack([labels[b][None] == tracked[:, None, None] for b, (_, tracked) in zip(before.tolist(), made)]) & np.stack([tracked > 0 for _, tracked in made])[..., None, None]).float().cuda()
     return (picked(features, frames).cuda().float(), fine(looks, frames), rgb[frames].cuda(), flows[frames].cuda().float(),
-            torch.from_numpy(np.stack([e for e, _ in made])).cuda(), [t for _, t in made])
+            torch.from_numpy(np.stack([e for e, _ in made])).cuda(), remembered(fine(looks, before), masks), [t for _, t in made])
 
 
 def val_report(model, features, looks, rgb, labels, flows):
@@ -236,8 +253,8 @@ def val_report(model, features, looks, rgb, labels, flows):
     for name, frames in (("frame 0", every[every % 24 == 0]), ("later frames, a third untracked", every[every % 24 > 0])):
         segments = []
         for chunk in frames.split(64):
-            f, lk, r, fl, expected, _ = batch_from(features, looks, rgb, flows, labels, chunk, rng)
-            segments.append(found(model, f, lk, r, fl, expected))
+            f, lk, r, fl, expected, memory, _ = batch_from(features, looks, rgb, flows, labels, chunk, rng)
+            segments.append(found(model, f, lk, r, fl, expected, memory))
         report[name] = found_share(np.concatenate(segments), labels[frames.numpy()])
     model.train()
     return report
@@ -256,8 +273,8 @@ def train(train_names, val_names, steps, out, init):
     rng = np.random.default_rng(0)
     for step in range(steps + 1):
         frames = torch.randint(len(rgb), (16,))
-        f, lk, r, fl, expected, tracked = batch_from(features, looks, rgb, flows, labels, frames, rng)
-        outputs = model(f, lk, r, fl, expected)
+        f, lk, r, fl, expected, memory, tracked = batch_from(features, looks, rgb, flows, labels, frames, rng)
+        outputs = model(f, lk, r, fl, expected, memory)
         loss = sum(frame_loss(o[i], m[i], goal[b][0], goal[b][1].cuda(), tracked[i]) for o, m in outputs for i, b in enumerate(frames.tolist())) / (16 * LAYERS)
         optimizer.zero_grad()
         loss.backward()
