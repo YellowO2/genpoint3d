@@ -115,6 +115,8 @@ def expected_from_truth(labels, t, rng):
             if len(near):
                 partner[slot] = rng.choice(near)
                 hint = hint | (source == partner[slot])
+                if partner[slot] not in ids and partner[slot] not in tracked and (source == partner[slot]).sum() > (source == k).sum():
+                    k, partner[slot] = partner[slot], k
         reach = REACH if rng.random() < FAR else SHIFT
         expected[slot] = np.roll(hint, tuple(rng.integers(-reach, reach + 1, 2)), (0, 1))
         tracked[slot] = k
