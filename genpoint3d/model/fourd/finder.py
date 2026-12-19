@@ -156,7 +156,7 @@ def loaded(folder, names):
     features, looks, rgb, labels, flows = [], [], [], [], []
     for name in names:
         features.append(np.load(folder / f"{name}.pi4motion384.npy", mmap_mode="r"))
-        looks.append(np.load(folder / f"{name}.looks384.npy", mmap_mode="r"))
+        looks.append(np.load(folder / f"{name}.looks{OUT}.npy", mmap_mode="r"))
         rgb.append(small_rgb(np.load(folder / f"{name}.npy", mmap_mode="r")))
         labels.append(np.load(folder / f"{name}.labels.npy"))
         flows.append(torch.from_numpy(saved_flow(folder, name)))
@@ -168,8 +168,7 @@ def picked(features, frames):
 
 
 def fine(looks, frames):
-    pooled = F.adaptive_avg_pool2d(picked(looks, frames).cuda().float(), OUT)
-    return F.layer_norm(pooled.permute(0, 2, 3, 1), (LOOK,)).permute(0, 3, 1, 2)
+    return F.layer_norm(picked(looks, frames).cuda().float().permute(0, 2, 3, 1), (LOOK,)).permute(0, 3, 1, 2)
 
 
 def grown(model, saved):
@@ -199,7 +198,7 @@ def found(model, features, looks, rgb, flow, expected, memory):
 class Find:
     def __init__(self, model_path, folder, name):
         self.features = np.load(folder / f"{name}.pi4motion384.npy", mmap_mode="r")
-        self.looks = np.load(folder / f"{name}.looks384.npy", mmap_mode="r")
+        self.looks = np.load(folder / f"{name}.looks{OUT}.npy", mmap_mode="r")
         self.rgb = small_rgb(np.load(folder / f"{name}.npy", mmap_mode="r"))
         self.flow = torch.from_numpy(saved_flow(folder, name))
         self.model = Finder(self.features.shape[-1], self.features.shape[1]).cuda()

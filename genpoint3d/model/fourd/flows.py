@@ -5,10 +5,12 @@ from functools import cache
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 from PIL import Image
 from pi4 import Pi4
 
 from genpoint3d.external.pi4.score_on_harness import pi4_flows, pi4_motion, tracker_features
+from genpoint3d.model.fourd.finder import OUT
 from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI, movi_clips, pi4_size
 
 
@@ -62,7 +64,7 @@ def saved_pi4(model_of, frames_of, folder, name, max_size):
 
 
 def saved_looks(model_of, frames_of, folder, name, max_size):
-    path = folder / f"{name}.looks{max_size}.npy"
+    path = folder / f"{name}.looks{OUT}.npy"
     if path.exists():
         return False
     images = pi4_input(frames_of(), max_size)
@@ -70,7 +72,7 @@ def saved_looks(model_of, frames_of, folder, name, max_size):
         motion = pi4_motion(model_of(), images)
         with torch.autocast("cuda", dtype=torch.bfloat16):
             looks = tracker_features(model_of().tracker, motion, images[0])
-    written(path, lambda f: np.save(f, looks.half().cpu().numpy()))
+    written(path, lambda f: np.save(f, F.adaptive_avg_pool2d(looks.float(), OUT).half().cpu().numpy()))
     return True
 
 
