@@ -1,5 +1,6 @@
 # find box: each frame, object queries read Pi4's motion-decoder features, and each pixel the track head's fine look map, the raw flow from the last frame and where each tracked object should be and what it looked like when last found (its fine look map averaged over its mask then; in training a third of hints land up to 24 cells off, so the look must carry it; a fifth of these hints also hold a touching neighbour, which the mask must leave out); one mask per tracked object, and one per new object (Mask2Former's panoptic merge: a mask kept only if it keeps half its pixels; trained with its poly learning-rate decay)
 import argparse
+import time
 from pathlib import Path
 
 import numpy as np
@@ -128,7 +129,11 @@ def mask_bce(masks, target):
     return F.binary_cross_entropy_with_logits(masks.flatten(1)[:, None].expand(-1, len(target), -1), target.flatten(1)[None].expand(len(masks), -1, -1), reduction="none").mean(2)
 
 
-def frame_loss(is_object, masks, ids, target, tracked):
+def free_cost(is_object, masks, target, free):
+    return 5 * mask_bce(masks[:QUERIES], target[free]) + 5 * dice(masks[:QUERIES], target[free]) - 2 * is_object[:QUERIES].sigmoid()[:, None]
+
+
+def frame_loss(is_object, masks, ids, target, tracked, cost):
     weight = torch.full_like(is_object, 0.1)
     weight[QUERIES + np.flatnonzero(tracked)] = 1
     queries, objects = [], []
@@ -139,8 +144,7 @@ def frame_loss(is_object, masks, ids, target, tracked):
             objects.append(hit[0])
     free = [k for k in range(len(ids)) if ids[k] not in tracked]
     if free:
-        cost = 5 * mask_bce(masks[:QUERIES], target[free]) + 5 * dice(masks[:QUERIES], target[free]) - 2 * is_object[:QUERIES].sigmoid()[:, None]
-        q, k = linear_sum_assignment(cost.detach().cpu().numpy())
+        q, k = linear_sum_assignment(cost)
         queries += q.tolist()
         objects += [free[i] for i in k]
     label = torch.zeros_like(is_object)
@@ -152,6 +156,16 @@ def frame_loss(is_object, masks, ids, target, tracked):
     return 2 * F.binary_cross_entropy_with_logits(is_object, label, weight=weight) + 5 * mask_bce(m, t).diagonal().mean() + 5 * dice(m, t).diagonal().mean()
 
 
+def batch_loss(outputs, goal, tracked):
+    targets = [masks.cuda() for _, masks in goal]
+    frees = [[k for k in range(len(ids)) if ids[k] not in tracked[i]] for i, (ids, _) in enumerate(goal)]
+    costs = [free_cost(o[i], m[i], targets[i], frees[i]) if frees[i] else o.new_zeros(QUERIES, 0) for o, m in outputs for i in range(len(goal))]
+    flat = torch.cat([c.detach().flatten() for c in costs]).cpu().numpy()
+    ends = np.cumsum([0] + [c.numel() for c in costs])
+    pairs = [(o, m, i) for o, m in outputs for i in range(len(goal))]
+    return sum(frame_loss(o[i], m[i], goal[i][0], targets[i], tracked[i], flat[a:b].reshape(QUERIES, -1)) for (o, m, i), a, b in zip(pairs, ends, ends[1:])) / (len(goal) * LAYERS)
+
+
 def loaded(folder, names):
     features, looks, rgb, labels, flows = [], [], [], [], []
     for name in names:
@@ -160,7 +174,7 @@ def loaded(folder, names):
         rgb.append(small_rgb(np.load(folder / f"{name}.npy", mmap_mode="r")))
         labels.append(np.load(folder / f"{name}.labels.npy"))
         flows.append(torch.from_numpy(saved_flow(folder, name)))
-    return features, looks, torch.cat(rgb), np.concatenate(labels), torch.cat(flows)
+    return features, looks, torch.cat(rgb).cuda().half(), np.concatenate(labels), torch.cat(flows).cuda()
 
 
 def picked(features, frames):
@@ -240,7 +254,7 @@ def batch_from(features, looks, rgb, flows, labels, frames, rng):
     made = [expected_from_truth(labels[f - f % 24 : f - f % 24 + 24], f % 24, rng) for f in frames.tolist()]
     before = torch.tensor([f - min(int(rng.integers(1, GAP + 1)), f % 24) for f in frames.tolist()])
     masks = torch.from_numpy(np.stack([labels[b][None] == tracked[:, None, None] for b, (_, tracked) in zip(before.tolist(), made)]) & np.stack([tracked > 0 for _, tracked in made])[..., None, None]).float().cuda()
-    return (picked(features, frames).cuda().float(), fine(looks, frames), rgb[frames].cuda(), flows[frames].cuda().float(),
+    return (picked(features, frames).cuda().float(), fine(looks, frames), rgb[frames].float(), flows[frames].float(),
             torch.from_numpy(np.stack([e for e, _ in made])).cuda(), remembered(fine(looks, before), masks), [t for _, t in made])
 
 
@@ -262,7 +276,6 @@ def val_report(model, features, looks, rgb, labels, flows):
 def train(train_names, val_names, steps, out, init):
     from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI
     features, looks, rgb, labels, flows = loaded(MOVI, train_names)
-    goal = [objects_in(l) for l in labels]
     val = loaded(KUBRIC_VAL, val_names)
     model = Finder(features[0].shape[-1], features[0].shape[1]).cuda()
     if init:
@@ -270,11 +283,15 @@ def train(train_names, val_names, steps, out, init):
     optimizer = torch.optim.AdamW(model.parameters(), 1e-4, weight_decay=0.05)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda step: (1 - step / (steps + 1)) ** 0.9)
     rng = np.random.default_rng(0)
+    start = time.time()
     for step in range(steps + 1):
+        if step in (20, 200):
+            print(step, f"{(time.time() - start) / step:.3f} s a step", flush=True)
         frames = torch.randint(len(rgb), (16,))
         f, lk, r, fl, expected, memory, tracked = batch_from(features, looks, rgb, flows, labels, frames, rng)
-        outputs = model(f, lk, r, fl, expected, memory)
-        loss = sum(frame_loss(o[i], m[i], goal[b][0], goal[b][1].cuda(), tracked[i]) for o, m in outputs for i, b in enumerate(frames.tolist())) / (16 * LAYERS)
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            outputs = [(o.float(), m.float()) for o, m in model(f, lk, r, fl, expected, memory)]
+        loss = batch_loss(outputs, [objects_in(labels[b]) for b in frames.tolist()], tracked)
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
