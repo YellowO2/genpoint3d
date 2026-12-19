@@ -103,7 +103,7 @@ The projects above are not repeated below.
 
 | name | date | what it is | trust | verdict | link |
 | --- | --- | --- | --- | --- | --- |
-| VPT | 2026-12 | 6D pose from a known model: for every voxel of a 3D generative latent, hidden ones included, regresses the pixel it projects to, several fields for symmetric or hidden cases; BOP seven sets AR 64.6 vs Co-op 58.4 (RGB) | arXiv; abstract only | idea: correspondences from the object's whole volume, not a render | 2612.16380 |
+| VPT | 2026-12 | 6D pose from a known model: for every voxel of a 3D generative latent, hidden ones included, regresses the pixel it projects to, several fields for symmetric or hidden cases; BOP seven sets AR 64.6 vs Co-op 58.4 (RGB) | arXiv; TeX read (source/) | TRELLIS 64³ latent plus DINOv2 averaged onto voxels, offline about 12 s per object, never updated; a transformer regresses each voxel's pixel, then EPnP RANSAC; YCB-V 74.4, 0.83 s; trained 7 days on 8x5090; no code; single image, not tracking | 2612.16380 |
 | FORGE3D | 2026-12 | mesh generation forced to match observed geometry and appearance from one or more views; improves downstream 6D pose | arXiv; abstract only | maybe for faithful shapes from frames | 2612.18731 |
 | TENON | 2026-12 | TRELLIS.2 with a part embedding per voxel, takes partial points | weights promised, training code not out, licence not found (project page: code and weights coming soon) | parts idea | 2612.00147 |
 | ArtReveal | 2026-11 | image and part masks to parts and joints, corrected when a later view shows a part moved; TRELLIS + OmniPart | weights out (rest-state models only, final checkpoint not out), training code out (rest-state only), MIT code, MIT weights; GitHub learnsyslab/artreveal, HF yunjinli/artreveal-rest-state-model | closest to refine by watching | 2611.36394 |
@@ -390,6 +390,29 @@ What matters, by their ablations:
 - Layer: FoundPose tab:ablations, ViT-L layer 18 37.2 vs last layer 23.5 AR; ViT-S layer 9 34.0 vs layer 11 23.7. Intermediate layers keep which side of the object a patch is on; the last layer blends sides together (fig. dino_feats).
 - Scoring RANSAC fits by feature cosine over inliers, not plain inlier count: 73.2 vs 75.4 AR (FreeZeV2 tab:topk_results, rows 2 and 8).
 - Every paper renders the textured mesh. None tests a splat of coloured points against a mesh render, so we have nothing read on whether that shortcut hurts.
+
+### Tracking a known object against features stored on its 3D points (19 Dec 2026)
+
+The question: replace correct (render and compare, needs a mesh) by matching features kept on the cube's filled cells to the new frame's feature map and depth, solving the pose, refreshing the cells seen.
+
+| Paper | Matching | Features | Stored features | Result |
+|---|---|---|---|---|
+| FoundPose 2311.18809 | patch kNN, EPnP RANSAC (400 it, 10 px), then featuremetric LM (Barron loss, 30 it) | DINOv2 ViT-L layer 18, PCA 256, 30x30 patches on a 420 crop | from one template, no averaging | BOP-7 AR coarse 37.2, plus featuremetric 42.6, plus MegaPose 54.7 (tex/mainresults.tex); training-free |
+| GigaPose 2311.14155 | one 2D-2D patch pair gives 4 DoF, RANSAC at 14 px | fine-tuned DINOv2-L, 16x16 on 224 crops | offline templates | coarse 26.8 AR, 0.4 s; without fine-tuning 19.0 vs 28.7 |
+| AlignPose 2512.20538 | multi-view featuremetric LM, Barron loss, 30 it | DINOv2-L layer 18, upsampled bilinearly, PCA 256; DINOv3-L on par | re-rendered online at the current pose, lifted by rendered depth | YCB-V AR from Co-op 69.7 to 83.8, T-LESS 68.2 to 89.6 (4 views); online beats offline templates, 83.8 vs 82.3; training-free |
+| VPT 2612.16380 | voxel to pixel regression, EPnP RANSAC | DINOv2 on TRELLIS 64³ voxels | offline, fixed | BOP-7 AR 64.6 vs Co-op 58.4; no code, not tracking |
+| STDLoc 2503.19358 | sparse NN then PnP, then dense matching on the rendered feature map, lifted by rendered depth | SuperPoint features on Gaussians | fixed map fit per scene | Cambridge dense with features 10.1 cm vs with RGB 15.3 cm |
+| PixLoc 2103.09213 | feature-metric LM, coarse to fine | trained UNet, strides 1/4/16 | fixed reference | AUC 25 cm: photometric 1.2, deep features 13.2, trained through the optimiser 49.2, full 59.8; small basin |
+| ICG+ 2607.23468 | keyframe SuperPoint matches lifted to the model, region and depth terms, Gauss-Newton | SuperPoint | frozen keyframes, entered by a cycle check (10 inliers), 9 recent at 10 deg plus a view-sphere store | YCBInEOAT 93.14 vs FoundationPose 93.09, 57.6 Hz, no learned refiner |
+
+Refreshing stored features, from what was read:
+- No 2024-26 tracker read refreshes per-point features by a running mean or EMA. Point trackers keep the query-frame feature fixed (CoTracker3, TAPIP3D, LocoTrack).
+- Track-On keeps the first feature plus a learned FIFO memory (12, extended to 48): DAVIS AJ none 52.0, both memories 64.9.
+- PixSfM keeps one fixed reference per track (closest to the robust mean); fixing it "reduces the drift of the points significantly".
+- MFT: anchor only and chain only both AJ 38.3, anchor plus chain 46.4.
+- Matthews et al. 2004 (template update problem): naive update drifts; keeping the first template and re-aligning to it with a gate works.
+- Point3R replaces with a plain mean, no anchor; its fusion ablation is near-neutral.
+- Nothing 2025-26 found tracks frame to frame against stored per-point features and beats FoundationPose on YCB-V, YCBInEOAT, HO3D or BOP.
 
 ### Finding moving objects with a moving camera: what the network is fed (18 Dec 2026)
 
