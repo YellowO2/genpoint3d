@@ -1,6 +1,6 @@
 """Training clips straight from Google's MOVi-F train shards, cached at 384 px like kubric_frames384, run in the movi venv:
   python -m genpoint3d.inputs.movi --root ~/data/movi_f/512x512 --first 700 --count 200
-Record i of the train split is our Kubric clip i (records 0-699 are the val and test clips' twins)."""
+Record i of the train split is our Kubric clip i: records 0-699, the val and test clips' twins, go to kubric_frames384 under the clip's own name."""
 
 import argparse
 import json
@@ -22,11 +22,12 @@ from genpoint3d.week14.tools.cell_depth import cell_depth  # noqa: E402
 RES = 384
 FIRST_TRAIN = 700
 OUT = Path.home() / "scratch" / "cache" / "movi_f384"
+KUBRIC_VAL = Path.home() / "scratch" / "cache" / "kubric_frames384"
 GSO = Path.home() / "data" / "gso"
 
 
 def name(record):
-    return f"f{record:06d}"
+    return f"{record:06d}" if record < FIRST_TRAIN else f"f{record:06d}"
 
 
 def cameras(cam, hw):
@@ -92,11 +93,12 @@ def main():
     p.add_argument("--root", type=Path, required=True)
     p.add_argument("--first", type=int, default=FIRST_TRAIN)
     p.add_argument("--count", type=int, required=True)
-    p.add_argument("--out", type=Path, default=OUT)
+    p.add_argument("--out", type=Path)
     p.add_argument("--gso", type=Path, default=GSO)
     args = p.parse_args()
-    if args.first < FIRST_TRAIN:
-        raise SystemExit(f"records below {FIRST_TRAIN} are the val and test clips' twins")
+    if args.first < FIRST_TRAIN < args.first + args.count:
+        raise SystemExit(f"records below {FIRST_TRAIN} are the val and test clips' twins: make them apart from the train clips")
+    args.out = args.out or (KUBRIC_VAL if args.first < FIRST_TRAIN else OUT)
     args.out.mkdir(parents=True, exist_ok=True)
     lengths = np.array([int(n) for n in next(s for s in json.loads((args.root / "dataset_info.json").read_text())["splits"]
                                               if s["name"] == "train")["shardLengths"]])
