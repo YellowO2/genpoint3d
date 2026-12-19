@@ -1,4 +1,4 @@
-# find box: each frame, object queries read Pi4's motion-decoder features, and each pixel the track head's fine look map, the raw flow from the last frame and where each tracked object should be and what it looked like when last found (its fine look map averaged over its mask then; in training a third of hints land up to 24 cells off, so the look must carry it; a fifth of these hints also hold a touching neighbour, which the mask must leave out); one mask per tracked object, and one per new object (Mask2Former's panoptic merge: a mask kept only if it keeps half its pixels; trained with its poly learning-rate decay)
+# find box: each frame, object queries read Pi4's motion-decoder features, and each pixel the track head's fine look map, the raw flow from the last frame and where each tracked object should be and what it looked like when last found (its fine look map averaged over its mask then; in training a third of hints land up to 24 cells off, so the look must carry it; a fifth of these hints, and the look with them, also hold a touching neighbour, which the mask must leave out); one mask per tracked object, and one per new object (Mask2Former's panoptic merge: a mask kept only if it keeps half its pixels; trained with its poly learning-rate decay)
 import argparse
 import time
 from pathlib import Path
@@ -102,8 +102,9 @@ def objects_in(labels):
 def expected_from_truth(labels, t, rng):
     expected = np.zeros((TRACKS, OUT, OUT), np.float32)
     tracked = np.zeros(TRACKS, int)
+    partner = np.zeros(TRACKS, int)
     if t == 0:
-        return expected, tracked
+        return expected, tracked, partner
     source = labels[t - 1] if rng.random() < 0.5 else labels[t]
     ids = [k for k in objects_in(source)[0] if rng.random() > DROPPED][:TRACKS]
     for slot, k in enumerate(ids):
@@ -112,11 +113,12 @@ def expected_from_truth(labels, t, rng):
             near = np.unique(source[binary_dilation(hint, iterations=2) & ~hint])
             near = near[(near > 0) & (near != k)]
             if len(near):
-                hint = hint | (source == rng.choice(near))
+                partner[slot] = rng.choice(near)
+                hint = hint | (source == partner[slot])
         reach = REACH if rng.random() < FAR else SHIFT
         expected[slot] = np.roll(hint, tuple(rng.integers(-reach, reach + 1, 2)), (0, 1))
         tracked[slot] = k
-    return expected, tracked
+    return expected, tracked, partner
 
 
 def dice(logits, target):
@@ -253,9 +255,9 @@ def remembered(looks, masks):
 def batch_from(features, looks, rgb, flows, labels, frames, rng):
     made = [expected_from_truth(labels[f - f % 24 : f - f % 24 + 24], f % 24, rng) for f in frames.tolist()]
     before = torch.tensor([f - min(int(rng.integers(1, GAP + 1)), f % 24) for f in frames.tolist()])
-    masks = torch.from_numpy(np.stack([labels[b][None] == tracked[:, None, None] for b, (_, tracked) in zip(before.tolist(), made)]) & np.stack([tracked > 0 for _, tracked in made])[..., None, None]).float().cuda()
+    masks = torch.from_numpy(np.stack([((labels[b][None] == tracked[:, None, None]) | ((labels[b][None] == partner[:, None, None]) & (partner > 0)[:, None, None])) & (tracked > 0)[:, None, None] for b, (_, tracked, partner) in zip(before.tolist(), made)])).float().cuda()
     return (picked(features, frames).cuda().float(), fine(looks, frames), rgb[frames].float(), flows[frames].float(),
-            torch.from_numpy(np.stack([e for e, _ in made])).cuda(), remembered(fine(looks, before), masks), [t for _, t in made])
+            torch.from_numpy(np.stack([e for e, _, _ in made])).cuda(), remembered(fine(looks, before), masks), [t for _, t, _ in made])
 
 
 def val_report(model, features, looks, rgb, labels, flows):
