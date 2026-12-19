@@ -1,5 +1,5 @@
 # correct box: render the object at each start, crop the frame around it, a refiner says how much to turn and move (2 rounds), a scorer keeps the best start (FoundationPose's refiner and scorer networks and weights, WAPR's tracking loop)
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 
 import kornia
@@ -110,7 +110,7 @@ class Correct:
     def age(self, frames_seen):
         return max(a for a in self.ages if a <= frames_seen) if self.ages else None
 
-    @cache
+    @lru_cache(maxsize=64)
     def body(self, b, age=None):
         folder = self.shapes / str(age) if age else self.shapes
         unit, scale, turn = np.load(folder / f"{self.assets[b - 1]}.npz"), float(self.scales[b - 1]), self.turns[b - 1]
