@@ -213,7 +213,7 @@ def body_poses(anchor, T, reference, shape, motions, scene, start, refine):
         seen = observed(own[t], t, clip)
         if len(seen) < MIN_POINTS:
             poses[t] = coasting
-        elif reference in ("refined", "refined_true_masks", "refined_true_starts"):
+        elif reference in ("refined", "refined_true_masks", "refined_true_starts", "refined_true_find"):
             poses[t] = refine([poses[t - 1], coasting], t, own[t])
         elif reference == "looked":
             xy, front = facing(coasting, t)
@@ -279,10 +279,10 @@ def tracked(reference, scene, find, raw_labels, surface, true_poses, refine):
             o.found = np.zeros_like(o.expected)
         for o, mask in zip(shown, masks):
             o.found = mask
-        if reference == "refined_true_masks":
+        if reference in ("refined_true_masks", "refined_true_find"):
             for o in waiting:
                 o.found = raw_labels[t] == o.body
-        if reference == "refined_true_starts":
+        if reference in ("refined_true_starts", "refined_true_find"):
             new = [raw_labels[t] == b for b in np.unique(raw_labels[t]) if b > 0 and b not in {o.body for o in objects}]
         for o in waiting:
             o.seen += o.found.sum()
@@ -346,7 +346,7 @@ def fitted_clip(job):
     clip, truth = load(path, args.inputs, "tracking")
     raw_labels = np.load(args.cache / f"{clip.name}.labels.npy")
     find = Find(args.finder, args.cache, clip.name)
-    refine = Correct(args.cache / f"{clip.name}.meshes.npz", args.correct, args.shapes / clip.name if args.shapes_by_clip else args.shapes) if {"refined", "refined_true_masks", "refined_true_starts"} & set(args.only or REFERENCES[args.inputs]) else None
+    refine = Correct(args.cache / f"{clip.name}.meshes.npz", args.correct, args.shapes / clip.name if args.shapes_by_clip else args.shapes) if {"refined", "refined_true_masks", "refined_true_starts", "refined_true_find"} & set(args.only or REFERENCES[args.inputs]) else None
     surface = np.load(args.cache / f"{clip.name}.surface.npy").astype(np.float64)
     if args.shapes_by_clip:
         surface = shape_points(newest(args.shapes / clip.name), args.cache / f"{clip.name}.meshes.npz", surface.shape[1])
