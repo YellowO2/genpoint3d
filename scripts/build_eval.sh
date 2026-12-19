@@ -1,5 +1,5 @@
 #!/bin/bash
-# stage 3's build box on Kubric val: cubes built from the first K frames each object is seen in, decoded, shape scored, then stage 1 with shapes refined over time
+# stage 3's build box on Kubric val: cubes built from the first K frames each object is seen in, decoded, shape scored; then stage 1 on the full build's cubes as 128³ boxes, with correct tuned on them
 set -e
 WEIGHTS=$1
 OUT=$2
@@ -11,12 +11,5 @@ for k in $([ "$SHAPES" = 0 ] || echo $AGES); do
   ~/venvs/fyp/bin/python -m genpoint3d.model.fourd.build score --data ~/data --frames $k --out $OUT/$k | grep -v "^0000"
 done
 [ "$STAGE1" = 0 ] && exit 0
-for clip in $(ls $OUT/24/shapes); do
-  for k in $AGES; do
-    mkdir -p $OUT/over_time/$clip
-    ln -sfn $OUT/$k/shapes/$clip $OUT/over_time/$clip/$k
-  done
-done
-for run in over_time 24/shapes; do
-  PYTHONPATH=$PWD:$HOME/foundationpose_src/FoundationPose ~/venvs/foundationpose/bin/python -m genpoint3d.model.fourd.stage1 --data ~/data --out $OUT/stage1_${run%%/*} --cache ~/scratch/cache/kubric_frames384 --clips 10 --only refined --finder ~/outputs/proposed/find.pt --correct ~/outputs/correct_l1/refiner_best.pt --shapes $OUT/$run --shapes-by-clip --workers 3 2>&1 | grep "^mean"
-done
+PYTHONPATH=$HOME/src/TRELLIS.2:$PWD ~/venvs/trellis2/bin/python -m genpoint3d.model.fourd.blocks --cubes $OUT/24/cubes --like $OUT/24/shapes --out $OUT/blocks128 --steps 1
+PYTHONPATH=$PWD:$HOME/foundationpose_src/FoundationPose ~/venvs/foundationpose/bin/python -m genpoint3d.model.fourd.stage1 --data ~/data --out $OUT/stage1 --cache ~/scratch/cache/kubric_frames384 --clips 10 --only refined --finder ~/outputs/proposed/find.pt --correct ~/outputs/correct_blocks128/refiner_best.pt --shapes $OUT/blocks128 --shapes-by-clip --workers 3 2>&1 | grep "^mean"
