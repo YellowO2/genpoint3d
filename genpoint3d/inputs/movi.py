@@ -1,9 +1,12 @@
 """Training clips straight from Google's MOVi-F train shards, cached at 384 px like kubric_frames384, run in the movi venv:
   python -m genpoint3d.inputs.movi --root ~/data/movi_f/512x512 --first 700 --count 200
-Record i of the train split is our Kubric clip i: records 0-699, the val and test clips' twins, go to kubric_frames384 under the clip's own name."""
+Record i of the train split is our Kubric clip i: records 0-699, the val and test clips' twins, go to kubric_frames384 under the clip's own name.
+With --motion, every clip of a split gives only its objects' motion, from any resolution (the 128x128 shards hold the same motion):
+  python -m genpoint3d.inputs.movi --root ~/data/movi_f/128x128 --motion train"""
 
 import argparse
 import json
+import multiprocessing
 import os
 from pathlib import Path
 
@@ -16,17 +19,22 @@ import tensorflow_datasets as tfds  # noqa: E402
 
 from genpoint3d.data.KubricSequenceDataset import _distance_to_depth  # noqa: E402
 from genpoint3d.data.kubric_models import FLIP, poses, turns  # noqa: E402
-from genpoint3d.inputs.surface import SURFACE_POINTS, sampled  # noqa: E402
+from genpoint3d.inputs.surface import SURFACE_POINTS, sampled, surface_points  # noqa: E402
 from genpoint3d.week14.tools.cell_depth import cell_depth  # noqa: E402
 
 RES = 384
 FIRST_TRAIN = 700
 OUT = Path.home() / "scratch" / "cache" / "movi_f384"
 KUBRIC_VAL = Path.home() / "scratch" / "cache" / "kubric_frames384"
+MOTION = Path.home() / "scratch" / "cache" / "movi_motion"
 GSO = Path.home() / "data" / "gso"
+FPS = 12
+UNUSED = ["object_coordinates", "normal", "forward_flow", "backward_flow"]
 
 
-def name(record):
+def name(record, split="train"):
+    if split == "validation":
+        return f"v{record:06d}"
     return f"{record:06d}" if record < FIRST_TRAIN else f"f{record:06d}"
 
 
@@ -88,27 +96,71 @@ def save(ex, out, clip, gso, record):
                                                             scale=inst["scale"].astype(np.float64), turn=turn[:, 0].astype(np.float64)))
 
 
+def save_motion(ex, out, clip, gso, record):
+    inst = ex["instances"]
+    pose = np.zeros(inst["positions"].shape[:2] + (4, 4), np.float32)
+    pose[..., :3, :3] = turns(inst["quaternions"].astype(np.float64))
+    pose[..., :3, 3] = inst["positions"]
+    pose[..., 3, 3] = 1
+    assets = [a.decode() for a in inst["asset_id"]]
+    surface = np.stack([surface_points(a, float(s), gso, record * 100 + k + 1)[0] for k, (a, s) in enumerate(zip(assets, inst["scale"]))]).astype(np.float32)
+    written(out / f"{clip}.npz", lambda f: np.savez(f, poses=pose, surface=surface, fps=FPS, asset=np.array(assets), scale=inst["scale"],
+                                                    is_dynamic=inst["is_dynamic"], mass=inst["mass"], friction=inst["friction"],
+                                                    restitution=inst["restitution"], video=int(ex["metadata"]["video_name"])))
+
+
+def shard_starts(root, split):
+    lengths = np.array([int(n) for n in next(s for s in json.loads((root / "dataset_info.json").read_text())["splits"]
+                                              if s["name"] == split)["shardLengths"]])
+    return np.concatenate([[0], np.cumsum(lengths)])
+
+
+def records(root, split, shards, unused):
+    total = len(shard_starts(root, split)) - 1
+    files = [str(root / f"movi_f-{split}.tfrecord-{s:05d}-of-{total:05d}") for s in shards]
+    features = tfds.builder_from_directory(str(root)).info.features
+    decoders = {k: tfds.decode.SkipDecoding() for k in unused}
+    return tfds.as_numpy(tf.data.TFRecordDataset(files).map(lambda x: features.deserialize_example(x, decoders=decoders)))
+
+
+def motion_shard(job):
+    root, split, shard, out, gso = job
+    starts = shard_starts(root, split)
+    for record, ex in enumerate(records(root, split, [shard], UNUSED + ["video", "segmentations", "depth"]), starts[shard]):
+        save_motion(ex, out, name(record, split), gso, record)
+    return shard, starts[shard + 1] - starts[shard]
+
+
+def motion(root, split, out, gso, workers):
+    out.mkdir(parents=True, exist_ok=True)
+    shards = range(len(shard_starts(root, split)) - 1)
+    with multiprocessing.get_context("spawn").Pool(workers) as pool:
+        for done, (shard, count) in enumerate(pool.imap_unordered(motion_shard, [(root, split, s, out, gso) for s in shards]), 1):
+            print(f"{split} shard {shard}: {count} clips ({done}/{len(shards)})", flush=True)
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--root", type=Path, required=True)
     p.add_argument("--first", type=int, default=FIRST_TRAIN)
-    p.add_argument("--count", type=int, required=True)
+    p.add_argument("--count", type=int)
     p.add_argument("--out", type=Path)
     p.add_argument("--gso", type=Path, default=GSO)
+    p.add_argument("--motion", choices=["train", "validation"])
+    p.add_argument("--workers", type=int, default=3)
     args = p.parse_args()
+    if args.motion:
+        return motion(args.root, args.motion, args.out or MOTION, args.gso, args.workers)
+    if args.count is None:
+        p.error("--count is needed unless --motion")
     if args.first < FIRST_TRAIN < args.first + args.count:
         raise SystemExit(f"records below {FIRST_TRAIN} are the val and test clips' twins: make them apart from the train clips")
     args.out = args.out or (KUBRIC_VAL if args.first < FIRST_TRAIN else OUT)
     args.out.mkdir(parents=True, exist_ok=True)
-    lengths = np.array([int(n) for n in next(s for s in json.loads((args.root / "dataset_info.json").read_text())["splits"]
-                                              if s["name"] == "train")["shardLengths"]])
-    starts = np.concatenate([[0], np.cumsum(lengths)])
+    starts = shard_starts(args.root, "train")
     shards = range(np.searchsorted(starts, args.first, "right") - 1, np.searchsorted(starts, args.first + args.count, "left"))
-    files = [str(args.root / f"movi_f-train.tfrecord-{s:05d}-of-{len(lengths):05d}") for s in shards]
-    features = tfds.builder_from_directory(str(args.root)).info.features
-    unused = {k: tfds.decode.SkipDecoding() for k in ["object_coordinates", "normal", "forward_flow", "backward_flow"]}
     videos = {}
-    for record, ex in enumerate(tfds.as_numpy(tf.data.TFRecordDataset(files).map(lambda x: features.deserialize_example(x, decoders=unused))), starts[shards[0]]):
+    for record, ex in enumerate(records(args.root, "train", shards, UNUSED), starts[shards[0]]):
         if not args.first <= record < args.first + args.count:
             continue
         video = int(ex["metadata"]["video_name"])

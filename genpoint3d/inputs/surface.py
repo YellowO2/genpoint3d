@@ -31,9 +31,13 @@ def texture(asset, gso):
     return np.array(uv)[np.array(corners)], np.asarray(Image.open(at / "texture.png").convert("RGB"))
 
 
+def surface_points(asset, size, gso, seed):
+    return trimesh.sample.sample_surface(true_mesh(asset, size, str(gso)), SURFACE_POINTS, seed=seed)
+
+
 def sampled(asset, size, gso, seed):
     mesh = true_mesh(asset, size, str(gso))
-    points, faces = trimesh.sample.sample_surface(mesh, SURFACE_POINTS, seed=seed)
+    points, faces = surface_points(asset, size, gso, seed)
     corner_uv, image = texture(asset, str(gso))
     if len(corner_uv) != len(mesh.faces):
         raise ValueError(f"{asset}: {len(corner_uv)} textured faces but {len(mesh.faces)} faces")
