@@ -171,7 +171,7 @@ def main():
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     names = sorted(f.stem for f in MOTION.glob("*.npz"))
-    train(names[: -args.val], names[-args.val :], args.steps, args.out, args.batch)
+    train([n for n in names if n.startswith("f")], [n for n in names if n.startswith("v")][: args.val], args.steps, args.out, args.batch)
 
 
 if __name__ == "__main__":
