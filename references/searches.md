@@ -1064,3 +1064,10 @@ Question: where the next position is searched, how a big jump is handled, how a 
 How: WebSearch for ids; arXiv TeX source of the six older papers, Deep-EIoU and ARC-SORT; TrackTrack from the CVPR open-access PDF and its github repo; Ultralytics YAMLs from github main. Leaders taken from ARC-SORT's comparison tables.
 Found: summaries in bytetrack/, ocsort/, botsort/, deep_ocsort/, hybridsort/, cbiou/, deep_eiou/, arcsort/, tracktrack/, ultralytics_track/. Scope cut by the user to the newest, so the older ones are short.
 Not checked: sources of McByte, MeMoSORT, NOOUGAT, TDLP, CAMELTrack, SAM3-Deep-EIoU (numbers only through ARC-SORT); mot_survey26 and mot_hpo26 unpacked but unread; the newest YOLO release and its tracker code; TrackTrack supplement.
+
+## 20 Dec 2026: keeping fast objects in multi-object tracking, the newest of each family
+
+Question: for stage 1's lost fast bodies, how the newest trackers find an object's next position, handle a big jump, and match a re-found object to its old track (tracking-by-detection, memory or query trackers, 6D pose trackers).
+How: two sonnet agents (the two 20 Dec entries above) for 2D and 3D tracking-by-detection; SAM 3 TeX (video section and disambiguation appendix), SAMURAI TeX, MOTRv2 TeX read here; 6D trackers from the 13 and 18 Dec entries.
+Found: sam3/, samurai/, motrv2/ summaries extended. Every family runs a detector or segmenter on the whole frame each frame; the motion forecast only scores or gates the matching (Kalman box IoU in SAMURAI and the SORT line, velocity back-projection in CenterPoint and MCTrack). A lost-then-new object is joined back by SAM 3's duplicate-masklet removal and confirmation delay, by lost tracks kept in matching (TrackTrack, track_buffer 30 in Ultralytics), and by not ending tracks early (SimpleTrack: 91 to 95 percent of Waymo ID switches).
+Not checked: SAM2MOT and other 2026 SAM-based MOT; TDLP, CAMELTrack, MeMoSORT sources; whether any of these were tested at 0.5 to 2.4 m a frame.
