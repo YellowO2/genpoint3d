@@ -449,6 +449,26 @@ What lifting loses, and how papers handle it:
 
 Humans (flow parsing): Rushton and Warren 2005 (Current Biology 15:R542), Warren and Rushton 2009 (Vision Research): the brain subtracts the global flow due to self-motion and sees what is left as object motion, i.e. (a); static depth cues help the subtraction (2009).
 
+### Tracking by detection, fast motion: what the 2025 and 2026 leaders do (20 Dec 2026)
+
+Question: how detection-every-frame multi-object trackers handle objects that jump several box widths, and how a re-found object is matched to its old track.
+
+Answer: none searches a window. The detector runs on the whole frame and the Kalman prediction is used only inside the cost. Fast jumps are fixed in the cost: box expansion (C-BIoU 60.6, Deep-EIoU, ARC-SORT) or mutual-best matching over all detections (TrackTrack 66.5 DanceTrack test). Re-found objects keep their track by a lost buffer (30 to 60 frames), IoU plus appearance cosine, and a stricter rule for new tracks (TAI). Self-reported numbers, not verified.
+
+| Method | Id | Summary |
+| --- | --- | --- |
+| TrackTrack, CVPR 2025 (DanceTrack 66.5, MOT17 67.1) | no arXiv, github kamkyu94/TrackTrack | tracktrack/summary.md |
+| ARC-SORT, leader tables for SportsMOT and DanceTrack | 2610.22306 | arcsort/summary.md |
+| Deep-EIoU, expansion IoU | 2306.13074 | deep_eiou/summary.md |
+| C-BIoU, buffered IoU | 2211.14317 | cbiou/summary.md |
+| Hybrid-SORT | 2308.00783 | hybridsort/summary.md |
+| Deep OC-SORT | 2302.11813 | deep_ocsort/summary.md |
+| BoT-SORT | 2206.14651 | botsort/summary.md |
+| OC-SORT | 2203.14360 | ocsort/summary.md |
+| ByteTrack | 2110.06864 | bytetrack/summary.md |
+| Ultralytics tracker defaults | github ultralytics | ultralytics_track/summary.md |
+| MOT survey 2026, hyperparameter study 2026 (unpacked, not read) | 2609.08265, 2609.12261 | none |
+
 ### Big frame-to-frame motion in model-based 6D tracking: what the leaders do (18 Dec 2026)
 
 Question: our correct step (known shape, RGB-D, true depth and camera) meets Kubric jumps of median 7 cm / 2 deg, 90th percentile 45 cm / 16 deg a frame. FoundationPose's refiner, trained on 2/2/5 cm and 20 deg offsets, scored no better than our guesses + ICP + picker. What do the 2025-2026 leaders do?

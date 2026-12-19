@@ -1057,3 +1057,10 @@ Question: where the leaders look for the object next, how a big jump between fra
 How: arXiv TeX source read for CenterPoint (plus repo pub_tracker.py, pub_test.py), AB3DMOT (plus model.py), SimpleTrack, Poly-MOT, Fast-Poly, MCTrack, OptiPMB, Fusion-Poly, DualViewDistill, Sparse4Dv3 (existing source); arXiv title search for the ids.
 Found: summaries in centerpoint/, ab3dmot/, simpletrack/, polymot/, fastpoly/, mctrack/, optipmb/, fusionpoly/, dualviewdistill/. All lidar leaders run the detector on the whole scene and match by predicted or back-projected centres or GIoU with per-class gates; camera end-to-end ones propagate instances by velocity with no association.
 Not checked: NEMOT, DINO-MOT, NEBP-V3, LiAuto-Track (not found on arXiv), Waymo leaders, max_age of the CenterPoint leaderboard run, AB3DMOT nuScenes settings.
+
+## 20 Dec 2026: how tracking-by-detection leaders handle fast objects
+
+Question: where the next position is searched, how a big jump is handled, how a re-found object is matched to its old track (ByteTrack, OC-SORT, BoT-SORT, Deep OC-SORT, Hybrid-SORT, C-BIoU, 2025-26 DanceTrack and SportsMOT leaders, Ultralytics defaults).
+How: WebSearch for ids; arXiv TeX source of the six older papers, Deep-EIoU and ARC-SORT; TrackTrack from the CVPR open-access PDF and its github repo; Ultralytics YAMLs from github main. Leaders taken from ARC-SORT's comparison tables.
+Found: summaries in bytetrack/, ocsort/, botsort/, deep_ocsort/, hybridsort/, cbiou/, deep_eiou/, arcsort/, tracktrack/, ultralytics_track/. Scope cut by the user to the newest, so the older ones are short.
+Not checked: sources of McByte, MeMoSORT, NOOUGAT, TDLP, CAMELTrack, SAM3-Deep-EIoU (numbers only through ARC-SORT); mot_survey26 and mot_hpo26 unpacked but unread; the newest YOLO release and its tracker code; TrackTrack supplement.
