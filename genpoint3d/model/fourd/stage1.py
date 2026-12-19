@@ -208,7 +208,7 @@ def body_poses(anchor, T, reference, shape, motions, scene, start, refine):
     for t in range(anchor + 1, T):
         coasting = step @ poses[t - 1]
         src, dst = pair(key, t)
-        keyed = move(src, dst) @ poses[key] if len(src) >= MIN_POINTS else coasting
+        keyed = ransac(transform(src, np.linalg.inv(poses[key])), dst, INLIER * radius, rng)[0] if len(src) >= MIN_POINTS else coasting
         own[t] = yield window([coasting, keyed], t)
         seen = observed(own[t], t, clip)
         if len(seen) < MIN_POINTS:
