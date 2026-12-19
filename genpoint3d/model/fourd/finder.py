@@ -1,10 +1,11 @@
-# find box: each frame, object queries read Pi4's motion-decoder features, the raw flow from the last frame and where each tracked object should be; one mask per tracked object, and one per new object (Mask2Former's panoptic merge: a mask kept only if it keeps half its pixels)
+# find box: each frame, object queries read Pi4's motion-decoder features, the raw flow from the last frame and where each tracked object should be (in training a fifth of these hints also hold a touching neighbour, which the mask must leave out); one mask per tracked object, and one per new object (Mask2Former's panoptic merge: a mask kept only if it keeps half its pixels)
 import argparse
 from pathlib import Path
 
 import numpy as np
 import torch
 import torch.nn.functional as F
+from scipy.ndimage import binary_dilation
 from scipy.optimize import linear_sum_assignment
 from torch import nn
 
@@ -18,6 +19,7 @@ LAYERS = 3
 DROPPED = 0.3
 SHIFT = 4
 OVERLAP = 0.5
+JOINED = 0.2
 MEAN = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)
 STD = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1)
 
@@ -97,7 +99,13 @@ def expected_from_truth(labels, t, rng):
     source = labels[t - 1] if rng.random() < 0.5 else labels[t]
     ids = [k for k in objects_in(source)[0] if rng.random() > DROPPED][:TRACKS]
     for slot, k in enumerate(ids):
-        expected[slot] = np.roll(source == k, tuple(rng.integers(-SHIFT, SHIFT + 1, 2)), (0, 1))
+        hint = source == k
+        if rng.random() < JOINED:
+            near = np.unique(source[binary_dilation(hint, iterations=2) & ~hint])
+            near = near[(near > 0) & (near != k)]
+            if len(near):
+                hint = hint | (source == rng.choice(near))
+        expected[slot] = np.roll(hint, tuple(rng.integers(-SHIFT, SHIFT + 1, 2)), (0, 1))
         tracked[slot] = k
     return expected, tracked
 
