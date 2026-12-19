@@ -17,6 +17,7 @@ from genpoint3d.evaluate.score import score, transform
 from genpoint3d.model.fourd.finder import OUT, OVERLAP, Find, saved_flow
 from genpoint3d.model.fourd.data import COLOURED, SavedFlows, padded, pi4_size
 from genpoint3d.model.fourd.correct import Correct
+from genpoint3d.model.fourd.predict import POINTS, Predict
 from genpoint3d.week14.train.tools.kabsch import kabsch
 
 MIN_POINTS = 16
@@ -137,6 +138,24 @@ def fallen(pose, shape, scene):
     return pose
 
 
+class Ask(tuple):
+    pass
+
+
+def learned_predict(weights, surface):
+    model = Predict().cuda().eval()
+    model.load_state_dict(torch.load(weights, map_location="cuda"))
+    points = torch.from_numpy(surface[:, np.random.default_rng(0).choice(surface.shape[1], POINTS, replace=False)]).float().cuda()
+
+    def predicted(asking):
+        before = torch.from_numpy(np.stack([o.expected[0] @ o.fit for o in asking])).float().cuda()[None]
+        now = torch.from_numpy(np.stack([o.expected[1] @ o.fit for o in asking])).float().cuda()[None]
+        with torch.no_grad():
+            pose = model(before, now, points[[o.body - 1 for o in asking]][None], torch.ones(1, len(asking), dtype=torch.bool, device="cuda"))[0][0]
+        return [p @ np.linalg.inv(o.fit) for p, o in zip(pose.double().cpu().numpy(), asking)]
+    return predicted
+
+
 def body_poses(anchor, T, reference, shape, motions, scene, start, refine, look_back):
     clip = scene.clip
     tree = cKDTree(shape)
@@ -154,12 +173,14 @@ def body_poses(anchor, T, reference, shape, motions, scene, start, refine, look_
     poses = {anchor: np.eye(4)}
     rng = np.random.default_rng(0)
 
-    def walked(frames, step, mask_at=None, falls=False):
+    def walked(frames, step, mask_at=None, forward=False):
         key, before = anchor, anchor
         for t in frames:
             coasting = motions[t] if reference == "refined_true_start" else step @ poses[before]
-            if falls and scene.fall:
+            if forward and scene.fall:
                 coasting = fallen(coasting, shape, scene)
+            if forward and scene.predict and reference != "refined_true_start":
+                coasting = yield Ask((np.linalg.inv(step) @ poses[before], poses[before]))
             src, dst = pair(key, t)
             keyed = ransac(transform(src, np.linalg.inv(poses[key])), dst, INLIER * radius, rng)[0] if len(src) >= MIN_POINTS else coasting
             expected = window([coasting, keyed], t)
@@ -172,7 +193,7 @@ def body_poses(anchor, T, reference, shape, motions, scene, start, refine, look_
             before = t
 
     next(walked(range(anchor - 1, -1, -1), np.eye(4), look_back), None)
-    yield from walked(range(anchor + 1, T), poses[anchor] @ np.linalg.inv(poses[anchor - 1]) if anchor > 0 else np.eye(4), falls=True)
+    yield from walked(range(anchor + 1, T), poses[anchor] @ np.linalg.inv(poses[anchor - 1]) if anchor > 0 else np.eye(4), forward=True)
     return np.stack([poses.get(t, np.eye(4)) for t in range(T)])
 
 
@@ -227,6 +248,10 @@ def tracked(reference, scene, find, raw_labels, surface, true_poses, refine):
             o.memory = find.look_of(t, start)
             objects.append(o)
             advance(o, None)
+        asking = [o for o in objects if isinstance(o.expected, Ask)]
+        if asking:
+            for o, pose in zip(asking, scene.predict(asking)):
+                advance(o, pose)
         dropped = set()
         for a, b in combinations([o for o in objects if o.expected is not None and o.expected.any()], 2):
             if not {id(a), id(b)} & dropped and (a.expected & b.expected).sum() > OVERLAP * (a.expected | b.expected).sum():
@@ -283,7 +308,10 @@ def fitted_clip(job):
     flows = SavedFlows(args.cache / f"{clip.name}.flows{args.max_size}all.npz")
     up = clip.world_to_cam[0, :3, :3].T @ truth.world_to_cam[0, :3, :3] @ KUBRIC_UP
     floor = (np.einsum("otij,onj->otni", true_poses[..., :3, :3], surface) + true_poses[:, :, None, :3, 3]).reshape(-1, 3) @ up
-    scene = SimpleNamespace(clip=clip, flows=flows, scale=W0 / W, cells=cell_points(clip, (OUT, OUT)), up=up, floor=floor.min(), fall=GRAVITY / clip.fps**2 if args.predict == "gravity" else 0.0)
+    scene = SimpleNamespace(clip=clip, flows=flows, scale=W0 / W, cells=cell_points(clip, (OUT, OUT)), up=up, floor=floor.min(), fall=GRAVITY / clip.fps**2 if args.predict == "gravity" else 0.0,
+                            predict=learned_predict(args.predictor, surface) if args.predict == "learned" else None)
+    if args.predict == "learned":
+        assert np.allclose(up, KUBRIC_UP, atol=1e-3), up
     starts = transform(clip.query_xyz, np.linalg.inv(clip.world_to_cam[0]))
     moving = [b + 1 for b in range(len(true_poses)) if turned(true_poses[b, 0], true_poses[b, -1]) > 1 or np.linalg.norm(true_poses[b, -1, :3, 3] - true_poses[b, 0, :3, 3]) > 0.01]
     lines = []
@@ -323,7 +351,8 @@ def main():
     p.add_argument("--max-size", type=int, default=384)
     p.add_argument("--inputs", choices=tuple(REFERENCES), default="true")
     p.add_argument("--only", nargs="+")
-    p.add_argument("--predict", choices=("constant", "gravity"), default="constant", help="the predicted pose: constant speed, or constant speed plus gravity stopped at the floor (true up and floor height, a stand-in)")
+    p.add_argument("--predict", choices=("constant", "gravity", "learned"), default="constant", help="the predicted pose: constant speed, constant speed plus gravity stopped at the floor (true up and floor height, a stand-in), or predict.py's network with every object at once, in the world frame (z up, floor at 0: true inputs only)")
+    p.add_argument("--predictor", type=Path, help="predict.py's weights, for --predict learned")
     p.add_argument("--workers", type=int, default=5)
     p.add_argument("--finder", type=Path, required=True)
     p.add_argument("--correct", type=Path, help="the trained refiner; none: FoundationPose's released one")
