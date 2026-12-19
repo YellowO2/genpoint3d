@@ -1036,3 +1036,10 @@ Ranked:
 4. GameRealm: the GTA-like variety (over 50 games), depth, camera, 3D tracks; CC BY-NC 4.0; Pi4's largest motion source, +1.2 AJ3D for TAPIP3D. Missing meshes, poses, masks, physics, the capture tool.
 5. CARLA 1.0 or SimWorld: UE5 streets, depth, segmentation. Missing mesh, pose and SMPL export.
 Not checked: Cosmos 3 synthetic set contents, CARLA licence and walker API, UrbanVerse release, Syn4D pose files, OmniWorld game list, MegaSynth, Funes, UrbanSyn, UnrealPose 2601.00991, SAIL-VOS 3D access, ParallelDomain-4D contents.
+
+## 19 Dec 2026: closest projects, 15 to 18 Dec
+
+Question: new papers, code and priors close to ours since the 17 Dec search.
+How: arXiv API, newest first: cs.CV listing back to 12 Dec (900 entries) filtered by title words, plus abstract queries (4D reconstruction, 3D point tracking, real-to-sim, shape completion, amodal 3D, physics world model, rigid object video, TRELLIS, SAM 3D, simulation-ready, feed-forward dynamic 4D, scene flow, 6D pose tracking, object-centric video 3D, physics from video). TeX read for PhyState, CamTrace and SDForcer (method, main tables); repos checked with gh.
+New: PhyState (2612.28870, forecasting 3D tracks, velocities, collisions from RGB in a latent), CamTrace (2612.22282, placing TRELLIS-family shapes from their own cross-attention), SDForcer (2612.12775, better TRELLIS.2 shape VAE). Seen, not kept: RigiTree 2612.27727 (rig, Gaussians), Mono4D 2612.14568, CROSSBOW 2612.15486 (sharper D4RT), Inertial-JEPA 2612.26477, Narcissus 2612.26114 and Metamorphysics 2612.29337 (robot real-to-sim), PokeBot 2612.25144 (physics from pokes), CSVR 2612.25010, MoWorld-1.5 2612.27264.
+Not checked: papers posted on 18 Dec (not yet in the API), OpenReview and CVPR 2027 submissions, GitHub-only releases.
