@@ -1,4 +1,4 @@
-# find box: each frame, object queries read Pi4's motion-decoder features, the raw flow from the last frame and where each tracked object should be (in training a fifth of these hints also hold a touching neighbour, which the mask must leave out); one mask per tracked object, and one per new object (Mask2Former's panoptic merge: a mask kept only if it keeps half its pixels; trained with its poly learning-rate decay)
+# find box: each frame, object queries read the track head's fine look map, the raw flow from the last frame and where each tracked object should be (in training a fifth of these hints also hold a touching neighbour, which the mask must leave out); one mask per tracked object, and one per new object (Mask2Former's panoptic merge: a mask kept only if it keeps half its pixels; trained with its poly learning-rate decay)
 import argparse
 from pathlib import Path
 
@@ -20,17 +20,18 @@ DROPPED = 0.3
 SHIFT = 4
 OVERLAP = 0.5
 JOINED = 0.2
+GRID = 24
+LOOK = 64
 MEAN = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)
 STD = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1)
 
 
 class Finder(nn.Module):
-    def __init__(self, channels, grid):
+    def __init__(self):
         super().__init__()
-        self.grid = grid
-        self.project = nn.Linear(channels + 3, WIDTH)
-        self.position = nn.Parameter(torch.randn(grid * grid, WIDTH) * 0.02)
-        self.image = nn.Sequential(nn.Conv2d(6, 64, 3, padding=1), nn.GELU(), nn.Conv2d(64, WIDTH, 3, padding=1))
+        self.project = nn.Linear(LOOK + 3, WIDTH)
+        self.position = nn.Parameter(torch.randn(GRID * GRID, WIDTH) * 0.02)
+        self.image = nn.Sequential(nn.Conv2d(6 + LOOK, 64, 3, padding=1), nn.GELU(), nn.Conv2d(64, WIDTH, 3, padding=1))
         self.pixel = nn.Sequential(nn.Conv2d(WIDTH, WIDTH, 3, padding=1), nn.GELU(), nn.Conv2d(WIDTH, WIDTH, 1))
         self.queries = nn.Parameter(torch.randn(QUERIES, WIDTH) * 0.02)
         self.tracked = nn.Linear(WIDTH, WIDTH)
@@ -39,11 +40,10 @@ class Finder(nn.Module):
         self.is_object = nn.Linear(WIDTH, 1)
         self.mask = nn.Sequential(nn.Linear(WIDTH, WIDTH), nn.GELU(), nn.Linear(WIDTH, WIDTH))
 
-    def forward(self, features, rgb, flow, expected):
-        coarse = F.adaptive_avg_pool2d(flow, self.grid).flatten(2).transpose(1, 2)
-        tokens = self.project(torch.cat([features.flatten(1, 2), coarse], -1)) + self.position
-        grid = tokens.transpose(1, 2).reshape(len(tokens), WIDTH, self.grid, self.grid)
-        pixels = self.pixel(F.interpolate(grid, size=(OUT, OUT), mode="bilinear", align_corners=False) + self.image(torch.cat([rgb, flow], 1)))
+    def forward(self, looks, rgb, flow, expected):
+        tokens = self.project(F.adaptive_avg_pool2d(torch.cat([looks, flow], 1), GRID).flatten(2).transpose(1, 2)) + self.position
+        grid = tokens.transpose(1, 2).reshape(len(tokens), WIDTH, GRID, GRID)
+        pixels = self.pixel(F.interpolate(grid, size=(OUT, OUT), mode="bilinear", align_corners=False) + self.image(torch.cat([rgb, flow, looks], 1)))
         area = expected.sum((2, 3))
         pooled = torch.einsum("bkhw,bchw->bkc", expected, pixels) / area.clamp(min=1)[..., None]
         query = torch.cat([self.queries.expand(len(tokens), -1, -1), self.tracked(pooled)], 1)
@@ -145,24 +145,25 @@ def frame_loss(is_object, masks, ids, target, tracked):
 
 
 def loaded(folder, names):
-    features, rgb, labels, flows = [], [], [], []
+    looks, rgb, labels, flows = [], [], [], []
     for name in names:
-        features.append(np.load(folder / f"{name}.pi4motion384.npy", mmap_mode="r"))
+        looks.append(np.load(folder / f"{name}.looks384.npy", mmap_mode="r"))
         rgb.append(small_rgb(np.load(folder / f"{name}.npy", mmap_mode="r")))
         labels.append(np.load(folder / f"{name}.labels.npy"))
         flows.append(torch.from_numpy(saved_flow(folder, name)))
-    return features, torch.cat(rgb), np.concatenate(labels), torch.cat(flows)
+    return looks, torch.cat(rgb), np.concatenate(labels), torch.cat(flows)
 
 
-def picked(features, frames):
-    return torch.from_numpy(np.stack([features[f // 24][f % 24] for f in frames.tolist()]))
+def picked(looks, frames):
+    frame = torch.from_numpy(np.stack([looks[f // 24][f % 24] for f in frames.tolist()]))
+    return F.adaptive_avg_pool2d(frame.cuda().float(), OUT)
 
 
-def found(model, features, rgb, flow, expected):
+def found(model, looks, rgb, flow, expected):
     device = next(model.parameters()).device
     expected = expected.to(device)
     with torch.no_grad():
-        is_object, masks = model(features.to(device).float(), rgb.to(device), flow.to(device).float(), expected)[-1]
+        is_object, masks = model(looks.to(device), rgb.to(device), flow.to(device).float(), expected)[-1]
     score = is_object.sigmoid()
     prob = masks.sigmoid()
     keep = (score > 0.5) & torch.cat([torch.ones(len(expected), QUERIES, dtype=torch.bool, device=device), expected.sum((2, 3)) > 0], 1)
@@ -175,16 +176,16 @@ def found(model, features, rgb, flow, expected):
 
 class Find:
     def __init__(self, model_path, folder, name):
-        self.features = np.load(folder / f"{name}.pi4motion384.npy", mmap_mode="r")
+        self.looks = np.load(folder / f"{name}.looks384.npy", mmap_mode="r")
         self.rgb = small_rgb(np.load(folder / f"{name}.npy", mmap_mode="r"))
         self.flow = torch.from_numpy(saved_flow(folder, name))
-        self.model = Finder(self.features.shape[-1], self.features.shape[1])
+        self.model = Finder().cuda()
         self.model.load_state_dict(torch.load(model_path, map_location="cpu"))
         self.model.eval()
 
     def __call__(self, t, expected):
         slots = np.stack(expected)[None].astype(np.float32) if expected else np.zeros((1, 0, OUT, OUT), np.float32)
-        labels = found(self.model, torch.from_numpy(np.array(self.features[t]))[None], self.rgb[t : t + 1], self.flow[t : t + 1], torch.from_numpy(slots))[0]
+        labels = found(self.model, picked([self.looks], torch.tensor([t])), self.rgb[t : t + 1], self.flow[t : t + 1], torch.from_numpy(slots))[0]
         return [labels == QUERIES + 1 + slot for slot in range(len(expected))], [labels == k for k in range(1, QUERIES + 1) if (labels == k).any()]
 
 
@@ -205,13 +206,13 @@ def found_share(segments, labels):
     return report
 
 
-def batch_from(features, rgb, flows, labels, frames, rng):
+def batch_from(looks, rgb, flows, labels, frames, rng):
     made = [expected_from_truth(labels[f - f % 24 : f - f % 24 + 24], f % 24, rng) for f in frames.tolist()]
-    return (picked(features, frames).cuda().float(), rgb[frames].cuda(), flows[frames].cuda().float(),
+    return (picked(looks, frames), rgb[frames].cuda(), flows[frames].cuda().float(),
             torch.from_numpy(np.stack([e for e, _ in made])).cuda(), [t for _, t in made])
 
 
-def val_report(model, features, rgb, labels, flows):
+def val_report(model, looks, rgb, labels, flows):
     model.eval()
     rng = np.random.default_rng(0)
     every = torch.arange(len(rgb))
@@ -219,7 +220,7 @@ def val_report(model, features, rgb, labels, flows):
     for name, frames in (("frame 0", every[every % 24 == 0]), ("later frames, a third untracked", every[every % 24 > 0])):
         segments = []
         for chunk in frames.split(64):
-            f, r, fl, expected, _ = batch_from(features, rgb, flows, labels, chunk, rng)
+            f, r, fl, expected, _ = batch_from(looks, rgb, flows, labels, chunk, rng)
             segments.append(found(model, f, r, fl, expected))
         report[name] = found_share(np.concatenate(segments), labels[frames.numpy()])
     model.train()
@@ -228,18 +229,19 @@ def val_report(model, features, rgb, labels, flows):
 
 def train(train_names, val_names, steps, out, init):
     from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI
-    features, rgb, labels, flows = loaded(MOVI, train_names)
+    looks, rgb, labels, flows = loaded(MOVI, train_names)
     goal = [objects_in(l) for l in labels]
     val = loaded(KUBRIC_VAL, val_names)
-    model = Finder(features[0].shape[-1], features[0].shape[1]).cuda()
+    model = Finder().cuda()
     if init:
-        model.load_state_dict(torch.load(init))
+        own = model.state_dict()
+        model.load_state_dict({k: v for k, v in torch.load(init).items() if v.shape == own[k].shape}, strict=False)
     optimizer = torch.optim.AdamW(model.parameters(), 1e-4, weight_decay=0.05)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda step: (1 - step / (steps + 1)) ** 0.9)
     rng = np.random.default_rng(0)
     for step in range(steps + 1):
         frames = torch.randint(len(rgb), (16,))
-        f, r, fl, expected, tracked = batch_from(features, rgb, flows, labels, frames, rng)
+        f, r, fl, expected, tracked = batch_from(looks, rgb, flows, labels, frames, rng)
         outputs = model(f, r, fl, expected)
         loss = sum(frame_loss(o[i], m[i], goal[b][0], goal[b][1].cuda(), tracked[i]) for o, m in outputs for i, b in enumerate(frames.tolist())) / (16 * LAYERS)
         optimizer.zero_grad()
