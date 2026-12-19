@@ -22,6 +22,7 @@ VOXELS = {"gso": CACHE / "gso_voxels", "objects": CACHE / "object_voxels"}
 OUT = {"gso": CUBES, "objects": CACHE / "object_cubes"}
 CKPTS = "microsoft/TRELLIS.2-4B/ckpts/"
 RES = 1024
+GRID = RES // 16
 BOX = [[-0.5] * 3, [0.5] * 3]
 PBR = ["base_color", "metallic", "roughness", "alpha"]
 
