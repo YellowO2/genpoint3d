@@ -5,11 +5,12 @@ WEIGHTS=$1
 OUT=$2
 AGES=${AGES:-"1 2 4 8 24"}
 cd ~/genpoint3d
-for k in $AGES; do
+for k in $([ "$SHAPES" = 0 ] || echo $AGES); do
   ~/venvs/fyp/bin/python -m genpoint3d.model.fourd.build make --data ~/data --weights $WEIGHTS --frames $k --out $OUT/$k
   PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True PYTHONPATH=$HOME/src/TRELLIS.2:$PWD ~/venvs/trellis2/bin/python -m genpoint3d.model.fourd.decode --cubes $OUT/$k/cubes --out $OUT/$k/decoded
   ~/venvs/fyp/bin/python -m genpoint3d.model.fourd.build score --data ~/data --frames $k --out $OUT/$k | grep -v "^0000"
 done
+[ "$STAGE1" = 0 ] && exit 0
 for clip in $(ls $OUT/24/shapes); do
   for k in $AGES; do
     mkdir -p $OUT/over_time/$clip
