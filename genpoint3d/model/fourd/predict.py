@@ -22,7 +22,7 @@ MOTION = Path.home() / "scratch" / "cache" / "movi_motion"
 
 
 def corners(surface):
-    low, high = surface.min(-2), surface.max(-2)
+    low, high = surface.amin(-2), surface.amax(-2)
     pick = torch.tensor([[i >> 2 & 1, i >> 1 & 1, i & 1] for i in range(8)], dtype=surface.dtype, device=surface.device)
     return low[..., None, :] + pick * (high - low)[..., None, :]
 
@@ -66,13 +66,13 @@ class Predict(nn.Module):
 
 
 def jittered(poses, rng):
-    T = poses.shape[1]
-    turn = torch.from_numpy(rng.normal(0, np.radians(NOISE_DEG), (*poses.shape[:1], T, 3)).cumsum(1) / np.sqrt(np.arange(1, T + 1))[None, :, None]).float()
-    shift = torch.from_numpy(rng.normal(0, NOISE_M, (*poses.shape[:1], T, 3)).cumsum(1) / np.sqrt(np.arange(1, T + 1))[None, :, None]).float()
-    noise = torch.eye(4).repeat(*poses.shape[:2], 1, 1)
-    noise[..., :3, :3] = torch.from_numpy(Rotation.from_rotvec(turn.reshape(-1, 3).numpy()).as_matrix()).float().view(*poses.shape[:2], 3, 3)
-    noise[..., :3, 3] = shift
-    return noise @ poses
+    shape, T = poses.shape[:-2], poses.shape[-3]
+    walk = lambda sigma: torch.from_numpy(rng.normal(0, sigma, (*shape, 3)).cumsum(-2) / np.sqrt(np.arange(1, T + 1))[:, None]).float()
+    turn = torch.eye(4).repeat(*shape, 1, 1)
+    turn[..., :3, :3] = torch.from_numpy(Rotation.from_rotvec(walk(np.radians(NOISE_DEG)).reshape(-1, 3).numpy()).as_matrix()).float().view(*shape, 3, 3)
+    out = poses @ turn
+    out[..., :3, 3] += walk(NOISE_M)
+    return out
 
 
 def yawed(poses, rng):
@@ -171,8 +171,7 @@ def main():
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     names = sorted(f.stem for f in MOTION.glob("*.npz"))
-    val = [n for n in names if n.startswith("validation")][: args.val]
-    train([n for n in names if not n.startswith("validation")], val, args.steps, args.out, args.batch)
+    train(names[: -args.val], names[-args.val :], args.steps, args.out, args.batch)
 
 
 if __name__ == "__main__":
