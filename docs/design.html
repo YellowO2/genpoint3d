@@ -355,14 +355,18 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <line class="a" x1="880" y1="640" x2="1158" y2="640" marker-end="url(#ar)"/>
 <text x="1019" y="632" text-anchor="middle" class="s" style="font-size:12px">pose</text>
 
-<rect class="h" x="1160" y="520" width="180" height="137" rx="8"/>
+<rect class="h" x="1160" y="520" width="180" height="170" rx="8"/>
 <text x="1250" y="543" text-anchor="middle" class="t ht">object state</text>
-<rect class="b" x="1172" y="554" width="156" height="28" rx="5"/>
-<text x="1250" y="573" text-anchor="middle" style="font-size:12.5px">shape: mesh + colours</text>
-<rect class="b" x="1172" y="587" width="156" height="28" rx="5"/>
-<text x="1250" y="606" text-anchor="middle" style="font-size:12.5px">pose</text>
-<rect class="b" x="1172" y="620" width="156" height="28" rx="5"/>
-<text x="1250" y="639" text-anchor="middle" style="font-size:12.5px">speed</text>
+<text x="1172" y="562" class="s" style="font-size:11px">long-term: this object</text>
+<rect class="b" x="1172" y="566" width="156" height="24" rx="5"/>
+<text x="1250" y="583" text-anchor="middle" style="font-size:12.5px">shape + colour (cube)</text>
+<rect class="b" x="1172" y="593" width="156" height="24" rx="5"/>
+<text x="1250" y="610" text-anchor="middle" style="font-size:12.5px">kind (DINOv3 look)</text>
+<text x="1172" y="632" class="s" style="font-size:11px">short-term: now</text>
+<rect class="b" x="1172" y="636" width="156" height="24" rx="5"/>
+<text x="1250" y="653" text-anchor="middle" style="font-size:12.5px">pose, speed</text>
+<rect class="b" x="1172" y="663" width="156" height="24" rx="5"/>
+<text x="1250" y="680" text-anchor="middle" style="font-size:12.5px">fine look on seen cells</text>
 <line class="a" x1="1250" y1="520" x2="1250" y2="472" marker-end="url(#ar)"/>
 
 <rect class="h" x="1170" y="390" width="160" height="80" rx="8"/>
@@ -378,7 +382,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="1250" y="766" text-anchor="middle" class="t">shape + colour</text>
 <text x="1250" y="786" text-anchor="middle" class="s">now: the true mesh, at its true</text>
 <text x="1250" y="802" text-anchor="middle" class="s">pose where it is first seen</text>
-<line class="a d" x1="1250" y1="740" x2="1250" y2="659" marker-end="url(#ar)"/>
+<line class="a d" x1="1250" y1="740" x2="1250" y2="692" marker-end="url(#ar)"/>
 <rect class="in" x="880" y="740" width="240" height="90" rx="8"/>
 <text x="1010" y="766" text-anchor="middle" class="t">stage 3</text>
 <text x="1010" y="786" text-anchor="middle" class="s" style="font-size:12px">build: fused depth → a TRELLIS.2 cube,</text>
