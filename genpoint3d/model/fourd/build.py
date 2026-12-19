@@ -27,6 +27,7 @@ EVIDENCE = 10
 TRUNCATION = 3.0
 MIN_CELLS = 8
 MAX_CELLS = 20_000
+MIN_SEEN = 4
 POS_WEIGHT = 5.0
 BATCH = 8
 VAL_PREFIXES = (1, 6, 24)
@@ -329,7 +330,9 @@ def make(args):
         with torch.autocast("cuda", dtype=torch.bfloat16):
             occupancy, latents = model(evidence, looks)
         logits = occupancy[0].float()
-        cells = (logits > max(0.0, logits.flatten().topk(MAX_CELLS).values[-1].item())).nonzero()
+        filled = (logits > 0).cpu().numpy()
+        shell = torch.from_numpy(filled & ~binary_erosion(filled)).cuda()
+        cells = (shell & (logits > logits[shell].topk(min(MAX_CELLS, int(shell.sum()))).values[-1])).nonzero()
         values = latents[0].float().permute(1, 2, 3, 0)[cells[:, 0], cells[:, 1], cells[:, 2]].cpu().numpy() * saved["std"] + saved["mean"]
         centre, rotation, scale = targets.box(c, b)
         np.savez(folder / f"{c.name}_{b}.npz", coords=cells.cpu().numpy().astype(np.uint8), shape=values[:, :32], colour=values[:, 32:], center=centre, rotation=rotation, scale=scale)
@@ -381,6 +384,8 @@ def scored_one(job):
     clip_name, b, frames, decoded, nearest_asset = job
     c = SCORED[clip_name]
     seen = seen_points(c, b, frames, inner=True)
+    if len(seen) < MIN_SEEN:
+        return None
     true_mesh = np.load(COLOURED / f"{c.assets[b]}.npz")
     size = float(true_mesh["diameter"]) * c.scales[b]
     true = surface(*placed(true_mesh, c, b))
@@ -403,6 +408,8 @@ def scored(args):
             jobs.append((c.name, b, frames, decoded, nearest[0].assets[nearest[1]]))
     with get_context("spawn").Pool(SCORE_WORKERS, initializer=scoring_clips, initargs=(args.data,)) as pool:
         rows = pool.map(scored_one, jobs)
+    print(sum(r is None for r in rows), "bodies left out: under", MIN_SEEN, "seen points once the masks shrink by one label cell", flush=True)
+    jobs, rows = zip(*[(job, row) for job, row in zip(jobs, rows) if row is not None])
     for job, row in zip(jobs, rows):
         print(f"{job[0]}_{job[1]}", " ".join(f"{label} {r.unseen_chamfer_share:.3f}/{r.chamfer_share:.3f}" for label, r in zip(("made", "hull", "nearest"), row)), "(never-seen side / all chamfer, share of size)", flush=True)
     for label, i in (("made", 0), ("hull", 1), ("nearest train object by Pi4 look", 2)):
