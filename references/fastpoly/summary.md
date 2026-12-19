@@ -1,0 +1,2 @@
+Fast-Poly (2403.13443): Poly-MOT made fast (aligned GIoU, voxel mask 3 m on nuScenes, parallel filters). First-stage thresholds theta_fm (A-gIoU): bike and moto 1.6, bus car trailer truck 1.2, pedestrian 1.8. Life cycle by score decay: Table nu_life, count+max-age 73.3, confidence average 73.3, ours 73.7 AMOTA val, FN 16523 to 15900. Test AMOTA 75.8, IDS 326, 34.2 FPS.
+Read: architecture, implementation, Table nu_life, ablation text, test table.

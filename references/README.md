@@ -626,6 +626,7 @@ Leaders on the used benchmarks beyond those above (each method's own or one pape
 - KITTI tracking leaderboard (cvlibs.net, car), HOTA: udeer-trackgla 85.43, SCCTrack 84.11, BindTrack 83.62, PB-MOT++ 83.16, Offline-Poly 83.00.
 - Argoverse 2 scene flow, 2026 challenge board, mean dynamic normalized EPE over 5 sets (lower is better): SynFlow-4k with real data 0.220, UniFlow-DeltaFlow 0.242, SynFlow-4k unsupervised 0.257, UniFlow-Flow4D 0.264, DeltaFlow 0.269. All take a 5-frame window and output one flow step.
 - KITTI SOT, Success / Precision: ChronoTrack 71.8 / 90.1 (long memory), P2P-voxel 71.7 / 89.4, CompTrack 71.4 / 89.3. nuScenes SOT: TrajTrack 62.25 / 75.15, FocusTrack 61.72 / 74.35, CompTrack 61.04 / 73.68.
+- 3D MOT leaders on jumps (read 20 Dec 2026): nuScenes 3D MOT leaders, how they handle jumps (CenterPoint 2006.11275, Fast-Poly 2403.13443, MCTrack 2409.16149, OptiPMB 2503.12968, Fusion-Poly 2603.08199, DualViewDistill 2510.10287) ; arXiv ids as listed ; lidar trackers back-project or predict by detector velocity, gate by class distance or GIoU, two or three stage matching; camera ones propagate instances by velocity ; centerpoint/, ab3dmot/, simpletrack/, polymot/, fastpoly/, mctrack/, optipmb/, fusionpoly/, dualviewdistill/ summary.md
 
 ### Point trackers against pose trackers on rigid objects
 

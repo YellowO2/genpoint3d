@@ -1050,3 +1050,10 @@ Question: how leaders track or refine a known object's pose by matching features
 How: three sonnet agents, arXiv API and web; TeX read for FoundPose, GigaPose, AlignPose, VPT, STDLoc, PixLoc, PixSfM, Point3R, OnePose++, MFT, GoTrack; Matthews 2004 as text.
 Found: README block "Tracking a known object against features stored on its 3D points". FoundPose and AlignPose featuremetric LM on frozen DINO layer 18 is the training-free standard; ICG+ keyframe matches plus Gauss-Newton matches FoundationPose on YCBInEOAT; VPT is the cube-native learned option. Refresh: fixed anchor plus gated frozen set (PixSfM, Track-On, ICG+, MFT).
 Not checked: NeRFMatch, PNeRFLoc, GSLoc, DINO-Tracker, OnePose original, feature-metric SLAM, POGS, PG-Pose.
+
+## 20 Dec 2026: how nuScenes 3D tracking leaders handle fast objects
+
+Question: where the leaders look for the object next, how a big jump between frames is handled (velocity, gates, cost), how a re-found object is matched to its old track.
+How: arXiv TeX source read for CenterPoint (plus repo pub_tracker.py, pub_test.py), AB3DMOT (plus model.py), SimpleTrack, Poly-MOT, Fast-Poly, MCTrack, OptiPMB, Fusion-Poly, DualViewDistill, Sparse4Dv3 (existing source); arXiv title search for the ids.
+Found: summaries in centerpoint/, ab3dmot/, simpletrack/, polymot/, fastpoly/, mctrack/, optipmb/, fusionpoly/, dualviewdistill/. All lidar leaders run the detector on the whole scene and match by predicted or back-projected centres or GIoU with per-class gates; camera end-to-end ones propagate instances by velocity with no association.
+Not checked: NEMOT, DINO-MOT, NEBP-V3, LiAuto-Track (not found on arXiv), Waymo leaders, max_age of the CenterPoint leaderboard run, AB3DMOT nuScenes settings.
