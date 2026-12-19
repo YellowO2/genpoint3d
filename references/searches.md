@@ -1071,3 +1071,10 @@ Question: for stage 1's lost fast bodies, how the newest trackers find an object
 How: two sonnet agents (the two 20 Dec entries above) for 2D and 3D tracking-by-detection; SAM 3 TeX (video section and disambiguation appendix), SAMURAI TeX, MOTRv2 TeX read here; 6D trackers from the 13 and 18 Dec entries.
 Found: sam3/, samurai/, motrv2/ summaries extended. Every family runs a detector or segmenter on the whole frame each frame; the motion forecast only scores or gates the matching (Kalman box IoU in SAMURAI and the SORT line, velocity back-projection in CenterPoint and MCTrack). A lost-then-new object is joined back by SAM 3's duplicate-masklet removal and confirmation delay, by lost tracks kept in matching (TrackTrack, track_buffer 30 in Ultralytics), and by not ending tracks early (SimpleTrack: 91 to 95 percent of Waymo ID switches).
 Not checked: SAM2MOT and other 2026 SAM-based MOT; TDLP, CAMELTrack, MeMoSORT sources; whether any of these were tested at 0.5 to 2.4 m a frame.
+
+## 20 Dec 2026: learned multi-object trackers newer than MOTIP
+
+Question: newest learned trackers leading DanceTrack, SportsMOT, MOT17 by learned association or query propagation; how they keep an object that lands far from its predicted spot; cost.
+How: leader lists from the ARC-SORT tables (already unpacked); TeX source of TDLP, CAMELTrack, MeMoSORT read.
+Found: tdlp/, cameltrack/, memosort/ summaries. Best learned association is TDLP 70.1 and MOTRv2 69.9 on DanceTrack; MOTIP 69.6 with trajectory augmentation.
+Not checked: MATR (2509.21715), NOOUGAT, DiffMOT, DeepMoveSORT sources, SAM 3-Deep-EIoU, code of any of the three.

@@ -457,6 +457,9 @@ Answer: none searches a window. The detector runs on the whole frame and the Kal
 
 | Method | Id | Summary |
 | --- | --- | --- |
+| TDLP, learned link score over box history and all objects, no motion gate (DanceTrack 70.1, boxes only 67.8) | 2512.22105 | tdlp/summary.md |
+| CAMELTrack, learned embedding of tracklets and detections, 42.6M, 1 h training (DanceTrack 66.1 to 69.3, SportsMOT 80.4) | 2505.01257 | cameltrack/summary.md |
+| MeMoSORT, learned Kalman residual plus hand Mo-IoU (DanceTrack 67.9) | 2508.09796 | memosort/summary.md |
 | TrackTrack, CVPR 2025 (DanceTrack 66.5, MOT17 67.1) | no arXiv, github kamkyu94/TrackTrack | tracktrack/summary.md |
 | ARC-SORT, leader tables for SportsMOT and DanceTrack | 2610.22306 | arcsort/summary.md |
 | Deep-EIoU, expansion IoU | 2306.13074 | deep_eiou/summary.md |

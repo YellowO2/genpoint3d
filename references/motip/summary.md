@@ -14,3 +14,10 @@ How much was read: configs/r50_deformable_detr_motip_dancetrack.yaml, docs/MODEL
 For us, training settings: the LR schedule and EMA here are for the final run only; the design-stage runs keep a constant LR (README, "Which training settings ... belong to which runs").
 
 Local read, confirmed in code: the same MSDeformAttn (repo/models/deformable_detr/ops/modules/ms_deform_attn.py) with DETR_NUM_FEATURE_LEVELS 4, DETR_DEC_N_POINTS 4, DETR_ENC_N_POINTS 4 (config). Decoder branch at deformable_transformer.py line 333: 4-d reference boxes use box-scaled offsets (ref_xy + offsets / n_points * wh * 0.5). The ID decoder never reads pixels; only DETR queries (300) do, locally.
+
+TeX read 20 Dec 2026 (sec/4_exp.tex, X_suppl.tex):
+- Learned matching against hand ReID, DanceTrack val (tab:formula): one-stage ReID cosine with Hungarian 50.6 HOTA (AssA 34.7), contrastive with Hungarian 52.6, ID prediction 59.5 (AssA 47.2). With frozen DETR: ReID 29.4, ID prediction 55.4.
+- Components (tab: self, hung, aug): plain 57.7, with self-attention and trajectory augmentation 62.2.
+- No motion prior or position gate: the ID decoder sees only past detections' embeddings with ID tags and relative time.
+- Cost: 12.7 FPS whole model (Deformable DETR R50 included), 22.8 FPS at FP16 (tab:supp-inference-speed). Training on DanceTrack under one day on 8 RTX 4090 (Sec 4, implementation details).
+For us: the ID decoder sits after the detector and reads only its per-object output embeddings, so it would sit after find, on find's per-mask outputs.
