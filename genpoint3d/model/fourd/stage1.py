@@ -1,4 +1,4 @@
-# stage 1 and its ceilings: each frame, find gives each tracked object its mask and starts new ones; correct fixes each body's pose from its last pose, constant speed when too few points
+# stage 1 and its ceilings: each frame, find gives each tracked object its mask and starts new ones; correct (refined), or Pi4's flow from a keyframe then ICP to the shape (keyframe), fixes each body's pose, constant speed when too few points
 import argparse
 import json
 from itertools import combinations
@@ -23,9 +23,13 @@ MIN_POINTS = 16
 STRIDE = 2
 VISIBLE = 0.5
 DEPTH_SLACK = 1.03
-REFERENCES = {"true": ("true_seen", "true_bridged", "refined"), "estimated": ("refined",)}
+REFERENCES = {"true": ("true_seen", "true_bridged", "keyframe", "refined"), "estimated": ("refined",)}
 REANCHOR_DEG = 30
 NEAR = 0.08
+ICP_STEPS = 10
+OUTLIER = 3.0
+
+
 def lift(xy, t, clip):
     z = clip.depth[t, xy[:, 1].astype(int), xy[:, 0].astype(int)]
     cam = np.concatenate([xy + 0.5, np.ones((len(xy), 1))], 1) @ np.linalg.inv(clip.intrinsics).T * z[:, None]
@@ -56,6 +60,17 @@ def matches(on_a, on_t, a, t, flow, seen, clip, scale):
     t_world, t_ok = lift(dst[keep], t, clip)
     ok = a_ok & t_ok
     return a_world[ok], t_world[ok]
+
+
+def fitted_to_shape(shape, seen, guess):
+    tree = cKDTree(shape)
+    pose = guess
+    for _ in range(ICP_STEPS):
+        inverse = np.linalg.inv(pose)
+        distance, nearest = tree.query(seen @ inverse[:3, :3].T + inverse[:3, 3])
+        close = distance <= OUTLIER * max(np.median(distance), 1e-3)
+        pose = move(shape[nearest[close]], seen[close])
+    return pose
 
 
 def observed(on_t, t, clip):
@@ -130,7 +145,14 @@ def body_poses(anchor, T, reference, shape, motions, scene, start, refine):
         src, dst = pair(key, t)
         keyed = move(src, dst) @ poses[key] if len(src) >= MIN_POINTS else coasting
         own[t] = yield window([coasting, keyed], t)
-        poses[t] = refine([poses[t - 1], coasting], t, own[t]) if len(observed(own[t], t, clip)) >= MIN_POINTS else coasting
+        seen = observed(own[t], t, clip)
+        if len(seen) < MIN_POINTS:
+            poses[t] = coasting
+        elif reference == "refined":
+            poses[t] = refine([poses[t - 1], coasting], t, own[t])
+        else:
+            src, dst = matches(own[key], own[t], key, t, *scene.flows[(key, t)], clip, scene.scale)
+            poses[t] = fitted_to_shape(shape, seen, move(src, dst) @ poses[key] if len(src) >= MIN_POINTS else coasting)
         own[t] = window([poses[t]], t)
         if len(observed(own[t], t, clip)) >= MIN_POINTS and turned(poses[key], poses[t]) > REANCHOR_DEG:
             key = t
@@ -212,7 +234,10 @@ def shape_points(folder, meshes_path, count):
     points = []
     for asset, scale, turn in zip(saved["asset"], saved["scale"].astype(np.float64), saved["turn"].astype(np.float64)):
         mesh = np.load(folder / f"{asset}.npz")
-        points.append(trimesh.sample.sample_surface(trimesh.Trimesh(mesh["vertices"] * scale @ turn.T, mesh["faces"], process=False), count, seed=0)[0])
+        if "faces" in mesh:
+            points.append(trimesh.sample.sample_surface(trimesh.Trimesh(mesh["vertices"] * scale @ turn.T, mesh["faces"], process=False), count, seed=0)[0])
+        else:
+            points.append(np.random.default_rng(0).choice(mesh["vertices"], count) * scale @ turn.T)
     return np.stack(points)
 
 
