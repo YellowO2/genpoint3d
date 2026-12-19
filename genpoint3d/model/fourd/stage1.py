@@ -199,7 +199,7 @@ def tracked(reference, scene, find, raw_labels, surface, true_poses, refine):
             o.seen += o.found.sum()
             advance(o, o.found)
         for start in new:
-            if any((start & e).sum() > start.sum() / 2 for e in expected):
+            if any((start & o.found).sum() > start.sum() / 2 for o in waiting):
                 repeated += 1
                 continue
             o = started_object(start, t, raw_labels, true_poses, scene.clip)
