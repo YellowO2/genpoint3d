@@ -23,11 +23,15 @@ MIN_POINTS = 16
 STRIDE = 2
 VISIBLE = 0.5
 DEPTH_SLACK = 1.03
-REFERENCES = {"true": ("true_seen", "true_bridged", "keyframe", "refined"), "estimated": ("refined",)}
+REFERENCES = {"true": ("true_seen", "true_bridged", "keyframe", "looked", "refined"), "estimated": ("refined",)}
 REANCHOR_DEG = 30
 NEAR = 0.08
 ICP_STEPS = 10
 OUTLIER = 3.0
+SEARCH = 6
+HYPOTHESES = 128
+INLIER = 0.05
+FRONT = 0.1
 
 
 def lift(xy, t, clip):
@@ -71,6 +75,51 @@ def fitted_to_shape(shape, seen, guess):
         close = distance <= OUTLIER * max(np.median(distance), 1e-3)
         pose = move(shape[nearest[close]], seen[close])
     return pose
+
+
+def projected(points, t, clip):
+    cam = transform(points, clip.world_to_cam[t])
+    xy = cam[:, :2] / np.maximum(cam[:, 2:], 1e-6) * clip.intrinsics[[0, 1], [0, 1]] + clip.intrinsics[:2, 2]
+    H, W = clip.frames.shape[1:3]
+    inside = (cam[:, 2] > 0) & (xy >= 0).all(1) & (xy < [W - 1, H - 1]).all(1)
+    return np.where(inside[:, None], xy, 0), cam[:, 2], inside
+
+
+def looks_at(looks, xy, clip):
+    h, w = looks.shape[1:]
+    H, W = clip.frames.shape[1:3]
+    u = np.clip((xy[:, 0] * w / W).astype(int), 0, w - 1)
+    v = np.clip((xy[:, 1] * h / H).astype(int), 0, h - 1)
+    f = np.asarray(looks[:, v, u], np.float32).T
+    return f / np.maximum(np.linalg.norm(f, axis=1, keepdims=True), 1e-6)
+
+
+def found(looks, stored, xy, clip):
+    h, w = looks.shape[1:]
+    H, W = clip.frames.shape[1:3]
+    du, dv = np.meshgrid(np.arange(-SEARCH, SEARCH + 1), np.arange(-SEARCH, SEARCH + 1))
+    u = np.clip((xy[:, 0] * w / W).astype(int)[:, None] + du.ravel(), 0, w - 1)
+    v = np.clip((xy[:, 1] * h / H).astype(int)[:, None] + dv.ravel(), 0, h - 1)
+    f = np.asarray(looks[:, v, u], np.float32).transpose(1, 2, 0)
+    f /= np.maximum(np.linalg.norm(f, axis=2, keepdims=True), 1e-6)
+    best = np.einsum("nkc,nc->nk", f, stored).argmax(1)
+    rows = np.arange(len(xy))
+    return np.stack([(u[rows, best] + 0.5) * W / w - 0.5, (v[rows, best] + 0.5) * H / h - 0.5], 1)
+
+
+def ransac(src, dst, threshold, rng):
+    picks = rng.integers(0, len(src), (HYPOTHESES, 3))
+    a, b = src[picks], dst[picks]
+    ca, cb = a.mean(1, keepdims=True), b.mean(1, keepdims=True)
+    U, _, Vt = np.linalg.svd(np.einsum("hni,hnj->hij", a - ca, b - cb))
+    flip = np.sign(np.linalg.det(np.einsum("hij,hjk->hik", U, Vt)))
+    Vt[:, -1] *= flip[:, None]
+    R = np.einsum("hij,hjk->hki", U, Vt)
+    shift = cb[:, 0] - np.einsum("hij,hj->hi", R, ca[:, 0])
+    gap = np.linalg.norm(np.einsum("hij,nj->hni", R, src) + shift[:, None] - dst, axis=2)
+    inliers = gap < threshold
+    best = inliers[inliers.sum(1).argmax()]
+    return move(src[best], dst[best]), best.mean()
 
 
 def observed(on_t, t, clip):
@@ -140,6 +189,22 @@ def body_poses(anchor, T, reference, shape, motions, scene, start, refine):
     poses = {anchor: np.eye(4)}
     step = np.eye(4)
     key = anchor
+    stored = np.zeros((len(shape), scene.looks.shape[1]), np.float32)
+    has = np.zeros(len(shape), bool)
+    rng = np.random.default_rng(0)
+
+    def facing(pose, t):
+        xy, z, inside = projected(transform(shape, pose), t, clip)
+        depth = clip.depth[t, xy[:, 1].astype(int), xy[:, 0].astype(int)]
+        return xy, inside & (depth > 0) & (z <= depth + FRONT * radius)
+
+    def remember(pose, t, mask):
+        xy, front = facing(pose, t)
+        on = mask[(xy[:, 1] * mask.shape[0] / clip.frames.shape[1]).astype(int), (xy[:, 0] * mask.shape[1] / clip.frames.shape[2]).astype(int)]
+        write = front & on
+        stored[write], has[write] = looks_at(scene.looks[t], xy[write], clip), True
+    if reference == "looked":
+        remember(np.eye(4), anchor, start)
     for t in range(anchor + 1, T):
         coasting = step @ poses[t - 1]
         src, dst = pair(key, t)
@@ -150,9 +215,28 @@ def body_poses(anchor, T, reference, shape, motions, scene, start, refine):
             poses[t] = coasting
         elif reference == "refined":
             poses[t] = refine([poses[t - 1], coasting], t, own[t])
+        elif reference == "looked":
+            xy, front = facing(coasting, t)
+            use = front & has
+            guess, share = coasting, 0.0
+            if use.sum() >= MIN_POINTS:
+                dst, ok = lift(found(scene.looks[t], stored[use], xy[use], clip), t, clip)
+                if ok.sum() >= MIN_POINTS:
+                    guess, share = ransac(shape[use][ok], dst[ok], INLIER * radius, rng)
+            poses[t] = fitted_to_shape(shape, seen, guess)
+            if share > 0.5:
+                remember(poses[t], t, window([poses[t]], t) & own[t])
+        elif reference == "icp_from_truth":
+            poses[t] = fitted_to_shape(shape, seen, motions[t])
         else:
             src, dst = matches(own[key], own[t], key, t, *scene.flows[(key, t)], clip, scene.scale)
-            poses[t] = fitted_to_shape(shape, seen, move(src, dst) @ poses[key] if len(src) >= MIN_POINTS else coasting)
+            if len(src) < MIN_POINTS:
+                flowed = coasting
+            elif reference == "keyframe_ransac":
+                flowed = ransac(transform(src, np.linalg.inv(poses[key])), dst, INLIER * radius, rng)[0]
+            else:
+                flowed = move(src, dst) @ poses[key]
+            poses[t] = flowed if reference == "flow_only" else fitted_to_shape(shape, seen, flowed)
         own[t] = window([poses[t]], t)
         if len(observed(own[t], t, clip)) >= MIN_POINTS and turned(poses[key], poses[t]) > REANCHOR_DEG:
             key = t
@@ -256,7 +340,7 @@ def fitted_clip(job):
     H0, W0 = clip.frames.shape[1:3]
     W, H = pi4_size(H0, W0, args.max_size)
     flows = SavedFlows(args.cache / f"{clip.name}.flows{args.max_size}all.npz")
-    scene = SimpleNamespace(clip=clip, flows=flows, scale=W0 / W, cells=cell_points(clip, (OUT, OUT)))
+    scene = SimpleNamespace(clip=clip, flows=flows, scale=W0 / W, cells=cell_points(clip, (OUT, OUT)), looks=np.load(args.cache / f"{clip.name}.looks{args.max_size}.npy", mmap_mode="r"))
     starts = transform(clip.query_xyz, np.linalg.inv(clip.world_to_cam[0]))
     moving = [b + 1 for b in range(len(true_poses)) if turned(true_poses[b, 0], true_poses[b, -1]) > 1 or np.linalg.norm(true_poses[b, -1, :3, 3] - true_poses[b, 0, :3, 3]) > 0.01]
     lines = []
