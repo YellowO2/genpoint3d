@@ -20,7 +20,6 @@ from genpoint3d.model.fourd.correct import Correct
 from genpoint3d.week14.train.tools.kabsch import kabsch
 
 MIN_POINTS = 16
-GLIMPSE = 64
 STRIDE = 2
 VISIBLE = 0.5
 DEPTH_SLACK = 1.03
@@ -176,8 +175,7 @@ def coasted(motions, seen, anchor, T):
 def body_poses(anchor, T, reference, shape, motions, scene, start, refine):
     clip = scene.clip
     tree = cKDTree(shape)
-    centre = shape.mean(0, keepdims=True)
-    radius = np.linalg.norm(shape - centre, axis=1).max()
+    radius = np.linalg.norm(shape - shape.mean(0), axis=1).max()
     window = lambda candidates, t: near(tree, radius, candidates, scene.cells[t]).reshape(start.shape)
     if reference in ("true_seen", "true_bridged"):
         seen = {}
@@ -211,14 +209,12 @@ def body_poses(anchor, T, reference, shape, motions, scene, start, refine):
         coasting = step @ poses[t - 1]
         src, dst = pair(key, t)
         keyed = ransac(transform(src, np.linalg.inv(poses[key])), dst, INLIER * radius, rng)[0] if len(src) >= MIN_POINTS else coasting
-        own[t] = yield window([motions[t]] if reference == "refined_true_window" else [coasting, keyed], t)
+        own[t] = yield window([coasting, keyed], t)
         seen = observed(own[t], t, clip)
         if len(seen) < MIN_POINTS:
             poses[t] = coasting
-        elif reference in ("refined", "refined_true_window"):
+        elif reference == "refined":
             poses[t] = refine([poses[t - 1], coasting], t, own[t])
-            if len(seen) < GLIMPSE and np.linalg.norm(transform(centre, poses[t]) - transform(centre, coasting)) > radius:
-                poses[t] = coasting
         elif reference == "looked":
             xy, front = facing(coasting, t)
             use = front & has
@@ -345,7 +341,7 @@ def fitted_clip(job):
     clip, truth = load(path, args.inputs, "tracking")
     raw_labels = np.load(args.cache / f"{clip.name}.labels.npy")
     find = Find(args.finder, args.cache, clip.name)
-    refine = Correct(args.cache / f"{clip.name}.meshes.npz", args.correct, args.shapes / clip.name if args.shapes_by_clip else args.shapes) if {"refined", "refined_true_window"} & set(args.only or REFERENCES[args.inputs]) else None
+    refine = Correct(args.cache / f"{clip.name}.meshes.npz", args.correct, args.shapes / clip.name if args.shapes_by_clip else args.shapes) if "refined" in (args.only or REFERENCES[args.inputs]) else None
     surface = np.load(args.cache / f"{clip.name}.surface.npy").astype(np.float64)
     if args.shapes_by_clip:
         surface = shape_points(newest(args.shapes / clip.name), args.cache / f"{clip.name}.meshes.npz", surface.shape[1])
@@ -403,7 +399,7 @@ def main():
     for r in args.only or REFERENCES[args.inputs]:
         (args.out / r).mkdir(parents=True, exist_ok=True)
     keep_settings(args.out, f"stage 1: Pi4 (released) flow at max side {args.max_size}, {args.inputs} depth and camera; each frame the finder (Pi4 features, raw flow from the last frame, the window of each tracked object under its constant-speed and keyframe-flow poses) gives each tracked object its mask, and new masks start new objects; two objects whose windows overlap over half are one; each new object gets the true mesh of the body it overlaps most at its true pose in that frame (the stand-in for stage 3); "
-                            f"refined: correct (correct.py) from the last pose, constant speed and the last turn at the mask's centre, the scorer keeps the best, constant speed under {MIN_POINTS} seen points; under {GLIMPSE} seen points a move over the object's radius from constant speed is not believed; refined_true_window: the same, with find told where each object is by its true pose; "
+                            f"refined: correct (correct.py) from the last pose, constant speed and the last turn at the mask's centre, the scorer keeps the best, constant speed under {MIN_POINTS} seen points; "
                             f"true_seen: the true pose when {MIN_POINTS} depth points are seen, else constant speed; true_bridged: hidden stretches between seen frames joined (slerp); points owned by the nearest object under its pose, else static; tracking mode")
     paths = split(args.data, "val")[: args.clips]
     for path in paths:
