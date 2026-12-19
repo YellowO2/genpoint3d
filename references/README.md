@@ -28,7 +28,7 @@ Last searched: 19 Dec 2026 (searches.md, "19 Dec 2026: closest projects, 15 to 1
 | WildTrack3D (13 Dec) | arXiv 2612.12963, wildtrack3d/ | promptable online 3D box per object per frame: SAM 3.1 masks, metric depth, a 3D head with 8-frame memory, start from median depth in the mask plus a correction (ablation 30.3 vs 24.6); 3D AUC 37.4 seen, 49.0 unseen vs depth lifting 26.6, 30.5; 255 ms a step | boxes, no shape; a prompt per object; its Kubric set caps speeds | released 15 Dec (weikaih04/wildtrack3d): inference, training code and weights (HF weikaih/WildTrack3D, 5.1 GB), SAM Licence; data WildTrack3D-2M, including 78,400 Kubric clips with 3D box tracks and depth, CC BY 4.0 |
 | VideoPhysEdit | arXiv 2609.35134 | fixed-camera video to rigid bodies in PyBullet with pose, speed, mass, friction, bounce | a search per video on mask IoU, about 8 min; spheres and boxes; still camera | not out (README and benchmark only) |
 | PersistGS | arXiv 2606.03479 | a rigid-body engine carries objects through full occlusion, parameters fitted from seen frames | multi-camera; fitted per scene; Gaussians, no point tracks | not checked |
-| RigidFormer | arXiv 2605.09196, rigidformer/ | a learned simulator of rigid bodies in contact on points, rigid fit as a layer, works from the seen side | starts from the true state, no video; scores object centres | promised |
+| RigidFormer | arXiv 2605.09196, rigidformer/ | a learned simulator of rigid bodies in contact on points, rigid fit as a layer, works from the seen side | starts from the true state, no video; scores object centres | official promised; unofficial MIT port lucidrains/rigidformer (pip, no weights) |
 | Point4Cast | CVPR 2026 (MERL) | streaming video to 3D point maps and cameras for the past, present and future: tracking and forecasting in one model | point maps, no point identity; no bodies, no physics | promised |
 | Gen-points | CVPR 2026, gen_points/ | one network does tracking and forecasting; forecasting training lifts hidden tracking | 2D pixels only | repo empty when checked |
 | PRC4D | arXiv 2611.32396 | monocular multi-object 4D that carries occluded parts by physical couplings (contact, shared motion), verified over the sequence, so a held cup moves with its hand | no shape completion said; no forecast; per-scene or not unclear | none linked |
@@ -241,6 +241,10 @@ Ranked by size and speed first, among those still near the top. Code size is tok
 | SAIN, TossingBot | 2019 | learned throwing and pushing | not read | learned beats engine | 1904.06580, 1903.11239 |
 | Collins et al. | 2018-11 | motion capture against MuJoCo, PyBullet, V-Rep | not read | rolling worst | 1811.01484 |
 | Fazeli et al. | 2017 | contact models against real planar impacts | ICRA 2017 | all fall short | 1710.04979 |
+| RiCo | 2026-10 | learned rigid simulator on points: sparse local contacts (4 per point, signed distance), per-object point transformer, 8 anchors get a Verlet correction to constant displacement, Kabsch to one rigid move; 2 past states; MOVi-B 100 frames 0.111 m / 9.54 deg vs RigidFormer 0.161 / 15.33 as RiCo reruns it (Table main-exp); teacher forcing, no noise | ICLR 2027 submission; no code | best MOVi numbers found | 2610.12333, rico/ |
+| PaletteSim | 2026 | free motion plus a learned correction, SO(3)-equivariant messages, multistep training (4 to 20 calls) | anonymous RA-L manuscript; own metric, no code | not comparable | palettesim/ |
+| HopNet | 2024-11 | message passing on a combinatorial complex from meshes; 2 past states; MOVi-B 100 frames 0.176 m (RiCo Table main-exp) | code and checkpoints out (AmauryWEI/hopnet), non-commercial | runnable baseline, needs meshes | 2411.11467, hopnet/ |
+| 3DGSim | 2025-26 | learned simulator taught by multi-view video and 3DGS rendering; no poses | not checked | idea | gsim3d/ |
 | SDF-Sim | 2024-05 | learned rigid simulator with each object (floor too) as a learned SDF; 2 velocities, one-step loss, noise 0.003 | DeepMind, NeurIPS 2024 | floor as just another object | 2405.14045, sdf_sim/ |
 | FIGNet | 2022-12 | mesh learned rigid simulator, face-face contact edges; floor = 2 big triangles flagged kinematic; 2 velocities, one-step loss | DeepMind, ICLR 2023 | RigidFormer's predecessor | 2212.03574, fignet/ |
 | HopNet | 2025 | mesh learned rigid simulator, MOVi best before RigidFormer | not read | - | - |
@@ -460,6 +464,12 @@ Answer: none searches a window. The detector runs on the whole frame and the Kal
 | TDLP, learned link score over box history and all objects, no motion gate (DanceTrack 70.1, boxes only 67.8) | 2512.22105 | tdlp/summary.md |
 | CAMELTrack, learned embedding of tracklets and detections, 42.6M, 1 h training (DanceTrack 66.1 to 69.3, SportsMOT 80.4) | 2505.01257 | cameltrack/summary.md |
 | MeMoSORT, learned Kalman residual plus hand Mo-IoU (DanceTrack 67.9) | 2508.09796 | memosort/summary.md |
+| PlugTrack, learned blend of Kalman and a learned predictor, 0.54M; Kalman is better on 34% of DanceTrack and 60% of MOT17 tracklets; +1.0 to 1.5 HOTA | 2511.13105 | plugtrack/summary.md |
+| MATR, query tracker that predicts each box from the image, +1M (DanceTrack 71.3 with extra data; gain over MOTR, not Kalman) | 2509.21715 | matr/summary.md |
+| TrackSSM, Mamba encoder plus flow-SSM decoder on 3 to 5 past boxes, 5.1M; same detector: DanceTrack Kalman 47.1, DiffMOT 53.7, TrackSSM 53.8; MOT17 Kalman 75.0 vs 74.9 | 2409.00487 | trackssm/summary.md |
+| DeepMoveSORT, TransFilter on buffered box history (DanceTrack val Kalman 57.4, TransFilter 62.2) | 2407.00738 | deepmovesort/summary.md |
+| MambaMOT, 0.2M Mamba box predictor (DanceTrack val Kalman 47.8, Transformer 51.8, Mamba 52.1) | 2403.10826 | mambamot/summary.md |
+| DiffMOT, one-step diffusion box predictor on 5 past boxes (DanceTrack val Kalman 46.8, D2MP 55.7, Tab T5) | 2403.02075 | diffmot/summary.md |
 | TrackTrack, CVPR 2025 (DanceTrack 66.5, MOT17 67.1) | no arXiv, github kamkyu94/TrackTrack | tracktrack/summary.md |
 | ARC-SORT, leader tables for SportsMOT and DanceTrack | 2610.22306 | arcsort/summary.md |
 | Deep-EIoU, expansion IoU | 2306.13074 | deep_eiou/summary.md |

@@ -1078,3 +1078,10 @@ Question: newest learned trackers leading DanceTrack, SportsMOT, MOT17 by learne
 How: leader lists from the ARC-SORT tables (already unpacked); TeX source of TDLP, CAMELTrack, MeMoSORT read.
 Found: tdlp/, cameltrack/, memosort/ summaries. Best learned association is TDLP 70.1 and MOTRv2 69.9 on DanceTrack; MOTIP 69.6 with trajectory augmentation.
 Not checked: MATR (2509.21715), NOOUGAT, DiffMOT, DeepMoveSORT sources, SAM 3-Deep-EIoU, code of any of the three.
+
+## 20 Dec 2026: a learned predict box for stage 1, trackers and rigid dynamics
+
+Question: what the 2025-26 leaders use to predict an object's next pose in place of constant speed: (1) learned motion models inside trackers, (2) learned rigid-body dynamics that roll objects forward from past states and shape.
+How: two sonnet agents. (1) TeX of DiffMOT, TrackSSM, MambaMOT, PlugTrack, MATR, DeepMoveSORT; abstracts of 3D MOT predictors and 6D pose trackers. (2) TeX of RiCo, PaletteSim, HopNet, 3DGSim, JtT; RiCo's table and hyperparameters read here; GitHub checked for RigidFormer, RiCo, HopNet code.
+Found: tracker predictors are all 2D box models on 3 to 5 own past boxes, no scene, trained on dancers and sports, 5 to 9 HOTA over Kalman, and Kalman still wins on constant-speed stretches (PlugTrack). No learned motion predictor found in 6D pose trackers (DynamicPose, RGBTrack use Kalman). Rigid dynamics: RiCo (2610.12333) leads MOVi-A/B at 50 to 100 frames; RigidFormer's newer arXiv version reports MOVi-B 100 frames 0.108 m, the older 0.161 that RiCo compares against, so RiCo 0.111 is about level with the newer number. Only RigidFormer tests seen-side-only input. None tests noisy or estimated states. Code: HopNet (non-commercial, checkpoints), RigidFormer unofficial MIT port without weights; RiCo none.
+Not checked: NGFF and GSCollision (not found); FlashNeRD 2610.09130, PhysMamba 2610.04014 (seen, off topic); 3D MOT predictors' tables (GRU-Kalman 2411.08433, HybridTrack 2501.01275, STT 2405.00236, StreamMOTP 2406.19844); MIMOT; a systematic cited-by search of RigidFormer and FIGNet; parameter counts of RiCo and PaletteSim; PaletteSim's arXiv id.
