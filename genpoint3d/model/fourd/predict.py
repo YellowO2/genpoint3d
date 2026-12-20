@@ -1,4 +1,4 @@
-# stage 1's predict box: each object's next rigid move from its points and last two poses and the other objects', a learned fix to constant speed (RigidFormer's form: anchors moved, then Kabsch)
+# stage 1's predict box: each object's next rigid move from its points and last two poses, each point feeling the nearest other surfaces and the floor (RiCo), the objects mixed, a learned fix to constant speed (RigidFormer's form: anchors moved, then Kabsch)
 import argparse
 import time
 from pathlib import Path
@@ -14,10 +14,10 @@ from genpoint3d.week14.train.tools.kabsch import kabsch
 POINTS = 128
 WIDTH = 256
 LAYERS = 4
-ROLLOUT = 4
 OFFSET = 0.1
-NOISE_M = 0.01
-NOISE_DEG = 1.0
+NEIGHBOURS = 4
+REACH = 0.1
+FELT = 8 * (NEIGHBOURS + 1)
 MOTION = Path.home() / "scratch" / "cache" / "movi_motion"
 
 
@@ -31,6 +31,26 @@ def moved(poses, points):
     return torch.einsum("...ij,...nj->...ni", poses[..., :3, :3], points) + poses[..., None, :3, 3]
 
 
+def felt(x_now, x_before, present):
+    B, O, N = x_now.shape[:3]
+    here, motion = x_now.flatten(1, 2), (x_now - x_before).flatten(1, 2)
+    owner = torch.arange(O, device=x_now.device).repeat_interleave(N)
+    with torch.no_grad():
+        gap = torch.cdist(here, here)
+        gap = gap.masked_fill(owner[:, None] == owner[None, :], float("inf")).masked_fill(~present.repeat_interleave(N, 1)[:, None, :], float("inf"))
+        near = gap.topk(NEIGHBOURS, -1, largest=False).indices
+    pick = lambda x: torch.gather(x[:, None].expand(-1, O * N, -1, -1), 2, near[..., None].expand(-1, -1, -1, 3))
+    toward = pick(here) - here[:, :, None]
+    floor = torch.zeros_like(here[:, :, None])
+    floor[..., 2] = -here[:, :, None, 2]
+    toward = torch.cat([toward, floor], 2)
+    closing = torch.cat([pick(motion) - motion[:, :, None], -motion[:, :, None]], 2)
+    distance = toward.norm(dim=-1, keepdim=True)
+    within = (distance < REACH).float()
+    each = torch.cat([toward / distance.clamp(min=1e-6), distance / REACH, closing, torch.ones_like(distance)], -1) * within
+    return each.flatten(-2).view(B, O, N, FELT)
+
+
 def constant_speed(before, now):
     return now @ torch.linalg.inv(before) @ now
 
@@ -38,7 +58,7 @@ def constant_speed(before, now):
 class Predict(nn.Module):
     def __init__(self):
         super().__init__()
-        self.points = nn.Sequential(nn.Linear(7, 128), nn.GELU(), nn.Linear(128, WIDTH))
+        self.points = nn.Sequential(nn.Linear(7 + FELT, 128), nn.GELU(), nn.Linear(128, WIDTH))
         self.token = nn.Linear(WIDTH + 7 + 48, WIDTH)
         self.mix = nn.TransformerEncoder(nn.TransformerEncoderLayer(WIDTH, 8, 4 * WIDTH, 0.0, "gelu", batch_first=True, norm_first=True), LAYERS)
         self.out = nn.Linear(WIDTH, 24)
@@ -50,7 +70,7 @@ class Predict(nn.Module):
         centre = x_now.mean(-2)
         middle = (centre * present[..., None]).sum(1, keepdim=True) / present.sum(1, keepdim=True)[..., None].clamp(min=1)
         middle[..., 2] = 0
-        per_point = torch.cat([x_now - centre[..., None, :], x_now[..., 2:], x_now - x_before], -1)
+        per_point = torch.cat([x_now - centre[..., None, :], x_now[..., 2:], x_now - x_before, felt(x_now, x_before, present)], -1)
         pooled = self.points(per_point).amax(-2)
         step = centre - x_before.mean(-2)
         anchors = corners(surface)
@@ -66,13 +86,13 @@ class Predict(nn.Module):
         return pose, target
 
 
-def jittered(poses, rng):
+def jittered(poses, rng, noise_m, noise_deg):
     shape, T = poses.shape[:-2], poses.shape[-3]
     walk = lambda sigma: torch.from_numpy(rng.normal(0, sigma, (*shape, 3)).cumsum(-2) / np.sqrt(np.arange(1, T + 1))[:, None]).float()
     turn = torch.eye(4).repeat(*shape, 1, 1)
-    turn[..., :3, :3] = torch.from_numpy(Rotation.from_rotvec(walk(np.radians(NOISE_DEG)).reshape(-1, 3).numpy()).as_matrix()).float().view(*shape, 3, 3)
+    turn[..., :3, :3] = torch.from_numpy(Rotation.from_rotvec(walk(np.radians(noise_deg)).reshape(-1, 3).numpy()).as_matrix()).float().view(*shape, 3, 3)
     out = poses @ turn
-    out[..., :3, 3] += walk(NOISE_M)
+    out[..., :3, 3] += walk(noise_m)
     return out
 
 
@@ -93,11 +113,11 @@ def clips(names):
     return out
 
 
-def batch(data, size, rng):
+def batch(data, size, rollout, rng):
     chosen = [data[i] for i in rng.integers(len(data), size=size)]
     O = max(p.shape[0] for p, _ in chosen)
     T = chosen[0][0].shape[1]
-    start = int(rng.integers(0, T - ROLLOUT - 1))
+    start = int(rng.integers(0, T - rollout - 1))
     poses = torch.eye(4).repeat(size, O, T, 1, 1)
     surface = chosen[0][1][:1].repeat(size, O, 1, 1)
     present = torch.zeros(size, O, dtype=torch.bool)
@@ -105,21 +125,22 @@ def batch(data, size, rng):
         poses[i, : len(p)] = yawed(p, rng)
         surface[i, : len(s)] = s
         present[i, : len(p)] = True
-    return poses[:, :, start : start + ROLLOUT + 2].cuda(), surface.cuda(), present.cuda()
+    return poses[:, :, start : start + rollout + 2].cuda(), surface.cuda(), present.cuda()
 
 
-def rollout_loss(model, poses, surface, present, rng):
-    seen = jittered(poses[:, :, :2].cpu(), rng).cuda()
+def rollout_loss(model, poses, surface, present, rng, noise_m, noise_deg):
+    rollout = poses.shape[2] - 2
+    seen = jittered(poses[:, :, :2].cpu(), rng, noise_m, noise_deg).cuda()
     before, now = seen[:, :, 0], seen[:, :, 1]
     loss = 0
-    for k in range(ROLLOUT):
+    for k in range(rollout):
         pose, anchors = model(before, now, surface, present)
         true = poses[:, :, k + 2]
         gap = F.smooth_l1_loss(moved(pose, surface), moved(true, surface), beta=0.01, reduction="none").mean((-1, -2))
         gap_anchors = F.smooth_l1_loss(anchors, moved(true, corners(surface)), beta=0.01, reduction="none").mean((-1, -2))
         loss = loss + ((gap + gap_anchors) * present).sum() / present.sum()
         before, now = now, pose
-    return loss / ROLLOUT
+    return loss / rollout
 
 
 def errors(model, data, steps):
@@ -144,7 +165,7 @@ def errors(model, data, steps):
     return {k: round(float(torch.cat(v).mean()), 4) for k, v in rows.items()}
 
 
-def train(train_names, val_names, steps, out, size):
+def train(train_names, val_names, steps, out, size, rollout, noise_m, noise_deg):
     data, val = clips(train_names), clips(val_names)
     model = Predict().cuda()
     optimizer = torch.optim.AdamW(model.parameters(), 1e-4, weight_decay=0.01)
@@ -152,7 +173,7 @@ def train(train_names, val_names, steps, out, size):
     rng = np.random.default_rng(0)
     start = time.time()
     for step in range(steps + 1):
-        loss = rollout_loss(model, *batch(data, size, rng), rng)
+        loss = rollout_loss(model, *batch(data, size, rollout, rng), rng, noise_m, noise_deg)
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
@@ -170,9 +191,12 @@ def main():
     p.add_argument("--batch", type=int, default=32)
     p.add_argument("--val", type=int, default=100)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--rollout", type=int, default=4, help="steps played on its own outputs in training")
+    p.add_argument("--noise-m", type=float, default=0.01, help="random-walk noise on the input poses, metres")
+    p.add_argument("--noise-deg", type=float, default=1.0)
     args = p.parse_args()
     names = sorted(f.stem for f in MOTION.glob("*.npz"))
-    train([n for n in names if n.startswith("f")], [n for n in names if n.startswith("v")][: args.val], args.steps, args.out, args.batch)
+    train([n for n in names if n.startswith("f")], [n for n in names if n.startswith("v")][: args.val], args.steps, args.out, args.batch, args.rollout, args.noise_m, args.noise_deg)
 
 
 if __name__ == "__main__":
