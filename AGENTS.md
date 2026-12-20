@@ -12,7 +12,9 @@ The user is a researcher at NTU Singapore working on state-of-the-art 4D reconst
 
 Before any run or check, load the experiment skill.
 
-The standard test, once for a kept design. Every row names its inputs and its mode.
+Day to day, measure only what answers the question at hand, nothing more. A change to one part is judged on that part's own val first (e.g. predict's forecast error on MOVi val clips), then, if it matters, on stage 1 over the 50 Kubric val clips with true inputs, against its ceilings (true masks; true poses while hidden). A check for a bug or a cause gives one part the true value and sees how the score moves.
+
+Everything below is the standard test: run once, only when we keep a design, never for debugging. Every row names its inputs and its mode.
 
 | What is tested | On | Inputs |
 |---|---|---|
@@ -24,7 +26,6 @@ The standard test, once for a kept design. Every row names its inputs and its mo
 - Estimated inputs: depth and camera both from ViPE with Depth Pro 2, one median scale per clip at scoring. The test never corrects the input.
 - Mode: tracking (the whole video given) or forecasting (the last 25% held back). For now, tracking only.
 - What we compare against, run by us on the same clips and inputs: TAPIP3D for tracking (the best 3D point tracker), our fine-tuned 3D-Fixer for shape.
-- Day to day, a change to one part is judged on that part's own val first (e.g. predict's forecast error on MOVi val clips), then on stage 1 over the 50 Kubric val clips with true inputs, against its ceilings (true masks; true poses while hidden). A check for a bug or a cause gives one part the true value and sees how the score moves (the experiment skill).
 - For a design we would publish: TAPVid-3D minival (150 clips), adding AJ and OA.
 
 Shape is scored by never-seen-side chamfer (all, over 60 px, 20 to 60 px). Tracking is scored by APD by TAPVid-3D, reported as:
