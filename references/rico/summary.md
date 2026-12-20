@@ -26,3 +26,13 @@ The newest MOVi leader, and its output is exactly ours: one rigid move per objec
 How much was read
 
 TeX: method, Table main-exp, generalization, scalability, sim-to-real, appendix architecture and training tables (20 Dec 2026).
+
+## Contact, exactly (Sec. 3.2, App. state and contacts)
+
+- Point state, 15 dims: x - c (centre of mass), dx (frame difference, not divided by dt), normal, [1/m, mu, e], x - x0.
+- Contact candidates: AABB broad phase within rho = 0.1 m, then pairwise surface-point distances, top-K per point, K = 4 (K = 1, 4, 8 about equal). Beyond rho the slot is masked.
+- Floor: the point's projection onto the plane, normal (0,0,1), zero displacement and zero inverse mass, the plane's friction and restitution; it competes in the same top-K.
+- Contact descriptor per candidate, 14 dims: unit direction to it, signed offset (x - y) . n_ext, n_ext, dy - dx, its [1/m, mu, e], static flag.
+- Fusion per point: RMSNorm(phi_s(s) + sum softmax(-d / tau) phi_c(eta)), tau learnable (0.005 start, 1e-4 floor).
+- No attention between objects: a point transformer per object (6 blocks, 384 wide); objects meet only through the descriptors. 8 FPS anchors, cross-attention decoder, Verlet, Kabsch.
+- Training: teacher forcing, 2 context frames, no noise, no rollout fine-tune, 60 epochs; contacts cached for training and recomputed on predicted geometry at rollout. Step 1 at 240 fps only.

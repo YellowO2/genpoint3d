@@ -15,7 +15,9 @@ Key numbers
 - History: two frames only, x_{t+1} = f(x_{t-1}, x_t) (Sec. 3); the static scene is only a ground plane, seen through the nearest-point offset.
 - Other objects: one token per object, a 4-layer transformer over all object tokens plus 16 registers, gated attention, object position as RoPE (ARoPE) (Sec. 3.1, App. arch).
 - Training: multi-step, sequences of T = 8 frames, step size 1, 5 or 10 frames drawn at random; Smooth L1 on anchor position (weight 10) and acceleration (weight 1), before and after the rigid fit; no noise injection, curriculum or scheduled sampling said (App. training). Test: 4 true frames, then rollout to 100 frames.
-- Larger step sizes (10) give the lowest 100-frame error: fewer autoregressive calls (Sec. 4, Tab. ablation_steps).
+- Larger step sizes (10) give the lowest 100-frame error: fewer autoregressive calls (Sec. 4, Tab. ablation_steps). MOVi-B at 50 / 100 frames (240 fps): step 10 0.012 m / 0.071 m, step 5 0.020 / 0.090, step 1 0.030 / 0.108. One model for all steps, the step given as FiLM code (s, s^2) in every layer (Sec. 3). No noise, no curriculum, no scheduled sampling (App. training schedule). Coarsest tried: step 10 on 30 Hz humanoid data, 3 Hz effective (App. humanoid). Step 20 at 240 fps (12 fps) is not tested.
+- Contact feature exactly: per vertex a 3-vector to the nearest point of any other object or the ground plane, 12 input dims in all; no normals, no relative velocity of the other object, no contact list; objects then meet only through attention between object tokens (Sec. 3.1).
+- Without mass, friction, restitution (training means instead): position error 1.19x at 100 frames (App. phys_ablation).
 - Cost: 107M parameters at inference, 12 ms per step for 10 objects on an RTX 5080; 300 epochs on A100s (App. F).
 
 Quotes
