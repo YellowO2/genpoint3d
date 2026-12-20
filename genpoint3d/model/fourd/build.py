@@ -35,11 +35,10 @@ MAX_CELLS = 20_000
 MIN_SEEN = 4
 POS_WEIGHT = 5.0
 BATCH = 8
-TIME = 64
-STEPS = 12
 VAL_PREFIXES = (1, 6, 24)
 SCORE_WORKERS = 3
 FINE = 256
+SHOWN, MAX_PATCHES, PLACE_RATES = 4, 512, 8
 
 
 class Clip:
@@ -63,6 +62,10 @@ class Clip:
         meshes = np.load(folder / f"{name}.meshes.npz")
         self.assets, self.scales, self.turns = [str(a) for a in meshes["asset"]], meshes["scale"].astype(np.float64), meshes["turn"].astype(np.float64)
         self.looks, self.cells = looks(folder, name, self.labels, len(self.assets))
+
+    @cached_property
+    def patches(self):
+        return np.load(self.folder / f"{self.name}.pi4motion384.npy", mmap_mode="r")
 
     @cached_property
     def inner(self):
@@ -172,11 +175,53 @@ def look(clip, b, frames):
     return (torch.from_numpy(clip.looks[b, frames].astype(np.float32)) * counts[:, None]).sum(0) / counts.sum().clamp(min=1)
 
 
+def pictures(clip, b, frames, box):
+    centre, rotation, scale = box
+    shown = [frames[i] for i in np.unique(np.linspace(0, len(frames) - 1, SHOWN).round().astype(int))]
+    grid = clip.patches.shape[1]
+    features, places = [], []
+    for t in shown:
+        depth = np.asarray(clip.depth[t], np.float64)
+        H, W = depth.shape
+        labels = clip.inner[t]
+        mine = (labels[np.arange(H)[:, None] * labels.shape[0] // H, np.arange(W)[None] * labels.shape[1] // W] == b + 1) & (depth > 0)
+        v, u = np.nonzero(mine)
+        cell = (v * grid // H) * grid + u * grid // W
+        K = clip.K[t]
+        cam = np.stack([(u + 0.5 - K[0, 2]) * depth[v, u] / K[0, 0], (v + 0.5 - K[1, 2]) * depth[v, u] / K[1, 1], depth[v, u], np.ones(len(v))], 1)
+        local = (np.linalg.inv(clip.in_cam[b, t]) @ cam.T).T[:, :3]
+        at = ((local @ clip.turns[b] / clip.scales[b] - centre) @ rotation) * scale
+        used, index = np.unique(cell, return_inverse=True)
+        counts = np.bincount(index)
+        places.append(np.stack([np.bincount(index, at[:, k]) / counts for k in range(3)], 1))
+        features.append(np.asarray(clip.patches[t].reshape(grid * grid, -1)[used], np.float32))
+    features, places = np.concatenate(features), np.concatenate(places)
+    kept = np.linspace(0, len(features) - 1, min(len(features), MAX_PATCHES)).round().astype(int)
+    return torch.from_numpy(features[kept]), torch.from_numpy(places[kept]).float()
+
+
+def batched_pictures(chosen, targets):
+    each = [pictures(c, b, frames, targets.box(c, b)) for c, b, frames in chosen]
+    longest = max(len(f) for f, _ in each)
+    features, places, empty = torch.zeros(len(each), longest, 1024), torch.zeros(len(each), longest, 3), torch.ones(len(each), longest, dtype=torch.bool)
+    for i, (f, w) in enumerate(each):
+        features[i, :len(f)], places[i, :len(f)], empty[i, :len(f)] = f, w, False
+    return features.cuda(), places.cuda(), empty.cuda()
+
+
 class Build(nn.Module):
-    def __init__(self, inputs=EVIDENCE, timed=False, width=256, layers=6, heads=8):
+    def __init__(self, inputs=EVIDENCE, seeing=False, width=256, layers=6, heads=8):
         super().__init__()
+        self.seeing = seeing
+        if seeing:
+            self.picture = nn.Linear(1024, width)
+            self.place = nn.Sequential(nn.Linear(6 * PLACE_RATES, width), nn.GELU(), nn.Linear(width, width))
+            self.reading_norm = nn.ModuleList([nn.LayerNorm(width) for _ in range(layers)])
+            self.reading = nn.ModuleList([nn.MultiheadAttention(width, heads, batch_first=True) for _ in range(layers)])
+            for read in self.reading:
+                nn.init.zeros_(read.out_proj.weight)
+                nn.init.zeros_(read.out_proj.bias)
         self.stem = nn.Sequential(nn.Conv3d(inputs, 32, 3, padding=1), nn.GELU())
-        self.time = nn.Sequential(nn.Linear(TIME, width), nn.GELU(), nn.Linear(width, width)) if timed else None
         self.down_half = nn.Sequential(nn.Conv3d(32, 64, 2, stride=2), nn.GELU(), nn.Conv3d(64, 64, 3, padding=1), nn.GELU())
         self.down_quarter = nn.Conv3d(64, width, 2, stride=2)
         self.where = nn.Parameter(torch.randn(1, TOKENS ** 3, width) * 0.02)
@@ -187,62 +232,26 @@ class Build(nn.Module):
         self.up_full = nn.ConvTranspose3d(64, 32, 2, stride=2)
         self.mix_full = nn.Sequential(nn.Conv3d(64, 64, 3, padding=1), nn.GELU(), nn.Conv3d(64, 1 + LATENT, 1))
 
-    def forward(self, evidence, look, t=None):
+    def forward(self, evidence, look, seen=None):
         full = self.stem(evidence)
         half = self.down_half(full)
         x = self.down_quarter(half).flatten(2).transpose(1, 2) + self.where
-        given = [self.look(look)[:, None]] + ([self.time(clock(t))[:, None]] if self.time else [])
-        x = self.blocks(torch.cat([*given, x], 1))[:, len(given):]
+        x = torch.cat([self.look(look)[:, None], x], 1)
+        if self.seeing:
+            features, places, empty = seen
+            angles = places[..., None] * (np.pi * 2.0 ** torch.arange(PLACE_RATES, device=places.device))
+            shown = torch.cat([x[:, :1], self.picture(features) + self.place(torch.cat([angles.sin(), angles.cos()], -1).flatten(2))], 1)
+            empty = torch.cat([torch.zeros_like(empty[:, :1]), empty], 1)
+            for layer, norm, read in zip(self.blocks.layers, self.reading_norm, self.reading):
+                x = layer(x)
+                x = x + read(norm(x), shown, shown, key_padding_mask=empty, need_weights=False)[0]
+        else:
+            x = self.blocks(x)
+        x = x[:, 1:]
         x = x.transpose(1, 2).reshape(len(x), -1, TOKENS, TOKENS, TOKENS)
         x = self.mix_half(torch.cat([self.up_half(x), half], 1))
         y = self.mix_full(torch.cat([self.up_full(x), full], 1))
         return y[:, 0], y[:, 1:]
-
-
-def clock(t):
-    rates = torch.exp(torch.arange(TIME // 2, device=t.device) * (-np.log(1000.0) / (TIME // 2)))
-    angles = 1000 * t[:, None] * rates
-    return torch.cat([angles.sin(), angles.cos()], 1)
-
-
-def noised_input(evidence, filled, index, latents):
-    grid = torch.zeros(len(evidence), LATENT, GRID, GRID, GRID, device="cuda")
-    grid[index[:, 0], :, index[:, 1], index[:, 2], index[:, 3]] = latents
-    return torch.cat([evidence, grid, filled[:, None]], 1)
-
-
-def denoise_losses(model, chosen, targets):
-    evidence, looks = inputs(chosen, targets)
-    filled, index, wanted = targets.dense([(c, b) for c, b, _ in chosen])
-    t = torch.sigmoid(torch.randn(len(chosen), device="cuda") + 1.0)
-    noise = torch.randn_like(wanted)
-    at = t[index[:, 0], None]
-    with torch.autocast("cuda", dtype=torch.bfloat16):
-        _, velocity = model(noised_input(evidence, filled, index, (1 - at) * wanted + at * noise), looks, t)
-    got = velocity.float().permute(0, 2, 3, 4, 1)[index[:, 0], index[:, 1], index[:, 2], index[:, 3]]
-    return ((got - (noise - wanted)) ** 2).mean()
-
-
-@torch.no_grad()
-def denoised(model, evidence, looks, filled, index, steps=STEPS):
-    x = torch.randn(len(index), LATENT, device="cuda")
-    times = torch.linspace(1, 0, steps + 1, device="cuda")
-    for now, then in zip(times[:-1], times[1:]):
-        with torch.autocast("cuda", dtype=torch.bfloat16):
-            _, velocity = model(noised_input(evidence, filled, index, x), looks, now.repeat(len(evidence)))
-        x = x - (now - then) * velocity.float().permute(0, 2, 3, 4, 1)[index[:, 0], index[:, 1], index[:, 2], index[:, 3]]
-    return x
-
-
-@torch.no_grad()
-def checked_denoiser(model, val, targets):
-    errors = []
-    for i in range(0, len(val), BATCH):
-        chosen = [(c, b, prefix(c, b, 24)) for c, b in val[i:i + BATCH]]
-        evidence, looks = inputs(chosen, targets)
-        filled, index, wanted = targets.dense([(c, b) for c, b, _ in chosen])
-        errors.append((denoised(model, evidence, looks, filled, index) - wanted).abs().mean().item())
-    return float(np.mean(errors))
 
 
 class Targets:
@@ -275,11 +284,15 @@ def inputs(chosen, targets):
     return evidence, looks
 
 
+def seen_by(model, chosen, targets):
+    return batched_pictures(chosen, targets) if model.seeing else None
+
+
 def losses(model, chosen, targets):
     evidence, looks = inputs(chosen, targets)
     filled, index, wanted = targets.dense([(c, b) for c, b, _ in chosen])
     with torch.autocast("cuda", dtype=torch.bfloat16):
-        occupancy, latents = model(evidence, looks)
+        occupancy, latents = model(evidence, looks, seen=seen_by(model, chosen, targets))
     occupancy = occupancy.float()
     bce = F.binary_cross_entropy_with_logits(occupancy, filled, pos_weight=torch.tensor(POS_WEIGHT, device="cuda"))
     p = occupancy.sigmoid()
@@ -354,45 +367,39 @@ def train(args):
     taught = objects(train_clips, have, args.boxes, set() if args.train else {a for c in held_out for a in c.assets})
     val = taught if args.train else objects(held_out, have, args.boxes)
     targets = Targets(args.boxes, taught + val)
-    model = (Build(EVIDENCE + LATENT + 1, timed=True) if args.denoise else Build()).cuda()
+    model = Build(seeing=args.seeing).cuda()
+    if args.init:
+        missing, unexpected = model.load_state_dict(torch.load(args.init, weights_only=False)["model"], strict=False)
+        assert not unexpected and all(k.split(".")[0] in ("picture", "place", "reading_norm", "reading") for k in missing), (missing, unexpected)
     optimiser = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimiser, args.lr, total_steps=args.steps, pct_start=0.05)
     print(f"{len(taught)} train objects ({len(train_clips)} clips), {len(val)} val objects, {sum(x.numel() for x in model.parameters()) / 1e6:.1f}M weights", flush=True)
     rng, seen, began, best = np.random.default_rng(0), [], time.time(), -1.0
     for step in range(1, args.steps + 1):
-        each = denoise_losses(model, drawn(taught, BATCH, rng), targets) if args.denoise else losses(model, drawn(taught, BATCH, rng), targets)[0]
+        each = losses(model, drawn(taught, BATCH, rng), targets)[0]
         optimiser.zero_grad()
         each.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         optimiser.step()
         schedule.step()
         seen.append(each.item())
-        if step % args.every == 0 and args.denoise:
-            model.eval()
-            error = checked_denoiser(model, val, targets)
-            model.train()
-            print(f"step {step} ({(time.time() - began) / step:.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB) train loss {np.mean(seen):.4f}; val numbers sampled on the true cells, 24 frames, mean abs error (std units) {error:.3f}", flush=True)
-            seen = []
-            if -error > best:
-                best = -error
-                torch.save({"model": model.state_dict(), "mean": targets.mean, "std": targets.std, "step": step, "boxes": args.boxes, "denoise": True}, args.out / "build_best.pt")
-        elif step % args.every == 0:
+        if step % args.every == 0:
             model.eval()
             result = checked(model, val, targets)
             model.train()
             print(f"step {step} ({(time.time() - began) / step:.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB) train loss {np.mean(seen):.4f}; val IoU / loss by frames seen: "
                   + ", ".join(f"{k}: {iou:.3f} / {loss:.3f}" for k, (iou, loss) in result.items()), flush=True)
             seen = []
-            score_now = np.mean([iou for iou, _ in result.values()])
+            score_now = result[VAL_PREFIXES[-1]][0]
             if score_now > best:
                 best = score_now
-                torch.save({"model": model.state_dict(), "mean": targets.mean, "std": targets.std, "step": step, "boxes": args.boxes}, args.out / "build_best.pt")
+                torch.save({"model": model.state_dict(), "mean": targets.mean, "std": targets.std, "step": step, "boxes": args.boxes, "seeing": args.seeing}, args.out / "build_best.pt")
 
 
 @torch.no_grad()
 def make(args):
     saved = torch.load(args.weights, weights_only=False)
-    model = (Build(EVIDENCE + LATENT + 1, timed=True) if saved.get("denoise") else Build()).cuda().eval()
+    model = Build(seeing=saved.get("seeing", False)).cuda().eval()
     model.load_state_dict(saved["model"])
     clips = [Clip(n, args.data) for n in args.train] if args.train else val_clips(args.data)
     built = objects(clips, made_keys(saved["boxes"]), saved["boxes"])
@@ -403,14 +410,8 @@ def make(args):
         frames = prefix(c, b, args.frames)
         evidence, looks = inputs([(c, b, frames)], targets)
         centre, rotation, scale = targets.box(c, b)
-        if saved.get("denoise"):
-            filled, index, _ = targets.dense([(c, b)])
-            values = denoised(model, evidence, looks, filled, index).cpu().numpy() * saved["std"] + saved["mean"]
-            np.savez(folder / f"{c.name}_{b}.npz", coords=index[:, 1:].cpu().numpy().astype(np.uint8), shape=values[:, :32], colour=values[:, 32:], center=centre, rotation=rotation, scale=scale)
-            print(c.name, b, c.assets[b], len(index), "true cells, numbers denoised,", len(frames), "frames", flush=True)
-            continue
         with torch.autocast("cuda", dtype=torch.bfloat16):
-            occupancy, latents = model(evidence, looks)
+            occupancy, latents = model(evidence, looks, seen=seen_by(model, [(c, b, frames)], targets))
         logits = occupancy[0].float()
         if args.surface:
             (args.out / "decoded").mkdir(parents=True, exist_ok=True)
@@ -557,9 +558,9 @@ def scored(args):
     print(sum(r is None for r in rows), "bodies left out: under", MIN_SEEN, "seen points once the masks shrink by one label cell", flush=True)
     jobs, rows = zip(*[(job, row) for job, row in zip(jobs, rows) if row is not None])
     for job, row in zip(jobs, rows):
-        print(f"{job[0]}_{job[1]}", " ".join(f"{label} {r.unseen_chamfer_share:.3f}/{r.chamfer_share:.3f}" for label, r in zip(("made", "hull", "nearest"), row)), "(never-seen side / all chamfer, share of size)", flush=True)
-    for label, i in (("made", 0), ("hull", 1), ("nearest train object by Pi4 look", 2)):
-        print(f"{label}: {len(rows)} bodies, {args.frames} frames: never-seen chamfer {np.nanmean([r[i].unseen_chamfer_share for r in rows]):.3f} (median {np.nanmedian([r[i].unseen_chamfer_share for r in rows]):.3f}), "
+        print(f"{job[0]}_{job[1]}", " ".join(f"{name} {r.unseen_chamfer_share:.3f}/{r.chamfer_share:.3f}" for name, r in zip(("made", "hull", "nearest"), row)), "(never-seen side / all chamfer, share of size)", flush=True)
+    for name, i in (("made", 0), ("hull", 1), ("nearest train object by Pi4 look", 2)):
+        print(f"{name}: {len(rows)} bodies, {args.frames} frames: never-seen chamfer {np.nanmean([r[i].unseen_chamfer_share for r in rows]):.3f} (median {np.nanmedian([r[i].unseen_chamfer_share for r in rows]):.3f}), "
               f"covered {np.nanmean([r[i].unseen_covered for r in rows]):.2f}, seen-side chamfer {np.mean([r[i].seen_chamfer_share for r in rows]):.4f} (median {np.median([r[i].seen_chamfer_share for r in rows]):.4f}), chamfer {np.mean([r[i].chamfer_share for r in rows]):.3f}, IoU {np.mean([r[i].iou for r in rows]):.3f}", flush=True)
     shapes = args.out / "shapes"
     for c in clips:
@@ -580,9 +581,10 @@ def main():
     p.add_argument("--every", type=int, default=500)
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--weights", type=Path)
+    p.add_argument("--init", type=Path, help="train: start from these weights; new parts start at zero")
+    p.add_argument("--seeing", action="store_true", help="train: build also reads the picture: Pi4's patch features in the object's mask, from up to 4 of the frames, each placed at its seen spot in the box")
     p.add_argument("--frames", type=int, default=24, help="make and score: the first frames each object is seen in")
     p.add_argument("--surface", action="store_true", help="make: each object's closed surface (marching cubes): the depth fused at 256 cells across where seen, build's 64 cells elsewhere, coloured from the frames, in place of TRELLIS.2's cube")
-    p.add_argument("--denoise", action="store_true", help="train: the denoiser of the cube's numbers on given cells (flow matching, conditioned on the frames' evidence) in place of build's regression")
     p.add_argument("--boxes", choices=tuple(FOLDERS), default="first_sight", help="train: each cube's box, the asset's true tight box (a stand-in) or set from the points seen at first sight")
     args = p.parse_args()
     {"train": train, "make": make, "score": scored, "boxes": made_boxes}[args.mode](args)
