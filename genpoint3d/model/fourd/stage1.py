@@ -7,12 +7,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+import open3d as o3d
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation, Slerp
 import torch
 import trimesh
 
-from genpoint3d.data.clips import keep_settings, load, split, stream
+from genpoint3d.data.clips import in_camera, keep_settings, load, split, stream
 from genpoint3d.evaluate.score import score, transform
 from genpoint3d.model.fourd.finder import OUT, OVERLAP, Find, saved_flow
 from genpoint3d.model.fourd.data import COLOURED, SavedFlows, padded, pi4_size
@@ -131,6 +132,36 @@ def coasted(motions, seen, anchor, T):
 
 class Ask(tuple):
     pass
+
+
+def planes(clip, count=6, near=0.01, smallest=0.03):
+    points = []
+    for t in (0, len(clip.depth) // 2, len(clip.depth) - 1):
+        H, W = clip.depth.shape[1:3]
+        v, u = np.nonzero(np.isfinite(clip.depth[t]) & (clip.depth[t] > 0))
+        cam = in_camera(np.stack([u + 0.5, v + 0.5], 1), clip.depth[t][v, u], clip.intrinsics)
+        points.append(transform(cam, np.linalg.inv(clip.world_to_cam[t])))
+    left = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(np.concatenate(points))).voxel_down_sample(near)
+    total, found = len(left.points), []
+    for _ in range(count):
+        if len(left.points) < smallest * total:
+            break
+        plane, inliers = left.segment_plane(near, 3, 1000)
+        if len(inliers) < smallest * total:
+            break
+        found.append((np.asarray(plane[:3]), plane[3], len(inliers)))
+        left = left.select_by_index(inliers, invert=True)
+    return found
+
+
+def ground(clip):
+    camera = np.linalg.inv(clip.world_to_cam[0])[:3, 3]
+    found = planes(clip)
+    n, d, _ = max(found, key=lambda plane: plane[2])
+    up = n if n @ camera + d > 0 else -n
+    floor = -d if n @ camera + d > 0 else d
+    walls = [(m, e) for m, e, _ in found if abs(m @ up) < np.sin(np.radians(20))]
+    return up, floor, walls
 
 
 def upright(up, floor):
@@ -313,9 +344,8 @@ def fitted_clip(job):
     H0, W0 = clip.frames.shape[1:3]
     W, H = pi4_size(H0, W0, args.max_size)
     flows = SavedFlows(args.cache / f"{clip.name}.flows{args.max_size}all.npz")
-    up = clip.world_to_cam[0, :3, :3].T @ truth.world_to_cam[0, :3, :3] @ KUBRIC_UP
-    floor = ((np.einsum("otij,onj->otni", true_poses[..., :3, :3], surface) + true_poses[:, :, None, :3, 3]) @ up).min()
-    scene = SimpleNamespace(clip=clip, flows=flows, scale=W0 / W, cells=cell_points(clip, (OUT, OUT)),
+    up, floor, walls = ground(clip)
+    scene = SimpleNamespace(clip=clip, flows=flows, walls=walls, scale=W0 / W, cells=cell_points(clip, (OUT, OUT)),
                             predict=learned_predict(args.predictor, surface, upright(up, floor)) if args.predict == "learned" else None)
     starts = transform(clip.query_xyz, np.linalg.inv(clip.world_to_cam[0]))
     moving = [b + 1 for b in range(len(true_poses)) if turned(true_poses[b, 0], true_poses[b, -1]) > 1 or np.linalg.norm(true_poses[b, -1, :3, 3] - true_poses[b, 0, :3, 3]) > 0.01]
@@ -356,7 +386,7 @@ def main():
     p.add_argument("--max-size", type=int, default=384)
     p.add_argument("--inputs", choices=tuple(REFERENCES), default="true")
     p.add_argument("--only", nargs="+")
-    p.add_argument("--predict", choices=("learned", "constant"), default="learned", help="the predicted pose: predict.py's network with every object at once, in a frame with z up and the floor at 0 (the true up and floor height, a stand-in), or constant speed")
+    p.add_argument("--predict", choices=("learned", "constant"), default="learned", help="the predicted pose: predict.py's network with every object at once, in a frame with z up and the floor at 0 (the up and floor from the largest plane in the depth), or constant speed")
     p.add_argument("--predictor", type=Path, help="predict.py's weights, needed for --predict learned")
     p.add_argument("--workers", type=int, default=5)
     p.add_argument("--finder", type=Path, required=True)
