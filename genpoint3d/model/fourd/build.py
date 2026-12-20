@@ -475,8 +475,9 @@ def skinned(filled, signed, painted, box):
     seen = signed > -1.5
     field = np.where(seen, (1 - signed) / 2, guessed)
     pieces, _ = label(field > 0.5)
-    biggest = 1 + np.argmax(np.bincount(pieces.ravel())[1:])
-    field = np.where(binary_dilation(pieces == biggest, iterations=2), field, 0)
+    sizes = np.bincount(pieces.ravel())
+    big = np.flatnonzero(sizes >= sizes[1:].max() / 10)
+    field = np.where(binary_dilation(np.isin(pieces, big[big > 0]), iterations=2), field, 0)
     vertices, faces, _, _ = marching_cubes(np.pad(field, 1), 0.5)
     cell = tuple(np.clip(np.rint(vertices - 1), 0, n - 1).astype(int).T)
     apart, nearest = distance_transform_edt(painted[..., 0] < 0, return_indices=True)
