@@ -12,4 +12,4 @@ for k in $([ "$SHAPES" = 0 ] || echo $AGES); do
 done
 [ "$STAGE1" = 0 ] && exit 0
 PYTHONPATH=$HOME/src/TRELLIS.2:$PWD ~/venvs/trellis2/bin/python -m genpoint3d.model.fourd.blocks --cubes $OUT/24/cubes --like $OUT/24/shapes --out $OUT/blocks128 --steps 1
-PYTHONPATH=$PWD:$HOME/foundationpose_src/FoundationPose ~/venvs/foundationpose/bin/python -m genpoint3d.model.fourd.stage1 --data ~/data --out $OUT/stage1 --cache ~/scratch/cache/kubric_frames384 --clips 10 --only refined --finder ~/outputs/proposed/find.pt --correct ~/outputs/correct_blocks128/refiner_best.pt --shapes $OUT/blocks128 --shapes-by-clip --workers 3 2>&1 | grep "^mean"
+PYTHONPATH=$PWD:$HOME/foundationpose_src/FoundationPose ~/venvs/foundationpose/bin/python -m genpoint3d.model.fourd.stage1 --data ~/data --out $OUT/stage1 --cache ~/scratch/cache/kubric_frames384 --clips 10 --only refined --finder ~/outputs/find_memory/find.pt --predictor ~/outputs/predict_anchors/predict.pt --correct ~/outputs/correct_blocks128/refiner_best.pt --shapes $OUT/blocks128 --shapes-by-clip --workers 3 2>&1 | grep "^mean"

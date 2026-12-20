@@ -133,17 +133,26 @@ class Ask(tuple):
     pass
 
 
-def learned_predict(weights, surface):
+def upright(up, floor):
+    axis = np.cross(up, KUBRIC_UP)
+    turn = Rotation.from_rotvec(axis / np.linalg.norm(axis) * np.arccos(np.clip(up @ KUBRIC_UP, -1, 1))).as_matrix() if np.linalg.norm(axis) > 1e-9 else np.eye(3)
+    frame = np.eye(4)
+    frame[:3, :3] = turn
+    frame[2, 3] = -floor
+    return frame
+
+
+def learned_predict(weights, surface, frame):
     model = Predict().cuda().eval()
     model.load_state_dict(torch.load(weights, map_location="cuda"))
     points = torch.from_numpy(surface[:, np.random.default_rng(0).choice(surface.shape[1], POINTS, replace=False)]).float().cuda()
 
     def predicted(asking):
-        before = torch.from_numpy(np.stack([a @ o.fit for a, _, o in asking])).float().cuda()[None]
-        now = torch.from_numpy(np.stack([b @ o.fit for _, b, o in asking])).float().cuda()[None]
+        before = torch.from_numpy(np.stack([frame @ a @ o.fit for a, _, o in asking])).float().cuda()[None]
+        now = torch.from_numpy(np.stack([frame @ b @ o.fit for _, b, o in asking])).float().cuda()[None]
         with torch.no_grad():
             pose = model(before, now, points[[o.body - 1 for _, _, o in asking]][None], torch.ones(1, len(asking), dtype=torch.bool, device="cuda"))[0][0]
-        return [p @ np.linalg.inv(o.fit) for p, (_, _, o) in zip(pose.double().cpu().numpy(), asking)]
+        return [np.linalg.inv(frame) @ p @ np.linalg.inv(o.fit) for p, (_, _, o) in zip(pose.double().cpu().numpy(), asking)]
     return predicted
 
 
@@ -295,11 +304,10 @@ def fitted_clip(job):
     H0, W0 = clip.frames.shape[1:3]
     W, H = pi4_size(H0, W0, args.max_size)
     flows = SavedFlows(args.cache / f"{clip.name}.flows{args.max_size}all.npz")
+    up = clip.world_to_cam[0, :3, :3].T @ truth.world_to_cam[0, :3, :3] @ KUBRIC_UP
+    floor = ((np.einsum("otij,onj->otni", true_poses[..., :3, :3], surface) + true_poses[:, :, None, :3, 3]) @ up).min()
     scene = SimpleNamespace(clip=clip, flows=flows, scale=W0 / W, cells=cell_points(clip, (OUT, OUT)),
-                            predict=learned_predict(args.predictor, surface) if args.predict == "learned" else None)
-    if args.predict == "learned":
-        up = clip.world_to_cam[0, :3, :3].T @ truth.world_to_cam[0, :3, :3] @ KUBRIC_UP
-        assert np.allclose(up, KUBRIC_UP, atol=1e-3), up
+                            predict=learned_predict(args.predictor, surface, upright(up, floor)) if args.predict == "learned" else None)
     starts = transform(clip.query_xyz, np.linalg.inv(clip.world_to_cam[0]))
     moving = [b + 1 for b in range(len(true_poses)) if turned(true_poses[b, 0], true_poses[b, -1]) > 1 or np.linalg.norm(true_poses[b, -1, :3, 3] - true_poses[b, 0, :3, 3]) > 0.01]
     lines = []
@@ -339,18 +347,19 @@ def main():
     p.add_argument("--max-size", type=int, default=384)
     p.add_argument("--inputs", choices=tuple(REFERENCES), default="true")
     p.add_argument("--only", nargs="+")
-    p.add_argument("--predict", choices=("constant", "learned"), default="constant", help="the predicted pose: constant speed, or predict.py's network with every object at once, in the world frame (z up, floor at 0: true inputs only)")
-    p.add_argument("--predictor", type=Path, help="predict.py's weights, for --predict learned")
+    p.add_argument("--predict", choices=("learned", "constant"), default="learned", help="the predicted pose: predict.py's network with every object at once, in a frame with z up and the floor at 0 (the true up and floor height, a stand-in), or constant speed")
+    p.add_argument("--predictor", type=Path, help="predict.py's weights, needed for --predict learned")
     p.add_argument("--workers", type=int, default=5)
     p.add_argument("--finder", type=Path, required=True)
     p.add_argument("--correct", type=Path, help="the trained refiner; none: FoundationPose's released one")
     p.add_argument("--shapes", type=Path, default=COLOURED, help="each asset's mesh with colours: the true ones, or decoded from its cube (decode.py)")
     p.add_argument("--shapes-by-clip", action="store_true", help="--shapes holds a folder for each clip, as build.py's shapes made from the frames; they also give the points each object owns. A clip folder may hold one folder per number of frames seen (1, 2, 4, ...): correct then draws the shape built from as many frames as the object has been seen in")
     args = p.parse_args()
+    assert args.predict == "constant" or args.predictor, "--predict learned needs --predictor"
     for r in args.only or REFERENCES[args.inputs]:
         (args.out / r).mkdir(parents=True, exist_ok=True)
     keep_settings(args.out, f"stage 1: Pi4 (released) flow at max side {args.max_size}, {args.inputs} depth and camera; each frame the finder (Pi4 features, raw flow from the last frame, the window of each tracked object under its constant-speed and keyframe-flow poses) gives each tracked object its mask, and new masks start new objects; two objects whose windows overlap over half are one; each new object gets the true mesh of the body it overlaps most at its true pose in that frame (the stand-in for stage 3); "
-                            f"refined: an object started after frame 0 is first traced back to frame 0 (find's mask of its window and correct each frame, time running backwards); correct (correct.py) from the last pose, constant speed and the last turn at the mask's centre, the scorer keeps the best, constant speed under {MIN_POINTS} seen points; refined_true_find: the same, each body started from its true mask the first frame it shows and given its true mask every frame (find's ceiling); refined_true_start: the same, and the predicted pose each frame is the true one (predict's ceiling); refined_true_coast: the true pose only while under {MIN_POINTS} points are seen (predict's ceiling for hidden bodies alone); "
+                            f"refined: an object started after frame 0 is first traced back to frame 0 (find's mask of its window and correct each frame, time running backwards); correct (correct.py) from the last pose, constant speed and the last turn at the mask's centre, the scorer keeps the best, the predicted pose (predict.py's network, or constant speed) kept under {MIN_POINTS} seen points; refined_true_find: the same, each body started from its true mask the first frame it shows and given its true mask every frame (find's ceiling); refined_true_start: the same, and the predicted pose each frame is the true one (predict's ceiling); refined_true_coast: the true pose only while under {MIN_POINTS} points are seen (predict's ceiling for hidden bodies alone); "
                             f"true_seen: the true pose when {MIN_POINTS} depth points are seen, else constant speed; true_bridged: hidden stretches between seen frames joined (slerp); points owned by the nearest object under its pose, else static; tracking mode")
     paths = split(args.data, "val")[: args.clips]
     for path in paths:
