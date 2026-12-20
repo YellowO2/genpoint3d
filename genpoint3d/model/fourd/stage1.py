@@ -160,7 +160,7 @@ def learned_predict(weights, surface, frame):
             pose, target, mixed = model(before, now, shapes, present, memory)
         for i, (*_, o) in enumerate(asking):
             o.recalled = (memory[0, i], target[0, i], mixed[0, i])
-        return [np.linalg.inv(frame) @ p @ np.linalg.inv(o.fit) for p, (*_, o) in zip(pose.double().cpu().numpy(), asking)]
+        return [np.linalg.inv(frame) @ p @ np.linalg.inv(o.fit) for p, (*_, o) in zip(pose[0].double().cpu().numpy(), asking)]
     return predicted
 
 
