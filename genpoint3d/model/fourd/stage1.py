@@ -7,18 +7,18 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
-import open3d as o3d
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation, Slerp
 import torch
 import trimesh
 
-from genpoint3d.data.clips import in_camera, keep_settings, load, split, stream
+from genpoint3d.data.clips import keep_settings, load, split, stream
 from genpoint3d.evaluate.score import score, transform
 from genpoint3d.model.fourd.finder import OUT, OVERLAP, Find, saved_flow
 from genpoint3d.model.fourd.data import COLOURED, SavedFlows, padded, pi4_size
 from genpoint3d.model.fourd.correct import Correct
 from genpoint3d.model.fourd.predict import MEMORY, POINTS, WIDTH, Predict
+from genpoint3d.model.fourd.static import ground, static_scene
 from genpoint3d.week14.train.tools.kabsch import kabsch
 
 MIN_POINTS = 16
@@ -134,36 +134,6 @@ class Ask(tuple):
     pass
 
 
-def planes(clip, count=6, near=0.01, smallest=0.03):
-    points = []
-    for t in (0, len(clip.depth) // 2, len(clip.depth) - 1):
-        H, W = clip.depth.shape[1:3]
-        v, u = np.nonzero(np.isfinite(clip.depth[t]) & (clip.depth[t] > 0))
-        cam = in_camera(np.stack([u + 0.5, v + 0.5], 1), clip.depth[t][v, u], clip.intrinsics)
-        points.append(transform(cam, np.linalg.inv(clip.world_to_cam[t])))
-    left = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(np.concatenate(points))).voxel_down_sample(near)
-    total, found = len(left.points), []
-    for _ in range(count):
-        if len(left.points) < smallest * total:
-            break
-        plane, inliers = left.segment_plane(near, 3, 1000)
-        if len(inliers) < smallest * total:
-            break
-        found.append((np.asarray(plane[:3]), plane[3], len(inliers)))
-        left = left.select_by_index(inliers, invert=True)
-    return found
-
-
-def ground(clip):
-    camera = np.linalg.inv(clip.world_to_cam[0])[:3, 3]
-    found = planes(clip)
-    n, d, _ = max(found, key=lambda plane: plane[2])
-    up = n if n @ camera + d > 0 else -n
-    floor = -d if n @ camera + d > 0 else d
-    walls = [(m, e) for m, e, _ in found if abs(m @ up) < np.sin(np.radians(20))]
-    return up, floor, walls
-
-
 def upright(up, floor):
     axis = np.cross(up, KUBRIC_UP)
     turn = Rotation.from_rotvec(axis / np.linalg.norm(axis) * np.arccos(np.clip(up @ KUBRIC_UP, -1, 1))).as_matrix() if np.linalg.norm(axis) > 1e-9 else np.eye(3)
@@ -245,6 +215,7 @@ def started_object(start, t, raw_labels, true_poses, clip):
 def tracked(reference, scene, find, raw_labels, surface, true_poses, refine):
     T = len(scene.clip.frames)
     objects, unmatched, repeated = [], 0, 0
+    owned = np.zeros((T, OUT, OUT), bool)
 
     def advance(o, mask):
         try:
@@ -256,6 +227,7 @@ def tracked(reference, scene, find, raw_labels, surface, true_poses, refine):
         shown = [o for o in waiting if o.expected.any()]
         expected = [o.expected for o in shown]
         masks, new = find(t, expected, [o.memory for o in shown])
+        owned[t] = np.any([*masks, *new], 0) if masks or new else False
         for o in waiting:
             o.found = np.zeros_like(o.expected)
         for o, mask in zip(shown, masks):
@@ -296,7 +268,7 @@ def tracked(reference, scene, find, raw_labels, surface, true_poses, refine):
                 dropped.add(id(min(a, b, key=lambda o: o.seen)))
         objects = [o for o in objects if id(o) not in dropped]
         repeated += len(dropped)
-    return objects, unmatched, repeated
+    return objects, unmatched, repeated, owned
 
 
 def owners(objects, poses, points, at):
@@ -344,14 +316,14 @@ def fitted_clip(job):
     H0, W0 = clip.frames.shape[1:3]
     W, H = pi4_size(H0, W0, args.max_size)
     flows = SavedFlows(args.cache / f"{clip.name}.flows{args.max_size}all.npz")
-    up, floor, walls = ground(clip)
-    scene = SimpleNamespace(clip=clip, flows=flows, walls=walls, scale=W0 / W, cells=cell_points(clip, (OUT, OUT)),
+    up, floor = ground(clip)
+    scene = SimpleNamespace(clip=clip, flows=flows, scale=W0 / W, cells=cell_points(clip, (OUT, OUT)),
                             predict=learned_predict(args.predictor, surface, upright(up, floor)) if args.predict == "learned" else None)
     starts = transform(clip.query_xyz, np.linalg.inv(clip.world_to_cam[0]))
     moving = [b + 1 for b in range(len(true_poses)) if turned(true_poses[b, 0], true_poses[b, -1]) > 1 or np.linalg.norm(true_poses[b, -1, :3, 3] - true_poses[b, 0, :3, 3]) > 0.01]
     lines = []
     for r in args.only or REFERENCES[args.inputs]:
-        objects, unmatched, repeated = tracked(r, scene, find, raw_labels, surface, true_poses, refine)
+        objects, unmatched, repeated, owned = tracked(r, scene, find, raw_labels, surface, true_poses, refine)
         missed = len(set(moving) - {o.body for o in objects})
         poses = [o.poses for o in objects]
         poses.append(np.tile(np.eye(4), (T, 1, 1)))
@@ -371,7 +343,7 @@ def fitted_clip(job):
         visible = inside & (cam[..., 2] <= depth * DEPTH_SLACK)
         pred, vis = padded(transform(world, clip.world_to_cam[0]), visible, clip.length)
         s = score(pred, vis, clip.world_to_cam, truth, args.inputs, False)
-        np.savez(args.out / r / f"{clip.name}.npz", tracks=pred, visible=vis, poses=np.array(poses[:-1]).reshape(-1, T, 4, 4), starts=np.array([o.anchor for o in objects]), bodies=np.array([o.body for o in objects]))
+        np.savez(args.out / r / f"{clip.name}.npz", tracks=pred, visible=vis, poses=np.array(poses[:-1]).reshape(-1, T, 4, 4), starts=np.array([o.anchor for o in objects]), bodies=np.array([o.body for o in objects]), **static_scene(clip, owned))
         (args.out / r / f"{clip.name}.json").write_text(json.dumps(s))
         lines.append(f"{clip.name} {r} {({k: round(v, 3) for k, v in s.items() if not k.endswith('_n')})} objects: {len(objects)}, new masks on a tracked object: {repeated}, found masks with no body: {unmatched}, moving bodies never started: {missed} of {len(moving)}")
     return lines

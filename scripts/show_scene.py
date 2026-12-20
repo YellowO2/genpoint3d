@@ -12,6 +12,8 @@ from genpoint3d.model.fourd.data import COLOURED
 FPS = 12
 TRUE_ALPHA = 0.3
 Z_UP_TO_Y_UP = [-0.5 ** 0.5, 0.0, 0.0, 0.5 ** 0.5]
+CORNERS = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float)
+BOX_FACES = np.array([[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1], [2, 3, 7], [2, 7, 6], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]])
 
 
 class Gltf:
@@ -107,11 +109,12 @@ def main():
         if body not in shown:
             gltf.node(f"true/{asset}", attributes, indices, truth, true_poses[body - 1], times)
             shown.add(body)
-    corners = np.array([[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]], float) * [12, 12, 0]
-    floor = gltf.shape(corners, np.array([[0, 1, 2], [0, 2, 3]]), np.full((4, 3), 150))
-    gltf.node("floor", *floor, gltf.material(1.0), None, times)
+    for k, (middle, axes, size) in enumerate(zip(found["box_middle"], found["box_axes"], found["box_size"])):
+        gltf.node(f"static/flat {k}", *gltf.shape(middle + (CORNERS * size / 2) @ axes.T, BOX_FACES, np.full((8, 3), 150)), ours, None, times)
+    if len(found["rest_faces"]):
+        gltf.node("static/rest", *gltf.shape(found["rest_vertices"], found["rest_faces"], found["rest_colours"]), ours, None, times)
     gltf.saved(args.out)
-    print(f"{args.out}: {len(found['bodies'])} objects found, {len(shown)} true bodies, {T} frames at {FPS} fps, {len(gltf.blob) / 2 ** 20:.1f} MB")
+    print(f"{args.out}: {len(found['bodies'])} objects found, {len(found['box_size'])} flat static pieces, {len(found['rest_faces'])} faces of the rest, {len(shown)} true bodies, {T} frames at {FPS} fps, {len(gltf.blob) / 2 ** 20:.1f} MB")
 
 
 if __name__ == "__main__":

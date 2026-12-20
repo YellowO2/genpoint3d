@@ -64,7 +64,7 @@ function opened(buffer) {
     mixer.setTime(0);
     model.updateMatrixWorld(true);
     const box = new THREE.Box3();
-    model.traverse(o => { if (o.isMesh && !o.name.startsWith('floor')) box.expandByObject(o); });
+    model.traverse(o => { if (o.isMesh && !o.name.startsWith('static')) box.expandByObject(o); });
     const centre = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()).length();
     controls.target.copy(centre);
     camera.position.copy(centre).add(new THREE.Vector3(0.6, 0.5, 0.8).multiplyScalar(size));
