@@ -1,4 +1,4 @@
-# stage 1's predict box: each object's next rigid move from its points, last two poses and a memory of how it behaves (updated from each surprise), each point feeling the nearest other surfaces and the floor (RiCo), the objects mixed, a learned fix to constant speed (RigidFormer's form: anchors moved, then Kabsch)
+# stage 1's predict box: each object's next rigid move from its points, last two poses and a memory of how it behaves (updated from each surprise), the objects mixed, a learned fix to constant speed (RigidFormer's form: anchors moved, then Kabsch)
 import argparse
 import time
 from pathlib import Path
@@ -15,10 +15,6 @@ POINTS = 128
 WIDTH = 256
 LAYERS = 4
 OFFSET = 0.1
-NEIGHBOURS = 4
-CANDIDATES = 32
-REACH = 0.1
-FELT = 8 * (NEIGHBOURS + 1)
 MEMORY = 64
 SURPRISE = 0.01
 MOTION = Path.home() / "scratch" / "cache" / "movi_motion"
@@ -34,28 +30,6 @@ def moved(poses, points):
     return torch.einsum("...ij,...nj->...ni", poses[..., :3, :3], points) + poses[..., None, :3, 3]
 
 
-def felt(x_now, x_before, present):
-    B, O, N = x_now.shape[:3]
-    here, motion = x_now.flatten(1, 2), (x_now - x_before).flatten(1, 2)
-    there, there_motion = x_now[:, :, :CANDIDATES].flatten(1, 2), (x_now - x_before)[:, :, :CANDIDATES].flatten(1, 2)
-    owner = torch.arange(O, device=x_now.device)
-    with torch.no_grad():
-        gap = torch.cdist(here, there)
-        gap = gap.masked_fill(owner.repeat_interleave(N)[:, None] == owner.repeat_interleave(CANDIDATES)[None, :], float("inf"))
-        gap = gap.masked_fill(~present.repeat_interleave(CANDIDATES, 1)[:, None, :], float("inf"))
-        near = gap.topk(NEIGHBOURS, -1, largest=False).indices
-    pick = lambda x: torch.gather(x[:, None].expand(-1, O * N, -1, -1), 2, near[..., None].expand(-1, -1, -1, 3))
-    toward = pick(there) - here[:, :, None]
-    floor = torch.zeros_like(here[:, :, None])
-    floor[..., 2] = -here[:, :, None, 2]
-    toward = torch.cat([toward, floor], 2)
-    closing = torch.cat([pick(there_motion) - motion[:, :, None], -motion[:, :, None]], 2)
-    distance = toward.norm(dim=-1, keepdim=True)
-    within = (distance < REACH).float()
-    each = torch.cat([toward / distance.clamp(min=1e-6), distance / REACH, closing, torch.ones_like(distance)], -1) * within
-    return each.flatten(-2).view(B, O, N, FELT)
-
-
 def constant_speed(before, now):
     return now @ torch.linalg.inv(before) @ now
 
@@ -64,13 +38,12 @@ class Predict(nn.Module):
     def __init__(self):
         super().__init__()
         self.points = nn.Sequential(nn.Linear(7, 128), nn.GELU(), nn.Linear(128, WIDTH))
-        self.feel = nn.Sequential(nn.Linear(FELT, 128), nn.GELU(), nn.Linear(128, WIDTH))
         self.token = nn.Linear(WIDTH + 7 + 48, WIDTH)
         self.recall = nn.Linear(MEMORY, WIDTH)
         self.remember = nn.GRUCell(WIDTH + 24, MEMORY)
         self.mix = nn.TransformerEncoder(nn.TransformerEncoderLayer(WIDTH, 8, 4 * WIDTH, 0.0, "gelu", batch_first=True, norm_first=True), LAYERS)
         self.out = nn.Linear(WIDTH, 24)
-        for layer in (self.out, self.feel[-1], self.recall):
+        for layer in (self.out, self.recall):
             nn.init.zeros_(layer.weight)
             nn.init.zeros_(layer.bias)
 
@@ -80,7 +53,7 @@ class Predict(nn.Module):
         middle = (centre * present[..., None]).sum(1, keepdim=True) / present.sum(1, keepdim=True)[..., None].clamp(min=1)
         middle[..., 2] = 0
         shape = torch.cat([x_now - centre[..., None, :], x_now[..., 2:], x_now - x_before], -1)
-        pooled = (self.points(shape) + self.feel(felt(x_now, x_before, present))).amax(-2)
+        pooled = self.points(shape).amax(-2)
         step = centre - x_before.mean(-2)
         anchors = corners(surface)
         a_now, a_before = moved(now, anchors), moved(before, anchors)
@@ -196,7 +169,7 @@ def train(train_names, val_names, steps, out, size, window, noise_m, noise_deg, 
     model = Predict().cuda()
     if init:
         missing, unexpected = model.load_state_dict(torch.load(init), strict=False)
-        assert not unexpected and all(k.split(".")[0] in ("feel", "recall", "remember") for k in missing), (missing, unexpected)
+        assert not unexpected and all(k.split(".")[0] in ("recall", "remember") for k in missing), (missing, unexpected)
     for name in frozen:
         getattr(model, name).requires_grad_(False)
     optimizer = torch.optim.AdamW(model.parameters(), 1e-4, weight_decay=0.01)
@@ -225,7 +198,7 @@ def main():
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--window", type=int, default=10, help="steps per training window; each object is hidden for a random stretch, played on its own outputs, and seen the rest")
     p.add_argument("--init", type=Path, help="warm start; parts missing from it start at zero")
-    p.add_argument("--frozen", nargs="*", default=[], choices=["feel", "recall", "remember"], help="parts kept at their start, for a reference")
+    p.add_argument("--frozen", nargs="*", default=[], choices=["recall", "remember"], help="parts kept at their start, for a reference")
     p.add_argument("--noise-m", type=float, default=0.01, help="random-walk noise on the input poses, metres")
     p.add_argument("--noise-deg", type=float, default=1.0)
     args = p.parse_args()
