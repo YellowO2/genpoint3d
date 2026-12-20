@@ -39,6 +39,7 @@ VAL_PREFIXES = (1, 6, 24)
 SCORE_WORKERS = 3
 FINE = 256
 SHOWN, MAX_PATCHES, PLACE_RATES = 4, 512, 8
+FITTED = 96
 
 
 class Clip:
@@ -374,6 +375,7 @@ def train(args):
     optimiser = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimiser, args.lr, total_steps=args.steps, pct_start=0.05)
     print(f"{len(taught)} train objects ({len(train_clips)} clips), {len(val)} val objects, {sum(x.numel() for x in model.parameters()) / 1e6:.1f}M weights", flush=True)
+    some_taught = [taught[i] for i in sorted(np.random.default_rng(1).choice(len(taught), min(len(taught), FITTED), replace=False))]
     rng, seen, began, best = np.random.default_rng(0), [], time.time(), -1.0
     for step in range(1, args.steps + 1):
         each = losses(model, drawn(taught, BATCH, rng), targets)[0]
@@ -386,9 +388,10 @@ def train(args):
         if step % args.every == 0:
             model.eval()
             result = checked(model, val, targets, args.val_frames)
+            fitted = checked(model, some_taught, targets, args.val_frames[-1:])[args.val_frames[-1]][0]
             model.train()
             print(f"step {step} ({(time.time() - began) / step:.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB) train loss {np.mean(seen):.4f}; val IoU / loss by frames seen: "
-                  + ", ".join(f"{k}: {iou:.3f} / {loss:.3f}" for k, (iou, loss) in result.items()), flush=True)
+                  + ", ".join(f"{k}: {iou:.3f} / {loss:.3f}" for k, (iou, loss) in result.items()) + f"; train IoU at {args.val_frames[-1]} frames {fitted:.3f}", flush=True)
             seen = []
             score_now = result[max(args.val_frames)][0]
             if score_now > best:
