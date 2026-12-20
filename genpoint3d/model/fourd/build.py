@@ -366,6 +366,9 @@ def train(args):
     train_clips = [Clip(n, args.data) for n in (args.train or movi_clips())]
     have = made_keys(args.boxes)
     taught = objects(train_clips, have, args.boxes, set() if args.train else {a for c in held_out for a in c.assets})
+    assets = sorted({c.assets[b] for c, b in taught})
+    kept = set(np.random.default_rng(2).permutation(assets)[:round(len(assets) * args.share)])
+    taught = [(c, b) for c, b in taught if c.assets[b] in kept]
     val = taught if args.train else objects(held_out, have, args.boxes)
     targets = Targets(args.boxes, taught + val)
     model = Build(seeing=args.seeing).cuda()
@@ -590,6 +593,7 @@ def main():
     p.add_argument("--weights", type=Path)
     p.add_argument("--val-frames", type=int, nargs="+", default=list(VAL_PREFIXES), help="train: val IoU after this many frames seen; the best checkpoint is picked on the most")
     p.add_argument("--baselines", action="store_true", help="score: also the hull of the seen points and the nearest train object")
+    p.add_argument("--share", type=float, default=1.0, help="train: the share of the train objects (by asset) to train on")
     p.add_argument("--init", type=Path, help="train: start from these weights; new parts start at zero")
     p.add_argument("--seeing", action="store_true", help="train: build also reads the picture: Pi4's patch features in the object's mask, from up to 4 of the frames, each placed at its seen spot in the box")
     p.add_argument("--frames", type=int, default=24, help="make and score: the first frames each object is seen in")
