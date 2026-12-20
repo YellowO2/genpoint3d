@@ -266,7 +266,7 @@ def true_field(name, asset, box):
         where = ((CENTRES.double().numpy() / scale) @ rotation.T + centre).astype(np.float32)
         gap = scene.compute_signed_distance(o3d.core.Tensor(where)).numpy() * scale * GRID / TRUNCATION
         FIELDS.mkdir(parents=True, exist_ok=True)
-        unfinished = FIELDS / f".{asset}.npy"
+        unfinished = FIELDS / f".{name}.npy"
         np.save(unfinished, np.clip(gap, -1, 1).reshape(GRID, GRID, GRID).astype(np.float16))
         unfinished.rename(path)
     return np.load(path)
