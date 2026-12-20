@@ -43,7 +43,7 @@ class Gltf:
     def shape(self, vertices, faces, colours, normals=None):
         attributes = {"POSITION": self.accessor(vertices.astype(np.float32), "VEC3", 34962), "COLOR_0": self.accessor((colours / 255).astype(np.float32), "VEC3", 34962)}
         if normals is not None:
-            attributes["NORMAL"] = self.accessor((normals / np.linalg.norm(normals, axis=1, keepdims=True)).astype(np.float32), "VEC3", 34962)
+            attributes["NORMAL"] = self.accessor((normals / np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)).astype(np.float32), "VEC3", 34962)
         return attributes, self.accessor(faces.astype(np.uint32).ravel(), "SCALAR", 34963)
 
     def node(self, name, attributes, indices, material, poses, times):
@@ -63,6 +63,8 @@ class Gltf:
 
     def saved(self, path):
         self.doc["buffers"][0]["byteLength"] = len(self.blob)
+        if not self.doc["animations"][0]["channels"]:
+            del self.doc["animations"]
         text = json.dumps(self.doc, separators=(",", ":")).encode()
         text += b" " * (-len(text) % 4)
         blob = bytes(self.blob) + b"\0" * (-len(self.blob) % 4)
