@@ -51,11 +51,12 @@ def slabs(found, camera, total):
     boxes = []
     for n, d, on in found:
         n, d = facing(n, d, camera)
-        cloud = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(on))
-        labels = np.asarray(cloud.cluster_dbscan(GAP, 10))
+        cloud = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(on)).voxel_down_sample(GAP / 3)
+        on = np.asarray(cloud.points)
+        labels = np.asarray(cloud.cluster_dbscan(GAP, 3))
         for k in range(labels.max() + 1):
             piece = on[labels == k]
-            if len(piece) < SMALLEST * total / 4:
+            if len(piece) * (GAP / 3 / NEAR) ** 2 < SMALLEST * total / 4:
                 continue
             flat = piece - np.outer(piece @ n + d, n)
             centre = flat.mean(0)
@@ -70,11 +71,11 @@ def slabs(found, camera, total):
     return boxes
 
 
-def on_slab(points, boxes):
+def on_slab(points, boxes, near=NEAR):
     flat = np.zeros(len(points), bool)
     for middle, axes, size in boxes:
         local = (points - middle) @ axes
-        flat |= (np.abs(local[:, :2]) <= size[:2] / 2).all(1) & (np.abs(local[:, 2] - THICK / 2) < NEAR)
+        flat |= (np.abs(local[:, :2]) <= size[:2] / 2).all(1) & (np.abs(local[:, 2] - THICK / 2) < near)
     return flat
 
 
@@ -86,17 +87,16 @@ def rest_mesh(clip, depth, boxes):
     grid = o3d.t.geometry.VoxelBlockGrid(("tsdf", "weight", "color"), (o3d.core.float32,) * 3, ((1,), (1,), (3,)), voxel_size=VOXEL, block_resolution=8, block_count=50000)
     rgb = np.asarray(clip.frames)
     for t in range(len(depth)):
-        kept = depth[t].copy()
-        v, u = np.nonzero(kept > 0)
-        flat = on_slab(world_points(clip, depth, t), boxes)
-        kept[v[flat], u[flat]] = 0
         colour = np.ascontiguousarray(rgb[t][np.arange(H)[:, None] * rgb.shape[1] // H, np.arange(W)[None] * rgb.shape[2] // W]).astype(np.float32) / 255
-        image, painted = o3d.t.geometry.Image(o3d.core.Tensor(kept)), o3d.t.geometry.Image(o3d.core.Tensor(colour))
+        image, painted = o3d.t.geometry.Image(o3d.core.Tensor(np.ascontiguousarray(depth[t]))), o3d.t.geometry.Image(o3d.core.Tensor(colour))
         to_camera = o3d.core.Tensor(clip.world_to_cam[t], o3d.core.float64)
         blocks = grid.compute_unique_block_coordinates(image, K, to_camera, 1.0, FAR)
         grid.integrate(blocks, image, painted, K, K, to_camera, 1.0, FAR)
     mesh = grid.extract_triangle_mesh(weight_threshold=1.0).to_legacy()
-    return np.asarray(mesh.vertices), np.asarray(mesh.triangles), (np.asarray(mesh.vertex_colors) * 255).clip(0, 255).astype(np.uint8)
+    vertices, faces = np.asarray(mesh.vertices), np.asarray(mesh.triangles)
+    flat = on_slab(vertices, boxes, VOXEL)
+    faces = faces[~flat[faces].all(1)]
+    return vertices, faces, (np.asarray(mesh.vertex_colors) * 255).clip(0, 255).astype(np.uint8)
 
 
 def static_scene(clip, owned):
