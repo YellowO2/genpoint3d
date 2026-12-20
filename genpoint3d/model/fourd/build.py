@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from scipy.ndimage import binary_erosion
+from scipy.ndimage import binary_dilation, binary_erosion, gaussian_filter, label
 from scipy.spatial import ConvexHull
 from scipy.spatial.distance import pdist
 from skimage.measure import marching_cubes
@@ -39,6 +39,7 @@ TIME = 64
 STEPS = 12
 VAL_PREFIXES = (1, 6, 24)
 SCORE_WORKERS = 3
+SMOOTH = 0.7
 
 
 class Clip:
@@ -427,7 +428,10 @@ def make(args):
 def skinned(filled, evidence, box):
     centre, rotation, scale = box
     seen = evidence[1] > 0
-    filled = np.where(seen, (1 - evidence[0]) / 2, filled)
+    filled = gaussian_filter(np.where(seen, (1 - evidence[0]) / 2, filled), SMOOTH)
+    pieces, count = label(filled > 0.5)
+    biggest = 1 + np.argmax(np.bincount(pieces.ravel())[1:])
+    filled = np.where(binary_dilation(pieces == biggest, iterations=2), filled, 0)
     vertices, faces, _, _ = marching_cubes(np.pad(filled, 1), 0.5)
     cell = np.clip(np.rint(vertices - 1), 0, GRID - 1).astype(int)
     painted, near = evidence[2:5, cell[:, 0], cell[:, 1], cell[:, 2]].T, evidence[5, cell[:, 0], cell[:, 1], cell[:, 2]] > 0
