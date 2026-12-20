@@ -187,7 +187,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <rect class="tag" x="890" y="820" width="58" height="20" rx="10"/><text x="919" y="834" text-anchor="middle" class="tagt">trained</text>
 <text x="1010" y="766" text-anchor="middle" class="t ht">build</text>
 <text x="1010" y="786" text-anchor="middle" class="ht" style="font-size:12px">seen depth + kind → the whole</text>
-<text x="1010" y="802" text-anchor="middle" class="ht" style="font-size:12px">cube (TRELLIS.2), back included</text>
+<text x="1010" y="802" text-anchor="middle" class="ht" style="font-size:12px">shape, back included</text>
 <path class="a" d="M1120 785 H1250 V719" marker-end="url(#ar)"/>
 <path class="a" d="M720 470 H700 V800 H878" marker-end="url(#ar)"/>
 <text x="706" y="820" class="s" style="font-size:11px">masks, and each frame's</text>
@@ -259,6 +259,8 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="222" y="102">plain code: the</text>
 <text x="222" y="120">frames into 64³</text>
 <text x="222" y="138">cells in its box</text>
+<text x="222" y="250" class="s">and the seen surface</text>
+<text x="222" y="266" class="s">finer, 256³</text>
 <text x="222" y="164" class="s">per cell: distance to</text>
 <text x="222" y="180" class="s">the seen surface, how</text>
 <text x="222" y="196" class="s">often seen, colour,</text>
@@ -284,16 +286,18 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <rect class="h" x="620" y="185" width="210" height="105" rx="8" style="stroke-dasharray:6 4"/>
 <text x="725" y="209" text-anchor="middle" class="t ht">denoiser 2: the detail</text>
 <text x="632" y="231" class="ht">on those cells: noise →</text>
-<text x="632" y="249" class="ht">32 shape + 32 colour</text>
-<text x="632" y="267" class="ht">numbers each</text>
+<text x="632" y="249" class="ht">each cell's fine 4³ block</text>
+<text x="632" y="267" class="ht">(256³ in all)</text>
 
 <rect class="b" x="860" y="50" width="230" height="240" rx="8"/>
-<text x="975" y="76" text-anchor="middle" class="t">TRELLIS.2 decoders</text>
-<text x="872" y="102">frozen: cells + numbers</text>
-<text x="872" y="120">→ a mesh with colours,</text>
-<text x="872" y="138">back side included</text>
-<text x="872" y="174" class="s">into object state</text>
-<text x="872" y="190" class="s">as its shape</text>
+<text x="975" y="76" text-anchor="middle" class="t">surface</text>
+<text x="872" y="102">plain code: seen cells</text>
+<text x="872" y="120">from the fine depth, the</text>
+<text x="872" y="138">rest from the cells →</text>
+<text x="872" y="156">one closed mesh with</text>
+<text x="872" y="174">colours (marching cubes)</text>
+<text x="872" y="208" class="s">into object state</text>
+<text x="872" y="224" class="s">as its shape</text>
 
 <path class="a" d="M190 170 H208" marker-end="url(#ar)"/>
 <path class="a" d="M360 170 H378" marker-end="url(#ar)"/>
@@ -309,11 +313,11 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 
 <rect class="b d" x="20" y="315" width="570" height="70" rx="8"/>
 <text x="32" y="338" class="t">trained</text>
-<text x="32" y="360">on every MOVi train object: to make TRELLIS.2's cube of its true mesh</text>
+<text x="32" y="360">on every MOVi train object: to fill the cells of its true mesh</text>
 
 <text x="620" y="330" fill="#e6194b" style="font-size:13px;font-weight:700">now: no denoisers; the encoder's own last layer</text>
-<text x="620" y="348" fill="#e6194b" style="font-size:13px">guesses the cells and numbers directly (a regression).</text>
-<text x="620" y="366" fill="#e6194b" style="font-size:13px">Both come out off, and the mesh is full of holes.</text>
+<text x="620" y="348" fill="#e6194b" style="font-size:13px">guesses which cells are filled (a regression), 64³.</text>
+<text x="620" y="366" fill="#e6194b" style="font-size:13px">The seen side is sharp (from the depth); the hidden side is that coarse guess.</text>
 </g>
 <path d="M1330 430 H1430 V60 H1520" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4"/>
 <g transform="translate(1520 0)">
