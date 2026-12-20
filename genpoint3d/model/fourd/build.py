@@ -319,9 +319,9 @@ def drawn(every, count, rng):
 
 
 @torch.no_grad()
-def checked(model, val, targets):
+def checked(model, val, targets, prefixes=VAL_PREFIXES):
     result = {}
-    for k in VAL_PREFIXES:
+    for k in prefixes:
         ious, loss = [], []
         for i in range(0, len(val), BATCH):
             chosen = [(c, b, prefix(c, b, k)) for c, b in val[i:i + BATCH]]
@@ -385,12 +385,12 @@ def train(args):
         seen.append(each.item())
         if step % args.every == 0:
             model.eval()
-            result = checked(model, val, targets)
+            result = checked(model, val, targets, args.val_frames)
             model.train()
             print(f"step {step} ({(time.time() - began) / step:.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB) train loss {np.mean(seen):.4f}; val IoU / loss by frames seen: "
                   + ", ".join(f"{k}: {iou:.3f} / {loss:.3f}" for k, (iou, loss) in result.items()), flush=True)
             seen = []
-            score_now = result[VAL_PREFIXES[-1]][0]
+            score_now = result[max(args.val_frames)][0]
             if score_now > best:
                 best = score_now
                 torch.save({"model": model.state_dict(), "mean": targets.mean, "std": targets.std, "step": step, "boxes": args.boxes, "seeing": args.seeing}, args.out / "build_best.pt")
@@ -536,30 +536,34 @@ def scored_one(job):
     true_mesh = np.load(COLOURED / f"{c.assets[b]}.npz")
     size = float(true_mesh["diameter"]) * c.scales[b]
     true = surface(*placed(true_mesh, c, b))
+    made = score(surface(*placed(np.load(decoded), c, b)), true, seen, size)
+    if nearest_asset is None:
+        return (made,)
     tight = cube(CUBES / f"{c.assets[b]}.npz")["box"]
-    return (score(surface(*placed(np.load(decoded), c, b)), true, seen, size), score(surface(*hull(seen)), true, seen, size),
-            score(surface(*placed(retrieved(nearest_asset, tight), c, b)), true, seen, size))
+    return made, score(surface(*hull(seen)), true, seen, size), score(surface(*placed(retrieved(nearest_asset, tight), c, b)), true, seen, size)
 
 
 def scored(args):
     clips = val_clips(args.data)
     val_assets = {a for c in clips for a in c.assets}
-    taught = [(c, b) for c in (Clip(n, args.data) for n in movi_clips()) for b in range(len(c.assets)) if c.assets[b] not in val_assets and c.first_seen(b) is not None]
-    library = np.stack([look_of(c, b, prefix(c, b, len(c.labels))) for c, b in taught])
+    if args.baselines:
+        taught = [(c, b) for c in (Clip(n, args.data) for n in movi_clips()) for b in range(len(c.assets)) if c.assets[b] not in val_assets and c.first_seen(b) is not None]
+        library = np.stack([look_of(c, b, prefix(c, b, len(c.labels))) for c, b in taught])
     jobs = []
     for c, b in objects(clips, made_keys("true"), "true"):
         decoded = args.out / "decoded" / f"{c.name}_{b}.npz"
         if decoded.exists():
             frames = prefix(c, b, args.frames)
-            nearest = taught[int(np.argmax(library @ look_of(c, b, frames)))]
-            jobs.append((c.name, b, frames, decoded, nearest[0].assets[nearest[1]]))
+            nearest = taught[int(np.argmax(library @ look_of(c, b, frames)))] if args.baselines else None
+            jobs.append((c.name, b, frames, decoded, nearest and nearest[0].assets[nearest[1]]))
     with get_context("spawn").Pool(SCORE_WORKERS, initializer=scoring_clips, initargs=(args.data,)) as pool:
         rows = pool.map(scored_one, jobs)
     print(sum(r is None for r in rows), "bodies left out: under", MIN_SEEN, "seen points once the masks shrink by one label cell", flush=True)
     jobs, rows = zip(*[(job, row) for job, row in zip(jobs, rows) if row is not None])
+    names = ("made", "hull", "nearest train object by Pi4 look")[:len(rows[0])]
     for job, row in zip(jobs, rows):
-        print(f"{job[0]}_{job[1]}", " ".join(f"{name} {r.unseen_chamfer_share:.3f}/{r.chamfer_share:.3f}" for name, r in zip(("made", "hull", "nearest"), row)), "(never-seen side / all chamfer, share of size)", flush=True)
-    for name, i in (("made", 0), ("hull", 1), ("nearest train object by Pi4 look", 2)):
+        print(f"{job[0]}_{job[1]}", " ".join(f"{name.split()[0]} {r.unseen_chamfer_share:.3f}/{r.chamfer_share:.3f}" for name, r in zip(names, row)), "(never-seen side / all chamfer, share of size)", flush=True)
+    for i, name in enumerate(names):
         print(f"{name}: {len(rows)} bodies, {args.frames} frames: never-seen chamfer {np.nanmean([r[i].unseen_chamfer_share for r in rows]):.3f} (median {np.nanmedian([r[i].unseen_chamfer_share for r in rows]):.3f}), "
               f"covered {np.nanmean([r[i].unseen_covered for r in rows]):.2f}, seen-side chamfer {np.mean([r[i].seen_chamfer_share for r in rows]):.4f} (median {np.median([r[i].seen_chamfer_share for r in rows]):.4f}), chamfer {np.mean([r[i].chamfer_share for r in rows]):.3f}, IoU {np.mean([r[i].iou for r in rows]):.3f}", flush=True)
     shapes = args.out / "shapes"
@@ -581,6 +585,8 @@ def main():
     p.add_argument("--every", type=int, default=500)
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--weights", type=Path)
+    p.add_argument("--val-frames", type=int, nargs="+", default=list(VAL_PREFIXES), help="train: val IoU after this many frames seen; the best checkpoint is picked on the most")
+    p.add_argument("--baselines", action="store_true", help="score: also the hull of the seen points and the nearest train object")
     p.add_argument("--init", type=Path, help="train: start from these weights; new parts start at zero")
     p.add_argument("--seeing", action="store_true", help="train: build also reads the picture: Pi4's patch features in the object's mask, from up to 4 of the frames, each placed at its seen spot in the box")
     p.add_argument("--frames", type=int, default=24, help="make and score: the first frames each object is seen in")
