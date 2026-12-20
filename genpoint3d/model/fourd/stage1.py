@@ -27,7 +27,6 @@ DEPTH_SLACK = 1.03
 TRUE_FIND = ("refined_true_find", "refined_true_start", "refined_true_coast")
 REFERENCES = {"true": ("true_seen", "true_bridged", "refined"), "estimated": ("refined",)}
 REANCHOR_DEG = 30
-GRAVITY = 9.81
 KUBRIC_UP = np.array([0.0, 0.0, 1.0])
 NEAR = 0.08
 HYPOTHESES = 128
@@ -130,14 +129,6 @@ def coasted(motions, seen, anchor, T):
     return poses
 
 
-def fallen(pose, shape, scene):
-    pose = pose.copy()
-    pose[:3, 3] -= scene.fall * scene.up
-    lowest = (transform(shape, pose) @ scene.up).min()
-    pose[:3, 3] += max(0.0, scene.floor - lowest) * scene.up
-    return pose
-
-
 class Ask(tuple):
     pass
 
@@ -156,7 +147,7 @@ def learned_predict(weights, surface):
     return predicted
 
 
-def body_poses(anchor, T, reference, shape, motions, scene, start, refine, look_back, back_predict=None):
+def body_poses(anchor, T, reference, shape, motions, scene, start, refine, look_back):
     clip = scene.clip
     tree = cKDTree(shape)
     radius = np.linalg.norm(shape - shape.mean(0), axis=1).max()
@@ -177,12 +168,8 @@ def body_poses(anchor, T, reference, shape, motions, scene, start, refine, look_
         key, before = anchor, anchor
         for t in frames:
             coasting = motions[t] if reference == "refined_true_start" else step @ poses[before]
-            if forward and scene.fall:
-                coasting = fallen(coasting, shape, scene)
             if forward and scene.predict and reference != "refined_true_start":
                 coasting = yield Ask((np.linalg.inv(step) @ poses[before], poses[before]))
-            if not forward and back_predict and reference != "refined_true_start":
-                coasting = back_predict(np.linalg.inv(step) @ poses[before], poses[before])
             src, dst = pair(key, t)
             keyed = ransac(transform(src, np.linalg.inv(poses[key])), dst, INLIER * radius, rng)[0] if len(src) >= MIN_POINTS else coasting
             expected = window([coasting, keyed], t)
@@ -245,8 +232,7 @@ def tracked(reference, scene, find, raw_labels, surface, true_poses, refine):
             o.shape = transform(surface[o.body - 1], o.fit)
             fitted = lambda starts, f, mask, o=o: refine(o.body, [s @ o.fit for s in starts], f, scene.clip, mask, abs(f - o.anchor) + 1) @ np.linalg.inv(o.fit)
             looked_back = (lambda f, expected, o=o: raw_labels[f] == o.body) if reference in TRUE_FIND else (lambda f, expected, o=o: find(f, [expected], [o.memory])[0][0])
-            back = (lambda a, b, o=o: scene.predict_back([(a, b, o)])[0]) if scene.predict_back else None
-            o.run = body_poses(t, T, reference, o.shape, o.motions, scene, start, fitted, looked_back, back)
+            o.run = body_poses(t, T, reference, o.shape, o.motions, scene, start, fitted, looked_back)
             o.seen = start.sum()
             o.memory = find.look_of(t, start)
             objects.append(o)
@@ -309,12 +295,10 @@ def fitted_clip(job):
     H0, W0 = clip.frames.shape[1:3]
     W, H = pi4_size(H0, W0, args.max_size)
     flows = SavedFlows(args.cache / f"{clip.name}.flows{args.max_size}all.npz")
-    up = clip.world_to_cam[0, :3, :3].T @ truth.world_to_cam[0, :3, :3] @ KUBRIC_UP
-    floor = (np.einsum("otij,onj->otni", true_poses[..., :3, :3], surface) + true_poses[:, :, None, :3, 3]).reshape(-1, 3) @ up
-    scene = SimpleNamespace(clip=clip, flows=flows, scale=W0 / W, cells=cell_points(clip, (OUT, OUT)), up=up, floor=floor.min(), fall=GRAVITY / clip.fps**2 if args.predict == "gravity" else 0.0,
-                            predict=learned_predict(args.predictor, surface) if args.predict == "learned" else None,
-                            predict_back=learned_predict(args.back_predictor, surface) if args.back_predictor else None)
-    if args.predict == "learned" or args.back_predictor:
+    scene = SimpleNamespace(clip=clip, flows=flows, scale=W0 / W, cells=cell_points(clip, (OUT, OUT)),
+                            predict=learned_predict(args.predictor, surface) if args.predict == "learned" else None)
+    if args.predict == "learned":
+        up = clip.world_to_cam[0, :3, :3].T @ truth.world_to_cam[0, :3, :3] @ KUBRIC_UP
         assert np.allclose(up, KUBRIC_UP, atol=1e-3), up
     starts = transform(clip.query_xyz, np.linalg.inv(clip.world_to_cam[0]))
     moving = [b + 1 for b in range(len(true_poses)) if turned(true_poses[b, 0], true_poses[b, -1]) > 1 or np.linalg.norm(true_poses[b, -1, :3, 3] - true_poses[b, 0, :3, 3]) > 0.01]
@@ -355,10 +339,9 @@ def main():
     p.add_argument("--max-size", type=int, default=384)
     p.add_argument("--inputs", choices=tuple(REFERENCES), default="true")
     p.add_argument("--only", nargs="+")
-    p.add_argument("--predict", choices=("constant", "gravity", "learned"), default="constant", help="the predicted pose: constant speed, constant speed plus gravity stopped at the floor (true up and floor height, a stand-in), or predict.py's network with every object at once, in the world frame (z up, floor at 0: true inputs only)")
+    p.add_argument("--predict", choices=("constant", "learned"), default="constant", help="the predicted pose: constant speed, or predict.py's network with every object at once, in the world frame (z up, floor at 0: true inputs only)")
     p.add_argument("--scorer", type=Path, help="correct's scorer weights (train_correct.py --part scorer); default FoundationPose's released ones")
     p.add_argument("--predictor", type=Path, help="predict.py's weights, for --predict learned")
-    p.add_argument("--back-predictor", type=Path, help="predict.py --backward's weights: the trace-back's predicted pose (else constant speed)")
     p.add_argument("--workers", type=int, default=5)
     p.add_argument("--finder", type=Path, required=True)
     p.add_argument("--correct", type=Path, help="the trained refiner; none: FoundationPose's released one")

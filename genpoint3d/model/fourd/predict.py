@@ -83,14 +83,13 @@ def yawed(poses, rng):
     return turn @ poses
 
 
-def clips(names, backward=False):
+def clips(names):
     out = []
     for name in names:
         d = np.load(MOTION / f"{name}.npz")
         surface = d["surface"]
         pick = np.random.default_rng(0).choice(surface.shape[1], POINTS, replace=False)
-        poses = d["poses"][:, ::-1] if backward else d["poses"]
-        out.append((torch.from_numpy(poses.copy()).float(), torch.from_numpy(surface[:, pick]).float()))
+        out.append((torch.from_numpy(d["poses"]).float(), torch.from_numpy(surface[:, pick]).float()))
     return out
 
 
@@ -145,8 +144,8 @@ def errors(model, data, steps):
     return {k: round(float(torch.cat(v).mean()), 4) for k, v in rows.items()}
 
 
-def train(train_names, val_names, steps, out, size, backward=False):
-    data, val = clips(train_names, backward), clips(val_names, backward)
+def train(train_names, val_names, steps, out, size):
+    data, val = clips(train_names), clips(val_names)
     model = Predict().cuda()
     optimizer = torch.optim.AdamW(model.parameters(), 1e-4, weight_decay=0.01)
     schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, steps, 1e-5)
@@ -171,10 +170,9 @@ def main():
     p.add_argument("--batch", type=int, default=32)
     p.add_argument("--val", type=int, default=100)
     p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--backward", action="store_true", help="learn the move to the frame before, from the clips played in reverse (for the trace-back)")
     args = p.parse_args()
     names = sorted(f.stem for f in MOTION.glob("*.npz"))
-    train([n for n in names if n.startswith("f")], [n for n in names if n.startswith("v")][: args.val], args.steps, args.out, args.batch, args.backward)
+    train([n for n in names if n.startswith("f")], [n for n in names if n.startswith("v")][: args.val], args.steps, args.out, args.batch)
 
 
 if __name__ == "__main__":
