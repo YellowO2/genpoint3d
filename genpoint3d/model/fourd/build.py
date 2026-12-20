@@ -1,7 +1,7 @@
 # stage 3's build box: each object's whole shape, a 64³ distance field in its box, from the frames seen so far: depth and colour fused into the cells, completed by a small network that learned what objects look like (a regression, or a denoiser), skinned with the depth's own 256³ seen side
 import argparse
 import time
-from functools import cached_property
+from functools import cached_property, lru_cache
 from multiprocessing import get_context
 from pathlib import Path
 
@@ -28,6 +28,7 @@ BOX_MARGIN = 2.0
 GRID, TOKENS = 64, 16
 TIME, STEPS = 64, 25
 FIELDS = Path.home() / "scratch" / "cache" / "gso_fields64"
+RENDERED = Path.home() / "scratch" / "cache" / "build_objects"
 EVIDENCE = 10
 GEOMETRY = [0, 1, 5, 6, 7, 8, 9]
 TRUNCATION = 3.0
@@ -69,6 +70,52 @@ class Clip:
     def first_seen(self, b):
         shown = np.flatnonzero(self.cells[b] >= MIN_CELLS)
         return int(shown[0]) if len(shown) else None
+
+
+class Rendered:
+    def __init__(self, path):
+        self.path, self.name = path, path.stem
+        with np.load(path) as saved:
+            self.K = np.repeat(saved["K"][None], len(saved["in_cam"]), 0)
+            self.in_cam = saved["in_cam"].astype(np.float64)[None]
+            self.assets, self.scales, self.turns = [str(saved["asset"])], np.array([float(saved["size"])]), saved["turn"].astype(np.float64)[None]
+            self.box = (saved["center"].astype(np.float64), saved["rotation"].astype(np.float64), float(saved["scale"]))
+        self.labels = range(len(self.K))
+
+    def heavy(self):
+        return rendered_frames(self.path)
+
+    @property
+    def depth(self):
+        return self.heavy()[0]
+
+    @property
+    def inner(self):
+        return self.heavy()[1]
+
+    @property
+    def rgb(self):
+        return np.broadcast_to(np.zeros((1, 1, 1, 3), np.uint8), (*self.heavy()[1].shape, 3))
+
+    @property
+    def field(self):
+        with np.load(self.path) as saved:
+            return np.clip(saved["sdf"].astype(np.float32) / TRUNCATION, -1, 1)
+
+    def first_seen(self, b):
+        return 0
+
+
+@lru_cache(maxsize=48)
+def rendered_frames(path):
+    with np.load(path) as saved:
+        return saved["depth"], inner_labels(saved["mask"].astype(np.int8))
+
+
+def rendered(count, held_out):
+    paths = sorted(RENDERED.glob("*.npz"))[:count]
+    made = [Rendered(p) for p in paths]
+    return [(c, 0) for c in made if c.assets[0] not in held_out]
 
 
 def inner_labels(labels):
@@ -228,13 +275,13 @@ def true_field(name, asset, box):
 class Targets:
     def __init__(self, boxes, pairs):
         self.boxes = boxes
-        self.cubes = {k: cube(FOLDERS[boxes] / f"{k}.npz") for k in {key(c, b, boxes) for c, b in pairs}}
+        self.cubes = {k: cube(FOLDERS[boxes] / f"{k}.npz") for k in {key(c, b, boxes) for c, b in pairs if not isinstance(c, Rendered)}}
 
     def box(self, clip, b):
-        return self.cubes[key(clip, b, self.boxes)]["box"]
+        return clip.box if isinstance(clip, Rendered) else self.cubes[key(clip, b, self.boxes)]["box"]
 
     def fields(self, pairs):
-        return torch.stack([torch.from_numpy(true_field(key(c, b, self.boxes), c.assets[b], self.box(c, b)).astype(np.float32)) for c, b in pairs]).cuda()
+        return torch.stack([torch.from_numpy(c.field if isinstance(c, Rendered) else true_field(key(c, b, self.boxes), c.assets[b], self.box(c, b)).astype(np.float32)) for c, b in pairs]).cuda()
 
 
 def inputs(chosen, targets):
@@ -335,6 +382,7 @@ def train(args):
     kept = set(np.random.default_rng(2).permutation(assets)[:round(len(assets) * args.share)])
     taught = [(c, b) for c, b in taught if c.assets[b] in kept]
     val = taught if args.train else objects(held_out, have, args.boxes)
+    taught += rendered(args.rendered, {a for c in held_out for a in c.assets})
     targets = Targets(args.boxes, taught + val)
     model = Build(flow=args.flow).cuda()
     if args.init:
@@ -546,6 +594,7 @@ def main():
     p.add_argument("--baselines", action="store_true", help="score: also the hull of the seen points and the nearest train object")
     p.add_argument("--share", type=float, default=1.0, help="train: the share of the train objects (by asset) to train on")
     p.add_argument("--sample-steps", type=int, default=STEPS, help="make: the denoiser's steps")
+    p.add_argument("--rendered", type=int, default=0, help="train: also this many objects rendered from meshes (GSO and Objaverse-LVIS, build_objects), the Kubric val assets left out")
     p.add_argument("--flow", action="store_true", help="train: build as a denoiser of the field (flow matching) in place of a regression")
     p.add_argument("--init", type=Path, help="train: start from these weights; new parts start at zero")
     p.add_argument("--frames", type=int, default=24, help="make and score: the first frames each object is seen in")
