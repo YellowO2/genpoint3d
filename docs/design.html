@@ -241,63 +241,75 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <g transform="translate(400 1100)">
 <rect x="0" y="0" width="1110" height="400" rx="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4"/>
 <text x="20" y="30" class="t">build, inside</text>
-<text x="130" y="30" class="s">once per object, from the frames it has been seen in so far</text>
+<text x="130" y="30" class="s">one object at a time; dashed boxes are planned</text>
 
-<rect class="b" x="20" y="50" width="200" height="210" rx="8"/>
-<text x="120" y="76" text-anchor="middle" class="t">in, per object</text>
-<text x="34" y="102">each frame seen: depth</text>
-<text x="34" y="120">and colour in its mask</text>
-<text x="34" y="146">its pose each frame</text>
-<text x="34" y="172">its box</text>
-<text x="34" y="190" class="s">(now the true box, a stand-in)</text>
-<text x="34" y="216">its kind (DINOv3)</text>
+<rect class="b" x="20" y="50" width="170" height="240" rx="8"/>
+<text x="105" y="76" text-anchor="middle" class="t">in</text>
+<text x="32" y="102">each frame seen:</text>
+<text x="32" y="120">depth and colour</text>
+<text x="32" y="138">in its mask, camera</text>
+<text x="32" y="164">its pose each frame</text>
+<text x="32" y="190">its box</text>
+<text x="32" y="208" class="s">(now the true box)</text>
+<text x="32" y="234">its kind (DINOv3)</text>
 
-<rect class="b" x="240" y="50" width="200" height="210" rx="8"/>
-<text x="340" y="76" text-anchor="middle" class="t">1. fuse</text>
-<text x="254" y="102">into 64³ cells in its box,</text>
-<text x="254" y="120">per cell: how far the</text>
-<text x="254" y="138">seen surface is, how often</text>
-<text x="254" y="156">seen, its colour, its</text>
-<text x="254" y="174">seen points</text>
-<text x="254" y="204" class="s">plain code, no learning</text>
+<rect class="b" x="210" y="50" width="150" height="240" rx="8"/>
+<text x="285" y="76" text-anchor="middle" class="t">fuse</text>
+<text x="222" y="102">plain code: the</text>
+<text x="222" y="120">frames into 64³</text>
+<text x="222" y="138">cells in its box</text>
+<text x="222" y="164" class="s">per cell: distance to</text>
+<text x="222" y="180" class="s">the seen surface, how</text>
+<text x="222" y="196" class="s">often seen, colour,</text>
+<text x="222" y="212" class="s">points</text>
 
-<rect class="h" x="460" y="50" width="200" height="210" rx="8"/>
-<text x="560" y="76" text-anchor="middle" class="t ht">2. complete</text>
-<text x="474" y="102" class="ht">a small 3D network: down</text>
-<text x="474" y="120" class="ht">to 16³, a transformer over</text>
-<text x="474" y="138" class="ht">the 4,096 pieces + the kind,</text>
-<text x="474" y="156" class="ht">back up to 64³</text>
-<text x="474" y="182" class="ht">out per cell: filled or not,</text>
-<text x="474" y="200" class="ht">and 64 numbers (32 shape,</text>
-<text x="474" y="218" class="ht">32 colour)</text>
-<rect class="tag" x="470" y="250" width="58" height="20" rx="10"/><text x="499" y="264" text-anchor="middle" class="tagt">trained</text>
+<rect class="h" x="380" y="50" width="210" height="240" rx="8"/>
+<text x="485" y="76" text-anchor="middle" class="t ht">evidence encoder</text>
+<text x="392" y="102" class="ht">3D convolutions down</text>
+<text x="392" y="120" class="ht">to 16³ pieces, a</text>
+<text x="392" y="138" class="ht">transformer over the</text>
+<text x="392" y="156" class="ht">4,096 pieces + the kind,</text>
+<text x="392" y="174" class="ht">back up to 64³</text>
+<text x="392" y="200" class="ht">out: what the frames</text>
+<text x="392" y="218" class="ht">say about every cell</text>
+<rect class="tag" x="390" y="280" width="58" height="20" rx="10"/><text x="419" y="294" text-anchor="middle" class="tagt">trained</text>
 
-<rect class="b" x="680" y="50" width="200" height="210" rx="8"/>
-<text x="780" y="76" text-anchor="middle" class="t">3. pick cells</text>
-<text x="694" y="102">the filled cells' outer</text>
-<text x="694" y="120">layer, at most 20,000</text>
+<rect class="h" x="620" y="50" width="210" height="105" rx="8" style="stroke-dasharray:6 4"/>
+<text x="725" y="74" text-anchor="middle" class="t ht">denoiser 1: the cells</text>
+<text x="632" y="96" class="ht">noise → which cells hold</text>
+<text x="632" y="114" class="ht">surface (a coarse 16³ code,</text>
+<text x="632" y="132" class="ht">decoded to 64³)</text>
 
-<rect class="b" x="900" y="50" width="190" height="210" rx="8"/>
-<text x="995" y="76" text-anchor="middle" class="t">4. decode</text>
-<text x="914" y="102">TRELLIS.2's shape and</text>
-<text x="914" y="120">colour decoders: cells and</text>
-<text x="914" y="138">numbers to a mesh with</text>
-<text x="914" y="156">colours, back side included</text>
+<rect class="h" x="620" y="185" width="210" height="105" rx="8" style="stroke-dasharray:6 4"/>
+<text x="725" y="209" text-anchor="middle" class="t ht">denoiser 2: the detail</text>
+<text x="632" y="231" class="ht">on those cells: noise →</text>
+<text x="632" y="249" class="ht">32 shape + 32 colour</text>
+<text x="632" y="267" class="ht">numbers each</text>
 
-<path class="a" d="M220 155 H238" marker-end="url(#ar)"/>
-<path class="a" d="M440 155 H458" marker-end="url(#ar)"/>
-<path class="a" d="M660 155 H678" marker-end="url(#ar)"/>
-<path class="a" d="M880 155 H898" marker-end="url(#ar)"/>
+<rect class="b" x="860" y="50" width="230" height="240" rx="8"/>
+<text x="975" y="76" text-anchor="middle" class="t">TRELLIS.2 decoders</text>
+<text x="872" y="102">frozen: cells + numbers</text>
+<text x="872" y="120">→ a mesh with colours,</text>
+<text x="872" y="138">back side included</text>
+<text x="872" y="174" class="s">into object state</text>
+<text x="872" y="190" class="s">as its shape</text>
 
-<rect class="b d" x="20" y="285" width="640" height="95" rx="8"/>
-<text x="34" y="310" class="t">trained</text>
-<text x="34" y="334">on every MOVi train object: match TRELLIS.2's cube of its true mesh,</text>
-<text x="34" y="352">cell by cell (filled or not; the 64 numbers by plain distance, a regression)</text>
+<path class="a" d="M190 170 H208" marker-end="url(#ar)"/>
+<path class="a" d="M360 170 H378" marker-end="url(#ar)"/>
+<path class="a" d="M590 102 H618" marker-end="url(#ar)"/>
+<path class="a" d="M590 237 H618" marker-end="url(#ar)"/>
+<path class="a" d="M725 155 V183" marker-end="url(#ar)"/>
+<text x="732" y="174" class="s" style="font-size:11px">cells</text>
+<path class="a" d="M830 102 H858" marker-end="url(#ar)"/>
+<path class="a" d="M830 237 H858" marker-end="url(#ar)"/>
 
-<text x="680" y="306" fill="#e6194b" style="font-size:13px;font-weight:700">now: the mesh is full of holes. Both parts are off:</text>
-<text x="680" y="324" fill="#e6194b" style="font-size:13px">the cells (61% of the true ones kept), and the numbers</text>
-<text x="680" y="342" fill="#e6194b" style="font-size:13px">(a regression averages them, which decodes as holes).</text>
-<text x="680" y="360" fill="#e6194b" style="font-size:13px">Next: denoise both, as TRELLIS.2 does, but small.</text>
+<rect class="b d" x="20" y="315" width="570" height="70" rx="8"/>
+<text x="32" y="338" class="t">trained</text>
+<text x="32" y="360">on every MOVi train object: to make TRELLIS.2's cube of its true mesh</text>
+
+<text x="620" y="330" fill="#e6194b" style="font-size:13px;font-weight:700">now: no denoisers; the encoder's own last layer</text>
+<text x="620" y="348" fill="#e6194b" style="font-size:13px">guesses the cells and numbers directly (a regression).</text>
+<text x="620" y="366" fill="#e6194b" style="font-size:13px">Both come out off, and the mesh is full of holes.</text>
 </g>
 <path d="M1330 430 H1430 V60 H1520" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4"/>
 <g transform="translate(1520 0)">
