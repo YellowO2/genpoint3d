@@ -16,6 +16,7 @@ WIDTH = 256
 LAYERS = 4
 OFFSET = 0.1
 NEIGHBOURS = 4
+CANDIDATES = 32
 REACH = 0.1
 FELT = 8 * (NEIGHBOURS + 1)
 MOTION = Path.home() / "scratch" / "cache" / "movi_motion"
@@ -34,17 +35,19 @@ def moved(poses, points):
 def felt(x_now, x_before, present):
     B, O, N = x_now.shape[:3]
     here, motion = x_now.flatten(1, 2), (x_now - x_before).flatten(1, 2)
-    owner = torch.arange(O, device=x_now.device).repeat_interleave(N)
+    there, there_motion = x_now[:, :, :CANDIDATES].flatten(1, 2), (x_now - x_before)[:, :, :CANDIDATES].flatten(1, 2)
+    owner = torch.arange(O, device=x_now.device)
     with torch.no_grad():
-        gap = torch.cdist(here, here)
-        gap = gap.masked_fill(owner[:, None] == owner[None, :], float("inf")).masked_fill(~present.repeat_interleave(N, 1)[:, None, :], float("inf"))
+        gap = torch.cdist(here, there)
+        gap = gap.masked_fill(owner.repeat_interleave(N)[:, None] == owner.repeat_interleave(CANDIDATES)[None, :], float("inf"))
+        gap = gap.masked_fill(~present.repeat_interleave(CANDIDATES, 1)[:, None, :], float("inf"))
         near = gap.topk(NEIGHBOURS, -1, largest=False).indices
     pick = lambda x: torch.gather(x[:, None].expand(-1, O * N, -1, -1), 2, near[..., None].expand(-1, -1, -1, 3))
-    toward = pick(here) - here[:, :, None]
+    toward = pick(there) - here[:, :, None]
     floor = torch.zeros_like(here[:, :, None])
     floor[..., 2] = -here[:, :, None, 2]
     toward = torch.cat([toward, floor], 2)
-    closing = torch.cat([pick(motion) - motion[:, :, None], -motion[:, :, None]], 2)
+    closing = torch.cat([pick(there_motion) - motion[:, :, None], -motion[:, :, None]], 2)
     distance = toward.norm(dim=-1, keepdim=True)
     within = (distance < REACH).float()
     each = torch.cat([toward / distance.clamp(min=1e-6), distance / REACH, closing, torch.ones_like(distance)], -1) * within
