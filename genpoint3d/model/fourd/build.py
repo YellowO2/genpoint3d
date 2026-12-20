@@ -51,7 +51,7 @@ class Clip:
             self.in_cam = clip.world_to_cam[None] @ np.linalg.inv(clip.world_to_cam[0]) @ np.load(KUBRIC_VAL / f"{name}.poses.npy").astype(np.float64)
             folder = KUBRIC_VAL
         self.labels = np.load(folder / f"{name}.labels.npy")
-        self.inner = inner_labels(self.labels)
+        self.inner = inner_labels(np.load(folder / f"{name}.labels384.npy"))
         meshes = np.load(folder / f"{name}.meshes.npz")
         self.assets, self.scales, self.turns = [str(a) for a in meshes["asset"]], meshes["scale"].astype(np.float64), meshes["turn"].astype(np.float64)
         self.looks, self.cells = looks(folder, name, self.labels, len(self.assets))
