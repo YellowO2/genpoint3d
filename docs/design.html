@@ -39,7 +39,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <main>
 <h1>The design</h1>
 <figure id="proposed">
-<svg viewBox="0 0 2300 900" role="img" aria-label="The design: Pi4 sees the video; the finder gives object masks; every frame each object is matched, corrected and predicted; out: object poses and point tracks">
+<svg viewBox="0 0 2300 1080" role="img" aria-label="The design: Pi4 sees the video; the finder gives object masks; every frame each object is matched, corrected and predicted; out: object poses and point tracks">
 <defs>
 <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
 <linearGradient id="ray" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f06fa8"/><stop offset=".5" stop-color="#c9b6e8"/><stop offset="1" stop-color="#3f7fd0"/></linearGradient>
@@ -156,18 +156,20 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <line class="a" x1="880" y1="640" x2="1158" y2="640" marker-end="url(#ar)"/>
 <text x="1019" y="632" text-anchor="middle" class="s" style="font-size:12px">pose</text>
 
-<rect class="h" x="1160" y="520" width="180" height="170" rx="8"/>
+<rect class="h" x="1160" y="520" width="180" height="197" rx="8"/>
 <text x="1250" y="543" text-anchor="middle" class="t ht">object state</text>
 <text x="1172" y="562" class="s" style="font-size:11px">stays the whole video</text>
 <rect class="b" x="1172" y="566" width="156" height="24" rx="5"/>
 <text x="1250" y="583" text-anchor="middle" style="font-size:12.5px">shape + colour (cube)</text>
 <rect class="b" x="1172" y="593" width="156" height="24" rx="5"/>
 <text x="1250" y="610" text-anchor="middle" style="font-size:12.5px">kind: one DINOv3 vector</text>
-<text x="1172" y="632" class="s" style="font-size:11px">changes each frame</text>
-<rect class="b" x="1172" y="636" width="156" height="24" rx="5"/>
-<text x="1250" y="653" text-anchor="middle" style="font-size:12.5px">pose, speed</text>
+<rect class="h" x="1172" y="620" width="156" height="24" rx="5"/>
+<text x="1250" y="637" text-anchor="middle" class="ht" style="font-size:12.5px">how it behaves (learned)</text>
+<text x="1172" y="659" class="s" style="font-size:11px">changes each frame</text>
 <rect class="b" x="1172" y="663" width="156" height="24" rx="5"/>
-<text x="1250" y="680" text-anchor="middle" style="font-size:12.5px">fine look on seen cells (later)</text>
+<text x="1250" y="680" text-anchor="middle" style="font-size:12.5px">pose, speed</text>
+<rect class="b" x="1172" y="690" width="156" height="24" rx="5"/>
+<text x="1250" y="707" text-anchor="middle" style="font-size:12.5px">fine look on seen cells (later)</text>
 <line class="a" x1="1250" y1="520" x2="1250" y2="472" marker-end="url(#ar)"/>
 
 <rect class="h" x="1170" y="390" width="160" height="80" rx="8"/>
@@ -184,12 +186,12 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="1010" y="766" text-anchor="middle" class="t ht">build</text>
 <text x="1010" y="786" text-anchor="middle" class="ht" style="font-size:12px">seen depth + kind → the whole</text>
 <text x="1010" y="802" text-anchor="middle" class="ht" style="font-size:12px">cube (TRELLIS.2), back included</text>
-<path class="a" d="M1120 785 H1250 V692" marker-end="url(#ar)"/>
+<path class="a" d="M1120 785 H1250 V719" marker-end="url(#ar)"/>
 <path class="a" d="M720 470 H700 V800 H878" marker-end="url(#ar)"/>
 <text x="706" y="820" class="s" style="font-size:11px">masks: each frame's colour,</text>
 <text x="706" y="834" class="s" style="font-size:11px">depth in its mask</text>
-<path class="a" d="M1180 690 V712 H1095 V738" marker-end="url(#ar)"/>
-<text x="1188" y="706" class="s" style="font-size:11px">poses, kind</text>
+<path class="a" d="M1166 717 V728 H1095 V738" marker-end="url(#ar)"/>
+<text x="1100" y="724" class="s" style="font-size:11px">poses, kind</text>
 <text x="1185" y="777" text-anchor="middle" class="s" style="font-size:11px">the cube</text>
 <text x="1130" y="805" class="s" style="font-size:11px">now: fused with true masks, poses</text>
 
@@ -234,7 +236,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="250" y="606" text-anchor="middle" fill="#e6194b" style="font-size:13px;font-weight:700">kept</text>
 <path d="M1330 430 H1430 V60 H1520" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4"/>
 <g transform="translate(1520 0)">
-<rect x="0" y="20" width="770" height="860" rx="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4"/>
+<rect x="0" y="20" width="770" height="1040" rx="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4"/>
 <text x="20" y="50" class="t">predict, inside</text>
 <text x="160" y="50" class="s">every tracked object at once, each frame; played on its own outputs it is the forecast</text>
 
@@ -245,7 +247,8 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="36" y="168">its last two poses</text>
 <text x="36" y="194">the floor: height 0, z up</text>
 <text x="36" y="212" class="s">(true up and floor height, a stand-in)</text>
-<text x="36" y="248" class="s">not given: mass, friction, bounce</text>
+<text x="36" y="240" class="ht">its memory: how it behaves</text>
+<text x="36" y="258" class="s">(64 learned numbers, zero at first)</text>
 
 <rect class="h" x="400" y="70" width="350" height="200" rx="8"/>
 <text x="575" y="96" text-anchor="middle" class="t ht">1. place and feel</text>
@@ -270,7 +273,8 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="416" y="392">network, then the max (PointNet)</text>
 <text x="416" y="420">plus its centre, last step, and its</text>
 <text x="416" y="438">8 box corners: where, how they moved</text>
-<text x="416" y="470" class="s">256 numbers per object</text>
+<text x="416" y="456" class="ht">and its memory</text>
+<text x="416" y="484" class="s">256 numbers per object</text>
 
 <rect class="b" x="20" y="320" width="330" height="190" rx="8"/>
 <text x="185" y="346" text-anchor="middle" class="t">3. the objects talk</text>
@@ -301,10 +305,20 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <path class="a d" d="M750 650 H762 V60 H185 V68" marker-end="url(#ar)"/>
 <text x="700" y="56" class="s" style="font-size:12px">fed back</text>
 
-<rect class="b d" x="20" y="780" width="730" height="80" rx="8"/>
-<text x="36" y="806" class="t">trained</text>
-<text x="36" y="830">on the true motion of 5,037 MOVi clips (12 fps): played 4 or 8 steps on its own outputs,</text>
-<text x="36" y="848">the input poses shaken a little (as correct's errors); loss on the points and corners</text>
+<rect class="h" x="400" y="790" width="350" height="140" rx="8"/>
+<text x="575" y="816" text-anchor="middle" class="t ht">5. remember the surprise</text>
+<text x="416" y="844" class="ht">when the object is seen, the seen pose</text>
+<text x="416" y="862" class="ht">minus the guess, at the 8 corners,</text>
+<text x="416" y="880" class="ht">updates its memory (a GRU);</text>
+<text x="416" y="898" class="ht">hidden frames leave it as it was</text>
+<path class="a" d="M575 740 V788" marker-end="url(#ar)"/>
+<path class="a d" d="M400 860 H8 V250 H18" marker-end="url(#ar)"/>
+<text x="16" y="852" class="s" style="font-size:12px">next frame</text>
+
+<rect class="b d" x="20" y="960" width="730" height="80" rx="8"/>
+<text x="36" y="986" class="t">trained</text>
+<text x="36" y="1010">on the true motion of 5,037 MOVi clips (12 fps), 10 steps at a time: each object seen up to</text>
+<text x="36" y="1028">a random step, then played on its own outputs; the poses shaken a little (as correct's errors)</text>
 </g>
 </svg>
 </figure>

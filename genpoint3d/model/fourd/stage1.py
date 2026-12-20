@@ -17,7 +17,7 @@ from genpoint3d.evaluate.score import score, transform
 from genpoint3d.model.fourd.finder import OUT, OVERLAP, Find, saved_flow
 from genpoint3d.model.fourd.data import COLOURED, SavedFlows, padded, pi4_size
 from genpoint3d.model.fourd.correct import Correct
-from genpoint3d.model.fourd.predict import POINTS, Predict
+from genpoint3d.model.fourd.predict import MEMORY, POINTS, WIDTH, Predict
 from genpoint3d.week14.train.tools.kabsch import kabsch
 
 MIN_POINTS = 16
@@ -148,11 +148,19 @@ def learned_predict(weights, surface, frame):
     points = torch.from_numpy(surface[:, np.random.default_rng(0).choice(surface.shape[1], POINTS, replace=False)]).float().cuda()
 
     def predicted(asking):
-        before = torch.from_numpy(np.stack([frame @ a @ o.fit for a, _, o in asking])).float().cuda()[None]
-        now = torch.from_numpy(np.stack([frame @ b @ o.fit for _, b, o in asking])).float().cuda()[None]
+        before = torch.from_numpy(np.stack([frame @ a @ o.fit for a, _, _, o in asking])).float().cuda()[None]
+        now = torch.from_numpy(np.stack([frame @ b @ o.fit for _, b, _, o in asking])).float().cuda()[None]
+        shapes = points[[o.body - 1 for *_, o in asking]][None]
+        present = torch.ones(1, len(asking), dtype=torch.bool, device="cuda")
+        blank = (torch.zeros(MEMORY, device="cuda"), torch.zeros(8, 3, device="cuda"), torch.zeros(WIDTH, device="cuda"))
+        memory, target, mixed = (torch.stack(x)[None] for x in zip(*[getattr(o, "recalled", blank) for *_, o in asking]))
+        seen = torch.tensor([[seen and hasattr(o, "recalled") for _, _, seen, o in asking]], device="cuda")
         with torch.no_grad():
-            pose = model(before, now, points[[o.body - 1 for _, _, o in asking]][None], torch.ones(1, len(asking), dtype=torch.bool, device="cuda"))[0][0]
-        return [np.linalg.inv(frame) @ p @ np.linalg.inv(o.fit) for p, (_, _, o) in zip(pose.double().cpu().numpy(), asking)]
+            memory = model.remembered(memory, mixed, target, now, shapes, seen)
+            pose, target, mixed = model(before, now, shapes, present, memory)
+        for i, (*_, o) in enumerate(asking):
+            o.recalled = (memory[0, i], target[0, i], mixed[0, i])
+        return [np.linalg.inv(frame) @ p @ np.linalg.inv(o.fit) for p, (*_, o) in zip(pose.double().cpu().numpy(), asking)]
     return predicted
 
 
@@ -174,16 +182,17 @@ def body_poses(anchor, T, reference, shape, motions, scene, start, refine, look_
     rng = np.random.default_rng(0)
 
     def walked(frames, step, mask_at=None, forward=False):
-        key, before = anchor, anchor
+        key, before, seen = anchor, anchor, True
         for t in frames:
             coasting = motions[t] if reference == "refined_true_start" else step @ poses[before]
             if forward and scene.predict and reference != "refined_true_start":
-                coasting = yield Ask((np.linalg.inv(step) @ poses[before], poses[before]))
+                coasting = yield Ask((np.linalg.inv(step) @ poses[before], poses[before], seen))
             src, dst = pair(key, t)
             keyed = ransac(transform(src, np.linalg.inv(poses[key])), dst, INLIER * radius, rng)[0] if len(src) >= MIN_POINTS else coasting
             expected = window([coasting, keyed], t)
             own[t] = mask_at(t, expected) if mask_at else (yield expected)
-            poses[t] = (motions[t] if reference == "refined_true_coast" else coasting) if len(observed(own[t], t, clip)) < MIN_POINTS else refine([poses[before], coasting], t, own[t])
+            seen = len(observed(own[t], t, clip)) >= MIN_POINTS
+            poses[t] = refine([poses[before], coasting], t, own[t]) if seen else motions[t] if reference == "refined_true_coast" else coasting
             own[t] = window([poses[t]], t)
             if len(observed(own[t], t, clip)) >= MIN_POINTS and turned(poses[key], poses[t]) > REANCHOR_DEG:
                 key = t
