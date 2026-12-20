@@ -51,6 +51,7 @@ class Clip:
             self.in_cam = clip.world_to_cam[None] @ np.linalg.inv(clip.world_to_cam[0]) @ np.load(KUBRIC_VAL / f"{name}.poses.npy").astype(np.float64)
             folder = KUBRIC_VAL
         self.labels = np.load(folder / f"{name}.labels.npy")
+        self.inner = inner_labels(self.labels)
         meshes = np.load(folder / f"{name}.meshes.npz")
         self.assets, self.scales, self.turns = [str(a) for a in meshes["asset"]], meshes["scale"].astype(np.float64), meshes["turn"].astype(np.float64)
         self.looks, self.cells = looks(folder, name, self.labels, len(self.assets))
@@ -58,6 +59,12 @@ class Clip:
     def first_seen(self, b):
         shown = np.flatnonzero(self.cells[b] >= MIN_CELLS)
         return int(shown[0]) if len(shown) else None
+
+
+def inner_labels(labels):
+    padded = np.pad(labels, ((0, 0), (1, 1), (1, 1)), mode="edge")
+    same = (padded[:, :-2, 1:-1] == labels) & (padded[:, 2:, 1:-1] == labels) & (padded[:, 1:-1, :-2] == labels) & (padded[:, 1:-1, 2:] == labels)
+    return np.where(same, labels, 0)
 
 
 def looks(folder, name, labels, bodies):
@@ -115,7 +122,7 @@ def fused(clip, b, frames, box):
     ui, vi = u.long().clamp(0, W - 1), v.long().clamp(0, H - 1)
     seen = torch.arange(len(frames), device="cuda")[:, None]
     d = depth[seen, vi, ui]
-    labels = torch.from_numpy(clip.labels[frames]).cuda()
+    labels = torch.from_numpy(clip.inner[frames]).cuda()
     mine = labels[seen, vi * labels.shape[1] // H, ui * labels.shape[2] // W] == b + 1
     gap = d - z
     valid = inside & (d > 0) & ((gap > tau) | (mine & (gap > -tau)))
@@ -344,9 +351,7 @@ def seen_points(clip, b, frames, inner=False):
     for t in frames:
         depth = np.asarray(clip.depth[t], np.float64)
         H, W = depth.shape
-        mine = clip.labels[t] == b + 1
-        if inner:
-            mine = binary_erosion(mine)
+        mine = (clip.inner if inner else clip.labels)[t] == b + 1
         v, u = np.nonzero(mine[np.arange(H)[:, None] * clip.labels.shape[1] // H, np.arange(W)[None] * clip.labels.shape[2] // W] & (depth > 0))
         z = depth[v, u]
         K = clip.K[t]
