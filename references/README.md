@@ -698,13 +698,13 @@ What the papers say, then: with a mesh and true depth, render-and-compare is equ
 
 | name | date | what it is | trust | verdict | link |
 | --- | --- | --- | --- | --- | --- |
-| AHa-3D | 2026-12 | coding-agent real to sim from a photo or video into Blender, with 3D tools: depth-difference overlays to find errors, solvers to fit object poses | arXiv; abstract only | pipeline, no | 2612.15487 |
+| AHa-3D | 2026-12 | coding-agent real to sim from a photo or video into Blender; Pi3X points, SAM 3 masks; room shell as a RANSAC plane per wall, floor and ceiling joined at corners; no engine | arXiv; TeX | pipeline, no | 2612.15487, aha3d/ |
 | 4DCodeArena | 2026-12 | benchmark, 158 tasks: agents rebuild an image or video prefix as a Blender scene and continue it; contact-rich physics hardest for all | arXiv; abstract only | no | 2612.22564 |
-| GeoReact | 2026-12 | physical video continuation conditioned on scene geometry; 6.3K simulated rigid-body clips, 11 interaction types | arXiv; abstract only | maybe a forecasting test later | 2612.20925 |
+| GeoReact | 2026-12 | a video model (Cosmos) taught to react to static geometry from 6.3K paired PyBullet and Blender clips varying one stationary thing (ramp angle, barrier, channel width); paired response error down 16.7% to 54.2% over each backbone | arXiv; TeX | maybe a forecasting test later | 2612.20925, georeact/ |
 | StreamST-WM | 2026-12 | object-centric JEPA world model: each object a pixel-aligned tube summarised to one token, a predictor forecasts all steps at once; SAM 2 masks for training | arXiv; abstract only | no, 2D planning | 2612.20875 |
-| Harness4D | 2026-12 | agent turns one RGB video into a Blender scene, checks collisions and containment | arXiv; abstract only | pipeline, no | 2612.08678 |
+| Harness4D | 2026-12 | agent turns one RGB video into a Blender scene; objects only with V-HACD colliders, no static scene; MuJoCo static survival 1/20 to 4-5/20 | arXiv; TeX | pipeline, no | 2612.08678, harness4d/ |
 | LaGSplat | 2026-08 | one object's dynamics as a learned Lagrangian over a few latent coordinates, from video | arXiv; abstract only | one object, fitted | 2608.16324 |
-| Agentic Real2Sim | 2026-07 | VLM agents chain segmentation, image-to-3D and FoundationPose tracking into a simulatable twin | arXiv | whole scene to sim as a pipeline | 2607.19190 |
+| Agentic Real2Sim | 2026-07 | VLM agents chain segmentation, image-to-3D and FoundationPose tracking into a simulatable twin; static scene only a ground plane under a VLM-picked object, background a splat render without collision | arXiv; TeX | whole scene to sim as a pipeline | 2607.19190, agentic_real2sim/ |
 | VidAct, ObjectForesight, Do as I Do, SimToolReal, From Pixel to Poses | 2025-26 | video to object 6-DoF paths for robots or sim, all on the same chain (segmenter, image-to-3D, FoundationPose-style tracker) | arXiv | named only, same chain as OVOW | not read |
 | Physics-constrained Real2Sim | 2026-02 | differentiable rigid-body simulation refines tracked poses, mass and friction | RA-L 2026 | fitting through an engine | 2602.12633 |
 | PhysVerse | 2026-12 | video to physics of one soft object | not read | no | 2612.04049 |
@@ -720,6 +720,24 @@ What the papers say, then: with a mesh and true depth, render-and-compare is equ
 | MatPhys, ReconPhys, EgoPhys | 2026 | video to physics of one soft object | not read | no | 2605.19386, 2604.07882 |
 | MonoPhysics | 2026 | per-scene differentiable engine | not read | per scene | - |
 | V-JEPA 2 | 2025 | learned containment after 3,000 synthetic steps; V-JEPA 2-AC trains its predictor with teacher forcing over 15 steps plus a 2-step rollout loss | Meta | against an explicit world | 2506.09985, vjepa2/ |
+| CHASER | 2026-12 | metric scale from a human body prior (W-MPJPE 149.2 against 208.8 with learned scale); scene stays a point map with collision energies | arXiv; TeX | for scale, not static geometry | 2612.23448, chaser/ |
+| GravHMR | 2026-11 | world frame from GeoCalib on 1 in 5 frames carried through ViPE rotations; EMDB-2 WA100 with GeoCalib vertical 62.8 against true gravity 63.5 | arXiv; TeX | how gravity is found from video | 2611.29614, gravhmr/ |
+| EgoMo3R | 2026-11 | egocentric: ground plane and gravity from a human motion prior; static and moving points split by MAD filtering of residuals | arXiv; TeX, skimmed | needs a person | 2611.01627, egomo3r/ |
+| Support2Sim | 2026-11 | one image to PyBullet (240 Hz): DA3 depth, RANSAC ground plane sets up, V-HACD objects, FoundationPose plus a support graph, then settling | arXiv; project page | one image | 2611.32727, support2sim/ |
+| GRASE | 2026-10 | multi-view: planar architectural shell by RANSAC planes plus a joint least-squares refit; furniture as primitives | arXiv; TeX, skimmed | several views | 2610.21498, grase/ |
+| ORD-WM | 2026-10 | object-token world model from RGB-D; fixed support surfaces are one SDF latent token each with a role embedding, never updated; no ablation of them | arXiv; TeX | how a learned model takes in the static scene | 2610.23156, ord_wm/ |
+| CalibAnyView | 2026-05 | intrinsics and gravity from one or a few views; VGGT-initialised; ray angle error 1.0-1.4 deg against GeoCalib 4.0-4.6 on ScanNet++ (2-8 views); gravity error not extracted | arXiv; TeX, skimmed | gravity candidate | 2605.14615, calibanyview/ |
+| CRISP | 2025-12 | monocular video with a person to Isaac Gym: the scene as about 50 convex planar cuboids (normal clustering, RANSAC, 0.05 m thick), hidden supports completed from contact; planes beat TSDF and NKSR meshes: sim success 93.1% vs 75.9% / 79.3%, 23K vs 15K / 16K FPS (main table) | ICLR 2026; code | the measured case for planes as static colliders | 2512.14696, crisp/ |
+| GWM | 2025-08 | Gaussian world model for mobile manipulation; no explicit static collision structure | arXiv; TeX | no | 2508.17600, gwm/ |
+| VideoMimic | 2025-05 | phone video to humanoid policy and terrain: MegaSaM, GeoCalib gravity on frame 1, NKSR mesh with top-down hole fill (60 s per 300 frames), 11x11 heightmap; moving points leaking in is the named failure | arXiv; code | the dense-mesh baseline | 2505.03729, videomimic/ |
+| WonderPlay | 2025-05 | one image; background a static Gaussian surfel set acting as a fixed boundary in a shape-matching rigid solver | arXiv; TeX | one image | 2505.18151, wonderplay/ |
+| Real-is-Sim | 2025-04 | Warp rigid sim at 60 Hz synced to a robot; ground set by hand, objects spheres | arXiv; TeX | no | 2504.03597, real_is_sim/ |
+| PhysGen3D | 2025-03 | one image to MPM; background collider from DUSt3R depth smoothed by bilateral normal integration; objects sinking into the ground a named failure | arXiv; TeX | one image | 2503.20746, physgen3d/ |
+| Vid2Sim | 2025-01 | hand-held urban video to Unity: Gaussians for looks, a TSDF mesh exported from them as invisible collider; navigation success 81-82% vs 48.8% mesh-only | arXiv; TeX | dense mesh from Gaussians | 2501.06693, vid2sim/ |
+| DreMa | 2024-12 | robot world model of Gaussians plus meshes; table a RANSAC plane made a fixed convex hull in PyBullet | arXiv; TeX | no learned dynamics | 2412.14957, drema/ |
+| Video2Game | 2024-04 | video to a web game: NeRF baked to a mesh by marching cubes, entities cut out, background colliders as convex polygons, PyBullet | arXiv; code | the original video-to-game | 2404.09833, video2game/ |
+
+Static scene for physics, what the papers say (20 Dec 2026): engines get either a few planes or cuboids (CRISP, AHa-3D, GRASE, Support2Sim, DreMa) or one fused mesh (VideoMimic NKSR, Vid2Sim TSDF, Video2Game marching cubes, PhysGen3D). Only CRISP measures the choice: planes beat TSDF and NKSR meshes on simulation success and speed. Gravity comes from GeoCalib (VideoMimic, GravHMR) or a fitted ground-plane normal (Support2Sim). The split from moving things is masks of the mover plus filtering; leaks of moving points into the static mesh are the named failure. Learned simulators (FIGNet, SDF-Sim, RiCo, RigidFormer, ORD-WM) take the static scene as kinematic mesh faces, one more SDF object, a ground plane or a fixed token; none was found trained on static geometry rebuilt from video, and none ablates it. NeRD keeps the engine's collision detection and learns only the solver.
 
 ## Depth and camera
 
