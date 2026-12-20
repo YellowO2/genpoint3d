@@ -44,3 +44,11 @@ As used and measured by us (12 Dec 2026; rows in results.tsv)
 - Shape on 28 Kubric val bodies, never-seen-side chamfer: our fine-tune at step 5,000 gives 0.058 with true depth and 0.253 with Depth Pro 2 depth. Estimated depth costs far more here than in their Table 4a, where the depth is fitted to truth first.
 - Its grid is 64^3, about 1.5 cm and 2 degrees on a 1 m body: good for shape, coarse for a body's pose.
 - A pose head on its fine stage's tokens, taught 2,000 steps, corrected nothing on seen frames (rows look_first, look_sees_latent, look_new_only). The cause was not found when this was written.
+
+Architecture and cost (20 Dec 2026, from sec/3_methods.tex, X_suppl.tex, 5_exp.tex)
+
+- Dual stream: TRELLIS's DiT frozen, a trainable 12-layer branch injected layer by layer, one per module: coarse structure completer (stage 1, loose box), fine shape refiner (stage 1, fine box), occlusion-aware texturer (stage 2).
+- The partial cloud is voxelised to 64³ and encoded by TRELLIS's 3D VAE; the branch has depth-ratio-embedded self-attention and cross-attention to MoGe v2 tokens. The texturer adds MoGe features projected onto voxels and a visibility-ratio embedding.
+- ORFA loss: cosine alignment of branch features to a frozen TRELLIS teacher fed the clean image, weights 0.1 / 0.5 / 0.5.
+- Training: base fine-tuned first (stage 1 150K steps, stage 2 450K), then branches 80K steps each (texturer 90K), plus 100K object pretraining; 32 RTX 5090, batch 128.
+- Inference: CFG 5, 25 steps, 30 s per scene on a 5090 (MIDI 40 s); at least 24 GB.
