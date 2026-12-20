@@ -24,8 +24,7 @@ The standard test, once for a kept design. Every row names its inputs and its mo
 - Estimated inputs: depth and camera both from ViPE with Depth Pro 2, one median scale per clip at scoring. The test never corrects the input.
 - Mode: tracking (the whole video given) or forecasting (the last 25% held back). For now, tracking only.
 - The reference: TAPIP3D for tracking, 3D-Fixer at step 5,000 for shape, run by us on the same clips and inputs.
-- Day to day a change is judged on val with true inputs, until the one-clip overfit passes; then with estimated.
-- The one-clip overfit is trained until its training loss flattens near zero, and passes when it reaches at least 0.99 of the ceiling (the score with true poses) and stays there. Short of that, or a peak that falls back, is a bug to find before any full run.
+- Day to day, a change to one part is judged on that part's own val first (e.g. predict's forecast error on MOVi val clips), then on stage 1 over the 50 Kubric val clips with true inputs, against its ceilings (true masks; true poses while hidden). A check for a bug or a cause gives one part the true value and sees how the score moves (the experiment skill).
 - For a design we would publish: TAPVid-3D minival (150 clips), adding AJ and OA.
 
 Shape is scored by never-seen-side chamfer (all, over 60 px, 20 to 60 px). Tracking is scored by APD by TAPVid-3D, reported as:
