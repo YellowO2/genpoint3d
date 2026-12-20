@@ -297,7 +297,7 @@ def fitted_clip(job):
     clip, truth = load(path, args.inputs, "tracking")
     raw_labels = np.load(args.cache / f"{clip.name}.labels.npy")
     find = Find(args.finder, args.cache, clip.name)
-    refine = Correct(args.cache / f"{clip.name}.meshes.npz", args.correct, args.shapes / clip.name if args.shapes_by_clip else args.shapes) if {"refined", *TRUE_FIND} & set(args.only or REFERENCES[args.inputs]) else None
+    refine = Correct(args.cache / f"{clip.name}.meshes.npz", args.correct, args.shapes / clip.name if args.shapes_by_clip else args.shapes, args.scorer) if {"refined", *TRUE_FIND} & set(args.only or REFERENCES[args.inputs]) else None
     surface = np.load(args.cache / f"{clip.name}.surface.npy").astype(np.float64)
     if args.shapes_by_clip:
         surface = shape_points(newest(args.shapes / clip.name), args.cache / f"{clip.name}.meshes.npz", surface.shape[1])
@@ -352,6 +352,7 @@ def main():
     p.add_argument("--inputs", choices=tuple(REFERENCES), default="true")
     p.add_argument("--only", nargs="+")
     p.add_argument("--predict", choices=("constant", "gravity", "learned"), default="constant", help="the predicted pose: constant speed, constant speed plus gravity stopped at the floor (true up and floor height, a stand-in), or predict.py's network with every object at once, in the world frame (z up, floor at 0: true inputs only)")
+    p.add_argument("--scorer", type=Path, help="correct's scorer weights (train_correct.py --part scorer); default FoundationPose's released ones")
     p.add_argument("--predictor", type=Path, help="predict.py's weights, for --predict learned")
     p.add_argument("--workers", type=int, default=5)
     p.add_argument("--finder", type=Path, required=True)

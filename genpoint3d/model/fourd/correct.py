@@ -52,8 +52,9 @@ def network(kind, weights):
 
 
 @cache
-def networks(refiner_weights=WEIGHTS / "2023-10-28-18-33-37" / "model_best.pth"):
-    return network(RefineNet, refiner_weights), network(ScoreNetMultiPair, WEIGHTS / "2024-01-11-20-02-45" / "model_best.pth"), dr.RasterizeCudaContext()
+def networks(refiner_weights=None, scorer_weights=None):
+    return (network(RefineNet, refiner_weights or WEIGHTS / "2023-10-28-18-33-37" / "model_best.pth"),
+            network(ScoreNetMultiPair, scorer_weights or WEIGHTS / "2024-01-11-20-02-45" / "model_best.pth"), dr.RasterizeCudaContext())
 
 
 def frame(rgb, depth, K):
@@ -100,12 +101,12 @@ def crop_windows(poses, K, radius):
 
 
 class Correct:
-    def __init__(self, meshes_path, refiner_weights=None, shapes=COLOURED):
+    def __init__(self, meshes_path, refiner_weights=None, shapes=COLOURED, scorer_weights=None):
         saved = np.load(meshes_path)
         self.shapes = shapes
         self.ages = sorted(int(f.name) for f in shapes.iterdir() if f.is_dir())
         self.assets, self.scales, self.turns = saved["asset"], saved["scale"], saved["turn"]
-        self.refiner, self.scorer, self.glctx = networks(*([refiner_weights] if refiner_weights else []))
+        self.refiner, self.scorer, self.glctx = networks(refiner_weights, scorer_weights)
 
     def age(self, frames_seen):
         return max(a for a in self.ages if a <= frames_seen) if self.ages else None
