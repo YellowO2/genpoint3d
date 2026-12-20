@@ -9,3 +9,4 @@ class MeshScore:
     iou: float
     unseen_chamfer_share: float
     unseen_covered: float
+    seen_chamfer_share: float

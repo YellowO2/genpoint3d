@@ -559,7 +559,7 @@ def scored(args):
         print(f"{job[0]}_{job[1]}", " ".join(f"{label} {r.unseen_chamfer_share:.3f}/{r.chamfer_share:.3f}" for label, r in zip(("made", "hull", "nearest"), row)), "(never-seen side / all chamfer, share of size)", flush=True)
     for label, i in (("made", 0), ("hull", 1), ("nearest train object by Pi4 look", 2)):
         print(f"{label}: {len(rows)} bodies, {args.frames} frames: never-seen chamfer {np.nanmean([r[i].unseen_chamfer_share for r in rows]):.3f} (median {np.nanmedian([r[i].unseen_chamfer_share for r in rows]):.3f}), "
-              f"covered {np.nanmean([r[i].unseen_covered for r in rows]):.2f}, chamfer {np.mean([r[i].chamfer_share for r in rows]):.3f}, IoU {np.mean([r[i].iou for r in rows]):.3f}", flush=True)
+              f"covered {np.nanmean([r[i].unseen_covered for r in rows]):.2f}, seen-side chamfer {np.mean([r[i].seen_chamfer_share for r in rows]):.4f} (median {np.median([r[i].seen_chamfer_share for r in rows]):.4f}), chamfer {np.mean([r[i].chamfer_share for r in rows]):.3f}, IoU {np.mean([r[i].iou for r in rows]):.3f}", flush=True)
     shapes = args.out / "shapes"
     for c in clips:
         (shapes / c.name).mkdir(parents=True, exist_ok=True)

@@ -1,4 +1,4 @@
-"""Step 3 test: chamfer as a share of size and IoU of filled volumes, whole and on the never-seen side."""
+"""Step 3 test: chamfer as a share of size and IoU of filled volumes, whole, on the seen side and on the never-seen side."""
 
 import numpy as np
 import trimesh
@@ -9,7 +9,7 @@ from genpoint3d.evaluate.shape.MeshScore import MeshScore
 from genpoint3d.model.shape.tools.cubes import GRID
 
 SAMPLES, CHAMFER_SAMPLES, MARGIN = 400000, 100000, 1.05
-UNSEEN_SHARE, COVERED_SHARE = 0.05, 0.02
+UNSEEN_SHARE, COVERED_SHARE, SEEN_SHARE = 0.05, 0.02, 0.01
 
 
 def surface(vertices, faces):
@@ -34,6 +34,8 @@ def score(made, true, seen, size):
     chamfer = 0.5 * (made_gap.mean() + true_gap.mean())
     true_unseen = seen_tree.query(true_some)[0] > UNSEEN_SHARE * size
     made_unseen = seen_tree.query(made_some)[0] > UNSEEN_SHARE * size
+    true_seen, made_seen = seen_tree.query(true_some)[0] < SEEN_SHARE * size, seen_tree.query(made_some)[0] < SEEN_SHARE * size
+    seen_side = 0.5 * (true_gap[true_seen].mean() + made_gap[made_seen].mean()) / size
     if true_unseen.any():
         made_part = made_gap[made_unseen].mean() if made_unseen.any() else true_gap[true_unseen].mean()
         unseen = 0.5 * (true_gap[true_unseen].mean() + made_part) / size
@@ -44,4 +46,4 @@ def score(made, true, seen, size):
     side = float((both.max(0) - both.min(0)).max() * MARGIN)
     low = (both.max(0) + both.min(0)) / 2 - side / 2
     a, b = _filled(made, low, side), _filled(true, low, side)
-    return MeshScore(float(chamfer / size), float((a & b).sum() / (a | b).sum()), float(unseen), covered)
+    return MeshScore(float(chamfer / size), float((a & b).sum() / (a | b).sum()), float(unseen), covered, float(seen_side))
