@@ -70,8 +70,7 @@ class Structure:
     def sampled(self, branch, evidence, start=None, noise=1.0, steps=STEPS):
         x = torch.randn(len(evidence), self.flow.in_channels, *[self.flow.resolution] * 3, device="cuda")
         times = np.linspace(1, 0, steps + 1)
-        times = RESCALE * times / (1 + (RESCALE - 1) * times)
-        times = np.concatenate([[noise], times[times < noise]])
+        times = noise * RESCALE * times / (1 + (RESCALE - 1) * times)
         if start is not None:
             x = (1 - noise) * start + (SIGMA + (1 - SIGMA) * noise) * x
         for now, then in zip(times[:-1], times[1:]):
