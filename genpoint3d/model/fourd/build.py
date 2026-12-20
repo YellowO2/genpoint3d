@@ -1,6 +1,7 @@
 # stage 3's build box: each object's whole shape, a 64³ distance field in its box, from the frames seen so far: depth and colour fused into the cells, completed by a small network that learned what objects look like (a regression, or a denoiser), skinned with the depth's own 256³ seen side
 import argparse
 import time
+from concurrent.futures import ThreadPoolExecutor
 from functools import cached_property, lru_cache
 from multiprocessing import get_context
 from pathlib import Path
@@ -99,11 +100,23 @@ class Rendered:
 
     @property
     def field(self):
-        with np.load(self.path) as saved:
-            return np.clip(saved["sdf"].astype(np.float32) / TRUNCATION, -1, 1)
+        return rendered_field(self.path)
 
     def first_seen(self, b):
         return 0
+
+
+@lru_cache(maxsize=48)
+def rendered_field(path):
+    with np.load(path) as saved:
+        return np.clip(saved["sdf"].astype(np.float32) / TRUNCATION, -1, 1)
+
+
+def read_ahead(pool, chosen):
+    for c, _, _ in chosen:
+        if isinstance(c, Rendered):
+            pool.submit(rendered_frames, c.path)
+            pool.submit(rendered_field, c.path)
 
 
 @lru_cache(maxsize=48)
@@ -392,8 +405,12 @@ def train(args):
     print(f"{len(taught)} train objects ({len(train_clips)} clips), {len(val)} val objects, {sum(x.numel() for x in model.parameters()) / 1e6:.1f}M weights", flush=True)
     some_taught = [taught[i] for i in sorted(np.random.default_rng(1).choice(len(taught), min(len(taught), FITTED), replace=False))]
     rng, seen, began, best = np.random.default_rng(0), [], time.time(), -1.0
+    pool = ThreadPoolExecutor(8)
+    upcoming = drawn(taught, BATCH, rng)
     for step in range(1, args.steps + 1):
-        each = losses(model, drawn(taught, BATCH, rng), targets)[0]
+        chosen, upcoming = upcoming, drawn(taught, BATCH, rng)
+        read_ahead(pool, upcoming)
+        each = losses(model, chosen, targets)[0]
         optimiser.zero_grad()
         each.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
