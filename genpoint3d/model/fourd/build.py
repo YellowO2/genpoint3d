@@ -444,7 +444,7 @@ def make(args):
         frames = prefix(c, b, args.frames)
         field = shaped(model, inputs([(c, b, frames)], targets), args.sample_steps)[0].clamp(-1, 1).cpu().numpy()
         box = targets.box(c, b)
-        np.savez(args.out / "decoded" / f"{c.name}_{b}.npz", **skinned((1 - field) / 2, *depth_field(c, b, frames, box, FINE), box))
+        np.savez(args.out / "decoded" / f"{c.name}_{b}.npz", **skinned((1 - field + args.grow / TRUNCATION) / 2, *depth_field(c, b, frames, box, FINE), box))
         print(c.name, b, c.assets[b], "closed surface,", len(frames), "frames", flush=True)
 
 
@@ -610,6 +610,7 @@ def main():
     p.add_argument("--val-frames", type=int, nargs="+", default=list(VAL_PREFIXES), help="train: val IoU after this many frames seen; the best checkpoint is picked on the most")
     p.add_argument("--baselines", action="store_true", help="score: also the hull of the seen points and the nearest train object")
     p.add_argument("--share", type=float, default=1.0, help="train: the share of the train objects (by asset) to train on")
+    p.add_argument("--grow", type=float, default=0.0, help="make: the guessed surface drawn this many cells further out")
     p.add_argument("--sample-steps", type=int, default=STEPS, help="make: the denoiser's steps")
     p.add_argument("--rendered", type=int, default=0, help="train: also this many objects rendered from meshes (GSO and Objaverse-LVIS, build_objects), the Kubric val assets left out")
     p.add_argument("--flow", action="store_true", help="train: build as a denoiser of the field (flow matching) in place of a regression")
