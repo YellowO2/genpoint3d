@@ -1,12 +1,17 @@
 # stage 3's build box: each object's cube (TRELLIS.2's 64³ cells, 32 shape and 32 colour numbers each) from the frames seen so far: depth and colour fused into the cube's cells, then completed by a small network that learned what objects look like
 import argparse
 import time
+from functools import cached_property
 from multiprocessing import get_context
 from pathlib import Path
 
 import numpy as np
 import torch
 from scipy.ndimage import binary_erosion
+from scipy.spatial import ConvexHull
+from scipy.spatial.distance import pdist
+from skimage.measure import marching_cubes
+import trimesh
 import torch.nn as nn
 import torch.nn.functional as F
 
@@ -33,7 +38,7 @@ BATCH = 8
 TIME = 64
 STEPS = 12
 VAL_PREFIXES = (1, 6, 24)
-SCORE_WORKERS = 6
+SCORE_WORKERS = 3
 
 
 class Clip:
@@ -53,10 +58,14 @@ class Clip:
             self.in_cam = clip.world_to_cam[None] @ np.linalg.inv(clip.world_to_cam[0]) @ np.load(KUBRIC_VAL / f"{name}.poses.npy").astype(np.float64)
             folder = KUBRIC_VAL
         self.labels = np.load(folder / f"{name}.labels.npy")
-        self.inner = inner_labels(np.load(folder / f"{name}.labels384.npy"))
+        self.folder = folder
         meshes = np.load(folder / f"{name}.meshes.npz")
         self.assets, self.scales, self.turns = [str(a) for a in meshes["asset"]], meshes["scale"].astype(np.float64), meshes["turn"].astype(np.float64)
         self.looks, self.cells = looks(folder, name, self.labels, len(self.assets))
+
+    @cached_property
+    def inner(self):
+        return inner_labels(np.load(self.folder / f"{self.name}.labels384.npy"))
 
     def first_seen(self, b):
         shown = np.flatnonzero(self.cells[b] >= MIN_CELLS)
@@ -402,6 +411,11 @@ def make(args):
         with torch.autocast("cuda", dtype=torch.bfloat16):
             occupancy, latents = model(evidence, looks)
         logits = occupancy[0].float()
+        if args.surface:
+            (args.out / "decoded").mkdir(parents=True, exist_ok=True)
+            np.savez(args.out / "decoded" / f"{c.name}_{b}.npz", **skinned(torch.sigmoid(logits).cpu().numpy(), evidence[0].cpu().numpy(), (centre, rotation, scale)))
+            print(c.name, b, c.assets[b], "closed surface of the filled cells,", len(frames), "frames", flush=True)
+            continue
         filled = (logits > 0).cpu().numpy()
         shell = torch.from_numpy(filled & ~binary_erosion(filled)).cuda()
         cells = (shell & (logits > logits[shell].topk(min(MAX_CELLS, int(shell.sum()))).values[-1])).nonzero()
@@ -410,13 +424,26 @@ def make(args):
         print(c.name, b, c.assets[b], len(cells), "cells,", len(frames), "frames", flush=True)
 
 
+def skinned(filled, evidence, box):
+    centre, rotation, scale = box
+    seen = evidence[1] > 0
+    filled = np.where(seen, (1 - evidence[0]) / 2, filled)
+    vertices, faces, _, _ = marching_cubes(np.pad(filled, 1), 0.5)
+    cell = np.clip(np.rint(vertices - 1), 0, GRID - 1).astype(int)
+    painted, near = evidence[2:5, cell[:, 0], cell[:, 1], cell[:, 2]].T, evidence[5, cell[:, 0], cell[:, 1], cell[:, 2]] > 0
+    colours = np.where(near[:, None], painted * 255, 128).astype(np.uint8)
+    vertices = (((vertices - 0.5) / GRID - 0.5) / scale) @ rotation.T + centre
+    return dict(vertices=vertices, faces=faces, normals=trimesh.Trimesh(vertices, faces, process=False).vertex_normals,
+                colours=colours, diameter=pdist(vertices[ConvexHull(vertices).vertices]).max())
+
+
 def seen_points(clip, b, frames, inner=False):
     points = []
     for t in frames:
         depth = np.asarray(clip.depth[t], np.float64)
         H, W = depth.shape
         mine = (clip.inner if inner else clip.labels)[t] == b + 1
-        v, u = np.nonzero(mine[np.arange(H)[:, None] * clip.labels.shape[1] // H, np.arange(W)[None] * clip.labels.shape[2] // W] & (depth > 0))
+        v, u = np.nonzero(mine[np.arange(H)[:, None] * mine.shape[0] // H, np.arange(W)[None] * mine.shape[1] // W] & (depth > 0))
         z = depth[v, u]
         K = clip.K[t]
         cam = np.stack([(u + 0.5 - K[0, 2]) * z / K[0, 0], (v + 0.5 - K[1, 2]) * z / K[1, 1], z, np.ones_like(z)], 1)
@@ -504,6 +531,7 @@ def main():
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--weights", type=Path)
     p.add_argument("--frames", type=int, default=24, help="make and score: the first frames each object is seen in")
+    p.add_argument("--surface", action="store_true", help="make: each object's closed surface (marching cubes): the fused depth where seen, the filled cells elsewhere, coloured from the frames, in place of TRELLIS.2's cube")
     p.add_argument("--denoise", action="store_true", help="train: the denoiser of the cube's numbers on given cells (flow matching, conditioned on the frames' evidence) in place of build's regression")
     p.add_argument("--boxes", choices=tuple(FOLDERS), default="first_sight", help="train: each cube's box, the asset's true tight box (a stand-in) or set from the points seen at first sight")
     args = p.parse_args()
