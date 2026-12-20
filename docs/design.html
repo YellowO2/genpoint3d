@@ -277,17 +277,13 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="392" y="218" class="ht">say about every cell</text>
 <rect class="tag" x="390" y="280" width="58" height="20" rx="10"/><text x="419" y="294" text-anchor="middle" class="tagt">trained</text>
 
-<rect class="h" x="620" y="50" width="210" height="105" rx="8" style="stroke-dasharray:6 4"/>
-<text x="725" y="74" text-anchor="middle" class="t ht">denoiser 1: the cells</text>
-<text x="632" y="96" class="ht">noise → which cells hold</text>
-<text x="632" y="114" class="ht">surface (a coarse 16³ code,</text>
-<text x="632" y="132" class="ht">decoded to 64³)</text>
-
-<rect class="h" x="620" y="185" width="210" height="105" rx="8" style="stroke-dasharray:6 4"/>
-<text x="725" y="209" text-anchor="middle" class="t ht">denoiser 2: the detail</text>
-<text x="632" y="231" class="ht">on those cells: noise →</text>
-<text x="632" y="249" class="ht">each cell's fine 4³ block</text>
-<text x="632" y="267" class="ht">(256³ in all)</text>
+<rect class="h" x="620" y="50" width="210" height="240" rx="8"/>
+<text x="725" y="76" text-anchor="middle" class="t ht">filled cells</text>
+<text x="632" y="102" class="ht">the encoder's last layer:</text>
+<text x="632" y="120" class="ht">filled or empty, each</text>
+<text x="632" y="138" class="ht">64³ cell (a regression)</text>
+<text x="632" y="164" class="ht" style="font-size:12px">the hidden side comes</text>
+<text x="632" y="180" class="ht" style="font-size:12px">only from this guess</text>
 
 <rect class="b" x="860" y="50" width="230" height="240" rx="8"/>
 <text x="975" y="76" text-anchor="middle" class="t">surface</text>
@@ -301,23 +297,17 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 
 <path class="a" d="M190 170 H208" marker-end="url(#ar)"/>
 <path class="a" d="M360 170 H378" marker-end="url(#ar)"/>
-<path class="a" d="M590 102 H618" marker-end="url(#ar)"/>
-<path class="a" d="M590 237 H618" marker-end="url(#ar)"/>
-<path class="a" d="M725 155 V183" marker-end="url(#ar)"/>
-<path class="a d" d="M975 50 V40 H600 V80 H618" marker-end="url(#ar)"/>
-<path class="a d" d="M600 80 V215 H618" marker-end="url(#ar)"/>
-<text x="612" y="32" class="s" style="font-size:11px">start from the last shape plus noise (more noise when more is newly seen)</text>
-<text x="732" y="174" class="s" style="font-size:11px">cells</text>
-<path class="a" d="M830 102 H858" marker-end="url(#ar)"/>
-<path class="a" d="M830 237 H858" marker-end="url(#ar)"/>
+<path class="a" d="M590 170 H618" marker-end="url(#ar)"/>
+<path class="a" d="M830 170 H858" marker-end="url(#ar)"/>
 
 <rect class="b d" x="20" y="315" width="570" height="70" rx="8"/>
 <text x="32" y="338" class="t">trained</text>
 <text x="32" y="360">on every MOVi train object: to fill the cells of its true mesh</text>
 
-<text x="620" y="330" fill="#e6194b" style="font-size:13px;font-weight:700">now: no denoisers; the encoder's own last layer</text>
-<text x="620" y="348" fill="#e6194b" style="font-size:13px">guesses which cells are filled (a regression), 64³.</text>
-<text x="620" y="366" fill="#e6194b" style="font-size:13px">The seen side is sharp (from the depth); the hidden side is that coarse guess.</text>
+<rect class="h" x="620" y="315" width="470" height="70" rx="8" style="stroke-dasharray:6 4"/>
+<text x="632" y="338" class="t ht">later: a denoiser in place of the guess</text>
+<text x="632" y="358" class="ht" style="font-size:12px">noise → each cell's fine 4³ block, starting from the last</text>
+<text x="632" y="374" class="ht" style="font-size:12px">shape plus noise (more noise when more is newly seen)</text>
 </g>
 <path d="M1330 430 H1430 V60 H1520" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4"/>
 <g transform="translate(1520 0)">
