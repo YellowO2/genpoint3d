@@ -2,7 +2,8 @@
   python -m genpoint3d.inputs.movi --root ~/data/movi_f/512x512 --first 700 --count 200
 Record i of the train split is our Kubric clip i: records 0-699, the val and test clips' twins, go to kubric_frames384 under the clip's own name.
 With --motion, every clip of a split gives only its objects' motion, from any resolution (the 128x128 shards hold the same motion):
-  python -m genpoint3d.inputs.movi --root ~/data/movi_f/128x128 --motion train"""
+  python -m genpoint3d.inputs.movi --root ~/data/movi_f/128x128 --motion train
+With --labels384, only each cached clip's object labels at 384 px (nearest, like .depth384.npy) are added."""
 
 import argparse
 import json
@@ -73,6 +74,18 @@ def written(path, write):
     unfinished.rename(path)
 
 
+def nearest384(frames):
+    return np.stack([cv2.resize(f, (RES, RES), interpolation=cv2.INTER_NEAREST) for f in frames])
+
+
+def labels384(ex):
+    return nearest384(ex["segmentations"][..., 0]).astype(np.uint8)
+
+
+def save_labels384(ex, out, clip, gso, record):
+    written(out / f"{clip}.labels384.npy", lambda f: np.save(f, labels384(ex)))
+
+
 def save(ex, out, clip, gso, record):
     hw = ex["video"].shape[1:3]
     K, E = cameras(ex["camera"], hw)
@@ -85,8 +98,9 @@ def save(ex, out, clip, gso, record):
     surface, rgb = surfaces(inst, turn, gso, record)
     arrays = {".npy": np.stack([cv2.resize(f, (RES, RES), interpolation=cv2.INTER_AREA) for f in ex["video"]]),
               ".depth.npy": cell_depth(depth, RES),
-              ".depth384.npy": np.stack([cv2.resize(d, (RES, RES), interpolation=cv2.INTER_NEAREST) for d in depth]).astype(np.float32),
+              ".depth384.npy": nearest384(depth).astype(np.float32),
               ".labels.npy": cell_depth(ex["segmentations"][..., 0], RES).astype(np.uint8),
+              ".labels384.npy": labels384(ex),
               ".poses.npy": object_poses(turn, place),
               ".surface.npy": surface, ".surface_rgb.npy": rgb}
     for suffix, array in arrays.items():
@@ -148,6 +162,7 @@ def main():
     p.add_argument("--gso", type=Path, default=GSO)
     p.add_argument("--motion", choices=["train", "validation"])
     p.add_argument("--workers", type=int, default=3)
+    p.add_argument("--labels384", action="store_true")
     args = p.parse_args()
     if args.motion:
         return motion(args.root, args.motion, args.out or MOTION, args.gso, args.workers)
@@ -160,14 +175,15 @@ def main():
     starts = shard_starts(args.root, "train")
     shards = range(np.searchsorted(starts, args.first, "right") - 1, np.searchsorted(starts, args.first + args.count, "left"))
     videos = {}
-    for record, ex in enumerate(records(args.root, "train", shards, UNUSED), starts[shards[0]]):
+    make, unused = (save_labels384, UNUSED + ["video", "depth"]) if args.labels384 else (save, UNUSED)
+    for record, ex in enumerate(records(args.root, "train", shards, unused), starts[shards[0]]):
         if not args.first <= record < args.first + args.count:
             continue
         video = int(ex["metadata"]["video_name"])
         if video in videos:
             raise SystemExit(f"video {video} is records {videos[video]} and {record}")
         videos[video] = record
-        save(ex, args.out, name(record), args.gso, record)
+        make(ex, args.out, name(record), args.gso, record)
         print(f"{name(record)}: video {video}, {len(ex['instances']['positions'])} objects", flush=True)
     if len(videos) != args.count:
         raise SystemExit(f"{len(videos)} clips made of {args.count}")
