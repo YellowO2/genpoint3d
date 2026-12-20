@@ -215,6 +215,15 @@ Ranked by size and speed first, among those still near the top. Code size is tok
 
 | name | date | what it is | trust | verdict | link |
 | --- | --- | --- | --- | --- | --- |
+| PaletteSim | 2026-11 | coded free motion (gravity, rigid-body dynamics) plus a learned point correction at anchors (8 box corners), Kabsch back to poses; mass, friction, restitution are inputs; properties and a 2-D engine latent fitted by CEM (80 x 640) with weights frozen; MOVi-B surface error 32.60 cm vs RigidFormer 33.55; w/o free motion 48.15; latent fit lowers real box-toss loss 8.1% (Table rollout-surface, Sec. sysid) | arXiv; project page, repo not checked | closest to a formula plus learned fix with fitted properties | 2611.38697, palettesim/ |
+| AP-SysID | 2026-12 | a small frozen MLP reads the last interaction events and outputs friction and centre of mass with uncertainty, rerun after each push: a learned online update | CVPR 2027 template; robot pushing one planar object; no code | the only learned online property update found | 2612.07122 |
+| RigPI, D-REX, MotionCore | 2026 | mass and inertia by gradient through Newton from a VLM prior (RigPI); mass through a Gaussian-splat engine (D-REX); learned friction and restitution in a latent simulator for video (MotionCore) | snippets only | not read | 2606.25212, 2603.01151, 2611.08904 |
+| Few-shot neural differentiable simulator | 2026-03 | identify MuJoCo contact parameters by CMA-ES on 3 real pushes, generate data, train a mesh GNN; GNN ties the identified MuJoCo | arXiv; numbers in figures; no code | learned only ties an identified engine | 2603.06218 |
+| DiffMJX | 2025-06 | differentiable MuJoCo XLA with adaptive steps and contacts-from-distance in the backward pass; penalty contact gives wrong-sign gradients even for a bouncing point; real cube-toss sysid by Adam | ICLR 2026; code martius-lab/diffmjx | gradients through contact need fixing | 2506.14186 |
+| NeRD | 2025-08 | engine keeps collision detection, a transformer (history 10) replaces the solver; real ContactNets cube toss 0.018 m vs hand-tuned Warp 0.036 m, ContactNets 0.017 | CoRL 2025; code NVlabs/neural-robot-dynamics | learned step beats untuned engine | 2508.15755 |
+| PIN-WM | 2025-04 | own differentiable LCP solver; mass, restitution, friction fitted by gradient from a Gaussian-splat photometric loss, one push trajectory, one object | RSS 2025; no code found | per object fit | 2504.16693 |
+| Vysics | 2025-04 | inertia and contact shape from RGB-D plus a contact-violation loss, avoids simulator gradients | RSS 2025; code on page | single object | 2504.18719 |
+| LLMPhy | 2024-11 | an LLM writes MuJoCo code and searches mass and friction black-box | AISTATS 2026; code merlresearch/llmphy | per video search | 2411.08027 |
 | IPE | 2026-12 | density, friction, stiffness per pixel from video; MuJoCo clips | Apache code, weights | ready property prior | 2612.06280 |
 | MuJoCo Warp 4.1 | 2026-12 | MuJoCo batched on the GPU, deterministic flag | Apache-2.0 | engine candidate | - |
 | What a Drop Reveals, MoSA | 2026 | real-to-sim of deformables, per scene | not read | no | 2611.34894, 2605.22597 |
@@ -246,7 +255,6 @@ Ranked by size and speed first, among those still near the top. Code size is tok
 | Collins et al. | 2018-11 | motion capture against MuJoCo, PyBullet, V-Rep | not read | rolling worst | 1811.01484 |
 | Fazeli et al. | 2017 | contact models against real planar impacts | ICRA 2017 | all fall short | 1710.04979 |
 | RiCo | 2026-10 | learned rigid simulator on points: sparse local contacts (4 per point, signed distance), per-object point transformer, 8 anchors get a Verlet correction to constant displacement, Kabsch to one rigid move; 2 past states; MOVi-B 100 frames 0.111 m / 9.54 deg vs RigidFormer 0.161 / 15.33 as RiCo reruns it (Table main-exp); teacher forcing, no noise | ICLR 2027 submission; no code | best MOVi numbers found | 2610.12333, rico/ |
-| PaletteSim | 2026 | free motion plus a learned correction, SO(3)-equivariant messages, multistep training (4 to 20 calls) | anonymous RA-L manuscript; own metric, no code | not comparable | palettesim/ |
 | HopNet | 2024-11 | message passing on a combinatorial complex from meshes; 2 past states; MOVi-B 100 frames 0.176 m (RiCo Table main-exp) | code and checkpoints out (AmauryWEI/hopnet), non-commercial | runnable baseline, needs meshes | 2411.11467, hopnet/ |
 | 3DGSim | 2025-26 | learned simulator taught by multi-view video and 3DGS rendering; no poses | not checked | idea | gsim3d/ |
 | SDF-Sim | 2024-05 | learned rigid simulator with each object (floor too) as a learned SDF; 2 velocities, one-step loss, noise 0.003 | DeepMind, NeurIPS 2024 | floor as just another object | 2405.14045, sdf_sim/ |
