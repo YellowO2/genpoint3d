@@ -172,14 +172,14 @@ The projects above are not repeated below.
 | Humt et al. | 2025-11 | depth image to a latent set, real Kinect test | 3DV 2026; weights not found, training code out, MIT code; GitHub DLR-RM/shape-completion | cost data point | 2511.11074 |
 | ShapeGen | 2025-11 | shape generation | SIGGRAPH Asia 2025; weights not found, code not found | cost data point | 2511.20624 |
 | TripoSG | 2025-02 | 1.5B flow plus a VAE that takes points; 2M objects; Normal-FID 9.47 / 8.38 / 8.12 at 512 / 2048 / 4096 tokens, full data and size 3.36: more data gains more than more resolution (diffusion_scaling ablation) | VAST; weights out, training code not out, MIT code and weights; HF VAST-AI/TripoSG; TeX read | cheapest points-in layer, fits 8 GB; FlashVDM applies | 2502.06608, triposg/ |
-| Hunyuan3D 2.1, Omni | 2025 | image (Omni also points) to mesh | Tencent; weights out for both, training code out for 2.1 and not out for Omni, Tencent Hunyuan Community License for both; HF tencent/Hunyuan3D-2.1, tencent/Hunyuan3D-Omni | trainable; licence risk | Tencent-Hunyuan/Hunyuan3D-2.1 |
+| Hunyuan3D 2.1, Omni | 2025 | image (Omni also points) to mesh | Tencent; weights out for both, training code out for 2.1 and not out for Omni, Tencent Hunyuan Community License for both; HF tencent/Hunyuan3D-2.1, tencent/Hunyuan3D-Omni | trainable; licence risk; Omni joins partial-point tokens to the image tokens, no numbers | Tencent-Hunyuan/Hunyuan3D-2.1, 2509.21245, hunyuan3d_omni/summary.md |
 | TRELLIS, TRELLIS.2 | 2024-25 | sparse voxel latent shape generators; TRELLIS B/L/XL on about 500K objects: Toys4K FD_dinov2 265.3 / 238.6 / 237.5, so L to XL adds little on unseen shapes (Table ablation_scale) | Microsoft; weights out, training code out, MIT code and weights (TRELLIS.2 checked: microsoft/TRELLIS.2, HF microsoft/TRELLIS.2-4B); TRELLIS TeX read | base of 3D-Fixer; 16 to 24 GB | microsoft/TRELLIS, trellis1/ |
 | Step1X-3D | 2025 | 1.3B geometry from one image | StepFun; weights out, training code out, Apache-2.0 code and weights; GitHub stepfun-ai/Step1X-3D, HF stepfun-ai/Step1X-3D | image only | - |
 | Retrieval completion (Benefit from Reference) | 2025-07 | point completion with retrieved library shapes fused by cross-attention; plain retrieval CD 1.443 to 1.361, the rest of the gain (to 0.988) from alignment and gating | arXiv 2507.14485; TeX read | retrieval adds modestly on top of a trained net | retr_pc/ |
 | PartRAG | 2026-02 | retrieval-augmented part generation from a 1,236-object library; retrieval alone CD 0.1726 to 0.1598, full 0.1528 (ablation_components) | arXiv 2602.17033; TeX read | modest | partrag/ |
 | Memorization in 3D shape generation | 2025-12 | 80M / 323M / 1.5B shape generators on 50K objects; more data less memorisation, bigger models more; "the small model fails to generate high-quality shapes" on train and test | arXiv 2512.23628; TeX read; plots only | small models underfit both, like ours | memor3d/ |
 | FlashVDM | 2025-03 | Hunyuan3D-2 (1.1B; 2mini 0.6B, about 6 GB) 34.85 s to 1.04 s: 45x faster vecset decoding plus 5-step progressive flow distillation; Uni3D-I 0.3095 vs 0.3151 (cmp_dit); same table SF3D 0.2676, SPAR3D 0.2679, TRELLIS 0.3116 at 7.3 s | Tencent; weights out, Tencent Community License; TeX read | about 1 s at diffusion quality; also for TripoSG, Step1X-3D | 2503.16302, flashvdm/ |
-| SPAR3D | 2025-01 | small point diffusion guesses the hidden side, then regression meshes it; 2.0B, 0.7 s, about 10.5 GB; GSO CD 0.120, FS@0.1 0.584 vs SF3D 0.137, TripoSR 0.145 in its table | Stability community licence, gated; TeX read (in sf3d/) | best hidden side of the sub-second regressors | 2501.04689, sf3d/ |
+| SPAR3D | 2025-01 | small point diffusion guesses the hidden side, then regression meshes it; 2.0B, 0.7 s, about 10.5 GB; GSO CD 0.120, FS@0.1 0.584 vs SF3D 0.137, TripoSR 0.145 in its table | Stability community licence, gated; TeX read | best hidden side of the sub-second regressors | 2501.04689, spar3d/summary.md |
 | SF3D | 2024-08 | feed-forward regression to a UV-unwrapped low-poly mesh; 1.0B, 0.5 s H100; GSO CD 0.098, FS@0.1 0.701 vs TripoSR 0.111, InstantMesh 0.138 at 32 s, LGM 0.195 (3d_comparison) | Stability community licence, gated; TeX read | sub-second, but hidden sides weaker than diffusion | 2408.00653, sf3d/ |
 | G3PT | 2024-09 | autoregressive coarse-to-fine 3D tokens; test cross-entropy a power law in parameters up to 1.5B, data fixed | arXiv 2409.06322; TeX read; plot only | scaling evidence, no small-model numbers | g3pt/ |
 | Direct3D-S2 | 2025 | one image to sparse SDF | NeurIPS 2025; weights out, training code not out, MIT code and weights; GitHub DreamTechAI/Direct3D-S2, HF wushuang98/Direct3D-S2 | no partial input | - |
@@ -245,6 +245,26 @@ Ranked by size and speed first, among those still near the top. Code size is tok
   - COD-VAE (2503.08737): 64 x 32. table:objaverse has "Ours (M=64)" IoU 79.9 CD 0.046 against VecSet M=1024 79.8 0.051. README: "Currently, we provide the weights of VAE trained on Shapenet."
   - ZipTok3D (2609.01740): 1 to 4 tokens match COD-VAE 64 in tab:reconstruction-main (TRELLIS data, 4 tok: IoU 75.31, CD 0.0166, F1 95.92; COD-VAE 64: 75.75, 0.0168, 95.98). Code only, no checkpoint.
   - None compares against Hunyuan3D-2.1, TripoSG or TRELLIS.2.
+
+### The same job in 2D: amodal completion and one-image novel view (21 Dec 2026)
+
+Drawn with the 3D ones in docs/image_to_3d.html.
+
+| name | date | what it is | trust | verdict | link |
+| --- | --- | --- | --- | --- | --- |
+| GEODE | 2026-12 | pix2gestalt plus a head that denoises the whole outline as a distance field and steers the colour at every step; zero-shot COCO-A 83.9 vs pix2gestalt 81.8, KINS hidden part 37.4 vs 22.6 | arXiv, own tables; no code | best numbers; shape first, colour after | 2612.01731, geode/summary.md |
+| Tuning-free amodal by inpainting | 2025-03 | no training: a public inpainting model fills the visible object's hull; KINS 60.4 vs pix2gestalt 39.2, COCO 82.7 vs 82.9, BSDS 75.6 vs 80.8 | AAAI 2026; TeX read | a big generator already holds the prior | 2503.18947, tuningfree_inpaint/summary.md |
+| pix2gestalt | 2024-01 | SD image-variations UNet fine-tuned on 837K pairs made by pasting an object over a whole SA-1B one; CLIP by cross-attention, image and mask latents as extra channels; COCO-A 81.8, BSDS-A 82.4 | CVPR 2024; weights; rerun by every later paper | the 2D baseline | 2401.14398 |
+| SEVA | 2025-03 | multi-view UNet from SD 2.1, 1.3B, Plücker rays as channels; one image GSO PSNR 20.65 vs SV3D 20.38, OmniObject3D 19.25 vs 19.28; needs a scale sweep for one image | ICCV 2025; gated weights, non-commercial | generative one-image NVS with weights | 2503.14489, seva/summary.md |
+| LVSM | 2024-10 | plain 24-layer transformer over image and Plücker tokens, from scratch, one pass; 4 views GSO 31.71 vs GS-LRM 29.59; cannot make up unseen regions (its limitations) | ICLR 2025 oral; re-implemented code, scene weights only | regression NVS reference | 2410.17242, lvsm/summary.md |
+| OrbitNVS | 2026-03 | Wan2.1-I2V-14B with camera adapters; one image GSO 23.7 vs EscherNet 20.8, SEVA 18.3 | arXiv; no code or weights | best one-image numbers, unconfirmed | 2603.19613 |
+| UMAMI | 2025-12 | regression head plus masked autoregressive diffusion head, 271M; RE10K 3 views 31.06 vs LVSM 30.04 | NeurIPS 2025; no weights found | sparse views, not one image | 2512.20107 |
+| PE-Field | 2025-10 | DiT for one-image scene NVS | ICLR 2026 submission; weights not confirmed | scenes only | 2510.20385 |
+| Aligning misaligned benchmarks for single-view NVS | 2026-10 | says one-image NVS scores are not comparable across papers | abstract only | read before trusting NVS tables | 2610.38349 |
+| AmodalCG | 2026-03 | amodal completion with GPT-4o; reports MP3D-A | arXiv; repo a stub | paid API | 2603.28333 |
+| ReMAC, Multi-Agent amodal | 2025 | amodal completion by paid VLM agents; no mIoU | arXiv | paid API | 2512.20936, 2509.17757 |
+| Amodal SAM, SDAmodal | 2023-26 | amodal masks only, no image | arXiv | masks only | 2604.20748, 2312.17247 |
+| OWAAC | 2024-11 | open-world amodal completion, worse than pix2gestalt | arXiv | weaker | 2411.13019 |
 
 ## Physics: engines, learned physics, fitting through an engine
 
