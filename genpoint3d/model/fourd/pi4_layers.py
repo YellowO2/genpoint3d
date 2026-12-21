@@ -262,10 +262,10 @@ def train(args):
             back, real, depth, turn, move = np.mean(recent, 0); recent = []
             print(f"step {step} loss back {back:.3f} real {real:.3f} depth {depth:.4f} turn {np.degrees(turn):.2f} deg move {move:.4f} ({torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
         if step % args.every == 0:
+            torch.save(model.state_dict(), args.out / "saving.pt"); (args.out / "saving.pt").replace(args.out / "pi4_extended.pt")
             print(shown(f"step {step} train", measured(model, clips[:len(val)])), flush=True)
             print(shown(f"step {step} val", measured(model, val)), flush=True)
             print(shown(f"step {step} kept", measured(model, kept)), flush=True)
-            torch.save(model.state_dict(), args.out / "pi4_extended.pt")
 
 
 def predicted(args):
