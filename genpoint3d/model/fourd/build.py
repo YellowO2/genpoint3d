@@ -14,6 +14,7 @@ from scipy.spatial.distance import pdist
 from skimage.measure import marching_cubes
 import trimesh
 import torch.nn as nn
+import torch.nn.functional as F
 
 from genpoint3d.data.clips import load, split
 from genpoint3d.evaluate.shape.hull import hull
@@ -28,6 +29,7 @@ BOXES = Path.home() / "scratch" / "cache" / "build_boxes.npz"
 BOX_MARGIN = 2.0
 GRID, TOKENS = 64, 16
 TIME, STEPS = 64, 25
+POS_WEIGHT = 5.0
 FIELDS = Path.home() / "scratch" / "cache" / "gso_fields64"
 RENDERED = Path.home() / "scratch" / "cache" / "build_objects"
 EVIDENCE = 10
@@ -231,9 +233,10 @@ def look(clip, b, frames):
 
 
 class Build(nn.Module):
-    def __init__(self, flow=False, width=256, layers=6, heads=8):
+    def __init__(self, flow=False, filled=False, width=256, layers=6, heads=8):
         super().__init__()
         self.flow = flow
+        self.filled = filled
         self.stem = nn.Sequential(nn.Conv3d(len(GEOMETRY) + flow, 32, 3, padding=1), nn.GELU())
         self.down_half = nn.Sequential(nn.Conv3d(32, 64, 2, stride=2), nn.GELU(), nn.Conv3d(64, 64, 3, padding=1), nn.GELU())
         self.down_quarter = nn.Conv3d(64, width, 2, stride=2)
@@ -311,12 +314,16 @@ def losses(model, chosen, targets):
             velocity = model(evidence, (1 - t[:, None, None, None]) * wanted + t[:, None, None, None] * noise, t)
             return (velocity.float() - (noise - wanted)).pow(2).mean(), wanted
         made = model(evidence)
+    if model.filled:
+        return F.binary_cross_entropy_with_logits(made.float(), (wanted < 0).float(), pos_weight=torch.tensor(POS_WEIGHT, device="cuda")), wanted
     return (made.float() - wanted).abs().mean(), wanted
 
 
 @torch.no_grad()
 def shaped(model, evidence, steps=STEPS):
     with torch.autocast("cuda", dtype=torch.bfloat16):
+        if model.filled:
+            return -torch.tanh(model(evidence).float() / 2)
         if not model.flow:
             return model(evidence).float()
         x = torch.randn(len(evidence), GRID, GRID, GRID, device="cuda")
@@ -397,7 +404,7 @@ def train(args):
     val = taught if args.train else objects(held_out, have, args.boxes)
     taught += rendered(args.rendered, {a for c in held_out for a in c.assets})
     targets = Targets(args.boxes, taught + val)
-    model = Build(flow=args.flow).cuda()
+    model = Build(flow=args.flow, filled=args.filled).cuda()
     if args.init:
         model.load_state_dict(torch.load(args.init, weights_only=False)["model"])
     optimiser = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
@@ -428,13 +435,13 @@ def train(args):
             score_now = result[max(args.val_frames)][0]
             if score_now > best:
                 best = score_now
-                torch.save({"model": model.state_dict(), "step": step, "boxes": args.boxes, "flow": args.flow}, args.out / "build_best.pt")
+                torch.save({"model": model.state_dict(), "step": step, "boxes": args.boxes, "flow": args.flow, "filled": args.filled}, args.out / "build_best.pt")
 
 
 @torch.no_grad()
 def make(args):
     saved = torch.load(args.weights, weights_only=False)
-    model = Build(flow=saved["flow"]).cuda().eval()
+    model = Build(flow=saved["flow"], filled=saved["filled"]).cuda().eval()
     model.load_state_dict(saved["model"])
     clips = [Clip(n, args.data) for n in args.train] if args.train else val_clips(args.data)
     built = objects(clips, made_keys(saved["boxes"]), saved["boxes"])
@@ -614,6 +621,7 @@ def main():
     p.add_argument("--sample-steps", type=int, default=STEPS, help="make: the denoiser's steps")
     p.add_argument("--rendered", type=int, default=0, help="train: also this many objects rendered from meshes (GSO and Objaverse-LVIS, build_objects), the Kubric val assets left out")
     p.add_argument("--flow", action="store_true", help="train: build as a denoiser of the field (flow matching) in place of a regression")
+    p.add_argument("--filled", action="store_true", help="train: build regresses filled or empty per cell (weighted cross-entropy), as the build before the distance field")
     p.add_argument("--init", type=Path, help="train: start from these weights; new parts start at zero")
     p.add_argument("--frames", type=int, default=24, help="make and score: the first frames each object is seen in")
     p.add_argument("--boxes", choices=tuple(FOLDERS), default="first_sight", help="train: each cube's box, the asset's true tight box (a stand-in) or set from the points seen at first sight")
