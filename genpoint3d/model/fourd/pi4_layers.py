@@ -11,13 +11,45 @@ from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file
 from genpoint3d.model.fourd.build import Clip, COLOURED, placed
 from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI
-from genpoint3d.model.fourd.layered import LAYERS, frame_pixels, rays, true_crossings
 
+LAYERS = 5
 SIZE = 384
 BEHIND = LAYERS - 1
 STEP = 0.1
 SPEC = importlib.util.spec_from_file_location("pi4_layers_blocks", Path.home() / "src/Pi4/pi4/models/layers.py")
 BLOCKS = importlib.util.module_from_spec(SPEC); SPEC.loader.exec_module(BLOCKS)
+
+
+def frame_pixels(c, f, size=SIZE):
+    H, W = np.asarray(c.depth[f]).shape
+    v, u = np.mgrid[0:size, 0:size]
+    return (u + 0.5) * W / size, (v + 0.5) * H / size
+
+
+def rays(c, f, x, y):
+    K = c.K[f]
+    return np.stack([(x - K[0, 2]) / K[0, 0], (y - K[1, 2]) / K[1, 1], np.ones_like(x)], -1)
+
+
+def true_crossings(c, bodies, f, directions):
+    import open3d as o3d
+    scene = o3d.t.geometry.RaycastingScene()
+    for b in bodies:
+        local_v, faces = placed(np.load(COLOURED / f"{c.assets[b]}.npz"), c, b)
+        cam_v = (np.c_[local_v, np.ones(len(local_v))] @ c.in_cam[b, f].T)[:, :3]
+        scene.add_triangles(o3d.core.Tensor(cam_v.astype(np.float32)), o3d.core.Tensor(faces.astype(np.uint32)))
+    flat = directions.reshape(-1, 3)
+    hits = scene.list_intersections(o3d.core.Tensor(np.c_[np.zeros_like(flat), flat].astype(np.float32)))
+    ray, t = hits["ray_ids"].numpy(), hits["t_hit"].numpy()
+    order = np.lexsort((t, ray)); ray, t = ray[order], t[order]
+    keep = np.r_[True, (ray[1:] != ray[:-1]) | (np.diff(t) > 1e-4)]
+    ray, t = ray[keep], t[keep]
+    rank = np.arange(len(ray)) - np.searchsorted(ray, ray)
+    z = np.zeros((len(flat), LAYERS), np.float32)
+    first = rank < LAYERS
+    z[ray[first], rank[first]] = t[first]
+    shape = directions.shape[:-1]
+    return z.reshape(*shape, LAYERS), np.minimum(np.bincount(ray, minlength=len(flat)), LAYERS).reshape(shape)
 
 
 def folder_of(name):

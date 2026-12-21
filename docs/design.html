@@ -39,7 +39,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <main>
 <h1>The design</h1>
 <figure id="proposed">
-<svg viewBox="0 0 2300 2380" role="img" aria-label="The design: Pi4 sees the video; the finder gives object masks; every frame each object is matched, corrected and predicted; out: object poses and point tracks">
+<svg viewBox="0 0 2300 1760" role="img" aria-label="The design: Pi4 sees the video; the finder gives object masks; every frame each object is matched, corrected and predicted; out: object poses and point tracks">
 <defs>
 <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
 <linearGradient id="ray" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f06fa8"/><stop offset=".5" stop-color="#c9b6e8"/><stop offset="1" stop-color="#3f7fd0"/></linearGradient>
@@ -237,54 +237,6 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="250" y="590" text-anchor="middle" fill="#e6194b" style="font-size:13px;font-weight:700">once per frame,</text>
 <text x="250" y="606" text-anchor="middle" fill="#e6194b" style="font-size:13px;font-weight:700">kept</text>
 
-<path d="M1110 830 V848 H1150 V1098" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4"/>
-<g transform="translate(400 1100)">
-<rect x="0" y="0" width="1110" height="560" rx="12" fill="none" stroke="#e6194b" stroke-width="1.6" stroke-dasharray="7 5"/>
-<text x="20" y="34" class="t">build, inside</text><text x="130" y="34" class="s">one object, each frame; purple: LaRI's, yellow: ours, grey: LaRI's, dropped</text>
-<rect x="30" y="70" width="70" height="70" fill="#000" stroke="currentColor"/><ellipse cx="65" cy="108" rx="16" ry="11" fill="#e0954a"/><text x="65" y="156" text-anchor="middle" class="s">crop, 3.5× object</text>
-<defs><linearGradient id="dg" x1="0" x2="1"><stop offset="0" stop-color="#eee"/><stop offset="1" stop-color="#333"/></linearGradient></defs>
-<rect x="30" y="185" width="70" height="70" fill="#000" stroke="currentColor"/><ellipse cx="65" cy="223" rx="16" ry="11" fill="url(#dg)"/><text x="65" y="271" text-anchor="middle" class="s">our depth</text>
-<rect x="30" y="290" width="70" height="70" fill="#000" stroke="currentColor"/><ellipse cx="65" cy="328" rx="16" ry="11" fill="#fff"/><text x="65" y="376" text-anchor="middle" class="s">mask</text>
-<path class="a" d="M100 105 H168" marker-end="url(#ar)"/>
-<rect x="170" y="80" width="90" height="50" rx="6" fill="var(--box)" stroke="#8e44ad" stroke-width="2"/><text x="215" y="102" text-anchor="middle" style="font-size:13px;font-weight:700">patches</text><text x="215" y="119" text-anchor="middle" class="s">14×14 px</text>
-<path class="a" d="M100 220 H140 V250 M100 325 H140 V250 H168" marker-end="url(#ar)"/>
-<rect class="h" x="170" y="225" width="90" height="50" rx="6"/><text x="215" y="247" text-anchor="middle" class="ht" style="font-size:13px;font-weight:700">new conv</text><text x="215" y="264" text-anchor="middle" class="ht" style="font-size:12px">starts at 0</text>
-<path class="a" d="M215 225 V168" marker-end="url(#ar)"/><circle cx="215" cy="155" r="11" fill="var(--bg)" stroke="currentColor" stroke-width="1.4"/><path d="M209 155 h12 M215 149 v12" stroke="currentColor" stroke-width="1.6"/>
-<path class="a" d="M215 130 V142"/><path class="a" d="M226 155 H298" marker-end="url(#ar)"/>
-<rect x="300" y="70" width="150" height="80" rx="6" fill="var(--box)" stroke="#8e44ad" stroke-width="2"/><text x="375" y="98" text-anchor="middle" style="font-size:13px;font-weight:700">ViT-L blocks 1-12</text>
-<rect x="352" y="112" width="14" height="11" rx="2" fill="#8e44ad"/><path d="M355 112 v-4 a4 4 0 0 1 8 0 v4" fill="none" stroke="#8e44ad" stroke-width="1.6"/><text x="372" y="122" class="s">frozen</text>
-<rect x="300" y="165" width="150" height="80" rx="6" fill="var(--box)" stroke="#8e44ad" stroke-width="2"/><text x="375" y="193" text-anchor="middle" style="font-size:13px;font-weight:700">ViT-L blocks 13-24</text>
-<rect class="tag" x="346" y="208" width="58" height="20" rx="10"/><text x="375" y="222" text-anchor="middle" class="tagt">trained</text>
-<path class="a" d="M375 150 V163" marker-end="url(#ar)"/>
-<text x="375" y="268" text-anchor="middle" class="s">the eye: DINOv2, from MoGe,</text><text x="375" y="284" text-anchor="middle" class="s">then LaRI's 16K objects</text>
-<path class="a" d="M450 205 H488" marker-end="url(#ar)"/>
-<path d="M490 175 L590 120 V290 L490 235Z" fill="var(--box)" stroke="#8e44ad" stroke-width="2"/><text x="540" y="198" text-anchor="middle" style="font-size:13px;font-weight:700">head</text><text x="540" y="215" text-anchor="middle" class="s">up to 512²</text>
-<rect class="tag" x="511" y="300" width="58" height="20" rx="10"/><text x="540" y="314" text-anchor="middle" class="tagt">trained</text>
-<path class="a" d="M590 205 H628" marker-end="url(#ar)"/>
-<g fill="var(--box)" stroke="#8e44ad" stroke-width="1.6"><rect x="662" y="110" width="80" height="80"/><rect x="654" y="118" width="80" height="80"/><rect x="646" y="126" width="80" height="80"/><rect x="638" y="134" width="80" height="80"/><rect x="630" y="142" width="80" height="80"/></g>
-<text x="670" y="190" text-anchor="middle" style="font-size:13px;font-weight:700">5 layers</text>
-<text x="670" y="244" text-anchor="middle" class="s">each pixel: up to 5</text><text x="670" y="260" text-anchor="middle" class="s">surfaces on its ray</text>
-<path class="a" d="M745 160 H780"/>
-<text x="790" y="120" style="font-size:13px;font-weight:700">per layer, 3 numbers:</text>
-<text x="790" y="148" style="font-size:13px">depth</text><text x="900" y="148" class="s">kept, in metres</text>
-<text x="790" y="174" style="font-size:13px">x → real?</text><text x="900" y="174" class="s">reused: is this surface there</text>
-<text x="790" y="200" style="font-size:13px" fill="var(--soft)" text-decoration="line-through">y</text><text x="900" y="200" class="s">unused (the camera gives the ray)</text>
-<rect x="790" y="240" width="300" height="104" rx="6" fill="none" stroke="var(--soft)" stroke-dasharray="5 4"/>
-<text x="805" y="264" style="font-size:13px;font-weight:700" fill="var(--soft)">dropped from LaRI</text>
-<text x="805" y="288" class="s">ray-stop ViT-L: said 1 layer on our crops</text>
-<text x="805" y="310" class="s">scale-free loss: our depth gives the scale</text>
-<text x="805" y="332" class="s">its 560 px lens guess: our camera's rays</text>
-<path d="M20 395 H1090" stroke="var(--line)" stroke-width="1"/>
-<text x="20" y="425" class="t">then, ours (as build now)</text>
-<path d="M60 490 q30 -50 60 0 q-30 30 -60 0z" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M30 478 H170" stroke="#8e44ad" stroke-width="1.2" stroke-dasharray="3 2"/>
-<path d="M63 478 H80 M101 478 H117" stroke="#e0954a" stroke-width="5"/><circle cx="63" cy="478" r="3" fill="#5b8fd6"/><circle cx="80" cy="478" r="3" fill="#e0954a"/><circle cx="101" cy="478" r="3" fill="#e0954a"/><circle cx="117" cy="478" r="3" fill="#e0954a"/>
-<text x="100" y="528" text-anchor="middle" class="s">in, out, in, out: inside</text>
-<path class="a" d="M180 480 H245" marker-end="url(#ar)"/><text x="212" y="470" text-anchor="middle" class="s">8 frames vote</text>
-<path d="M255 450 h60 v60 h-60Z M255 450 l21 -21 h60 l-21 21 M315 450 l21 -21 v60 l-21 21" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M263 502 Q273 462 285 460 Q305 462 309 496 Q303 506 263 502Z" fill="#e0954a" opacity="0.8"/><text x="285" y="528" text-anchor="middle" class="s">64³ cells</text>
-<path class="a" d="M345 480 H420" marker-end="url(#ar)"/><text x="382" y="470" text-anchor="middle" class="s">+ 256³ seen side</text>
-<polygon points="430,492 442,464 464,456 488,462 500,486 482,504 452,506" fill="light-dark(#cfd6dc,#3a444e)" stroke="currentColor" stroke-width="1.2"/><text x="465" y="528" text-anchor="middle" class="s">closed mesh</text>
-<text x="560" y="462" style="font-size:13px;font-weight:700">trained on</text><text x="560" y="482" class="s">true layers, ray cast from the true meshes; error: depth (log) where a surface is,</text><text x="560" y="500" class="s">real-or-not everywhere the object is seen. Perfect layers here: median 0.011 vs 0.023 now</text>
-</g>
 <path d="M1330 430 H1430 V60 H1520" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4"/>
 <g transform="translate(1520 0)">
 <rect x="0" y="20" width="770" height="1040" rx="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4"/>
@@ -367,7 +319,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="36" y="1010">on the true motion of 5,037 MOVi clips (12 fps), 10 steps at a time: each object seen up to</text>
 <text x="36" y="1028">a random step, then played on its own outputs; the poses shaken a little (as correct's errors)</text>
 </g>
-<g transform="translate(20 1720)">
+<g transform="translate(20 1100)">
 <rect x="0" y="0" width="2260" height="640" rx="14" fill="none" stroke="#e6194b" stroke-width="1.8" stroke-dasharray="8 5"/>
 <text x="24" y="40" class="t" style="font-size:20px">proposed: one network</text>
 <text x="290" y="40" class="s">yellow: new · white: Pi4's, kept (frozen at first) · grey: dropped · below the line: outside the network, no learning</text>
