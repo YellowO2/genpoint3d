@@ -55,23 +55,56 @@ def true_crossings(c, b, f, directions):
     return z.reshape(SIDE, SIDE, LAYERS), np.minimum(np.bincount(ray, minlength=len(flat)), LAYERS).reshape(SIDE, SIDE)
 
 
-def made_items(args):
-    args.out.mkdir(parents=True, exist_ok=True)
-    clips = {}
-    for crop in sorted(args.crops.glob("*.npy")):
-        if args.clips and crop.stem.split("_")[0] not in args.clips:
+def crops(c, b, per_body, margin):
+    frames = prefix(c, b, 24)
+    H, W = c.rgb.shape[1:3]
+    for f in [frames[i] for i in np.unique(np.linspace(0, len(frames) - 1, per_body).round().astype(int))]:
+        m = np.array(Image.fromarray((c.inner[f] == b + 1).astype(np.uint8)).resize((W, H), Image.NEAREST)).astype(bool)
+        if m.sum() < 16:
             continue
-        clip_name, b, f = crop.stem.split("_"); b, f = int(b), int(f)
-        c = clips.setdefault(clip_name, Clip(clip_name, args.data))
-        top, left, side = np.load(crop)
-        x, y = crop_pixels(top, left, side)
-        seen, depth = visible(c, b, f, x, y)
-        z, count = true_crossings(c, b, f, rays(c, f, x, y))
-        seen &= count > 0
-        scale = np.median(depth[seen])
-        np.savez_compressed(args.out / f"{crop.stem}.npz", rgb=np.asarray(Image.open(crop.with_suffix(".png")).convert("RGB")), depth=np.where(seen, depth / scale, 0).astype(np.float16),
-                            seen=seen, z=(z / scale).astype(np.float16), count=count.astype(np.uint8), scale=scale, width=side / c.K[f][0, 0])
-        print(crop.stem, int(seen.sum()), "seen pixels", flush=True)
+        ys, xs = np.nonzero(m)
+        side = int(max(np.ptp(ys), np.ptp(xs)) * margin) + 4
+        top, left = (ys.min() + ys.max()) // 2 - side // 2, (xs.min() + xs.max()) // 2 - side // 2
+        pad = np.zeros((H + 2 * side, W + 2 * side, 3), np.uint8); pad[side:side + H, side:side + W] = np.where(m[..., None], np.asarray(c.rgb[f]), 0)
+        yield f, np.asarray(Image.fromarray(pad[top + side: top + 2 * side, left + side: left + 2 * side]).resize((SIDE, SIDE), Image.BILINEAR)), (top, left, side)
+
+
+def clip_items(job):
+    clip_name, bodies, data, out, per_body, margin = job
+    c = Clip(clip_name, data)
+    for b in bodies:
+        for f, rgb, box in crops(c, b, per_body, margin):
+            x, y = crop_pixels(*box)
+            seen, depth = visible(c, b, f, x, y)
+            z, count = true_crossings(c, b, f, rays(c, f, x, y))
+            seen &= count > 0
+            if seen.sum() < 16:
+                continue
+            scale = np.median(depth[seen])
+            np.savez_compressed(out / f"{clip_name}_{b}_{f:03d}.npz", rgb=rgb, depth=np.where(seen, depth / scale, 0).astype(np.float16), seen=seen,
+                                z=(z / scale).astype(np.float16), count=count.astype(np.uint8), scale=scale, width=box[2] / c.K[f][0, 0], box=np.array(box))
+    return clip_name
+
+
+def made_items(args):
+    from multiprocessing import get_context
+    from genpoint3d.model.fourd.build import val_clips, movi_clips
+    args.out.mkdir(parents=True, exist_ok=True)
+    held_out = val_clips(args.data)
+    if args.split == "val":
+        pairs = objects(held_out, made_keys("true"), "true")
+    else:
+        pairs = objects([Clip(n, args.data) for n in movi_clips()], made_keys("true"), "true", {a for c in held_out for a in c.assets})
+    if args.clips:
+        pairs = [(c, b) for c, b in pairs if c.name in args.clips]
+    bodies = {}
+    for c, b in pairs:
+        bodies.setdefault(c.name, []).append(b)
+    jobs = [(name, bs, args.data, args.out, args.per_body, args.margin) for name, bs in bodies.items()]
+    print(len(pairs), "bodies in", len(jobs), "clips", flush=True)
+    with get_context("spawn").Pool(args.workers) as pool:
+        for i, name in enumerate(pool.imap_unordered(clip_items, jobs)):
+            print(i + 1, "of", len(jobs), name, flush=True)
 
 
 class Given(nn.Module):
@@ -124,13 +157,12 @@ def losses(model, b):
 
 def train(args):
     names = sorted(args.items.glob("*.npz"))
-    items = [dict(np.load(p)) for p in names]
     model = Layered().cuda()
     trained = [p for n, p in model.named_parameters() if not any(n.startswith(f"lari.backbone.blocks.{i}.") for i in range(args.frozen_blocks))]
     optimiser = torch.optim.AdamW(trained, lr=args.lr)
     rng = np.random.default_rng(0)
     for step in range(1, args.steps + 1):
-        depth_error, valid_error = losses(model, batch([items[i] for i in rng.choice(len(items), args.batch)]))
+        depth_error, valid_error = losses(model, batch([np.load(names[i]) for i in rng.choice(len(names), args.batch)]))
         optimiser.zero_grad(); (depth_error + valid_error).backward(); optimiser.step()
         if step % args.every == 0 or step == 1:
             print(f"step {step} depth error (object widths) {depth_error.item():.4f} valid error {valid_error.item():.4f} ({torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
@@ -167,7 +199,7 @@ def fused_shapes(args):
         inside, covered = np.zeros(CELLS ** 3), np.zeros(CELLS ** 3)
         for p in sorted(args.layers.glob(f"{n}_*.npz")):
             f = int(p.stem.rsplit("_", 1)[1])
-            x, y = crop_pixels(*np.load(args.crops / f"{p.stem}.npy"))
+            x, y = crop_pixels(*np.load(args.items / p.name)["box"])
             seen, _ = visible(c, b, f, x, y)
             layers = np.load(p)
             directions = rays(c, f, x, y)
@@ -203,12 +235,13 @@ def true_layers(args):
 def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="command", required=True)
-    m = sub.add_parser("items"); m.add_argument("--data", required=True); m.add_argument("--crops", type=Path, required=True); m.add_argument("--clips", nargs="*"); m.add_argument("--out", type=Path, required=True)
+    m = sub.add_parser("items"); m.add_argument("--data", required=True); m.add_argument("--split", choices=["train", "val"], required=True); m.add_argument("--clips", nargs="*")
+    m.add_argument("--per-body", type=int, default=8); m.add_argument("--margin", type=float, default=3.5); m.add_argument("--workers", type=int, default=6); m.add_argument("--out", type=Path, required=True)
     t = sub.add_parser("train"); t.add_argument("--items", type=Path, required=True); t.add_argument("--steps", type=int, default=2000); t.add_argument("--batch", type=int, default=2)
     t.add_argument("--lr", type=float, default=3e-5); t.add_argument("--frozen-blocks", type=int, default=12); t.add_argument("--every", type=int, default=100); t.add_argument("--out", type=Path, required=True)
     r = sub.add_parser("predict"); r.add_argument("--items", type=Path, required=True); r.add_argument("--weights", type=Path, required=True); r.add_argument("--out", type=Path, required=True)
     u = sub.add_parser("true"); u.add_argument("--items", type=Path, required=True); u.add_argument("--out", type=Path, required=True)
-    s = sub.add_parser("fuse"); s.add_argument("--data", required=True); s.add_argument("--crops", type=Path, required=True); s.add_argument("--layers", type=Path, required=True); s.add_argument("--out", type=Path, required=True)
+    s = sub.add_parser("fuse"); s.add_argument("--data", required=True); s.add_argument("--items", type=Path, required=True); s.add_argument("--layers", type=Path, required=True); s.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     {"items": made_items, "train": train, "predict": predicted, "true": true_layers, "fuse": fused_shapes}[args.command](args)
 
