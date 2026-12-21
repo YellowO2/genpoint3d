@@ -61,6 +61,11 @@ def body_size(c, b):
     return np.linalg.norm(vertices.max(0) - vertices.min(0))
 
 
+def saved_targets(out, zs, counts, sizes):
+    frames = {f"z{f}": z.astype(np.float16) for f, z in enumerate(zs)} | {f"count{f}": count.astype(np.uint8) for f, count in enumerate(counts)}
+    np.savez_compressed(out, sizes=np.asarray(sizes, np.float32), **frames)
+
+
 def made_targets(job):
     name, data = job
     out = folder_of(name) / f"{name}.layers384.npz"
@@ -69,7 +74,7 @@ def made_targets(job):
     c = Clip(name, data)
     bodies = range(len(c.assets))
     zs, counts = zip(*[true_crossings(c, bodies, f, rays(c, f, *frame_pixels(c, f, SIZE))) for f in range(len(c.K))])
-    np.savez(out, z=np.stack(zs).astype(np.float16), count=np.stack(counts).astype(np.uint8), sizes=np.array([body_size(c, b) for b in bodies], np.float32))
+    saved_targets(out, zs, counts, [body_size(c, b) for b in bodies])
     print(name, flush=True)
     return name
 
@@ -100,8 +105,9 @@ class Frames:
         saved = np.load(self.folder / f"{self.name}.layers384.npz")
         unit = np.r_[np.nan, saved["sizes"]][np.load(self.folder / f"{self.name}.labels384.npy", mmap_mode="r")[ts]].astype(np.float32)
         tokens = np.load(self.folder / f"{self.name}.pi4geometry384.npy", mmap_mode="r")[ts]
-        return (torch.from_numpy(np.ascontiguousarray(tokens)).cuda(), torch.from_numpy(saved["z"][ts].astype(np.float32)).cuda(),
-                torch.from_numpy(saved["count"][ts]).cuda().long(), torch.from_numpy(unit).cuda())
+        z, count = np.stack([saved[f"z{t}"] for t in ts]), np.stack([saved[f"count{t}"] for t in ts])
+        return (torch.from_numpy(np.ascontiguousarray(tokens)).cuda(), torch.from_numpy(z.astype(np.float32)).cuda(),
+                torch.from_numpy(count).cuda().long(), torch.from_numpy(unit).cuda())
 
 
 def compared(model, frames, ts):

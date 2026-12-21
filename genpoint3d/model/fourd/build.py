@@ -585,7 +585,7 @@ def scored(args):
             frames = prefix(c, b, args.frames)
             nearest = taught[int(np.argmax(library @ look_of(c, b, frames)))] if args.baselines else None
             jobs.append((c.name, b, frames, decoded, nearest and nearest[0].assets[nearest[1]]))
-    with get_context("spawn").Pool(SCORE_WORKERS, initializer=scoring_clips, initargs=(args.data,)) as pool:
+    with get_context("spawn").Pool(args.workers, initializer=scoring_clips, initargs=(args.data,)) as pool:
         rows = pool.map(scored_one, jobs)
     print(sum(r is None for r in rows), "bodies left out: under", MIN_SEEN, "seen points once the masks shrink by one label cell", flush=True)
     jobs, rows = zip(*[(job, row) for job, row in zip(jobs, rows) if row is not None])
@@ -623,6 +623,7 @@ def main():
     p.add_argument("--flow", action="store_true", help="train: build as a denoiser of the field (flow matching) in place of a regression")
     p.add_argument("--filled", action="store_true", help="train: build regresses filled or empty per cell (weighted cross-entropy), as the build before the distance field")
     p.add_argument("--init", type=Path, help="train: start from these weights; new parts start at zero")
+    p.add_argument("--workers", type=int, default=SCORE_WORKERS, help="score: processes, about 2.6 GB of memory each")
     p.add_argument("--frames", type=int, default=24, help="make and score: the first frames each object is seen in")
     p.add_argument("--boxes", choices=tuple(FOLDERS), default="first_sight", help="train: each cube's box, the asset's true tight box (a stand-in) or set from the points seen at first sight")
     args = p.parse_args()

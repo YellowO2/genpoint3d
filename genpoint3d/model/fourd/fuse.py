@@ -1,5 +1,6 @@
 # box: fuse (each object's surfaces behind each pixel, placed by its poses, voted into its own cells)
 import argparse
+import multiprocessing
 from pathlib import Path
 import numpy as np
 from genpoint3d.model.fourd.build import Clip, Targets, objects, made_keys, prefix, depth_field, skinned, FINE
@@ -23,17 +24,16 @@ def segments(z, count):
     return [(near[ok], far[ok], ok) for near, far, ok in pairs]
 
 
-def fused_shapes(args):
-    (args.out / "decoded").mkdir(parents=True, exist_ok=True)
-    clips = {}
-    for n in sorted({p.stem.rsplit("_", 1)[0] for p in args.layers.glob("*.npz")}):
-        clip_name, b = n.rsplit("_", 1); b = int(b)
-        c = clips.setdefault(clip_name, Clip(clip_name, args.data))
+def fused_clip(job):
+    clip_name, bodies, data, layers_dir, out = job
+    c = Clip(clip_name, data)
+    for b in bodies:
+        n = f"{clip_name}_{b}"
         box = Targets("true", objects([c], made_keys("true"), "true")).box(c, b)
         centre, rotation, scale = box
         local_cells = (CENTRES / scale @ rotation.T + centre) * c.scales[b] @ c.turns[b].T
         inside, covered = np.zeros(CELLS ** 3), np.zeros(CELLS ** 3)
-        for p in sorted(args.layers.glob(f"{n}_*.npz")):
+        for p in sorted(layers_dir.glob(f"{n}_*.npz")):
             f = int(p.stem.rsplit("_", 1)[1])
             x, y = frame_pixels(c, f)
             seen, _ = visible(c, b, f, x, y)
@@ -57,13 +57,23 @@ def fused_shapes(args):
             projected[on] = mine[pv[on] * mine.shape[0] // H, pu[on] * mine.shape[1] // W]
             inside += hit; covered += projected | hit
         filled = (inside / np.maximum(covered, 1)).reshape((CELLS,) * 3).astype(np.float32)
-        np.savez(args.out / "decoded" / f"{n}.npz", **skinned(filled, *depth_field(c, b, prefix(c, b, 24), box, FINE), box))
+        np.savez(out / "decoded" / f"{n}.npz", **skinned(filled, *depth_field(c, b, prefix(c, b, 24), box, FINE), box))
         print(n, "inside cells", int((filled > 0.5).sum()), flush=True)
 
 
+
+def fused_shapes(args):
+    (args.out / "decoded").mkdir(parents=True, exist_ok=True)
+    bodies = {}
+    for n in sorted({p.stem.rsplit("_", 1)[0] for p in args.layers.glob("*.npz")}):
+        clip_name, b = n.rsplit("_", 1)
+        bodies.setdefault(clip_name, []).append(int(b))
+    with multiprocessing.Pool(args.workers) as pool:
+        list(pool.imap_unordered(fused_clip, [(name, bs, args.data, args.layers, args.out) for name, bs in bodies.items()]))
+
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--data", required=True); p.add_argument("--layers", type=Path, required=True); p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--data", required=True); p.add_argument("--layers", type=Path, required=True); p.add_argument("--out", type=Path, required=True); p.add_argument("--workers", type=int, default=3)
     fused_shapes(p.parse_args())
 
 
