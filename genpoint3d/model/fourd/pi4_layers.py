@@ -1,0 +1,179 @@
+# box: Pi4 extended, the layers head (every surface behind each pixel, each real or not)
+import argparse
+import importlib.util
+import multiprocessing
+from pathlib import Path
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from huggingface_hub import hf_hub_download
+from safetensors.torch import load_file
+from genpoint3d.model.fourd.build import Clip, COLOURED, placed
+from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI
+from genpoint3d.model.fourd.layered import LAYERS, frame_pixels, rays, true_crossings
+
+SIZE = 384
+BEHIND = LAYERS - 1
+STEP = 0.1
+SPEC = importlib.util.spec_from_file_location("pi4_layers_blocks", Path.home() / "src/Pi4/pi4/models/layers.py")
+BLOCKS = importlib.util.module_from_spec(SPEC); SPEC.loader.exec_module(BLOCKS)
+
+
+def folder_of(name):
+    return MOVI if name.startswith("f") else KUBRIC_VAL
+
+
+def body_size(c, b):
+    vertices, _ = placed(np.load(COLOURED / f"{c.assets[b]}.npz"), c, b)
+    return np.linalg.norm(vertices.max(0) - vertices.min(0))
+
+
+def made_targets(job):
+    name, data = job
+    out = folder_of(name) / f"{name}.layers384.npz"
+    if out.exists():
+        return name
+    c = Clip(name, data)
+    bodies = range(len(c.assets))
+    zs, counts = zip(*[true_crossings(c, bodies, f, rays(c, f, *frame_pixels(c, f, SIZE))) for f in range(len(c.K))])
+    np.savez(out, z=np.stack(zs).astype(np.float16), count=np.stack(counts).astype(np.uint8), sizes=np.array([body_size(c, b) for b in bodies], np.float32))
+    print(name, flush=True)
+    return name
+
+
+class LayersHead(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.points = BLOCKS.ConvPyramid((512, 256, 128, 64, 32), 3)
+        weights = load_file(hf_hub_download("yyfz233/Pi4", "model.safetensors"))
+        self.points.load_state_dict({k.removeprefix("point_head.points."): v for k, v in weights.items() if k.startswith("point_head.points.")})
+        self.points.output = nn.Conv2d(32, 2 * BEHIND, 1)
+        nn.init.zeros_(self.points.output.weight); nn.init.zeros_(self.points.output.bias)
+
+    def forward(self, tokens, seen):
+        T = tokens.shape[0]
+        made, _ = self.points(BLOCKS.feature_pyramid(tokens.reshape(T, -1, tokens.shape[-1]).float(), SIZE, SIZE, 5))
+        made = made.permute(0, 2, 3, 1)
+        depth = seen[..., None] * (1 + STEP * made[..., :BEHIND].clamp(max=5).exp().cumsum(-1))
+        return depth, made[..., BEHIND:]
+
+
+class Frames:
+    def __init__(self, name):
+        folder = folder_of(name)
+        self.name = name
+        self.tokens = np.load(folder / f"{name}.pi4geometry384.npy", mmap_mode="r")
+        saved = np.load(folder / f"{name}.layers384.npz")
+        self.z, self.count = saved["z"], saved["count"]
+        labels = np.load(folder / f"{name}.labels384.npy")
+        self.unit = np.r_[np.nan, saved["sizes"]][labels].astype(np.float32)
+
+    def batch(self, ts):
+        return (torch.from_numpy(np.ascontiguousarray(self.tokens[ts])).cuda(), torch.from_numpy(self.z[ts].astype(np.float32)).cuda(),
+                torch.from_numpy(self.count[ts]).cuda().long(), torch.from_numpy(self.unit[ts]).cuda())
+
+
+def compared(model, frames, ts):
+    tokens, z, count, unit = frames.batch(ts)
+    depth, logits = model(tokens, z[..., 0])
+    on = (count >= 1) & unit.isfinite()
+    real = torch.arange(1, LAYERS, device=z.device) < count[..., None]
+    error = (depth - z[..., 1:]).abs() / unit.nan_to_num(1)[..., None]
+    return error, logits, real, on
+
+
+def losses(model, frames, ts):
+    error, logits, real, on = compared(model, frames, ts)
+    return error[real & on[..., None]].mean(), F.binary_cross_entropy_with_logits(logits[on], real[on].float())
+
+
+def measured(model, clips):
+    model.eval()
+    errors, buckets, right = [], {"under 20 px": [], "20-60 px": [], "over 60 px": []}, []
+    with torch.no_grad():
+        for frames in clips:
+            for ts in np.array_split(np.arange(len(frames.z)), 3):
+                error, logits, real, on = compared(model, frames, ts)
+                behind = real & on[..., None]
+                errors.append(error[behind].mean().item())
+                right.append(((logits > 0) == real)[on].float().mean().item())
+                labels = torch.from_numpy(np.load(folder_of(frames.name) / f"{frames.name}.labels384.npy")[ts]).cuda()
+                for b in labels.unique()[1:]:
+                    mine = behind & (labels == b)[..., None]
+                    if mine.any():
+                        side = (labels == b).sum((1, 2)).float().sqrt().mean().item()
+                        buckets["under 20 px" if side < 20 else "20-60 px" if side < 60 else "over 60 px"].append(error[mine].mean().item())
+    model.train()
+    return float(np.mean(errors)), float(np.mean(right)), {k: (float(np.mean(v)) if v else float("nan"), len(v)) for k, v in buckets.items()}
+
+
+def shown(tag, scores):
+    error, right, buckets = scores
+    return f"{tag} back error {error:.3f} object sizes, real-or-not right {right:.3f}; by object side " + ", ".join(f"{k} {e:.3f} ({n})" for k, (e, n) in buckets.items())
+
+
+def train(args):
+    clips = [Frames(n) for n in args.clips]
+    val = [Frames(n) for n in args.val]
+    model = LayersHead().cuda()
+    if args.init:
+        model.load_state_dict(torch.load(args.init, map_location="cuda"))
+    optimiser = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
+    schedule = torch.optim.lr_scheduler.OneCycleLR(optimiser, args.lr, total_steps=args.steps, pct_start=0.05)
+    args.out.mkdir(parents=True, exist_ok=True)
+    rng, recent = np.random.default_rng(0), []
+    print(len(clips), "train clips,", len(val), "val clips", flush=True)
+    print(shown("step 0 val", measured(model, val)), flush=True)
+    for step in range(1, args.steps + 1):
+        frames = clips[rng.integers(len(clips))]
+        depth_error, real_error = losses(model, frames, np.sort(rng.choice(len(frames.z), args.frames, replace=False)))
+        optimiser.zero_grad(); (depth_error + real_error).backward(); optimiser.step(); schedule.step()
+        recent.append((depth_error.item(), real_error.item()))
+        if step % args.every == 0:
+            d, r = np.mean(recent, 0); recent = []
+            print(f"step {step} loss back {d:.3f} real {r:.3f} ({torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
+            print(shown(f"step {step} train", measured(model, clips[:len(val)])), flush=True)
+            print(shown(f"step {step} val", measured(model, val)), flush=True)
+            torch.save(model.state_dict(), args.out / "layers_head.pt")
+
+
+def predicted(args):
+    model = LayersHead().cuda().eval()
+    model.load_state_dict(torch.load(args.weights, map_location="cuda"))
+    args.out.mkdir(parents=True, exist_ok=True)
+    wanted = sorted(p.stem for p in args.items.glob("*.npz"))
+    for name in sorted({w.rsplit("_", 2)[0] for w in wanted}):
+        frames = Frames(name)
+        with torch.no_grad():
+            made = []
+            for ts in np.array_split(np.arange(len(frames.z)), 3):
+                tokens, z, _, _ = frames.batch(ts)
+                depth, logits = model(tokens, z[..., 0])
+                behind = (logits > 0).float().cumprod(-1).sum(-1)
+                made.append((torch.cat([z[..., :1], depth], -1), torch.where(z[..., 0] > 0, 1 + behind, 0)))
+            z = torch.cat([m[0] for m in made]).cpu().numpy(); count = torch.cat([m[1] for m in made]).cpu().numpy().astype(np.uint8)
+        for w in (w for w in wanted if w.rsplit("_", 2)[0] == name):
+            f = int(w.rsplit("_", 1)[1])
+            np.savez_compressed(args.out / f"{w}.npz", z=z[f].astype(np.float32), count=count[f])
+        print(name, flush=True)
+
+
+def main():
+    p = argparse.ArgumentParser()
+    sub = p.add_subparsers(dest="command", required=True)
+    m = sub.add_parser("targets"); m.add_argument("--data", required=True); m.add_argument("--clips", nargs="+", required=True); m.add_argument("--workers", type=int, default=4)
+    t = sub.add_parser("train"); t.add_argument("--clips", nargs="+", required=True); t.add_argument("--val", nargs="+", required=True)
+    t.add_argument("--steps", type=int, default=2000); t.add_argument("--lr", type=float, default=1e-4); t.add_argument("--frames", type=int, default=4)
+    t.add_argument("--every", type=int, default=250); t.add_argument("--init", type=Path); t.add_argument("--out", type=Path, required=True)
+    r = sub.add_parser("predict"); r.add_argument("--items", type=Path, required=True); r.add_argument("--weights", type=Path, required=True); r.add_argument("--out", type=Path, required=True)
+    args = p.parse_args()
+    if args.command == "targets":
+        with multiprocessing.Pool(args.workers) as pool:
+            list(pool.imap_unordered(made_targets, [(n, args.data) for n in args.clips]))
+    else:
+        {"train": train, "predict": predicted}[args.command](args)
+
+
+if __name__ == "__main__":
+    main()

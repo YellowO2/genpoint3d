@@ -23,6 +23,12 @@ def crop_pixels(top, left, side):
     return left + (u + 0.5) * side / SIDE, top + (v + 0.5) * side / SIDE
 
 
+def frame_pixels(c, f, size=384):
+    H, W = np.asarray(c.depth[f]).shape
+    v, u = np.mgrid[0:size, 0:size]
+    return (u + 0.5) * W / size, (v + 0.5) * H / size
+
+
 def visible(c, b, f, x, y):
     depth = np.asarray(c.depth[f], np.float64); H, W = depth.shape
     inside = (x >= 0) & (x < W) & (y >= 0) & (y < H)
@@ -36,12 +42,13 @@ def rays(c, f, x, y):
     return np.stack([(x - K[0, 2]) / K[0, 0], (y - K[1, 2]) / K[1, 1], np.ones_like(x)], -1)
 
 
-def true_crossings(c, b, f, directions):
+def true_crossings(c, bodies, f, directions):
     import open3d as o3d
-    local_v, faces = placed(np.load(COLOURED / f"{c.assets[b]}.npz"), c, b)
-    cam_v = (np.c_[local_v, np.ones(len(local_v))] @ c.in_cam[b, f].T)[:, :3]
     scene = o3d.t.geometry.RaycastingScene()
-    scene.add_triangles(o3d.core.Tensor(cam_v.astype(np.float32)), o3d.core.Tensor(faces.astype(np.uint32)))
+    for b in bodies:
+        local_v, faces = placed(np.load(COLOURED / f"{c.assets[b]}.npz"), c, b)
+        cam_v = (np.c_[local_v, np.ones(len(local_v))] @ c.in_cam[b, f].T)[:, :3]
+        scene.add_triangles(o3d.core.Tensor(cam_v.astype(np.float32)), o3d.core.Tensor(faces.astype(np.uint32)))
     flat = directions.reshape(-1, 3)
     hits = scene.list_intersections(o3d.core.Tensor(np.c_[np.zeros_like(flat), flat].astype(np.float32)))
     ray, t = hits["ray_ids"].numpy(), hits["t_hit"].numpy()
@@ -52,7 +59,8 @@ def true_crossings(c, b, f, directions):
     z = np.zeros((len(flat), LAYERS), np.float32)
     first = rank < LAYERS
     z[ray[first], rank[first]] = t[first]
-    return z.reshape(SIDE, SIDE, LAYERS), np.minimum(np.bincount(ray, minlength=len(flat)), LAYERS).reshape(SIDE, SIDE)
+    shape = directions.shape[:-1]
+    return z.reshape(*shape, LAYERS), np.minimum(np.bincount(ray, minlength=len(flat)), LAYERS).reshape(shape)
 
 
 def crops(c, b, per_body, margin):
@@ -76,7 +84,7 @@ def clip_items(job):
         for f, rgb, box in crops(c, b, per_body, margin):
             x, y = crop_pixels(*box)
             seen, depth = visible(c, b, f, x, y)
-            z, count = true_crossings(c, b, f, rays(c, f, x, y))
+            z, count = true_crossings(c, [b], f, rays(c, f, x, y))
             seen &= count > 0
             if seen.sum() < 16:
                 continue
@@ -220,7 +228,7 @@ def fused_shapes(args):
         inside, covered = np.zeros(CELLS ** 3), np.zeros(CELLS ** 3)
         for p in sorted(args.layers.glob(f"{n}_*.npz")):
             f = int(p.stem.rsplit("_", 1)[1])
-            x, y = crop_pixels(*np.load(args.items / p.name)["box"])
+            x, y = crop_pixels(*np.load(args.items / p.name)["box"]) if args.items else frame_pixels(c, f)
             seen, _ = visible(c, b, f, x, y)
             layers = np.load(p)
             directions = rays(c, f, x, y)
@@ -262,7 +270,7 @@ def main():
     t.add_argument("--lr", type=float, default=3e-5); t.add_argument("--frozen-blocks", type=int, default=12); t.add_argument("--every", type=int, default=100); t.add_argument("--val", type=Path, required=True); t.add_argument("--val-every", type=int, default=1000); t.add_argument("--out", type=Path, required=True)
     r = sub.add_parser("predict"); r.add_argument("--items", type=Path, required=True); r.add_argument("--weights", type=Path, required=True); r.add_argument("--out", type=Path, required=True)
     u = sub.add_parser("true"); u.add_argument("--items", type=Path, required=True); u.add_argument("--out", type=Path, required=True)
-    s = sub.add_parser("fuse"); s.add_argument("--data", required=True); s.add_argument("--items", type=Path, required=True); s.add_argument("--layers", type=Path, required=True); s.add_argument("--out", type=Path, required=True)
+    s = sub.add_parser("fuse"); s.add_argument("--data", required=True); s.add_argument("--items", type=Path); s.add_argument("--layers", type=Path, required=True); s.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     {"items": made_items, "train": train, "predict": predicted, "true": true_layers, "fuse": fused_shapes}[args.command](args)
 

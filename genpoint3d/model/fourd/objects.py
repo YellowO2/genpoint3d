@@ -146,7 +146,8 @@ def train(args):
         if step % args.every == 0:
             c, m, v = np.mean(recent, 0); recent = []
             iou, move = measured(model, val)
-            print(f"step {step} train class {c:.3f} mask {m:.3f} move {v:.3f}; val mask IoU {iou:.3f}, move error {move:.3f} object sizes ({torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
+            train_iou, train_move = measured(model, clips[:len(val)])
+            print(f"step {step} loss class {c:.3f} mask {m:.3f} move {v:.3f}; mask IoU train {train_iou:.3f} val {iou:.3f}, move error train {train_move:.3f} val {move:.3f} object sizes ({torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
             torch.save(model.state_dict(), args.out / "objects.pt")
 
 
