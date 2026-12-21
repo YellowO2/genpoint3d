@@ -140,25 +140,26 @@ class Pi4Extended(nn.Module):
         geometry = self.geometry(start, positions)
         poses = self.camera(geometry, positions)
         pyramid = BLOCKS.feature_pyramid(geometry[ts, 5:], SIZE, SIZE, 5)
-        log_depth = self.depth(pyramid)[0][:, 2]
+        return self.depth(pyramid)[0][:, 2], poses, *self.backs(pyramid, seen)
+
+    def backs(self, pyramid, seen):
         made = self.layers(pyramid)[0].permute(0, 2, 3, 1)
-        behind = seen[..., None] * (1 + STEP * made[..., :BEHIND].clamp(max=5).exp().cumsum(-1))
-        return log_depth, poses, behind, made[..., BEHIND:]
+        return seen[..., None] * (1 + STEP * made[..., :BEHIND].clamp(max=5).exp().cumsum(-1)), made[..., BEHIND:]
 
 
 class Frames:
-    def __init__(self, name):
-        self.name, self.folder = name, folder_of(name)
+    def __init__(self, name, saved=False):
+        self.name, self.folder, self.saved = name, folder_of(name), saved
         self.frames = len(np.load(self.folder / f"{name}.labels384.npy", mmap_mode="r"))
         self.movi = name.startswith("f")
 
     def batch(self, window, ts):
         saved = np.load(self.folder / f"{self.name}.layers384.npz")
         unit = np.r_[np.nan, saved["sizes"]][np.load(self.folder / f"{self.name}.labels384.npy", mmap_mode="r")[ts]].astype(np.float32)
-        start = np.load(self.folder / f"{self.name}.pi4enc384.npy", mmap_mode="r")[window]
+        start = np.load(self.folder / f"{self.name}.pi4geometry384.npy", mmap_mode="r")[ts].reshape(len(ts), GRID * GRID, -1) if self.saved else np.load(self.folder / f"{self.name}.pi4enc384.npy", mmap_mode="r")[window]
         z, count = np.stack([saved[f"z{t}"] for t in ts]), np.stack([saved[f"count{t}"] for t in ts])
         b = {"start": start, "z": z.astype(np.float32), "count": count.astype(np.int64), "unit": unit}
-        if self.movi:
+        if self.movi and not self.saved:
             b["depth"] = np.load(self.folder / f"{self.name}.depth384.npy", mmap_mode="r")[ts].astype(np.float32)
             b["world_to_camera"] = np.load(self.folder / f"{self.name}.camera.npz")["extrinsics"][window].astype(np.float32)
         return {k: torch.from_numpy(np.ascontiguousarray(v)).cuda() for k, v in b.items()}
@@ -184,17 +185,20 @@ def depth_and_camera_errors(log_depth, poses, b):
 
 def compared(model, frames, window, ts):
     b = frames.batch(window, ts)
-    log_depth, poses, behind, logits = model(b["start"], torch.as_tensor(np.searchsorted(window, ts), device=b["z"].device), b["z"][..., 0])
+    if frames.saved:
+        behind, logits = model.backs(BLOCKS.feature_pyramid(b["start"].float(), SIZE, SIZE, 5), b["z"][..., 0])
+    else:
+        log_depth, poses, behind, logits = model(b["start"], torch.as_tensor(np.searchsorted(window, ts), device=b["z"].device), b["z"][..., 0])
     on = (b["count"] >= 1) & b["unit"].isfinite()
     real = torch.arange(1, LAYERS, device=b["z"].device) < b["count"][..., None]
     error = (behind - b["z"][..., 1:]).abs() / b["unit"].nan_to_num(1)[..., None]
-    geometry = depth_and_camera_errors(log_depth, poses, b) if frames.movi else None
+    geometry = depth_and_camera_errors(log_depth, poses, b) if frames.movi and not frames.saved else None
     return error, logits, real, on, geometry, behind
 
 
 def losses(model, frames, window, ts):
     error, logits, real, on, geometry, _ = compared(model, frames, window, ts)
-    return (error[real & on[..., None]].mean(), F.binary_cross_entropy_with_logits(logits[on], real[on].float()), *geometry)
+    return (error[real & on[..., None]].mean(), F.binary_cross_entropy_with_logits(logits[on], real[on].float()), *(geometry or ()))
 
 
 def measured(model, clips):
@@ -228,15 +232,15 @@ def shown(tag, scores):
 
 
 def train(args):
-    clips = [Frames(n) for n in args.clips]
-    val = [Frames(n) for n in args.val]
-    kept = [Frames(n) for n in args.kept]
+    clips = [Frames(n, args.saved) for n in args.clips]
+    val = [Frames(n, args.saved) for n in args.val]
+    kept = [Frames(n, args.saved) for n in args.kept]
     model = Pi4Extended().cuda()
     if args.init:
         model.load_state_dict(torch.load(args.init, map_location="cuda"))
     pretrained = [p for n, p in model.named_parameters() if not n.startswith("layers.")]
     for p in pretrained:
-        p.requires_grad_(args.pretrained_share > 0)
+        p.requires_grad_(args.pretrained_share > 0 and not args.saved)
     optimiser = torch.optim.AdamW([{"params": pretrained, "lr": args.lr * args.pretrained_share}, {"params": model.layers.parameters(), "lr": args.lr}], weight_decay=0.05)
     warmup = max(1, args.steps // 20)
     def rate(start):
@@ -249,18 +253,20 @@ def train(args):
     print(shown("step 0 val", measured(model, val)), flush=True)
     print(shown("step 0 kept", measured(model, kept)), flush=True)
     for step in range(1, args.steps + 1):
-        frames = clips[rng.integers(len(clips))]
-        start = rng.integers(frames.frames - WINDOW + 1)
-        window = np.arange(start, start + WINDOW)
-        terms = losses(model, frames, window, np.sort(rng.choice(window, args.frames, replace=False)))
-        optimiser.zero_grad(); sum(terms).backward()
+        optimiser.zero_grad(); summed = []
+        for _ in range(args.clips_per_step):
+            frames = clips[rng.integers(len(clips))]
+            start = rng.integers(frames.frames - WINDOW + 1)
+            window = np.arange(start, start + WINDOW)
+            terms = losses(model, frames, window, np.sort(rng.choice(window, args.frames, replace=False)))
+            (sum(terms) / args.clips_per_step).backward(); summed.append([t.item() for t in terms])
         for group in modules:
             nn.utils.clip_grad_norm_([p for m in group for p in m.parameters()], 1.0)
         optimiser.step(); schedule.step()
-        recent.append([t.item() for t in terms])
+        recent.append(np.mean(summed, 0))
         if step % 50 == 0:
-            back, real, depth, turn, move = np.mean(recent, 0); recent = []
-            print(f"step {step} loss back {back:.3f} real {real:.3f} depth {depth:.4f} turn {np.degrees(turn):.2f} deg move {move:.4f} ({torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
+            mean = np.mean(recent, 0); recent = []
+            print(f"step {step} loss " + " ".join(f"{name} {value:.4f}" for name, value in zip(("back", "real", "depth", "turn (rad)", "move"), mean)) + f" ({torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
         if step % args.every == 0:
             torch.save(model.state_dict(), args.out / "saving.pt"); (args.out / "saving.pt").replace(args.out / "pi4_extended.pt")
             print(shown(f"step {step} train", measured(model, clips[:len(val)])), flush=True)
@@ -295,6 +301,7 @@ def main():
     m = sub.add_parser("targets"); m.add_argument("--data", required=True); m.add_argument("--clips", nargs="+", required=True); m.add_argument("--workers", type=int, default=4)
     t = sub.add_parser("train"); t.add_argument("--clips", nargs="+", required=True); t.add_argument("--val", nargs="+", required=True)
     t.add_argument("--steps", type=int, default=2000); t.add_argument("--lr", type=float, default=1e-4); t.add_argument("--frames", type=int, default=4); t.add_argument("--pretrained-share", type=float, default=0.1); t.add_argument("--head-first", type=int, default=500, help="steps the new head trains alone before Pi4's parts join"); t.add_argument("--kept", nargs="+", required=True)
+    t.add_argument("--clips-per-step", type=int, default=1); t.add_argument("--saved", action="store_true", help="Pi4 frozen: the layers head alone, on Pi4's saved geometry tokens over the whole clip")
     t.add_argument("--every", type=int, default=250); t.add_argument("--init", type=Path); t.add_argument("--out", type=Path, required=True)
     r = sub.add_parser("predict"); r.add_argument("--items", type=Path, required=True); r.add_argument("--weights", type=Path, required=True); r.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
