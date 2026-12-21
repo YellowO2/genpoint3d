@@ -467,7 +467,7 @@ def depth_field(clip, b, frames, box, n):
     seen = torch.arange(len(frames), device="cuda")[:, None]
     signed, painted = torch.zeros(n ** 3, device="cuda"), torch.zeros(n ** 3, 3, device="cuda")
     index = torch.stack(torch.meshgrid(*[torch.arange(n)] * 3, indexing="ij"), -1).reshape(-1, 3)
-    for chunk in torch.split(torch.arange(n ** 3), 2 ** 20):
+    for chunk in torch.split(torch.arange(n ** 3), 2 ** 18):
         where = ((index[chunk].double() + 0.5) / n - 0.5) / scale @ torch.from_numpy(rotation).T + torch.from_numpy(centre)
         local = (where * clip.scales[b] @ torch.from_numpy(clip.turns[b]).T).float().cuda()
         cam = (poses[:, :3, :3] @ local.T + poses[:, :3, 3:]).transpose(1, 2)
