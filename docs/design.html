@@ -39,7 +39,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <main>
 <h1>The design</h1>
 <figure id="proposed">
-<svg viewBox="0 0 2300 1520" role="img" aria-label="The design: Pi4 sees the video; the finder gives object masks; every frame each object is matched, corrected and predicted; out: object poses and point tracks">
+<svg viewBox="0 0 2300 1600" role="img" aria-label="The design: Pi4 sees the video; the finder gives object masks; every frame each object is matched, corrected and predicted; out: object poses and point tracks">
 <defs>
 <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
 <linearGradient id="ray" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f06fa8"/><stop offset=".5" stop-color="#c9b6e8"/><stop offset="1" stop-color="#3f7fd0"/></linearGradient>
@@ -239,20 +239,22 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 
 <path d="M1110 830 V848 H1150 V1098" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4"/>
 <g transform="translate(400 1100)">
-<rect x="0" y="0" width="1110" height="400" rx="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4"/>
+<rect x="0" y="0" width="1110" height="480" rx="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4"/>
 <text x="20" y="30" class="t">build, inside</text>
-<text x="130" y="30" class="s">one object at a time; dashed boxes are planned</text>
+<text x="130" y="30" class="s">one object at a time; what the code does now</text>
 
 
 <rect class="b" x="20" y="50" width="170" height="240" rx="8"/>
 <text x="105" y="76" text-anchor="middle" class="t">in</text>
 <text x="32" y="102">each frame seen:</text>
-<text x="32" y="120">depth and colour</text>
-<text x="32" y="138">in its mask, camera</text>
+<text x="32" y="120">depth in its mask,</text>
+<text x="32" y="138">camera</text>
 <text x="32" y="164">its pose each frame</text>
 <text x="32" y="190">its box</text>
 <text x="32" y="208" class="s">(now the true box)</text>
-<text x="32" y="234">its kind (DINOv3)</text>
+<text x="32" y="234" class="s">colour only paints</text>
+<text x="32" y="250" class="s">the mesh at the end;</text>
+<text x="32" y="266" class="s">no picture features</text>
 
 <rect class="b" x="210" y="50" width="150" height="240" rx="8"/>
 <text x="285" y="76" text-anchor="middle" class="t">fuse</text>
@@ -263,7 +265,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="222" y="266" class="s">finer, 256³</text>
 <text x="222" y="164" class="s">per cell: distance to</text>
 <text x="222" y="180" class="s">the seen surface, how</text>
-<text x="222" y="196" class="s">often seen, colour,</text>
+<text x="222" y="196" class="s">often seen,</text>
 <text x="222" y="212" class="s">points</text>
 
 <rect class="h" x="380" y="50" width="210" height="240" rx="8"/>
@@ -271,7 +273,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="392" y="102" class="ht">3D convolutions down</text>
 <text x="392" y="120" class="ht">to 16³ pieces, a</text>
 <text x="392" y="138" class="ht">transformer over the</text>
-<text x="392" y="156" class="ht">4,096 pieces + the kind,</text>
+<text x="392" y="156" class="ht">4,096 pieces,</text>
 <text x="392" y="174" class="ht">back up to 64³</text>
 <text x="392" y="200" class="ht">out: what the frames</text>
 <text x="392" y="218" class="ht">say about every cell</text>
@@ -280,8 +282,8 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <rect class="h" x="620" y="50" width="210" height="240" rx="8"/>
 <text x="725" y="76" text-anchor="middle" class="t ht">filled cells</text>
 <text x="632" y="102" class="ht">the encoder's last layer:</text>
-<text x="632" y="120" class="ht">filled or empty, each</text>
-<text x="632" y="138" class="ht">64³ cell (a regression)</text>
+<text x="632" y="120" class="ht">distance to the surface,</text>
+<text x="632" y="138" class="ht">each 64³ cell (a regression)</text>
 <text x="632" y="164" class="ht" style="font-size:12px">the hidden side comes</text>
 <text x="632" y="180" class="ht" style="font-size:12px">only from this guess</text>
 
@@ -300,14 +302,21 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <path class="a" d="M590 170 H618" marker-end="url(#ar)"/>
 <path class="a" d="M830 170 H858" marker-end="url(#ar)"/>
 
-<rect class="b d" x="20" y="315" width="570" height="70" rx="8"/>
+<rect class="b" x="20" y="315" width="570" height="145" rx="8"/>
 <text x="32" y="338" class="t">trained</text>
-<text x="32" y="360">on every MOVi train object: to fill the cells of its true mesh</text>
+<text x="32" y="360">on 6,899 objects: 1,147 MOVi + 5,752 rendered (GSO, Objaverse),</text>
+<text x="32" y="378">to give the true distance field of each, 6.5M weights</text>
+<text x="32" y="404" class="s">60 val bodies, never-seen side: 0.040 (lower is better);</text>
+<text x="32" y="420" class="s">the earlier build below: 0.025. Too few objects to learn</text>
+<text x="32" y="436" class="s">what objects look like: blobs, missing parts</text>
 
-<rect class="h" x="620" y="315" width="470" height="70" rx="8" style="stroke-dasharray:6 4"/>
-<text x="632" y="338" class="t ht">later: a denoiser in place of the guess</text>
-<text x="632" y="358" class="ht" style="font-size:12px">noise → each cell's fine 4³ block, starting from the last</text>
-<text x="632" y="374" class="ht" style="font-size:12px">shape plus noise (more noise when more is newly seen)</text>
+<rect class="b" x="620" y="315" width="470" height="145" rx="8"/>
+<text x="632" y="338" class="t">TRELLIS</text>
+<text x="632" y="360">now: no part of it is used</text>
+<text x="632" y="384">before (the best score, 0.025): the encoder guessed</text>
+<text x="632" y="402">TRELLIS's rough-shape code (16³ × 8), and TRELLIS's</text>
+<text x="632" y="420">rough-shape decoder (frozen) turned it into the 64³ cells</text>
+<text x="632" y="444" class="s">tried 21 Dec, not kept: all of TRELLIS.2 from the picture (0.077)</text>
 </g>
 <path d="M1330 430 H1430 V60 H1520" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4"/>
 <g transform="translate(1520 0)">
