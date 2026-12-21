@@ -42,7 +42,8 @@ def true_crossings(c, bodies, f, directions):
     hits = scene.list_intersections(o3d.core.Tensor(np.c_[np.zeros_like(flat), flat].astype(np.float32)))
     ray, t = hits["ray_ids"].numpy(), hits["t_hit"].numpy()
     order = np.lexsort((t, ray)); ray, t = ray[order], t[order]
-    keep = np.r_[True, (ray[1:] != ray[:-1]) | (np.diff(t) > 1e-4)]
+    keep = np.ones(len(ray), bool)
+    keep[1:] = (ray[1:] != ray[:-1]) | (np.diff(t) > 1e-4)
     ray, t = ray[keep], t[keep]
     rank = np.arange(len(ray)) - np.searchsorted(ray, ray)
     z = np.zeros((len(flat), LAYERS), np.float32)
@@ -66,15 +67,24 @@ def saved_targets(out, zs, counts, sizes):
     np.savez_compressed(out, sizes=np.asarray(sizes, np.float32), **frames)
 
 
+def own_crossings(c, f, labels):
+    directions = rays(c, f, *frame_pixels(c, f, SIZE))
+    z, count = np.zeros((SIZE, SIZE, LAYERS), np.float32), np.zeros((SIZE, SIZE), np.int64)
+    for label in np.unique(labels[labels > 0]):
+        mine = labels == label
+        z[mine], count[mine] = true_crossings(c, [label - 1], f, directions[mine])
+    return z, count
+
+
 def made_targets(job):
     name, data = job
     out = folder_of(name) / f"{name}.layers384.npz"
     if out.exists():
         return name
     c = Clip(name, data)
-    bodies = range(len(c.assets))
-    zs, counts = zip(*[true_crossings(c, bodies, f, rays(c, f, *frame_pixels(c, f, SIZE))) for f in range(len(c.K))])
-    saved_targets(out, zs, counts, [body_size(c, b) for b in bodies])
+    labels = np.load(folder_of(name) / f"{name}.labels384.npy")
+    zs, counts = zip(*[own_crossings(c, f, labels[f]) for f in range(len(c.K))])
+    saved_targets(out, zs, counts, [body_size(c, b) for b in range(len(c.assets))])
     print(name, flush=True)
     return name
 
