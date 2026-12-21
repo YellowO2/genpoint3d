@@ -61,17 +61,15 @@ class LayersHead(nn.Module):
 
 class Frames:
     def __init__(self, name):
-        folder = folder_of(name)
-        self.name = name
-        self.tokens = np.load(folder / f"{name}.pi4geometry384.npy", mmap_mode="r")
-        saved = np.load(folder / f"{name}.layers384.npz")
-        self.z, self.count = saved["z"], saved["count"]
-        labels = np.load(folder / f"{name}.labels384.npy")
-        self.unit = np.r_[np.nan, saved["sizes"]][labels].astype(np.float32)
+        self.name, self.folder = name, folder_of(name)
+        self.frames = len(np.load(self.folder / f"{name}.labels384.npy", mmap_mode="r"))
 
     def batch(self, ts):
-        return (torch.from_numpy(np.ascontiguousarray(self.tokens[ts])).cuda(), torch.from_numpy(self.z[ts].astype(np.float32)).cuda(),
-                torch.from_numpy(self.count[ts]).cuda().long(), torch.from_numpy(self.unit[ts]).cuda())
+        saved = np.load(self.folder / f"{self.name}.layers384.npz")
+        unit = np.r_[np.nan, saved["sizes"]][np.load(self.folder / f"{self.name}.labels384.npy", mmap_mode="r")[ts]].astype(np.float32)
+        tokens = np.load(self.folder / f"{self.name}.pi4geometry384.npy", mmap_mode="r")[ts]
+        return (torch.from_numpy(np.ascontiguousarray(tokens)).cuda(), torch.from_numpy(saved["z"][ts].astype(np.float32)).cuda(),
+                torch.from_numpy(saved["count"][ts]).cuda().long(), torch.from_numpy(unit).cuda())
 
 
 def compared(model, frames, ts):
@@ -93,7 +91,7 @@ def measured(model, clips):
     errors, buckets, right = [], {"under 20 px": [], "20-60 px": [], "over 60 px": []}, []
     with torch.no_grad():
         for frames in clips:
-            for ts in np.array_split(np.arange(len(frames.z)), 3):
+            for ts in np.array_split(np.arange(frames.frames), 3):
                 error, logits, real, on = compared(model, frames, ts)
                 behind = real & on[..., None]
                 errors.append(error[behind].mean().item())
@@ -127,7 +125,7 @@ def train(args):
     print(shown("step 0 val", measured(model, val)), flush=True)
     for step in range(1, args.steps + 1):
         frames = clips[rng.integers(len(clips))]
-        depth_error, real_error = losses(model, frames, np.sort(rng.choice(len(frames.z), args.frames, replace=False)))
+        depth_error, real_error = losses(model, frames, np.sort(rng.choice(frames.frames, args.frames, replace=False)))
         optimiser.zero_grad(); (depth_error + real_error).backward(); optimiser.step(); schedule.step()
         recent.append((depth_error.item(), real_error.item()))
         if step % args.every == 0:
@@ -147,7 +145,7 @@ def predicted(args):
         frames = Frames(name)
         with torch.no_grad():
             made = []
-            for ts in np.array_split(np.arange(len(frames.z)), 3):
+            for ts in np.array_split(np.arange(frames.frames), 3):
                 tokens, z, _, _ = frames.batch(ts)
                 depth, logits = model(tokens, z[..., 0])
                 behind = (logits > 0).float().cumprod(-1).sum(-1)
