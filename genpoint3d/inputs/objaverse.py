@@ -38,6 +38,15 @@ def lvis(count):
     return [str(u) for u in np.random.default_rng(0).permutation(good)[:count]]
 
 
+def glb_faces(path):
+    with open(path, "rb") as f:
+        f.seek(12)
+        layout = json.loads(f.read(int.from_bytes(f.read(4), "little") + 4)[4:])
+    uses = np.bincount([n["mesh"] for n in layout.get("nodes", []) if "mesh" in n], minlength=len(layout.get("meshes", [])))
+    return sum(use * layout["accessors"][q.get("indices", q["attributes"]["POSITION"])]["count"] // 3
+               for mesh, use in zip(layout.get("meshes", []), uses) for q in mesh["primitives"])
+
+
 def objaverse_mesh(uid, paths):
     path = DATA / paths[uid]
     if not path.exists():
@@ -45,6 +54,8 @@ def objaverse_mesh(uid, paths):
         unfinished = path.with_name(f".{path.name}")
         urllib.request.urlretrieve(HF + paths[uid], unfinished)
         unfinished.rename(path)
+    faces = glb_faces(path)
+    assert faces <= MAX_FACES, f"{faces} faces"
     parts = [g for g in trimesh.load(path, force="scene", skip_materials=True).dump() if isinstance(g, trimesh.Trimesh) and len(g.faces)]
     assert parts, "no triangles"
     offsets = np.cumsum([0] + [len(p.vertices) for p in parts])[:-1]
