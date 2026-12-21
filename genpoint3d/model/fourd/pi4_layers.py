@@ -235,7 +235,7 @@ def shown(tag, scores):
 def train(args):
     clips = [Frames(n, args.saved) for n in args.clips]
     val = [Frames(n, args.saved) for n in args.val]
-    kept = [Frames(n, args.saved) for n in args.kept]
+    kept = [] if args.saved else [Frames(n) for n in args.kept]
     model = Pi4Extended().cuda()
     if args.init:
         model.load_state_dict(torch.load(args.init, map_location="cuda"))
@@ -253,7 +253,8 @@ def train(args):
     loader = ThreadPoolExecutor(8)
     print(len(clips), "train clips,", len(val), "val clips,", len(kept), "clips kept out for depth and camera", flush=True)
     print(shown("step 0 val", measured(model, val)), flush=True)
-    print(shown("step 0 kept", measured(model, kept)), flush=True)
+    if kept:
+        print(shown("step 0 kept", measured(model, kept)), flush=True)
     for step in range(1, args.steps + 1):
         optimiser.zero_grad(); summed = []
         draws = []
@@ -276,7 +277,8 @@ def train(args):
             torch.save(model.state_dict(), args.out / "saving.pt"); (args.out / "saving.pt").replace(args.out / "pi4_extended.pt")
             print(shown(f"step {step} train", measured(model, clips[:len(val)])), flush=True)
             print(shown(f"step {step} val", measured(model, val)), flush=True)
-            print(shown(f"step {step} kept", measured(model, kept)), flush=True)
+            if kept:
+                print(shown(f"step {step} kept", measured(model, kept)), flush=True)
 
 
 def predicted(args):
@@ -285,7 +287,7 @@ def predicted(args):
     args.out.mkdir(parents=True, exist_ok=True)
     wanted = sorted(p.stem for p in args.items.glob("*.npz"))
     for name in sorted({w.rsplit("_", 2)[0] for w in wanted}):
-        frames = Frames(name)
+        frames = Frames(name, args.saved)
         with torch.no_grad():
             made = []
             for ts in windows(frames):
@@ -305,10 +307,10 @@ def main():
     sub = p.add_subparsers(dest="command", required=True)
     m = sub.add_parser("targets"); m.add_argument("--data", required=True); m.add_argument("--clips", nargs="+", required=True); m.add_argument("--workers", type=int, default=4)
     t = sub.add_parser("train"); t.add_argument("--clips", nargs="+", required=True); t.add_argument("--val", nargs="+", required=True)
-    t.add_argument("--steps", type=int, default=2000); t.add_argument("--lr", type=float, default=1e-4); t.add_argument("--frames", type=int, default=4); t.add_argument("--pretrained-share", type=float, default=0.1); t.add_argument("--head-first", type=int, default=500, help="steps the new head trains alone before Pi4's parts join"); t.add_argument("--kept", nargs="+", required=True)
+    t.add_argument("--steps", type=int, default=2000); t.add_argument("--lr", type=float, default=1e-4); t.add_argument("--frames", type=int, default=4); t.add_argument("--pretrained-share", type=float, default=0.1); t.add_argument("--head-first", type=int, default=500, help="steps the new head trains alone before Pi4's parts join"); t.add_argument("--kept", nargs="+", default=[])
     t.add_argument("--clips-per-step", type=int, default=1); t.add_argument("--saved", action="store_true", help="Pi4 frozen: the layers head alone, on Pi4's saved geometry tokens over the whole clip")
     t.add_argument("--every", type=int, default=250); t.add_argument("--init", type=Path); t.add_argument("--out", type=Path, required=True)
-    r = sub.add_parser("predict"); r.add_argument("--items", type=Path, required=True); r.add_argument("--weights", type=Path, required=True); r.add_argument("--out", type=Path, required=True)
+    r = sub.add_parser("predict"); r.add_argument("--items", type=Path, required=True); r.add_argument("--weights", type=Path, required=True); r.add_argument("--out", type=Path, required=True); r.add_argument("--saved", action="store_true")
     args = p.parse_args()
     if args.command == "targets":
         with multiprocessing.Pool(args.workers) as pool:
