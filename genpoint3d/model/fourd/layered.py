@@ -160,12 +160,14 @@ def train(args):
     model = Layered().cuda()
     trained = [p for n, p in model.named_parameters() if not any(n.startswith(f"lari.backbone.blocks.{i}.") for i in range(args.frozen_blocks))]
     optimiser = torch.optim.AdamW(trained, lr=args.lr)
-    rng = np.random.default_rng(0)
+    rng, recent = np.random.default_rng(0), []
     for step in range(1, args.steps + 1):
         depth_error, valid_error = losses(model, batch([np.load(names[i]) for i in rng.choice(len(names), args.batch)]))
         optimiser.zero_grad(); (depth_error + valid_error).backward(); optimiser.step()
-        if step % args.every == 0 or step == 1:
-            print(f"step {step} depth error (object widths) {depth_error.item():.4f} valid error {valid_error.item():.4f} ({torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
+        recent.append((depth_error.item(), valid_error.item()))
+        if step % args.every == 0:
+            depth_mean, valid_mean = np.mean(recent, 0); recent = []
+            print(f"step {step} depth error (crop widths) {depth_mean:.4f} valid error {valid_mean:.4f}, mean of the last {args.every} ({torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
     args.out.mkdir(parents=True, exist_ok=True)
     torch.save(model.state_dict(), args.out / "layered.pt")
 
