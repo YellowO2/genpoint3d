@@ -248,7 +248,7 @@ def train(args):
         start = rng.integers(frames.frames - WINDOW + 1)
         window = np.arange(start, start + WINDOW)
         terms = losses(model, frames, window, np.sort(rng.choice(window, args.frames, replace=False)))
-        optimiser.zero_grad(); sum(terms).backward(); optimiser.step(); schedule.step()
+        optimiser.zero_grad(); sum(terms).backward(); nn.utils.clip_grad_norm_(model.parameters(), 1.0); optimiser.step(); schedule.step()
         recent.append([t.item() for t in terms])
         if step % args.every == 0:
             back, real, depth, turn, move = np.mean(recent, 0); recent = []
