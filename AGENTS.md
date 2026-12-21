@@ -93,6 +93,7 @@ What we will keep using (a venv, weights, data), not a one-off test, is set up o
 - Designing a new piece of the model, and turning research into ideas for it, is checked by the verifier (see Agents), kept across the discussion.
 - No memory files or other new notes files: what should be remembered goes in this file, or in a skill when it is a procedure. 
 - Commit and push without asking.
+- When a problem comes up, keep solving it and keep improving; don't stop. Always be making progress: on a plateau (things tried, nothing improving), spin up a fresh agent at once to look at the problem, so it is not influenced by what was tried before, and think creatively about where we might be wrong.
 - Never ask the user to say go. Once the plan is settled (verifier done, own doubts settled), start it and say what started. Ask only when blocked on a choice that is truly the user's.
 - Keep the user's own phrasing in docs. Change it only for an error. When adding or editing text in the design or any doc, keep it as simple as possible, or write it the way the user writes (their words, sentence style and tone).
 
