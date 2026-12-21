@@ -15,7 +15,18 @@ LAST_STEPS = 4
 KINDS = ("pi4geometry", "pi4motion", "pi4mid")
 
 
-def pi4_tokens(model, images):
+def pi4_encoded(model, images):
+    mean = images.new_tensor((0.485, 0.456, 0.406)).reshape(1, 1, 3, 1, 1)
+    deviation = images.new_tensor((0.229, 0.224, 0.225)).reshape(1, 1, 3, 1, 1)
+    tokens = model.encoder(((images - mean) / deviation).flatten(0, 1))
+    registers = model.geometry_decoder.register_tokens[0].expand(len(tokens), -1, -1)
+    return dict(pi4enc=torch.cat((registers, tokens), dim=1))
+
+
+def pi4_tokens(model, images, kinds):
+    if set(kinds) == {"pi4enc"}:
+        with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
+            return pi4_encoded(model, images)
     T = images.shape[1]
     decoder = model.geometry_decoder
     saved, steps = {}, []
@@ -45,7 +56,7 @@ def saved_tokens(model, folder, name, kinds):
     if all(p.exists() for p in paths.values()):
         return False
     images = pi4_input(np.load(folder / f"{name}.npy"), MAX_SIZE)
-    tokens = pi4_tokens(model, images)
+    tokens = pi4_tokens(model, images, kinds)
     for kind, path in paths.items():
         if not path.exists():
             written(path, lambda f: np.save(f, tokens_saved(kind, tokens[kind], images)))
@@ -56,15 +67,15 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--val", type=int, default=0)
     p.add_argument("--movi", type=int)
-    p.add_argument("--enc", action="store_true", help="also the decoder's input tokens, pi4enc")
+    p.add_argument("--kinds", nargs="+", default=list(KINDS), choices=KINDS + ("pi4enc",))
     args = p.parse_args()
     model = Pi4.from_pretrained("yyfz233/Pi4").cuda()
     clips = movi_clips()[:args.movi]
-    clips = sorted(clips, key=lambda n: (MOVI / f"{n}.pi4motion{MAX_SIZE}.npy").exists())
+    clips = sorted(clips, key=lambda n: (MOVI / f"{n}.{args.kinds[0]}{MAX_SIZE}.npy").exists())
     jobs = [(KUBRIC_VAL, f"{i:06d}") for i in range(args.val)] + [(MOVI, n) for n in clips]
     for folder, name in jobs:
         start = time.time()
-        if saved_tokens(model, folder, name, KINDS + ("pi4enc",) * args.enc):
+        if saved_tokens(model, folder, name, args.kinds):
             print(name, f"{time.time() - start:.1f}s", flush=True)
 
 

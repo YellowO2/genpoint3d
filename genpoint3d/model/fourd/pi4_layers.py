@@ -174,10 +174,11 @@ def depth_and_camera_errors(log_depth, poses, b):
     shift = log_ratio.median()
     depth_error = (log_ratio - shift).abs().mean()
     true = torch.linalg.inv(b["world_to_camera"])
-    made_moves, true_moves = torch.linalg.inv(poses[:1]) @ poses, torch.linalg.inv(true[:1]) @ true
+    made_moves = (torch.linalg.inv(poses)[:, None] @ poses[None]).flatten(0, 1)
+    true_moves = (torch.linalg.inv(true)[:, None] @ true[None]).flatten(0, 1)
     turn = made_moves[:, :3, :3].transpose(-1, -2) @ true_moves[:, :3, :3]
     turn_error = ((turn.diagonal(dim1=-2, dim2=-1).sum(-1) - 1) / 2).clamp(-1 + 1e-6, 1 - 1e-6).acos().mean()
-    move_error = (made_moves[:, :3, 3] * (-shift).exp() - true_moves[:, :3, 3]).norm(dim=-1).mean() / b["depth"][valid].median()
+    move_error = (made_moves[:, :3, 3] * (-shift.detach()).exp() - true_moves[:, :3, 3]).norm(dim=-1).mean() / b["depth"][valid].median()
     return depth_error, turn_error, move_error
 
 
@@ -236,8 +237,12 @@ def train(args):
     pretrained = [p for n, p in model.named_parameters() if not n.startswith("layers.")]
     for p in pretrained:
         p.requires_grad_(args.pretrained_share > 0)
-    optimiser = torch.optim.AdamW([{"params": pretrained}, {"params": model.layers.parameters()}], lr=args.lr, weight_decay=0.01)
-    schedule = torch.optim.lr_scheduler.OneCycleLR(optimiser, [args.lr * args.pretrained_share, args.lr], total_steps=args.steps, pct_start=0.05)
+    optimiser = torch.optim.AdamW([{"params": pretrained, "lr": args.lr * args.pretrained_share}, {"params": model.layers.parameters(), "lr": args.lr}], weight_decay=0.05)
+    warmup = max(1, args.steps // 20)
+    def rate(start):
+        return lambda step: 0.0 if step < start else min(1.0, (step - start + 1) / warmup) * 0.5 * (1 + np.cos(np.pi * (step - start) / (args.steps - start)))
+    schedule = torch.optim.lr_scheduler.LambdaLR(optimiser, [rate(args.head_first), rate(0)])
+    modules = [[model.frame_block, model.global_block, model.readout], [model.camera], [model.depth], [model.layers]]
     args.out.mkdir(parents=True, exist_ok=True)
     rng, recent = np.random.default_rng(0), []
     print(len(clips), "train clips,", len(val), "val clips,", len(kept), "clips kept out for depth and camera", flush=True)
@@ -248,7 +253,10 @@ def train(args):
         start = rng.integers(frames.frames - WINDOW + 1)
         window = np.arange(start, start + WINDOW)
         terms = losses(model, frames, window, np.sort(rng.choice(window, args.frames, replace=False)))
-        optimiser.zero_grad(); sum(terms).backward(); nn.utils.clip_grad_norm_(model.parameters(), 1.0); optimiser.step(); schedule.step()
+        optimiser.zero_grad(); sum(terms).backward()
+        for group in modules:
+            nn.utils.clip_grad_norm_([p for m in group for p in m.parameters()], 1.0)
+        optimiser.step(); schedule.step()
         recent.append([t.item() for t in terms])
         if step % args.every == 0:
             back, real, depth, turn, move = np.mean(recent, 0); recent = []
@@ -285,7 +293,7 @@ def main():
     sub = p.add_subparsers(dest="command", required=True)
     m = sub.add_parser("targets"); m.add_argument("--data", required=True); m.add_argument("--clips", nargs="+", required=True); m.add_argument("--workers", type=int, default=4)
     t = sub.add_parser("train"); t.add_argument("--clips", nargs="+", required=True); t.add_argument("--val", nargs="+", required=True)
-    t.add_argument("--steps", type=int, default=2000); t.add_argument("--lr", type=float, default=1e-4); t.add_argument("--frames", type=int, default=4); t.add_argument("--pretrained-share", type=float, default=0.1); t.add_argument("--kept", nargs="+", required=True)
+    t.add_argument("--steps", type=int, default=2000); t.add_argument("--lr", type=float, default=1e-4); t.add_argument("--frames", type=int, default=4); t.add_argument("--pretrained-share", type=float, default=0.1); t.add_argument("--head-first", type=int, default=500, help="steps the new head trains alone before Pi4's parts join"); t.add_argument("--kept", nargs="+", required=True)
     t.add_argument("--every", type=int, default=250); t.add_argument("--init", type=Path); t.add_argument("--out", type=Path, required=True)
     r = sub.add_parser("predict"); r.add_argument("--items", type=Path, required=True); r.add_argument("--weights", type=Path, required=True); r.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
