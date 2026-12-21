@@ -68,7 +68,7 @@ def fused_shapes(args):
     for n in sorted({p.stem.rsplit("_", 1)[0] for p in args.layers.glob("*.npz")}):
         clip_name, b = n.rsplit("_", 1)
         bodies.setdefault(clip_name, []).append(int(b))
-    with multiprocessing.Pool(args.workers) as pool:
+    with multiprocessing.get_context("spawn").Pool(args.workers) as pool:
         list(pool.imap_unordered(fused_clip, [(name, bs, args.data, args.layers, args.out) for name, bs in bodies.items()]))
 
 def main():
