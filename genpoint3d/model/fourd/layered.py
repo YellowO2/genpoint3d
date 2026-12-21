@@ -63,13 +63,14 @@ def made_items(args):
             continue
         clip_name, b, f = crop.stem.split("_"); b, f = int(b), int(f)
         c = clips.setdefault(clip_name, Clip(clip_name, args.data))
-        x, y = crop_pixels(*np.load(crop))
+        top, left, side = np.load(crop)
+        x, y = crop_pixels(top, left, side)
         seen, depth = visible(c, b, f, x, y)
         z, count = true_crossings(c, b, f, rays(c, f, x, y))
         seen &= count > 0
         scale = np.median(depth[seen])
         np.savez_compressed(args.out / f"{crop.stem}.npz", rgb=np.asarray(Image.open(crop.with_suffix(".png")).convert("RGB")), depth=np.where(seen, depth / scale, 0).astype(np.float16),
-                            seen=seen, z=(z / scale).astype(np.float16), count=count.astype(np.uint8), scale=scale)
+                            seen=seen, z=(z / scale).astype(np.float16), count=count.astype(np.uint8), scale=scale, width=side / c.K[f][0, 0])
         print(crop.stem, int(seen.sum()), "seen pixels", flush=True)
 
 
@@ -99,23 +100,24 @@ class Layered(nn.Module):
         self.lari.backbone.patch_embed = Given(self.lari.backbone.patch_embed)
         self.lari.enable_backbone_gradient_checkpointing()
 
-    def forward(self, rgb, depth, seen):
+    def forward(self, rgb, depth, seen, width):
         self.lari.backbone.patch_embed.given = torch.stack([depth, seen], 1)
         raw = self.lari((rgb.permute(0, 3, 1, 2) / 255 - MEAN.to(rgb.device)) / STD.to(rgb.device), mixed_precision=True)["pts3d"].float()
-        return raw[..., 2].exp(), raw[..., 0]
+        return depth[..., None] + width[:, None, None, None] * raw[..., 2], raw[..., 0]
 
 
 def batch(items, device="cuda"):
-    stacked = {k: torch.from_numpy(np.stack([i[k] for i in items])).to(device) for k in ["rgb", "depth", "seen", "z", "count"]}
-    stacked["depth"], stacked["z"], stacked["seen"] = stacked["depth"].float(), stacked["z"].float(), stacked["seen"].float()
+    stacked = {k: torch.from_numpy(np.stack([i[k] for i in items])).to(device) for k in ["rgb", "depth", "seen", "z", "count", "width"]}
+    for k in ["depth", "z", "seen", "width"]:
+        stacked[k] = stacked[k].float()
     return stacked
 
 
 def losses(model, b):
-    z, valid = model(b["rgb"], b["depth"], b["seen"])
+    z, valid = model(b["rgb"], b["depth"], b["seen"], b["width"])
     has = (torch.arange(LAYERS, device=z.device) < b["count"][..., None].long()).float()
     seen = b["seen"][..., None]
-    depth_error = ((z.clamp_min(1e-4).log() - b["z"].clamp_min(1e-4).log()).abs() * has * seen).sum() / (has * seen).sum()
+    depth_error = ((z - b["z"]).abs() / b["width"][:, None, None, None] * has * seen).sum() / (has * seen).sum()
     valid_error = (F.binary_cross_entropy_with_logits(valid, has, reduction="none") * seen).sum() / (seen.sum() * LAYERS)
     return depth_error, valid_error
 
@@ -131,7 +133,7 @@ def train(args):
         depth_error, valid_error = losses(model, batch([items[i] for i in rng.choice(len(items), args.batch)]))
         optimiser.zero_grad(); (depth_error + valid_error).backward(); optimiser.step()
         if step % args.every == 0 or step == 1:
-            print(f"step {step} depth log-error {depth_error.item():.4f} valid error {valid_error.item():.4f} ({torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
+            print(f"step {step} depth error (object widths) {depth_error.item():.4f} valid error {valid_error.item():.4f} ({torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
     args.out.mkdir(parents=True, exist_ok=True)
     torch.save(model.state_dict(), args.out / "layered.pt")
 
@@ -143,7 +145,7 @@ def predicted(args):
     with torch.no_grad():
         for p in sorted(args.items.glob("*.npz")):
             item = dict(np.load(p))
-            z, valid = model(*[batch([item])[k] for k in ["rgb", "depth", "seen"]])
+            z, valid = model(*[batch([item])[k] for k in ["rgb", "depth", "seen", "width"]])
             count = (valid[0] > 0).float().cumprod(-1).sum(-1)
             np.savez_compressed(args.out / p.name, z=(z[0] * float(item["scale"])).cpu().numpy().astype(np.float32), count=count.cpu().numpy().astype(np.uint8))
 

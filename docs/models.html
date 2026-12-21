@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Other models: Pi4, DA3, Depth Pro 2, 3D-Fixer, MIDI-3D, 4DAnything, TRELLIS.2</title>
+<title>Other models: Pi4, LaRI, DA3, Depth Pro 2, 3D-Fixer, MIDI-3D, 4DAnything, TRELLIS.2</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -179,7 +179,84 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="1140" y="691" text-anchor="middle" class="s">×2, full size</text>
 </svg>
 </figure>
-<h2>2. Depth Anything 3, a standard depth model <small>(arXiv 2511.10647)</small></h2>
+<h2>2. LaRI, a depth model that also gives the hidden surfaces <small>(arXiv 2504.18424; one image of one object; the base of our build)</small></h2>
+<figure>
+<svg viewBox="0 0 1500 640" role="img" aria-label="LaRI: one image of one object on black, 512 by 512, goes through a DINOv2 ViT-L encoder started from MoGe; the tokens of its last 4 blocks go into a point head like MoGe's: each projected and summed, upsampled three times with image coordinates added, resized to 512, then 5 small output blocks, one per layer; each gives 3 numbers per pixel per layer: every surface the pixel's ray crosses. A second network, a DINOv2 ViT-L with a DPT head, says per pixel how many layers are real. Trained on 16K Objaverse objects, 12 views each, with a loss that ignores one scale and a depth shift. Compared to Pi4: the same encoder then per-pixel head; no frames talking, no camera or scale head; the head writes 5 surfaces instead of 1.">
+<defs>
+<marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+<linearGradient id="depth2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#440154"/><stop offset=".35" stop-color="#3b528b"/><stop offset=".6" stop-color="#21918c"/><stop offset=".8" stop-color="#5ec962"/><stop offset="1" stop-color="#fde725"/></linearGradient>
+</defs>
+<path class="dm" d="M205 28 H1232 V300 H205 Z"/>
+<text x="215" y="50" class="t" style="font-size:15px">point model: a depth model whose head writes 5 surfaces per pixel, not 1</text>
+<rect class="tag" x="1110" y="36" width="110" height="20" rx="10"/><text x="1165" y="50" text-anchor="middle" class="tagt">our build: kept</text>
+
+<text x="95" y="100" text-anchor="middle" class="t">one image</text>
+<rect x="30" y="115" width="130" height="130" fill="#000" stroke="currentColor"/>
+<path d="M60 205 Q70 150 100 148 Q132 150 135 200 Q120 214 60 205Z" fill="#e0954a"/>
+<text x="95" y="268" text-anchor="middle" class="s">512×512, one object,</text>
+<text x="95" y="284" text-anchor="middle" class="s">black background</text>
+<line class="a" x1="164" y1="180" x2="213" y2="180" marker-end="url(#ar2)"/>
+
+<rect class="b" x="215" y="70" width="70" height="220" rx="10"/>
+<text transform="translate(248 180) rotate(-90)" text-anchor="middle" class="t">DINOv2 ViT-L/14</text>
+<text transform="translate(268 180) rotate(-90)" text-anchor="middle" class="s">24 blocks, from MoGe</text>
+<line class="a" x1="285" y1="180" x2="308" y2="180" marker-end="url(#ar2)"/>
+<rect class="tok" x="312" y="110" width="22" height="30" rx="3"/><rect class="tok" x="312" y="150" width="22" height="30" rx="3"/><rect class="tok" x="312" y="190" width="22" height="30" rx="3"/><rect class="tok" x="312" y="230" width="22" height="30" rx="3"/>
+<text x="323" y="280" text-anchor="middle" class="s">last 4 blocks</text>
+<text x="323" y="296" text-anchor="middle" class="s">36×36 tokens</text>
+<line class="a" x1="334" y1="180" x2="368" y2="180" marker-end="url(#ar2)"/>
+
+<rect class="b" x="370" y="66" width="560" height="224" rx="12"/>
+<text x="650" y="90" text-anchor="middle" class="t">point head (MoGe's, 5 outputs)</text>
+<rect class="b" x="385" y="120" width="95" height="60" rx="5"/><text x="432" y="145" text-anchor="middle" style="font-size:13px">1×1 conv each,</text><text x="432" y="163" text-anchor="middle" style="font-size:13px">summed</text>
+<line class="a" x1="480" y1="150" x2="498" y2="150" marker-end="url(#ar2)"/>
+<rect class="b" x="500" y="128" width="55" height="44" rx="5"/><text x="527" y="155" text-anchor="middle" style="font-size:13px">×2</text>
+<rect class="b" x="565" y="122" width="55" height="56" rx="5"/><text x="592" y="155" text-anchor="middle" style="font-size:13px">×2</text>
+<rect class="b" x="630" y="114" width="55" height="72" rx="5"/><text x="657" y="155" text-anchor="middle" style="font-size:13px">×2</text>
+<line class="a" x1="555" y1="150" x2="563" y2="150"/><line class="a" x1="620" y1="150" x2="628" y2="150"/>
+<text x="592" y="206" text-anchor="middle" class="s">each: upsample, add pixel x y,</text><text x="592" y="222" text-anchor="middle" class="s">2 residual conv blocks</text>
+<line class="a" x1="685" y1="150" x2="713" y2="150" marker-end="url(#ar2)"/>
+<rect class="b" x="715" y="128" width="70" height="44" rx="5"/><text x="750" y="148" text-anchor="middle" style="font-size:13px">resize</text><text x="750" y="164" text-anchor="middle" style="font-size:13px">to 512²</text>
+<line class="a" x1="785" y1="150" x2="808" y2="150" marker-end="url(#ar2)"/>
+<g class="b"><rect x="842" y="104" width="62" height="34" rx="4"/><rect x="836" y="114" width="62" height="34" rx="4"/><rect x="830" y="124" width="62" height="34" rx="4"/><rect x="824" y="134" width="62" height="34" rx="4"/><rect x="818" y="144" width="62" height="34" rx="4"/></g>
+<text x="849" y="166" text-anchor="middle" style="font-size:13px">×5</text>
+<text x="860" y="206" text-anchor="middle" class="s">one output block</text><text x="860" y="222" text-anchor="middle" class="s">per layer: conv,</text><text x="860" y="238" text-anchor="middle" class="s">ReLU, conv</text>
+<line class="a" x1="930" y1="150" x2="958" y2="150" marker-end="url(#ar2)"/>
+
+<rect class="in" x="960" y="66" width="260" height="224" rx="10"/>
+<g><rect x="1010" y="86" width="70" height="52" fill="url(#depth2)" stroke="var(--bg)"/><rect x="1002" y="94" width="70" height="52" fill="url(#depth2)" stroke="var(--bg)" opacity=".9"/><rect x="994" y="102" width="70" height="52" fill="url(#depth2)" stroke="var(--bg)" opacity=".8"/><rect x="986" y="110" width="70" height="52" fill="url(#depth2)" stroke="var(--bg)" opacity=".7"/><rect x="978" y="118" width="70" height="52" fill="url(#depth2)" stroke="var(--bg)" opacity=".6"/></g>
+<text x="1095" y="120" class="t">5 layers</text>
+<text x="1095" y="138" class="s">5×512×512×3</text>
+<text x="975" y="200" class="s">per pixel, per layer: x/z, y/z, log z</text>
+<text x="975" y="218" class="s">of each surface its ray crosses:</text>
+<text x="975" y="236" class="s">layer 1 is the ordinary depth map,</text>
+<text x="975" y="254" class="s">layers 2-5 the hidden ones behind</text>
+
+<path class="dm" d="M205 330 H1232 V500 H205 Z" style="opacity:.55"/>
+<text x="215" y="352" class="t" style="font-size:15px">ray-stop model: how many of the 5 layers are real, per pixel</text>
+<rect x="1095" y="338" width="130" height="20" rx="10" fill="var(--soft)"/><text x="1160" y="352" text-anchor="middle" class="tagt">our build: dropped</text>
+<line class="a" x1="95" y1="290" x2="95" y2="420" /><line class="a" x1="95" y1="420" x2="213" y2="420" marker-end="url(#ar2)"/>
+<text x="102" y="380" class="s">same image</text>
+<rect class="b" x="215" y="370" width="70" height="110" rx="10"/>
+<text transform="translate(248 425) rotate(-90)" text-anchor="middle" class="t" style="font-size:13px">ViT-L/14</text>
+<text transform="translate(268 425) rotate(-90)" text-anchor="middle" class="s" style="font-size:11px">from DINOv2</text>
+<line class="a" x1="285" y1="420" x2="368" y2="420" marker-end="url(#ar2)"/>
+<rect class="b" x="370" y="390" width="250" height="60" rx="8"/><text x="495" y="415" text-anchor="middle" class="t" style="font-size:14px">DPT head</text><text x="495" y="434" text-anchor="middle" class="s">as Depth Anything: 4 scales, fused</text>
+<line class="a" x1="620" y1="420" x2="958" y2="420" marker-end="url(#ar2)"/>
+<g><rect x="975" y="385" width="70" height="70" fill="#000" stroke="currentColor"/><path d="M990 440 Q995 400 1010 398 Q1030 400 1034 438Z" fill="#5b8fd6"/><path d="M1000 430 Q1006 410 1012 409 Q1022 410 1024 428Z" fill="#e0954a"/></g>
+<text x="1060" y="415" class="t" style="font-size:14px">stop index</text>
+<text x="1060" y="433" class="s">per pixel: 1, 2, 3 or 4 layers</text>
+<text x="1060" y="451" class="s">(on our crops: 1 everywhere)</text>
+
+<rect class="in" x="205" y="530" width="1027" height="100" rx="10"/>
+<text x="220" y="555" class="t" style="font-size:14px">trained</text>
+<text x="220" y="577" class="s">16K Objaverse objects, 12 views each, the true layers ray cast from the meshes. Loss: per image, one scale and one depth shift fitted first,</text>
+<text x="220" y="595" class="s">then the error on the points; so it never learns metres, and it guesses its own lens (about 49° field of view).</text>
+<text x="220" y="617" class="s">Same as Pi4: encoder, then a head that writes a value per pixel. Not in LaRI: frames talking to each other, camera and scale heads. Not in Pi4: layers 2-5.</text>
+</svg>
+</figure>
+
+<h2>3. Depth Anything 3, a standard depth model <small>(arXiv 2511.10647)</small></h2>
 <figure>
 <svg viewBox="0 0 1500 590" role="img" aria-label="Depth Anything 3: the same frames go through a DINOv2 encoder one frame at a time; its later layers alternate frame and cross-view attention once, not looped. One DPT head gives depth and a ray map per frame; points are depth times ray, and the camera is fitted from the rays. No metric scale and no tracking.">
 <path class="dm" d="M205 28 H1232 V275 H375 V542 H205 Z"/>
@@ -238,7 +315,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="590" y="633" class="s">across all frames</text>
 </svg>
 </figure>
-<h2>3. Depth Pro 2, a video depth model <small>(arXiv 2611.26603)</small></h2>
+<h2>4. Depth Pro 2, a video depth model <small>(arXiv 2611.26603)</small></h2>
 <figure>
 <svg viewBox="0 0 1500 590" role="img" aria-label="Depth Pro 2: frames in windows of 16 with 4 overlapping go through a DINOv3 encoder; its first third of blocks see each frame alone, the later blocks alternate frame and cross-view attention, not looped. A DPT head gives inverse depth per frame, made metric with the focal length, which is given or estimated by a small separate ViT. No camera, no scale head, no tracking.">
 <path class="dm" d="M205 28 H1232 V275 H375 V542 H205 Z"/>
@@ -297,7 +374,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="590" y="633" class="s">across all frames</text>
 </svg>
 </figure>
-<h2>4. 3D-Fixer, one image to a scene of whole objects, the best now <small>(arXiv 2604.04406, CVPR 2026)</small></h2>
+<h2>5. 3D-Fixer, one image to a scene of whole objects, the best now <small>(arXiv 2604.04406, CVPR 2026)</small></h2>
 <figure>
 <svg viewBox="0 0 1500 570" role="img" aria-label="3D-Fixer: one image; given masks and given depth and points; each object's seen points, kept where they are in the scene, are put in a box four times their size; a trained side branch reads them with the image and steers a frozen shape generator; a first pass finds the whole object's box, a second pass makes the shape and colour inside it; each object alone; the shape comes out already in place, no pose.">
 <path class="dm" d="M20 340 H380 V450 H20 Z"/>
@@ -385,7 +462,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="1110" y="553" class="s">within each object</text>
 </svg>
 </figure>
-<h2>5. MIDI-3D, one image to several placed objects <small>(arXiv 2412.03558, CVPR 2025)</small></h2>
+<h2>6. MIDI-3D, one image to several placed objects <small>(arXiv 2412.03558, CVPR 2025)</small></h2>
 <figure>
 <svg viewBox="0 0 1500 450" role="img" aria-label="MIDI-3D: one image and given masks; each object's pixels, its mask and the whole image go through a DINOv2 encoder; one shape generator runs for all objects at once, its middle layers letting objects talk to each other; each shape comes out already placed in the scene frame, no pose; a frozen decoder gives one mesh per object, no colour.">
 <path class="om" d="M388 28 H1075 V400 H388 Z"/>
@@ -462,7 +539,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="1280" y="433" class="s">across all objects</text>
 </svg>
 </figure>
-<h2>6. 4DAnything, the same step taken to video <small>(arXiv 2612.02443)</small></h2>
+<h2>7. 4DAnything, the same step taken to video <small>(arXiv 2612.02443)</small></h2>
 <figure>
 <svg viewBox="0 0 1500 700" role="img" aria-label="4DAnything: video frames with given masks and given depth and points; each frame's pixels go through a DINOv2 encoder; a coarse generator, whose later layers let frames talk to each other, gives each frame a coarse shape in the object's own frame and an object pose; a detail generator with the same attention gives shape and colour per cell; a decoder makes one shape for the video and a bending per frame; point tracks are read off.">
 <path class="dm" d="M20 360 H380 V470 H20 Z"/>
@@ -585,7 +662,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="1280" y="685" class="s">across all frames</text>
 </svg>
 </figure>
-<h2>What 4, 5 and 6 share, in our names</h2>
+<h2>What 5, 6 and 7 share, in our names</h2>
 <ul style="max-width:1100px">
 <li>All three are one image-to-object shape generator (TRELLIS, TripoSG or SAM 3D), trained on single objects, then taught to work inside a scene. The object model box is where our find → correct → stage 3 would be.</li>
 <li>Masks are given in all three: none of them finds objects itself.</li>
@@ -594,7 +671,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <li>On the shared test (MIDI's 3D-Front rooms), 3D-Fixer beats MIDI: scene chamfer 0.042 against 0.080 (3D-Fixer table 1). In DistScene's table it also beats SAM 3D: 0.130 against 0.149. Bri3D and DistScene score higher, but have no code.</li>
 <li>Only 4DAnything gives point tracks, read off one shape with a bending and a pose per frame. It does one object per run, and it is the only one of the three with a dynamic object state.</li>
 </ul>
-<h2>7. TRELLIS.2, one image to one object, the source of our cube <small>(arXiv 2512.14692, microsoft/TRELLIS.2, TRELLIS.2-4B)</small></h2>
+<h2>8. TRELLIS.2, one image to one object, the source of our cube <small>(arXiv 2512.14692, microsoft/TRELLIS.2, TRELLIS.2-4B)</small></h2>
 <figure>
 <svg viewBox="0 0 1500 880" role="img" aria-label="TRELLIS.2 on one example, a mug, in two paths that share the cube and the decoders. Top, making: a photo, the background removed, a DINOv3 ViT-L encoder gives 1029 tokens of 1024 numbers; a heavy structure generator and a light grid decoder say which cells of a 64 cubed grid are filled; heavy shape and colour generators fill those cells with 32 plus 32 numbers, which is the cube; the light decoders turn it into a mesh with colour. Bottom, the autoencoder: a true mesh becomes an O-Voxel by rule, light encoders turn it into the same cube, and the same decoders give the mesh back.">
 <text x="20" y="36" class="t" style="font-size:17px">1. making: one photo → a 3D object</text>
