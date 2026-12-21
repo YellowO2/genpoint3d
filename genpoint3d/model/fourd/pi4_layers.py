@@ -234,6 +234,8 @@ def train(args):
     if args.init:
         model.load_state_dict(torch.load(args.init, map_location="cuda"))
     pretrained = [p for n, p in model.named_parameters() if not n.startswith("layers.")]
+    for p in pretrained:
+        p.requires_grad_(args.pretrained_share > 0)
     optimiser = torch.optim.AdamW([{"params": pretrained}, {"params": model.layers.parameters()}], lr=args.lr, weight_decay=0.01)
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimiser, [args.lr * args.pretrained_share, args.lr], total_steps=args.steps, pct_start=0.05)
     args.out.mkdir(parents=True, exist_ok=True)
