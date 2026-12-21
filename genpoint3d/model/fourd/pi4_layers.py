@@ -4,6 +4,7 @@ import importlib
 import sys
 import types
 import multiprocessing
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import numpy as np
 import torch
@@ -183,8 +184,8 @@ def depth_and_camera_errors(log_depth, poses, b):
     return depth_error, turn_error, move_error
 
 
-def compared(model, frames, window, ts):
-    b = frames.batch(window, ts)
+def compared(model, frames, window, ts, b=None):
+    b = frames.batch(window, ts) if b is None else b
     if frames.saved:
         behind, logits = model.backs(BLOCKS.feature_pyramid(b["start"].float(), SIZE, SIZE, 5), b["z"][..., 0])
     else:
@@ -196,8 +197,8 @@ def compared(model, frames, window, ts):
     return error, logits, real, on, geometry, behind
 
 
-def losses(model, frames, window, ts):
-    error, logits, real, on, geometry, _ = compared(model, frames, window, ts)
+def losses(model, frames, window, ts, b=None):
+    error, logits, real, on, geometry, _ = compared(model, frames, window, ts, b)
     return (error[real & on[..., None]].mean(), F.binary_cross_entropy_with_logits(logits[on], real[on].float()), *(geometry or ()))
 
 
@@ -249,16 +250,20 @@ def train(args):
     modules = [[model.frame_block, model.global_block, model.readout], [model.camera], [model.depth], [model.layers]]
     args.out.mkdir(parents=True, exist_ok=True)
     rng, recent = np.random.default_rng(0), []
+    loader = ThreadPoolExecutor(8)
     print(len(clips), "train clips,", len(val), "val clips,", len(kept), "clips kept out for depth and camera", flush=True)
     print(shown("step 0 val", measured(model, val)), flush=True)
     print(shown("step 0 kept", measured(model, kept)), flush=True)
     for step in range(1, args.steps + 1):
         optimiser.zero_grad(); summed = []
+        draws = []
         for _ in range(args.clips_per_step):
             frames = clips[rng.integers(len(clips))]
             start = rng.integers(frames.frames - WINDOW + 1)
             window = np.arange(start, start + WINDOW)
-            terms = losses(model, frames, window, np.sort(rng.choice(window, args.frames, replace=False)))
+            draws.append((frames, window, np.sort(rng.choice(window, args.frames, replace=False))))
+        for (frames, window, ts), b in zip(draws, loader.map(lambda d: d[0].batch(d[1], d[2]), draws)):
+            terms = losses(model, frames, window, ts, b)
             (sum(terms) / args.clips_per_step).backward(); summed.append([t.item() for t in terms])
         for group in modules:
             nn.utils.clip_grad_norm_([p for m in group for p in m.parameters()], 1.0)
