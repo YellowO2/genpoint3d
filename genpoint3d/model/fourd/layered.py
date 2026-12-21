@@ -155,12 +155,27 @@ def losses(model, b):
     return depth_error, valid_error
 
 
+def back_error(model, val):
+    model.eval()
+    errors = []
+    with torch.no_grad():
+        for p in val:
+            item = batch([np.load(p)])
+            z, valid = model(item["rgb"], item["depth"], item["seen"], item["width"])
+            behind = (torch.arange(LAYERS, device=z.device) >= 1) & (torch.arange(LAYERS, device=z.device) < item["count"][..., None].long()) & item["seen"][..., None].bool()
+            errors.append(((z - item["z"]).abs() / item["width"])[behind].mean().item())
+    model.train()
+    return float(np.mean(errors))
+
+
 def train(args):
     names = sorted(args.items.glob("*.npz"))
+    val = sorted(args.val.glob("*.npz"))[::max(1, len(list(args.val.glob("*.npz"))) // 100)]
     model = Layered().cuda()
     trained = [p for n, p in model.named_parameters() if not any(n.startswith(f"lari.backbone.blocks.{i}.") for i in range(args.frozen_blocks))]
     optimiser = torch.optim.AdamW(trained, lr=args.lr)
     rng, recent = np.random.default_rng(0), []
+    print(f"step 0 val back-surface error (crop widths) {back_error(model, val):.4f} on {len(val)} crops", flush=True)
     for step in range(1, args.steps + 1):
         depth_error, valid_error = losses(model, batch([np.load(names[i]) for i in rng.choice(len(names), args.batch)]))
         optimiser.zero_grad(); (depth_error + valid_error).backward(); optimiser.step()
@@ -168,6 +183,10 @@ def train(args):
         if step % args.every == 0:
             depth_mean, valid_mean = np.mean(recent, 0); recent = []
             print(f"step {step} depth error (crop widths) {depth_mean:.4f} valid error {valid_mean:.4f}, mean of the last {args.every} ({torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
+        if step % args.val_every == 0:
+            print(f"step {step} val back-surface error (crop widths) {back_error(model, val):.4f} on {len(val)} crops", flush=True)
+            args.out.mkdir(parents=True, exist_ok=True)
+            torch.save(model.state_dict(), args.out / "layered.pt")
     args.out.mkdir(parents=True, exist_ok=True)
     torch.save(model.state_dict(), args.out / "layered.pt")
 
@@ -240,7 +259,7 @@ def main():
     m = sub.add_parser("items"); m.add_argument("--data", required=True); m.add_argument("--split", choices=["train", "val"], required=True); m.add_argument("--clips", nargs="*")
     m.add_argument("--per-body", type=int, default=8); m.add_argument("--margin", type=float, default=3.5); m.add_argument("--workers", type=int, default=6); m.add_argument("--out", type=Path, required=True)
     t = sub.add_parser("train"); t.add_argument("--items", type=Path, required=True); t.add_argument("--steps", type=int, default=2000); t.add_argument("--batch", type=int, default=2)
-    t.add_argument("--lr", type=float, default=3e-5); t.add_argument("--frozen-blocks", type=int, default=12); t.add_argument("--every", type=int, default=100); t.add_argument("--out", type=Path, required=True)
+    t.add_argument("--lr", type=float, default=3e-5); t.add_argument("--frozen-blocks", type=int, default=12); t.add_argument("--every", type=int, default=100); t.add_argument("--val", type=Path, required=True); t.add_argument("--val-every", type=int, default=1000); t.add_argument("--out", type=Path, required=True)
     r = sub.add_parser("predict"); r.add_argument("--items", type=Path, required=True); r.add_argument("--weights", type=Path, required=True); r.add_argument("--out", type=Path, required=True)
     u = sub.add_parser("true"); u.add_argument("--items", type=Path, required=True); u.add_argument("--out", type=Path, required=True)
     s = sub.add_parser("fuse"); s.add_argument("--data", required=True); s.add_argument("--items", type=Path, required=True); s.add_argument("--layers", type=Path, required=True); s.add_argument("--out", type=Path, required=True)
