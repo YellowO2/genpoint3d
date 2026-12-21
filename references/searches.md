@@ -1142,3 +1142,10 @@ How: our summaries first (lari, layered_geometry, 4rrow, sm4rt, moca4d, wildtrac
 Found: no paper does the whole design. New: PhyVGGT 2611.22244 (part queries on frozen VGGT, articulated only), Depth Any Seen 2609.32027 (layered depths with a multi-Bernoulli presence loss), T6D-Direct 2109.10948 (pose out of the Hungarian cost is better), DVIS++ Tables VII and X (denoising against ID swaps 32.8 to 36.5 AP on OVIS), Tracking the Unseen 2609.17427 Appendix B Table 7 (Kalman best ADE and ID switches, learned predictors better MOTA; small 2D test).
 Not found: a frozen-against-tuned test for hidden geometry on a 3D backbone; one query per object over all frames against per frame; numbers on mean collapse in point tracking.
 Not checked: PhyVGGT, ObjectForesight 2601.05237, MOTPose 2403.09309, AGT 2612.12136 beyond abstracts; PoET numbers; Fin3R and 2511.22686 beyond snippets.
+
+## 22 Dec 2026: Pi4 key points and its training recipe, against our pi4_layers fine-tune
+
+Question: why one looped block pair, fixed or varying pass count, Pi4's recipe (lr, schedule, clipping, losses, data, views), and how it adds heads.
+How: Pi4 TeX already here (design_lessons, training_data, training_mixture, method losses) and repo (decoder.py, layers.py); gate buffers checked on the weights on omen; arXiv TeX of DVLT 2605.30215; VGGT TeX and VGGT GitHub training/config/default.yaml; PyTorch OneCycleLR docs (Context7).
+Found: Pi4 trains with 8 to 16 passes, tests with 16; DVLT gives the shared against distinct ablation; Pi4 states no warmup or clipping; VGGT's fine-tune config clips per module (aggregator, depth, camera, each 1.0), 5% warmup then cosine, lr 5e-5, aggregator frozen by default.
+Not checked: Pi4's earlier-stage lrs (only the final stage is stated); any paper fine-tuning a looped decoder with a new head.

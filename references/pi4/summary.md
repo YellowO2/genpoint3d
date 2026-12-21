@@ -23,6 +23,31 @@ For our design
 
 The light frozen geometry pick of question 5. Its motion branch is per pixel and visible only: no objects, no rigid moves, no hidden points. Limitations name camera-object motion confusion on weak backgrounds.
 
+The geometry loop (method; repo pi4/models/decoder.py, layers.py)
+
+- One frame block and one global block (1024 dim, 16 heads), the same weights at every step, 16 steps at test, then a readout block; 5 register tokens. Heads read only the final state.
+- Each step has time gates s = 1 + MLP(γ(t_k), γ(t_{k+1})): three channel scales, on the attention residual, the MLP residual and the whole state.
+- "The geometry loop count L is sampled between 8 and 16 during training" (method); test uses 16. Motion loop fixed at 8.
+- The step encoding is a fixed buffer; we checked on the weights (max error 6e-8) that it is γ(t) = [cos(t f), sin(t f)], f = 10000^(-i/32), i < 32, with t_k = k/(L-1) and next t = min(k+1, L-1)/(L-1). So any L in 8 to 16 can be run by rebuilding the buffer; only the MLP is learned. The grid ends at (1, 1), unlike DVLT's k/K.
+- Why looped (design_lessons): looped and plain stacks are alike early, the looped one wins later in training; the step signal cuts local point loss 2.8% and camera loss 10.2% against a looped stack without it. The 16 distinct layers ablation is DVLT's (dvlt/summary.md), not Pi4's.
+
+Training recipe (training_data, design_lessons, tables/training_mixture.tex)
+
+- 64 A800, about 300K geometry updates in stages; then about 100K motion updates with geometry frozen.
+- AdamW, BF16, cosine decay; base lr 1.5e-5, encoder 2e-6 (final stage). No warmup and no gradient clipping stated.
+- Final stage: long side 512, varying aspect, up to 64 images per GPU, no gradient accumulation. Views per sample: single images, 2 to 24 (most of the mass), 32, 48 or 64; ⌊64/K⌋ samples per GPU. Lens augmentation (barrel, fisheye, pincushion).
+- Data: MOVi-E and MOVi-F 0.12% each of the geometry mixture (4.34% each of motion); Kubric 0.12%; GameRealm 4.50%; OmniWorld 8.28%.
+- Encoder lr: 1e-4 faster early but worse later; 1e-5 beats freezing (local point loss -8.1%, camera -4.5%).
+
+Losses (method, Training Objectives)
+
+- Points: local points normalised by the sequence mean norm, scale aligned by ROE (no shift), depth-weighted L1 with a bounded inverse-depth weight; point-gradient matching (PGM); a relative-point loss (points moved into every other camera, seen or not; weight x10 gives point -5.4%, camera -2.3%); cross-view consistency; ray loss L1 on (rx, ry) against true intrinsics; patch-matching NLL; metric scale squared error on log(1+m). Coarse and refined points both supervised.
+- Camera: rotation angle plus L1 translation over all distinct camera pairs (relative poses, no reference frame); reference-free beats reference-frame regression. The point scale is stop-gradient on the camera translation path: camera loss -10.9%, points +0.2%.
+
+Adding heads
+
+New heads (motion, confidence) are trained with the geometry frozen. Nothing on fine-tuning the geometry with a new head.
+
 How much was read
 
-TeX: method, tables/geometry_results.tex, tables/tracking_evaluation_results.tex, tracking_evaluation, limitations (17 Dec 2026). README licence table.
+TeX: method, tables/geometry_results.tex, tables/tracking_evaluation_results.tex, tracking_evaluation, limitations (17 Dec 2026). README licence table. 22 Dec 2026: design_lessons, training_data, tables/training_mixture.tex, the loss part of method; repo pi4/models/decoder.py and layers.py; the gate buffers checked on the released weights on omen.
