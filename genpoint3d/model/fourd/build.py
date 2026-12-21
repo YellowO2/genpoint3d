@@ -64,7 +64,18 @@ class Clip:
         self.folder = folder
         meshes = np.load(folder / f"{name}.meshes.npz")
         self.assets, self.scales, self.turns = [str(a) for a in meshes["asset"]], meshes["scale"].astype(np.float64), meshes["turn"].astype(np.float64)
-        self.looks, self.cells = looks(folder, name, self.labels, len(self.assets))
+
+    @cached_property
+    def looks_and_cells(self):
+        return looks(self.folder, self.name, self.labels, len(self.assets))
+
+    @property
+    def looks(self):
+        return self.looks_and_cells[0]
+
+    @property
+    def cells(self):
+        return self.looks_and_cells[1]
 
     @cached_property
     def inner(self):
