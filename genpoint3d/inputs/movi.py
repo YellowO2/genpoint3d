@@ -3,12 +3,16 @@
 Record i of the train split is our Kubric clip i: records 0-699, the val and test clips' twins, go to kubric_frames384 under the clip's own name.
 With --motion, every clip of a split gives only its objects' motion, from any resolution (the 128x128 shards hold the same motion):
   python -m genpoint3d.inputs.movi --root ~/data/movi_f/128x128 --motion train
-With --labels384, only each cached clip's object labels at 384 px (nearest, like .depth384.npy) are added."""
+With --labels384, only each cached clip's object labels at 384 px (nearest, like .depth384.npy) are added.
+With --fetch, each missing shard is downloaded from Google, cached and deleted, so thousands of clips fit on one disk:
+  python -m genpoint3d.inputs.movi --root ~/data/movi_f/512x512 --first 1004 --count 3000 --fetch --workers 4"""
 
 import argparse
 import json
 import multiprocessing
 import os
+import shutil
+import urllib.request
 from pathlib import Path
 
 import cv2
@@ -20,7 +24,7 @@ import tensorflow_datasets as tfds  # noqa: E402
 
 from genpoint3d.data.KubricSequenceDataset import _distance_to_depth  # noqa: E402
 from genpoint3d.data.kubric_models import FLIP, poses, turns  # noqa: E402
-from genpoint3d.inputs.surface import SURFACE_POINTS, sampled, surface_points  # noqa: E402
+from genpoint3d.inputs.surface import surface_points  # noqa: E402
 from genpoint3d.week14.tools.cell_depth import cell_depth  # noqa: E402
 
 RES = 384
@@ -30,6 +34,7 @@ KUBRIC_VAL = Path.home() / "scratch" / "cache" / "kubric_frames384"
 MOTION = Path.home() / "scratch" / "cache" / "movi_motion"
 GSO = Path.home() / "data" / "gso"
 FPS = 12
+SHARDS = "https://storage.googleapis.com/kubric-public/tfds/movi_f/{}/1.0.0/{}"
 UNUSED = ["object_coordinates", "normal", "forward_flow", "backward_flow"]
 
 
@@ -60,11 +65,8 @@ def object_poses(turn, place):
 
 
 def surfaces(inst, turn, gso, record):
-    surface, rgb = np.zeros((len(turn), SURFACE_POINTS, 3), np.float32), np.zeros((len(turn), SURFACE_POINTS, 3), np.uint8)
-    for k, (asset, scale) in enumerate(zip(inst["asset_id"], inst["scale"])):
-        points, rgb[k] = sampled(asset.decode(), float(scale), gso, record * 100 + k + 1)
-        surface[k] = points @ turn[k, 0].T
-    return surface, rgb
+    return np.stack([surface_points(asset.decode(), float(scale), gso, record * 100 + k + 1)[0] @ turn[k, 0].T
+                     for k, (asset, scale) in enumerate(zip(inst["asset_id"], inst["scale"]))]).astype(np.float32)
 
 
 def written(path, write):
@@ -95,14 +97,12 @@ def save(ex, out, clip, gso, record):
     inst, cam = ex["instances"], ex["camera"]
     turn, place = poses({"quaternions": inst["quaternions"], "positions": inst["positions"],
                          "camera_quaternions": cam["quaternions"], "camera_positions": cam["positions"]})
-    surface, rgb = surfaces(inst, turn, gso, record)
     arrays = {".npy": np.stack([cv2.resize(f, (RES, RES), interpolation=cv2.INTER_AREA) for f in ex["video"]]),
-              ".depth.npy": cell_depth(depth, RES),
               ".depth384.npy": nearest384(depth).astype(np.float32),
               ".labels.npy": cell_depth(ex["segmentations"][..., 0], RES).astype(np.uint8),
               ".labels384.npy": labels384(ex),
               ".poses.npy": object_poses(turn, place),
-              ".surface.npy": surface, ".surface_rgb.npy": rgb}
+              ".surface.npy": surfaces(inst, turn, gso, record)}
     for suffix, array in arrays.items():
         written(out / f"{clip}{suffix}", lambda f: np.save(f, array))
     written(out / f"{clip}.camera.npz", lambda f: np.savez(f, intrinsics=K, extrinsics=E, hw=np.array(hw), video=int(ex["metadata"]["video_name"])))
@@ -129,12 +129,40 @@ def shard_starts(root, split):
     return np.concatenate([[0], np.cumsum(lengths)])
 
 
+def shard_file(root, split, shard):
+    return root / f"movi_f-{split}.tfrecord-{shard:05d}-of-{len(shard_starts(root, split)) - 1:05d}"
+
+
+def fetched(path):
+    with urllib.request.urlopen(SHARDS.format(path.parent.name, path.name)) as source:
+        written(path, lambda f: shutil.copyfileobj(source, f, 1 << 24))
+
+
 def records(root, split, shards, unused):
-    total = len(shard_starts(root, split)) - 1
-    files = [str(root / f"movi_f-{split}.tfrecord-{s:05d}-of-{total:05d}") for s in shards]
+    files = [str(shard_file(root, split, s)) for s in shards]
     features = tfds.builder_from_directory(str(root)).info.features
     decoders = {k: tfds.decode.SkipDecoding() for k in unused}
     return tfds.as_numpy(tf.data.TFRecordDataset(files).map(lambda x: features.deserialize_example(x, decoders=decoders)))
+
+
+def made_shard(job):
+    root, shard, first, count, out, gso, only_labels, fetch = job
+    make, unused = (save_labels384, UNUSED + ["video", "depth"]) if only_labels else (save, UNUSED)
+    path, starts = shard_file(root, "train", shard), shard_starts(root, "train")
+    wanted = range(max(first, starts[shard]), min(first + count, starts[shard + 1]))
+    if not only_labels and all((out / f"{name(r)}.meshes.npz").exists() for r in wanted):
+        return shard, {r: int(np.load(out / f"{name(r)}.camera.npz")["video"]) for r in wanted}
+    downloaded = fetch and not path.exists()
+    if downloaded:
+        fetched(path)
+    made = {}
+    for record, ex in enumerate(records(root, "train", [shard], unused), starts[shard]):
+        if record in wanted:
+            make(ex, out, name(record), gso, record)
+            made[record] = int(ex["metadata"]["video_name"])
+    if downloaded:
+        path.unlink()
+    return shard, made
 
 
 def motion_shard(job):
@@ -163,6 +191,7 @@ def main():
     p.add_argument("--motion", choices=["train", "validation"])
     p.add_argument("--workers", type=int, default=3)
     p.add_argument("--labels384", action="store_true")
+    p.add_argument("--fetch", action="store_true")
     args = p.parse_args()
     if args.motion:
         return motion(args.root, args.motion, args.out or MOTION, args.gso, args.workers)
@@ -174,17 +203,15 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     starts = shard_starts(args.root, "train")
     shards = range(np.searchsorted(starts, args.first, "right") - 1, np.searchsorted(starts, args.first + args.count, "left"))
+    jobs = [(args.root, s, args.first, args.count, args.out, args.gso, args.labels384, args.fetch) for s in shards]
     videos = {}
-    make, unused = (save_labels384, UNUSED + ["video", "depth"]) if args.labels384 else (save, UNUSED)
-    for record, ex in enumerate(records(args.root, "train", shards, unused), starts[shards[0]]):
-        if not args.first <= record < args.first + args.count:
-            continue
-        video = int(ex["metadata"]["video_name"])
-        if video in videos:
-            raise SystemExit(f"video {video} is records {videos[video]} and {record}")
-        videos[video] = record
-        make(ex, args.out, name(record), args.gso, record)
-        print(f"{name(record)}: video {video}, {len(ex['instances']['positions'])} objects", flush=True)
+    with multiprocessing.get_context("spawn").Pool(args.workers) as pool:
+        for done, (shard, made) in enumerate(pool.imap_unordered(made_shard, jobs), 1):
+            for record, video in made.items():
+                if video in videos:
+                    raise SystemExit(f"video {video} is records {videos[video]} and {record}")
+                videos[video] = record
+            print(f"shard {shard}: {len(made)} clips ({done}/{len(shards)}, {len(videos)} clips)", flush=True)
     if len(videos) != args.count:
         raise SystemExit(f"{len(videos)} clips made of {args.count}")
 

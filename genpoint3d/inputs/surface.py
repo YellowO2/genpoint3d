@@ -1,4 +1,4 @@
-"""Training data: an object's true surface points, with the colour its texture gives each point."""
+"""Training data: an object's true surface points, and its texture."""
 
 from functools import lru_cache
 from pathlib import Path
@@ -34,15 +34,3 @@ def texture(asset, gso):
 def surface_points(asset, size, gso, seed):
     return trimesh.sample.sample_surface(true_mesh(asset, size, str(gso)), SURFACE_POINTS, seed=seed)
 
-
-def sampled(asset, size, gso, seed):
-    mesh = true_mesh(asset, size, str(gso))
-    points, faces = surface_points(asset, size, gso, seed)
-    corner_uv, image = texture(asset, str(gso))
-    if len(corner_uv) != len(mesh.faces):
-        raise ValueError(f"{asset}: {len(corner_uv)} textured faces but {len(mesh.faces)} faces")
-    weights = trimesh.triangles.points_to_barycentric(mesh.triangles[faces], points)
-    uv = np.einsum("nc,ncj->nj", weights, corner_uv[faces]) % 1.0
-    h, w = image.shape[:2]
-    rgb = image[np.round((1 - uv[:, 1]) * (h - 1)).astype(int), np.round(uv[:, 0] * (w - 1)).astype(int)]
-    return points, rgb
