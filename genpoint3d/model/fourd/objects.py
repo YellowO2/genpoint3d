@@ -132,6 +132,7 @@ def train(args):
     clips = [Clip(n) for n in names]
     val = [Clip(n) for n in (args.clips or movi_clips()[-args.held_out:])]
     print(len(clips), "train clips,", len(val), "val clips", flush=True)
+    args.out.mkdir(parents=True, exist_ok=True)
     model = Objects().cuda()
     optimiser = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimiser, args.lr, total_steps=args.steps, pct_start=0.05)
@@ -146,8 +147,7 @@ def train(args):
             c, m, v = np.mean(recent, 0); recent = []
             iou, move = measured(model, val)
             print(f"step {step} train class {c:.3f} mask {m:.3f} move {v:.3f}; val mask IoU {iou:.3f}, move error {move:.3f} object sizes ({torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
-    args.out.mkdir(parents=True, exist_ok=True)
-    torch.save(model.state_dict(), args.out / "objects.pt")
+            torch.save(model.state_dict(), args.out / "objects.pt")
 
 
 def main():
