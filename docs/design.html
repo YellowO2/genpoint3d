@@ -370,10 +370,10 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <g transform="translate(20 1720)">
 <rect x="0" y="0" width="2260" height="640" rx="14" fill="none" stroke="#e6194b" stroke-width="1.8" stroke-dasharray="8 5"/>
 <text x="24" y="40" class="t" style="font-size:20px">proposed: one network</text>
-<text x="290" y="40" class="s">yellow: new · white: Pi4's, kept and trained · grey: dropped · below the line: outside the network, no learning</text>
+<text x="290" y="40" class="s">yellow: new · white: Pi4's, kept (frozen at first) · grey: dropped · below the line: outside the network, no learning</text>
 <text x="100" y="98" text-anchor="middle" class="t">a window</text>
 <g><rect x="50" y="110" width="110" height="70" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><rect x="42" y="118" width="110" height="70" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><rect x="34" y="126" width="110" height="70" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><ellipse cx="70" cy="165" rx="16" ry="11" fill="#e0954a"/><rect x="100" y="148" width="26" height="30" fill="#5b8fd6"/></g>
-<text x="95" y="222" text-anchor="middle" class="s">8-24 frames, 384 px</text>
+<text x="95" y="222" text-anchor="middle" class="s">8-24 frames, 384 px</text><g fill="none" stroke="var(--soft)" stroke-dasharray="4 3"><rect x="40" y="250" width="110" height="60"/><rect x="48" y="258" width="110" height="60"/></g><text x="100" y="340" text-anchor="middle" class="s">+ frames with no image:</text><text x="100" y="356" text-anchor="middle" class="s">the future</text>
 <path class="a" d="M165 160 H218" marker-end="url(#ar)"/>
 <rect x="220" y="66" width="1250" height="400" rx="14" class="dm"/>
 <text x="240" y="92" class="t">Pi4, extended</text>
@@ -384,23 +384,22 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <rect class="x" x="375" y="232" width="180" height="34" rx="5"/><text x="465" y="254" text-anchor="middle">cross-view attention</text>
 <text x="465" y="300" text-anchor="middle" class="s">where every patch is in the</text><text x="465" y="316" text-anchor="middle" class="s">other frames: the flow, inside</text>
 <path class="a" d="M580 235 H620 V100 M620 235 V420" />
-<path class="a" d="M620 100 H648" marker-end="url(#ar)"/><path class="a" d="M620 165 H648" marker-end="url(#ar)"/><path class="a" d="M620 230 H648" marker-end="url(#ar)"/><path class="a" d="M620 295 H648" marker-end="url(#ar)"/><path class="a" d="M620 360 H648" marker-end="url(#ar)"/><path class="a" d="M620 420 H648" marker-end="url(#ar)"/>
+<path class="a" d="M620 100 H648" marker-end="url(#ar)"/><path class="a" d="M620 165 H648" marker-end="url(#ar)"/><path class="a" d="M620 230 H648" marker-end="url(#ar)"/><path class="a" d="M620 295 H648" marker-end="url(#ar)"/><path class="a" d="M620 420 H648" marker-end="url(#ar)"/>
 <rect class="b" x="650" y="82" width="190" height="40" rx="6"/><text x="745" y="107" text-anchor="middle" class="t">depth head</text>
 <rect class="b" x="650" y="147" width="190" height="40" rx="6"/><text x="745" y="172" text-anchor="middle" class="t">camera, scale</text>
 <rect class="h" x="650" y="212" width="190" height="40" rx="6"/><text x="745" y="237" text-anchor="middle" class="t ht">layers head</text>
-<rect class="h" x="650" y="277" width="190" height="40" rx="6"/><text x="745" y="302" text-anchor="middle" class="t ht">object head</text>
-<rect class="h" x="650" y="342" width="190" height="40" rx="6"/><text x="745" y="367" text-anchor="middle" class="t ht">pose head</text>
+<rect class="h" x="650" y="277" width="190" height="105" rx="6"/><text x="745" y="314" text-anchor="middle" class="t ht">object decoder</text><text x="745" y="336" text-anchor="middle" class="ht" style="font-size:13px">one query</text><text x="745" y="354" text-anchor="middle" class="ht" style="font-size:13px">per object</text>
 <rect x="650" y="402" width="190" height="40" rx="6" fill="none" stroke="var(--soft)" stroke-dasharray="5 4"/><text x="745" y="427" text-anchor="middle" style="font-weight:700;fill:var(--soft)" text-decoration="line-through">track head, flow</text>
-<path class="a" d="M840 102 H878" marker-end="url(#ar)"/><path class="a" d="M840 167 H878" marker-end="url(#ar)"/><path class="a" d="M840 232 H878" marker-end="url(#ar)"/><path class="a" d="M840 297 H878" marker-end="url(#ar)"/><path class="a" d="M840 362 H878" marker-end="url(#ar)"/>
+<path class="a" d="M840 102 H878" marker-end="url(#ar)"/><path class="a" d="M840 167 H878" marker-end="url(#ar)"/><path class="a" d="M840 232 H878" marker-end="url(#ar)"/><path class="a" d="M840 297 H878" marker-end="url(#ar)"/><path class="a" d="M840 330 H860 V297 H878 M860 330 V362 H878" marker-end="url(#ar)"/>
 <rect x="890" y="80" width="60" height="40" fill="url(#depth)" stroke="var(--bg)"/><text x="965" y="98" class="t" style="font-size:14px">seen depth</text><text x="965" y="114" class="s">per pixel</text>
 <g class="fr"><path d="M890 167 L908 156 L908 178 Z"/><path d="M913 158 L931 149 L931 171 Z"/></g><text x="965" y="164" class="t" style="font-size:14px">camera, metres</text><text x="965" y="180" class="s">per frame</text>
 <g><rect x="902" y="212" width="48" height="34" fill="url(#depth)" stroke="var(--bg)" opacity=".6"/><rect x="896" y="218" width="48" height="34" fill="url(#depth)" stroke="var(--bg)" opacity=".8"/><rect x="890" y="224" width="48" height="34" fill="url(#depth)" stroke="var(--bg)"/></g><text x="965" y="230" class="t" style="font-size:14px">surfaces behind</text><text x="965" y="246" class="s">up to 4 per pixel, each real or not</text>
 <g><rect x="890" y="280" width="60" height="40" fill="#101418"/><ellipse cx="908" cy="302" rx="10" ry="8" fill="#e0954a"/><rect x="926" y="290" width="14" height="22" fill="#5b8fd6"/></g><text x="965" y="296" class="t" style="font-size:14px">which object</text><text x="965" y="312" class="s">every surface, same across the window</text>
-<g fill="none" stroke-width="2"><path d="M895 380 C910 350 925 370 945 345" stroke="#e0954a"/><path d="M900 382 L930 372 L948 380" stroke="#5b8fd6"/></g><text x="965" y="362" class="t" style="font-size:14px">each object's pose</text><text x="965" y="378" class="s">per frame (starts from Pi4's motion decoder)</text>
+<g fill="none" stroke-width="2"><path d="M895 380 C910 350 925 370 945 345" stroke="#e0954a"/><path d="M900 382 L930 372 L948 380" stroke="#5b8fd6"/></g><text x="965" y="362" class="t" style="font-size:14px">each object's pose</text><text x="965" y="378" class="s">every frame: seen, hidden and the future</text>
 <text x="1265" y="102" class="s">replaces: depth model</text>
 <text x="1265" y="232" class="s">replaces: build's network</text>
 <text x="1265" y="297" class="s">replaces: find</text>
-<text x="1265" y="362" class="s">replaces: correct</text>
+<text x="1265" y="362" class="s">replaces: correct, predict</text>
 <path d="M20 490 H2240" stroke="var(--line)" stroke-width="1.2"/>
 <text x="240" y="520" class="t">outside: the memory</text>
 <path class="a" d="M405 466 V538" marker-end="url(#ar)"/>
@@ -410,12 +409,9 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <path class="a" d="M950 580 H1028" marker-end="url(#ar)"/>
 <path d="M1040 556 h44 v44 h-44Z M1040 556 l14 -14 h44 l-14 14 M1084 556 l14 -14 v44 l-14 14" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M1048 594 Q1055 566 1064 564 Q1078 566 1081 590Q1074 598 1048 594Z" fill="#e0954a"/>
 <text x="1120" y="572" class="t" style="font-size:14px">objects</text><text x="1120" y="590" class="s">whole shape, poses, kept while hidden</text>
-<path class="a" d="M1380 580 H1458" marker-end="url(#ar)"/>
-<rect class="b" x="1460" y="540" width="300" height="80" rx="10"/><text x="1610" y="568" text-anchor="middle" class="t">predict</text><text x="1610" y="590" text-anchor="middle" class="s">moves hidden objects,</text><text x="1610" y="606" text-anchor="middle" class="s">plays the future</text>
-<path class="a" d="M1760 580 H1838" marker-end="url(#ar)"/>
-<text x="1850" y="566" class="t" style="font-size:14px">out: the world in an engine</text><text x="1850" y="586" class="s">point tracks: a query ray hits a body,</text><text x="1850" y="602" class="s">the body's poses carry the point</text>
-<path class="a d" d="M1610 540 V500 H100 V230" marker-end="url(#ar)"/><text x="110" y="480" class="s" style="display:none">next window</text>
-<text x="1480" y="530" class="s">next window</text>
+<path class="a" d="M1440 580 H1518" marker-end="url(#ar)"/>
+<text x="1530" y="566" class="t" style="font-size:14px">out: the world in an engine</text><text x="1530" y="586" class="s">point tracks: a query ray hits a body,</text><text x="1530" y="602" class="s">the body's poses carry the point</text>
+<path class="a d" d="M1240 540 V500 H100 V365" marker-end="url(#ar)"/><text x="1110" y="530" class="s">next window</text>
 </g>
 </svg>
 </figure>
