@@ -22,6 +22,15 @@ For our design
 
 A way to hold the whole shape with no per-object pass: the back of a thing is the next crossings along each pixel's ray. Regression of this form is not a blob: within a little of TRELLIS on GSO from 16K objects, because the answer is pinned to the ray. For us: a head on each tracked point giving the crossings behind it at its query frame; in the body's frame they ride the pose. Its Objaverse layers are released and could pre-train such a head. World Tracing (layered_geometry/) says regression loses where the back is ambiguous and LaRI's deep layers collapse.
 
+Input and output, from the code (repo on omen ~/src/lari, read 21 Dec 2026)
+
+- Output: camera-frame points per pixel and layer, invariant to one global scale on x, y, z and one shift on z only (Sec. loss function; src/utils/geometry.py scale_shift_inv_alignment_inverse). The head predicts x/z, y/z and log z per pixel (lari_model.py, remap 'exp'), so each pixel's ray is the network's own guess. demo.py flips the sign of the whole output.
+- Camera seen in training: Objaverse rendered with a 35 mm lens on a 32 mm sensor, so focal 560 px at 512 px (field of view about 49 degrees), principal point at the centre; the only augmentation is a 16 px crop that shifts the principal point, plus colour jitter (src/datasets/objaverse.py, scripts/train_object.sh). Camera 1.5 to 2.2 from a unit-size object (zero123 script). recover_focal_shift is imported but not called at inference.
+- Background: black. The RGBA renders are turned to RGB, which leaves the empty pixels black (objaverse.py: "from RGBA to RGB (black background)"). The gray in the paper (Sec. implementation) is the padding of indoor crops.
+- Demo crop (tools.py removebg_crop): rembg cut-out on black, then a square 1.5 times the object's box, centred on it, cut only when the object covers under 10% of the image; then the long side resized to 512 and the short side padded gray; ImageNet normalisation.
+- Masks: the object ray-stop model is a DINOv2 DinoSegModel with 4 layers (lari_obj_16k_seg.pth); the point model has 5, and the demo keeps the first 4.
+- Per-layer accuracy falls as the layer number rises (appendix, per-layer table). Limitations: few points on surfaces parallel to the ray and between layers; deterministic, so it averages where the image says little (Sec. limitations).
+
 How much was read
 
-TeX: abstract, intro, method (networks, stopping index), datasets and training details, object-level comparison text, pretraining ablation; README of the repo. Not read: scene-level tables in full, appendix.
+TeX: abstract, intro, method (networks, stopping index), datasets and training details, object-level comparison text, pretraining ablation; README of the repo. Appendix: data, evaluation and per-layer sections. Code: demo, tools, model head, Objaverse loader, loss alignment, training script. Not read: scene-level tables in full.
