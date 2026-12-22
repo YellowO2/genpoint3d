@@ -175,10 +175,11 @@ def point_losses(points, truth, rule):
 
 
 def losses(made, truth, taught, rule):
-    parts = {"depth": point_losses(made["points"], truth, rule)}
+    each = 0.5 if "redrawn" in taught else 1
+    parts = {"depth": each * point_losses(made["points"], truth, rule)} if made["points"].requires_grad else {}
     if "redrawn" in taught:
         redrawn = F.pad(truth["rays"], (0, 1), value=1.0) * made["redrawn"].exp()[..., None]
-        parts = {"depth": parts["depth"] / 2, "redrawn": point_losses(redrawn, truth, rule) / 2}
+        parts["redrawn"] = each * point_losses(redrawn, truth, rule)
     if "objects" in taught:
         valid = (truth["depth"] > 0) & ~truth["new"] & (truth["labels"] >= 0)
         on = (truth["labels"] > 0) & valid
