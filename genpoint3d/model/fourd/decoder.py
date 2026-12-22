@@ -15,6 +15,8 @@ ROUNDS = 6
 CELLS = COARSE ** 3
 EDGE = 32 / 35
 WAVES = 8
+PULLED = 4
+ONE_PATCH = 2 * EDGE / GRID
 HINTS = 10
 OFF_PLACE = 0.5
 OFF_DISTANCE = 0.4
@@ -25,6 +27,11 @@ def looked(ask, keys, values, allowed=None):
     return F.scaled_dot_product_attention(split(ask), split(keys), split(values), attn_mask=allowed).transpose(-3, -2).flatten(-2)
 
 
+# box: pull towards the patches near the object (half the heads; the others look freely)
+def pull(near):
+    return torch.stack([near] * PULLED + [torch.zeros_like(near)] * (HEADS - PULLED), 1)[:, :, None].to(torch.bfloat16)
+
+
 class Look(nn.Module):
     # box: look at the notes (a path dot at its own frame's, a shape cell and the size dot at every frame's)
     def __init__(self):
@@ -32,11 +39,11 @@ class Look(nn.Module):
         self.before, self.ask, self.out = nn.LayerNorm(WIDTH), nn.Linear(WIDTH, WIDTH), nn.Linear(WIDTH, WIDTH)
         self.read, self.where = nn.Linear(2048, 2 * WIDTH), nn.Linear(8 * WAVES, 2 * WIDTH)
 
-    def forward(self, objects, notes, frames, where):
+    def forward(self, objects, notes, frames, where, near):
         keys, values = (self.read(notes) + frames + self.where(where)).chunk(2, -1)
         cells, path, size = self.ask(self.before(objects)).split([CELLS, FRAMES, 1], 1)
-        every = looked(torch.cat([cells, size], 1), keys, values)
-        own = looked(path.flatten(0, 1)[:, None], *[k.unflatten(1, (FRAMES, -1)).flatten(0, 1) for k in (keys, values)]).reshape_as(path)
+        every = looked(torch.cat([cells, size], 1), keys, values, pull(near))
+        own = looked(path.flatten(0, 1)[:, None], *[k.unflatten(1, (FRAMES, -1)).flatten(0, 1) for k in (keys, values)], pull(near.reshape(-1, GRID * GRID))).reshape_as(path)
         return objects + self.out(torch.cat([every[:, :CELLS], own, every[:, CELLS:]], 1))
 
 
@@ -56,9 +63,9 @@ class Round(nn.Module):
         self.look, self.within, self.between = Look(), Talk(), Talk()
         self.think = nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, 4 * WIDTH), nn.GELU(), nn.Linear(4 * WIDTH, WIDTH))
 
-    def forward(self, objects, notes, frames, where, allowed):
+    def forward(self, objects, notes, frames, where, near, allowed):
         with torch.autocast("cuda", torch.bfloat16):
-            objects = self.within(self.look(objects, notes, frames, where))
+            objects = self.within(self.look(objects, notes, frames, where, near))
             path = self.between(objects[:, CELLS:].flatten(0, 1)[None], allowed)[0].reshape(len(objects), -1, WIDTH)
             objects = torch.cat([objects[:, :CELLS], path], 1)
             return (objects + self.think(objects)).float()
@@ -112,7 +119,7 @@ class Decoder(Pi4Ends):
         for one, say_place, say_size in zip(self.rounds, self.place, self.size):
             place, size = place.detach(), size.detach()
             told = torch.cat([objects[:, :CELLS], objects[:, CELLS:-1] + self.told_place(place), objects[:, -1:] + self.told_size(size)[:, None]], 1)
-            objects = checkpoint(one, told, notes.flatten(0, 1), frames, self.seen_from(place), allowed, use_reentrant=False)
+            objects = checkpoint(one, told, notes.flatten(0, 1), frames, *self.seen_from(place), allowed, use_reentrant=False)
             place = place + torch.cat([say_place[0](objects[:-1, CELLS:-1]), say_place[1](objects[-1:, CELLS:-1])])
             size = size + F.pad(say_size(objects[:-1, -1]), (0, 0, 0, 1))
             said.append(placed(place[..., :6], place[..., 6:], size) | dict(is_object=self.is_object(objects[:QUERIES, -1])[:, 0]))
@@ -122,7 +129,9 @@ class Decoder(Pi4Ends):
         middle, width = place[..., None, 6:8], (-TYPICAL_LOG_RATIO - place[..., None, 8:]).exp()
         middle, width = torch.cat([middle[:-1], torch.zeros_like(middle[-1:])]), torch.cat([width[:-1], torch.ones_like(width[-1:])])
         away = self.patches - middle
-        return torch.cat([waves(away), waves((away / width).asinh())], -1).flatten(1, 2)
+        near = -2 * (away / width.clamp_min(ONE_PATCH)).square().sum(-1)
+        near = torch.cat([near[:-1], torch.zeros_like(near[-1:])])
+        return torch.cat([waves(away), waves((away / width).asinh())], -1).flatten(1, 2), near.flatten(1, 2)
 
     def say(self, made, which):
         rows = with_ground(which, made)

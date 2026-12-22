@@ -39,16 +39,17 @@ FOV = (45.0, 85.0)
 LIFT, PARKED, TRIES, SCENE_TRIES, THROWS = 0.005, 100.0, 100, 80, 80
 FURNITURE_STILL, HIT_MOVE, HIT_SPAN_S, MISS_SHARE, SEEN_THROW_S = 1e-3, 0.02, 0.1, 0.3, 0.1
 SPOT_FREE, STAND_CLEAR, BODY_CLEAR, CEILING_CLEAR = 0.8, 0.2, 0.03, 2.0
-REACH, EYE_HEIGHT, CROUCH_HEIGHT, STANDING_SHARE = (0.6, 2.2), (1.0, 1.7), (1.2, 1.5), 0.15
+REACH, EYE_HEIGHT, CROUCH_HEIGHT, STANDING_SHARE = (0.6, 2.2), (1.0, 1.7), (1.2, 1.5), 0.22
 WALK_SPEED, WALK_S, WALK_START_S = (0.15, 0.4), (1.0, 2.5), (0.0, 1.0)
 STEP_HZ, STEP_BOB, STEP_SWAY, STRIDE_SPEED = (1.6, 2.0), 0.02, 0.01, 0.4
-SHAKE_DEG_S, ROLL_DEG, SHAKE_SMOOTH_S, SHAKE_MOVE_CAP, TUM_GAP_S, TUM_RATE = (5.0, 11.0), (-2.0, 2.0), 0.3, 0.012, 0.05, 100.0
+SHAKE_DEG_S, ROLL_DEG, SHAKE_SMOOTH_S, SHAKE_MOVE_CAP, TUM_GAP_S, TUM_RATE = (1.5, 5.0), (-2.0, 2.0), 0.3, 0.012, 0.05, 100.0
 OBJECTS_BELOW_CENTRE = (0.1, 0.25)
 AWAY_TURN, AWAY_LIFT, AWAY_START_S, TURN_S, HOLD_S, BACK_SHORT = (40.0, 65.0), (5.0, 20.0), (0.0, 0.3), (0.9, 1.4), (0.1, 0.4), (0.8, 1.0)
 GLANCE_START_S, GLANCE_TURN_S, GLANCE_HOLD_S, GLANCE_TURN, GLANCE_LIFT = (1.7, 2.1), (0.55, 0.75), (0.2, 0.4), (30.0, 50.0), (3.0, 10.0)
-BRISK_SHARE, BRISK_SPEED, BRISK_S, BRISK_START_S, BRISK_REACH = 0.6, (0.35, 0.6), (2.0, 3.0), (-0.8, -0.3), (0.6, 2.8)
-EARLY_SHARE, EARLY_TURN, EARLY_TURN_S, EARLY_HOLD_S, EARLY_END_S = 0.35, (30.0, 55.0), (0.6, 0.75), (0.0, 0.15), 1.6
-FAR_SHARE, FAR_TURN, FAR_START_S, FASTEST_TURN = 0.2, (60.0, 95.0), (0.0, 0.2), 140.0
+BRISK_SHARE, BRISK_SPEED, BRISK_S, BRISK_START_S, BRISK_REACH = 0.65, (0.35, 0.6), (2.0, 3.0), (-0.8, -0.3), (0.6, 2.8)
+EARLY_SHARE, EARLY_VIEWS, EARLY_TURN_S, EARLY_HOLD_S, EARLY_END_S = 0.42, (0.4, 0.65), (0.65, 0.8), (0.0, 0.1), 1.6
+FAR_SHARE, FAR_VIEWS, FAR_START_S = 0.06, (0.6, 1.0), (0.0, 0.2)
+FASTEST_TURN, FASTEST_LOOK_VIEWS, FASTEST_VIEWS = 140.0, 1.5, 2.1
 WALL_REACH, SIDE_TURN, WALK_IN_S = (0.85, 1.15), (25.0, 45.0), (1.3, 2.0)
 HIT_EARLIEST_S, HIT_LATEST_S = 0.15, 1.5
 SECOND_EVENT_S, QUIET_SPEED, LEAVE_VIEW_S, CONTACT_SPEED = (1.8, 2.8), 0.1, 0.3, 0.02
@@ -460,9 +461,9 @@ def walking_camera(rng, stage, record):
     return eye
 
 
-def look_away(rng, record, start_s, turn_s, hold_s, yaw_deg, lift_deg, end_s=None):
+def look_away(rng, record, start_s, turn_s, hold_s, yaw_deg, lift_deg, end_s=None, fastest=FASTEST_TURN):
     yaw, lift = float(rng.choice([-1, 1]) * rng.uniform(*yaw_deg)), float(rng.uniform(*lift_deg))
-    slowest = 1.875 * abs(yaw) / FASTEST_TURN
+    slowest = 1.875 * abs(yaw) / fastest
     out_s, hold, back_s = max(slowest, float(rng.uniform(*turn_s))), float(rng.uniform(*hold_s)), max(slowest, float(rng.uniform(*turn_s)))
     a = float(rng.uniform(*start_s)) if end_s is None else float(rng.uniform(0, max(0, end_s - out_s - hold - back_s)))
     b, c, e = a + out_s, a + out_s + hold, a + out_s + hold + back_s
@@ -480,12 +481,15 @@ def movi_camera(rng, stage, record):
     look = str(rng.choice(["early", "far", "late"], p=[EARLY_SHARE, FAR_SHARE, 1 - EARLY_SHARE - FAR_SHARE]))
     record.update(look=look)
     if look == "early":
-        yaw, lift = look_away(rng, record, None, EARLY_TURN_S, EARLY_HOLD_S, EARLY_TURN, GLANCE_LIFT, EARLY_END_S)
+        yaw, lift = look_away(rng, record, None, EARLY_TURN_S, EARLY_HOLD_S, np.array(EARLY_VIEWS) * stage.fov, GLANCE_LIFT, EARLY_END_S, FASTEST_LOOK_VIEWS * stage.fov)
     elif look == "far":
-        yaw, lift = look_away(rng, record, FAR_START_S, TURN_S, HOLD_S, FAR_TURN, GLANCE_LIFT)
+        yaw, lift = look_away(rng, record, FAR_START_S, TURN_S, HOLD_S, np.array(FAR_VIEWS) * stage.fov, GLANCE_LIFT, fastest=FASTEST_LOOK_VIEWS * stage.fov)
     else:
         yaw, lift = look_away(rng, record, GLANCE_START_S, GLANCE_TURN_S, GLANCE_HOLD_S, GLANCE_TURN, GLANCE_LIFT)
-    return handheld(rng, stage, eye, gaze_points(rng, np.zeros(3), 0.15, record), yaw, lift)
+    camera = handheld(rng, stage, eye, gaze_points(rng, np.zeros(3), 0.15, record), yaw, lift)
+    turned = Rotation.from_matrix(camera[1][:frame(EARLY_END_S)])
+    fastest = np.degrees((turned[1:] * turned[:-1].inv()).magnitude().max()) * FPS
+    return camera if fastest <= FASTEST_VIEWS * stage.fov else None
 
 
 def turned_away(rng, stage, record):
