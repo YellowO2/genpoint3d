@@ -46,3 +46,6 @@ CATEGORY_MASS = {
     "Camera": (0.3, 0.6),
     "Keyboard": (0.7, 1.4),
 }
+
+HARD, SOFT, BOXED, OTHER = (0.4, 0.6), (0.0, 0.1), (0.1, 0.3), (0.2, 0.4)
+CATEGORY_BOUNCE = dict.fromkeys(CATEGORY_MASS, OTHER) | dict.fromkeys(("Toys", "Action Figures", "Legos"), HARD) | dict.fromkeys(("Bag", "Stuffed Toys", "Hat"), SOFT) | dict.fromkeys(("Board Games", "Media Cases"), BOXED)

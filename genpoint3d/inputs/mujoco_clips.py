@@ -16,10 +16,10 @@ from scipy.spatial import Delaunay
 from scipy.spatial.transform import Rotation
 
 from genpoint3d.inputs.Body import Body
-from genpoint3d.inputs.Simulator import Simulator
+from genpoint3d.inputs.Simulator import Simulator, pair
 from genpoint3d.inputs.World import World
 from genpoint3d.evaluate.score import STATIC_M
-from genpoint3d.inputs.catalogue import CATEGORY_MASS, FURNITURE, ROOMS
+from genpoint3d.inputs.catalogue import CATEGORY_BOUNCE, CATEGORY_MASS, FURNITURE, ROOMS
 from genpoint3d.data.kubric_models import fetch
 
 HERE = Path(__file__).parent
@@ -31,14 +31,15 @@ FPS, PLAY_S, RENDER_S, SETTLE_S, RESTART_S = 15, 8.0, 4.0, 2.0, 2.0
 PLAY, RENDER, SETTLE, RESTART = round(PLAY_S * FPS), round(RENDER_S * FPS), round(SETTLE_S * FPS), round(RESTART_S * FPS)
 GRAVITY = np.array([0.0, 0.0, -9.81])
 LONGEST, TEST_FRACTION, VAL_FRACTION = (0.05, 0.4), 0.1, 0.1
-FRICTION, BOUNCE, TAIL_SHARE = ((0.2, 0.6), (0.6, 0.9)), ((0.1, 0.5), (0.5, 0.75)), 0.1
+FRICTION, SHOE_FRICTION = ((0.25, 0.55), (0.55, 0.9)), ((0.7, 1.0), (0.4, 0.7))
+TAIL_SHARE, TOSS_SHARE = 0.1, 0.8
 ROLLING, SPINNING = (0.0002, 0.001), (0.001, 0.005)
-FLOOR_FRICTION, FLOOR_BOUNCE, FURNITURE_FRICTION, FURNITURE_BOUNCE = (0.3, 0.6), (0.1, 0.4), (0.3, 0.7), (0.05, 0.3)
+FLOOR_FRICTION, FLOOR_BOUNCE, FURNITURE_FRICTION, FURNITURE_BOUNCE = (0.3, 0.6), 0.5, (0.3, 0.7), (0.05, 0.3)
 FOV = (45.0, 85.0)
 LIFT, PARKED, TRIES, SCENE_TRIES, THROWS = 0.005, 100.0, 100, 80, 80
 FURNITURE_STILL, HIT_MOVE, HIT_SPAN_S, MISS_SHARE, SEEN_THROW_S = 1e-3, 0.02, 0.1, 0.3, 0.1
 SPOT_FREE, STAND_CLEAR, BODY_CLEAR, CEILING_CLEAR = 0.8, 0.2, 0.03, 2.0
-REACH, EYE_HEIGHT, CROUCH_HEIGHT, STANDING_SHARE = (1.1, 1.6), (1.3, 1.6), (1.2, 1.5), 0.15
+REACH, EYE_HEIGHT, CROUCH_HEIGHT, STANDING_SHARE = (0.6, 2.2), (1.0, 1.7), (1.2, 1.5), 0.15
 WALK_SPEED, WALK_S, WALK_START_S = (0.15, 0.4), (1.0, 2.5), (0.0, 1.0)
 STEP_HZ, STEP_BOB, STEP_SWAY, STRIDE_SPEED = (1.6, 2.0), 0.02, 0.01, 0.4
 SHAKE_DEG_S, ROLL_DEG, SHAKE_SMOOTH_S, SHAKE_MOVE_CAP, TUM_GAP_S, TUM_RATE = (5.0, 11.0), (-2.0, 2.0), 0.3, 0.012, 0.05, 100.0
@@ -171,7 +172,7 @@ def scanned_body(name, category, rank, home, rng, at):
     t = {k: float(v) * mass / float(inertial.find("mass").get("value")) for k, v in inertial.find("inertia").attrib.items()}
     inertia = np.array([[t["ixx"], t["ixy"], t["ixz"]], [t["ixy"], t["iyy"], t["iyz"]], [t["ixz"], t["iyz"], t["izz"]]])
     centre = np.array([float(x) for x in inertial.find("origin").get("xyz").split()])
-    body = still_body(obj_pieces(folder / "collision_geometry.obj"), mass, inertia, centre, draw(rng, FRICTION), draw(rng, BOUNCE),
+    body = still_body(obj_pieces(folder / "collision_geometry.obj"), mass, inertia, centre, draw(rng, SHOE_FRICTION if category == "Shoe" else FRICTION), rng.uniform(*CATEGORY_BOUNCE[category]) ** 2 / FLOOR_BOUNCE,
                       float(rng.uniform(*ROLLING)), float(rng.uniform(*SPINNING)), at)
     return body, dict(volume_rank_in_category=float(rank), mass_noise=noise)
 
@@ -628,7 +629,7 @@ def scene_bodies(rng, catalog, home, count, props):
 
 
 def new_world(rng, bodies):
-    return World(tuple(bodies), float(rng.uniform(*FLOOR_FRICTION)), float(rng.uniform(*FLOOR_BOUNCE)), float(rng.uniform(*ROLLING)),
+    return World(tuple(bodies), float(rng.uniform(*FLOOR_FRICTION)), FLOOR_BOUNCE, float(rng.uniform(*ROLLING)),
                  float(rng.uniform(*SPINNING)), GRAVITY, FPS)
 
 
@@ -696,7 +697,8 @@ def place_stills(sim, world, rng, stage, stills, props, first):
 def slide_speed(body, floor_friction, start, goal, arrive, rng):
     gap = goal[:2] - start[:2]
     reach = np.linalg.norm(gap)
-    slow = body.friction * floor_friction * 9.81
+    slow = pair(body.friction, floor_friction) * 9.81
+    arrive = min(arrive, np.sqrt(2 * reach / slow))
     push, hop = float(rng.uniform(0.9, 1.3)), float(rng.uniform(0.0, 0.4))
     speed = (reach / arrive + slow * arrive / 2) * push
     return np.r_[gap / reach * speed, hop], dict(goal=np.asarray(goal).tolist(), arrive_s=float(arrive), push_factor=push, hop_m_s=hop)
@@ -790,7 +792,7 @@ class Scene:
         world = settled(sim, world, list(range(still)) + [kicker] + self.props)
         self.on = {i: resting_on(world, i, self.props, self.names) for i in range(still)}
         for i in range(still, kicker):
-            toss = rng.random() < 0.6
+            toss = rng.random() < TOSS_SHARE
             world = by_the_feet(sim, world, i, rng, stage, self.eye, self.rot, 0, toss)
             if world is None:
                 return self.no("thrown place")
@@ -883,7 +885,7 @@ class Scene:
         others = [i for i in range(len(world.bodies)) if i not in self.props]
         if surface_speed(world, first_play)[later, others].max() < QUIET_SPEED:
             f2 = later
-        toss = rng.random() < 0.6
+        toss = rng.random() < TOSS_SHARE
         speed, spin, self.launches[kicker] = launch(rng, at_frame(world, first_play, f2).bodies[kicker], world.floor_friction, toss)
         kicks = [(f2, kicker, speed, spin)]
         play = played(sim, world, kicks)

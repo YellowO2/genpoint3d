@@ -1,4 +1,4 @@
-"""Step 1, generate data: plays a world in MuJoCo, contacts mixed as PyBullet mixes them."""
+"""Step 1, generate data: plays a world in MuJoCo, a contact's friction and bounce the geometric mean of its two bodies'."""
 
 import mujoco as mj
 import numpy as np
@@ -10,11 +10,17 @@ from genpoint3d.inputs.Unstable import Unstable
 from genpoint3d.inputs.World import World
 
 STEP_HZ = 960
+STICK = 10
+AIR_DENSITY, AIR_VISCOSITY = 1.2, 2e-5
 PIECE_MARGIN = 0.001
 ARENA_BYTES = 64 << 20
 BROKEN = (mj.mjtWarning.mjWARN_BADQPOS, mj.mjtWarning.mjWARN_BADQVEL, mj.mjtWarning.mjWARN_BADQACC, mj.mjtWarning.mjWARN_CNSTRFULL, mj.mjtWarning.mjWARN_CONTACTFULL)
 ROLL_AND_SPIN = 6
 UNSHARED_FRAME, UNSHARED_TURN = [0.01, 0.02, 0.03], [0.9, 0.1, 0.3, 0.3]
+
+
+def pair(first, second):
+    return np.sqrt(first * second)
 
 
 class Simulator:
@@ -25,6 +31,8 @@ class Simulator:
         spec.option.timestep = 1 / (world.fps * self.substeps)
         spec.option.solver = mj.mjtSolver.mjSOL_NEWTON
         spec.option.integrator = mj.mjtIntegrator.mjINT_IMPLICITFAST
+        spec.option.cone, spec.option.impratio = mj.mjtCone.mjCONE_ELLIPTIC, STICK
+        spec.option.density, spec.option.viscosity = AIR_DENSITY, AIR_VISCOSITY
         spec.worldbody.add_geom(type=mj.mjtGeom.mjGEOM_PLANE, size=[0, 0, 1], condim=ROLL_AND_SPIN)
         for i, body in enumerate(world.bodies):
             frame = spec.worldbody.add_body(name=f"body{i}", pos=[0, 0, 0])
@@ -105,10 +113,10 @@ class Simulator:
         if n:
             first, second = self.geom_owner[d.contact.geom1[:n]], self.geom_owner[d.contact.geom2[:n]]
             touched[first] = touched[second] = True
-            d.contact.friction[:n, :2] = (friction[first] * friction[second])[:, None]
-            d.contact.friction[:n, 2] = spinning[first] * friction[second] + spinning[second] * friction[first]
-            d.contact.friction[:n, 3:] = (rolling[first] * friction[second] + rolling[second] * friction[first])[:, None]
-            d.contact.solref[:n] = solref(bounce[first] * bounce[second])
+            d.contact.friction[:n, :2] = pair(friction[first], friction[second])[:, None]
+            d.contact.friction[:n, 2] = pair(spinning[first], spinning[second])
+            d.contact.friction[:n, 3:] = pair(rolling[first], rolling[second])[:, None]
+            d.contact.solref[:n] = solref(pair(bounce[first], bounce[second]))
             mj.mj_makeConstraint(m, d)
             mj.mj_island(m, d)
             mj.mj_projectConstraint(m, d)
