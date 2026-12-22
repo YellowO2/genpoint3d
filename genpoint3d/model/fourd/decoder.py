@@ -1,4 +1,4 @@
-# box: the object decoder of drawing 4 (blank objects become finished ones in six rounds; after each round every object says where it is, and the next round looks from there), on the brain of today
+# box: the object decoder of version 8 (blank objects become finished ones in six rounds; after each round every object says where it is, and the next round looks from there), on the brain of today
 import torch
 import torch.nn as nn
 import torch.nn.functional as F

@@ -62,13 +62,13 @@ Use the verifier before something important and on a change that matters, giving
 ```
 genpoint3d/data/      — the train/val/test splits and loading the clips (shared, fixed)
 genpoint3d/evaluate/  — the metric, the standard test (shared, fixed)
-genpoint3d/model/fourd/ — the one network we build now: pi4_layers (Pi4 extended), decoder (drawing 4's object decoder), objects (version 7, and the training both share), heads (version 5), drawn (drawing the shapes, the losses, the scores)
+genpoint3d/model/fourd/ — the one network we build now: pi4_layers (Pi4 extended), decoder (version 8's object decoder), objects (version 7, and the training both share), heads (version 5), drawn (drawing the shapes, the losses, the scores)
 genpoint3d/old_pipeline/ — the pipeline the one network replaces (find, correct, build, predict, stage 1), kept only to compare with; new code never imports from it
 genpoint3d/external/  — other people's models we compare with: TAPIP3D, and 3D-Fixer fine-tuned by us (external/fixer)
 genpoint3d/inputs/    — making the inputs and the training data
 scripts/              — job scripts and downloads still in use
 docs/design.md        — the design
-docs/design.html      — the design as one page, four drawings: 1 the old pipeline, 2 version 5 and 3 version 7, both tested on the laptop (checked against the code), 4 what it becomes on NSCC (not built); the only design drawing, redrawn with every design change
+docs/design.html      — the design as one page, five drawings: 1 the old pipeline, 2 version 5, 3 version 7 and 4 version 8, tested on the laptop (checked against the code), 5 what it becomes on NSCC (not built); the only design drawing, redrawn with every design change
 docs/versions.html    — every version of the design we tried, how it did and why we left it; add one when the design changes
 docs/viewer.html      — the standard way to look at our output: plays a scene .glb in the browser (scripts/show_scene.py makes one from stage 1's output: each object's mesh moving by its poses, the true motion see-through, the static scene)
 docs/models.html      — the other models we build on or compare to, drawn the same way (Pi4, DA3, Depth Pro 2)
