@@ -56,7 +56,7 @@ def fused_clip(job):
             projected = np.zeros(CELLS ** 3, bool)
             projected[on] = mine[pv[on] * mine.shape[0] // H, pu[on] * mine.shape[1] // W]
             inside += hit; covered += projected | hit
-        filled = (inside / np.maximum(covered, 1)).reshape((CELLS,) * 3).astype(np.float32)
+        filled = np.where(covered > 0, inside / np.maximum(covered, 1), 1.0).reshape((CELLS,) * 3).astype(np.float32)
         np.savez(out / "decoded" / f"{n}.npz", **skinned(filled, *depth_field(c, b, prefix(c, b, 24), box, FINE), box))
         print(n, "inside cells", int((filled > 0.5).sum()), flush=True)
 
