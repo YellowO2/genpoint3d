@@ -213,7 +213,10 @@ def train(args):
     model = OneImage.from_pretrained("microsoft/moge-2-vits-normal").knowing(args.way).cuda()
     rule = moge_rule()
     kind = lambda name: "new" if name.startswith("objects_head.") else "encoder" if ".backbone." in name else "heads"
-    groups = [dict(params=[p for n, p in model.named_parameters() if kind(n) == which], lr=rate) for which, rate in {"heads": args.lr, "encoder": args.lr / 10, "new": args.new_lr}.items()]
+    rates = {"new": args.new_lr} if args.frozen else {"heads": args.lr, "encoder": args.lr / 10, "new": args.new_lr}
+    for name, weight in model.named_parameters():
+        weight.requires_grad_(kind(name) in rates)
+    groups = [dict(params=[p for n, p in model.named_parameters() if kind(n) == which], lr=rate) for which, rate in rates.items()]
     optimiser = torch.optim.AdamW(groups)
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimiser, [g["lr"] for g in groups], total_steps=args.steps, pct_start=0.05)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -254,7 +257,7 @@ def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="command", required=True)
     t = sub.add_parser("train"); t.add_argument("--way", choices=WAYS, required=True); t.add_argument("--seed", type=int, default=0); t.add_argument("--clips", nargs="+", help="learn these by heart: trained and scored on the same images"); t.add_argument("--steps", type=int, default=4000)
-    t.add_argument("--batch", type=int, default=16); t.add_argument("--lr", type=float, default=1e-4, help="MoGe's rate for the heads; its encoder learns at a tenth"); t.add_argument("--new-lr", type=float, default=5e-4, help="the object head, which starts from nothing"); t.add_argument("--every", type=int, default=500); t.add_argument("--out", type=Path, required=True)
+    t.add_argument("--batch", type=int, default=16); t.add_argument("--lr", type=float, default=1e-4, help="MoGe's rate for the heads; its encoder learns at a tenth"); t.add_argument("--new-lr", type=float, default=5e-4, help="the object head, which starts from nothing"); t.add_argument("--frozen", action="store_true", help="MoGe stays as it is, only the object head learns"); t.add_argument("--every", type=int, default=500); t.add_argument("--out", type=Path, required=True)
     c = sub.add_parser("compare"); c.add_argument("scores", nargs=2, type=Path); c.add_argument("--redrawn", action="store_true", help="the second one's redrawn depth")
     args = p.parse_args()
     {"train": train, "compare": compared}[args.command](args)
