@@ -180,11 +180,12 @@ def voted(mine, crossings, solid, directions, to_start, way):
     line = (torch.arange(48, device=mine.device) + 0.5) / 48
     centres = torch.stack(torch.meshgrid(line, line, line, indexing="ij"), -1).reshape(-1, 3) * side + corner
     votes, covered = torch.zeros(48 ** 3, device=mine.device), torch.zeros(48 ** 3, device=mine.device)
-    focal, middle = (MASK - 1) / (directions[0, -1, 0] - directions[0, 0, 0]), directions[0, 0, :2]
+    edges = [(line[1:] + line[:-1]) / 2 for line in (directions[0, :, 0], directions[:, 0, 1])]
+    edges = [torch.cat([2 * line[:1] - line[1:2], line, 2 * line[-1:] - line[-2:-1]]).contiguous() for line in edges]
     for t in range(FRAMES):
         if mine[t].any():
             to_camera = torch.linalg.inv(to_start[t]); here = centres @ to_camera[:3, :3].T + to_camera[:3, 3]
-            u, v = ((here[:, :2] / here[:, 2:].clamp_min(1e-6) - middle) * focal).round().long().unbind(1)
+            u, v = [torch.bucketize((here[:, k] / here[:, 2].clamp_min(1e-6)).contiguous(), line) - 1 for k, line in enumerate(edges)]
             on = (here[:, 2] > 0) & (u >= 0) & (u < MASK) & (v >= 0) & (v < MASK)
             projected = on & mine[t][v.clamp(0, MASK - 1), u.clamp(0, MASK - 1)]
             votes += hits[t]; covered += projected | hits[t]

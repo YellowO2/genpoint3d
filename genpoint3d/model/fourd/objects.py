@@ -13,8 +13,8 @@ from torch.utils.checkpoint import checkpoint
 from scipy.optimize import linear_sum_assignment
 from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file
-from genpoint3d.model.fourd.data import MOVI, held_out, movi_clips
-from genpoint3d.model.fourd.drawn import HALF, SEEN_CELLS, SHAPES, THICKER, Said, as_first_seen, degrees, depth_map, depth_scores, moves, own_unit, shape_losses, shape_scores
+from genpoint3d.model.fourd.data import MOVI, copied_from, held_out, movi_clips
+from genpoint3d.model.fourd.drawn import SEEN_CELLS, SHAPES, Said, as_first_seen, degrees, depth_map, depth_scores, moves, own_unit, shape_losses, shape_scores
 from genpoint3d.model.fourd.pi4_layers import BLOCKS, part, time_gates
 from genpoint3d.model.fourd.scene import saved_scenes, surface_of
 
@@ -191,10 +191,10 @@ def true_places(name, bodies, surface, in_camera, masks, every_scan):
     box = (pixels.amax(2) - pixels.amin(2)).clamp_min(1).prod(-1)
     whole = ((pixels > 0) & (pixels < MASK)).all(-1).all(-1)
     extent = lambda line: (MASK - line.argmax(-1) - line.flip(-1).argmax(-1)) * line.any(-1)
-    line = (4 * torch.arange(MASK) + 2) * width // (4 * MASK) + 0.5
+    line = torch.from_numpy(copied_from(4 * MASK, width)[2::4]).float()
     return dict(rays=torch.stack([((line - K[0, 0, 2]) / K[0, 0, 0]).expand(MASK, MASK), ((line - K[0, 1, 2]) / K[0, 1, 1])[:, None].expand(MASK, MASK)], -1),
                 depth=depth.clone(), pi4_depth=pi4_depth,
-                shapes=torch.from_numpy(np.stack([shape["field"] for shape in shapes])).float() - THICKER,
+                shapes=torch.from_numpy(np.stack([shape["field"] for shape in shapes])).float(),
                 held_out=torch.tensor([held_out(str(meshes["asset"][b])) and not every_scan for b in bodies]),
                 turns=torch.from_numpy(in_camera[..., :3, :3] @ turn[:, None]).float(),
                 centres=torch.from_numpy(np.einsum("ktij,kj->kti", in_camera[..., :3, :3], middle) + in_camera[..., :3, 3]).float(),
@@ -354,8 +354,7 @@ def scene(model, made, rays):
     places = torch.zeros(len(found) + 1, FRAMES, 4, 4, device=rays.device); places[..., 3, 3] = 1
     places[..., :3, :3], places[..., :3, 3] = said["turns"], said["centres"]
     camera = places[-1] @ torch.linalg.inv(places[-1, 0])
-    places[..., :3, :3] *= said["log_size"].exp()[:, None, None, None]
-    meshes = [surface_of(-field.cpu().numpy(), np.full(3, -HALF), 2 * HALF) for field in said["fields"][:-1]]
+    meshes = [surface_of(-field.cpu().numpy(), -box, 2 * box) for field, box in zip(said["fields"][:-1], said["boxes"].cpu().numpy())]
     return dict(depth=maps.reshape(FRAMES, MASK, MASK), owner=owner.reshape(FRAMES, MASK, MASK), camera=camera, to_camera=places[:-1], meshes={"drawn": meshes})
 
 

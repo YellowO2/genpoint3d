@@ -10,18 +10,21 @@ from torch.utils.checkpoint import checkpoint
 
 from genpoint3d.model.fourd.data import COLOURED, MOVI
 
-SHAPES = MOVI.parent / "gso_shapes64"
-CELLS = 64
+SHAPES = MOVI.parent / "gso_shapes128"
+CELLS = 128
 COARSE = 8
 SEEN_CELLS = 8
 HIDDEN = 0.1
 HALF = 0.55
-STEPS = 96
-THICKER = 0.005
+MARGIN = 0.02
+ROOM = 1.1
+STEPS = 384
+THINNEST = 0.5
+ROUNDED_OFF = 0.001
 RAYS = 1536
-STILL_LOG_SIZE = 4.6
-TYPICAL_LOG_SIZE = 1.0
-TYPICAL_LOG_RATIO = 1.0
+STILL_LOG_BOX = 4.0
+TYPICAL_LOG_BOX = 0.0
+TYPICAL_LOG_RATIO = 0.8
 
 
 def rotation_from_6d(six):
@@ -36,17 +39,16 @@ def degrees(made, true):
 
 
 def cell_centres():
-    line = (torch.arange(CELLS) + 0.5) / CELLS * 2 * HALF - HALF
+    line = (torch.arange(CELLS) + 0.5) / CELLS * 2 - 1
     return torch.stack(torch.meshgrid(line, line, line, indexing="ij"), -1)
 
 
 class Shape(nn.Module):
     def __init__(self, start):
         super().__init__()
-        widths = [256, 128, 64, 16]
-        self.grow = nn.ModuleList(nn.Sequential(nn.ConvTranspose3d(a, b, 4, 2, 1), nn.GroupNorm(8, b), nn.GELU(), nn.Conv3d(b, b, 3, padding=1), nn.GroupNorm(8, b), nn.GELU())
-                                  for a, b in zip(widths, widths[1:]))
-        self.last = nn.Conv3d(widths[-1], 1, 3, padding=1)
+        step = lambda a, b, times: nn.Sequential(nn.ConvTranspose3d(a, b, times + 2, times, 1), nn.GroupNorm(8, b), nn.GELU(), nn.Conv3d(b, b, 3, padding=1), nn.GroupNorm(8, b), nn.GELU())
+        self.grow = nn.ModuleList([step(256, 128, 2), step(128, 32, 4)])
+        self.last = nn.Conv3d(32, 8, 3, padding=1)
         nn.init.zeros_(self.last.weight); nn.init.zeros_(self.last.bias)
         self.register_buffer("first", start)
 
@@ -55,7 +57,8 @@ class Shape(nn.Module):
             grown = tokens.transpose(1, 2).reshape(len(tokens), -1, COARSE, COARSE, COARSE)
             for step in self.grow:
                 grown = checkpoint(step, grown, use_reentrant=False)
-        return self.last(grown.float())[:, 0] + self.first
+        n = grown.shape[-1]
+        return self.last(grown.float()).reshape(-1, 2, 2, 2, n, n, n).permute(0, 4, 1, 5, 2, 6, 3).reshape(-1, 2 * n, 2 * n, 2 * n) + self.first
 
 
 class ShapeTokens(nn.Module):
@@ -83,44 +86,50 @@ class Said(nn.Module):
     def __init__(self, width):
         super().__init__()
         self.tokens = ShapeTokens(width)
-        self.pose, self.still_pose = [nn.Sequential(nn.LayerNorm(width), nn.Linear(width, width), nn.GELU(), nn.Linear(width, 11)) for _ in range(2)]
+        self.pose, self.still_pose = [nn.Sequential(nn.LayerNorm(width), nn.Linear(width, width), nn.GELU(), nn.Linear(width, 13)) for _ in range(2)]
         where = cell_centres()
-        self.shape, self.still_shape = Shape(where.norm(dim=-1) - 0.3), Shape(-where[..., 1])
+        self.shape, self.still_shape = Shape(0.3 * (where.norm(dim=-1) - 0.6)), Shape(-0.3 * where[..., 1])
         for pose, start in (self.pose, [0.0, 0, 0]), (self.still_pose, [0, 0.4, 0]):
             nn.init.normal_(pose[-1].weight, std=0.01)
             with torch.no_grad():
-                pose[-1].bias.copy_(torch.tensor([1.0, 0, 0, 0, 1, 0, 0, 0, *start]))
+                pose[-1].bias.copy_(torch.tensor([1.0, 0, 0, 0, 1, 0, 0, 0, 0, 0, *start]))
 
     def forward(self, objects, still, memory):
         slots, pose = torch.cat([objects, still[None]]), torch.cat([self.pose(objects), self.still_pose(still)[None]])
         trust = pose[..., 6].softmax(-1)
-        codes, log_size = (trust[..., None] * slots).sum(1), (trust * pose[..., 7]).sum(-1)
-        log_size = torch.cat([log_size[:-1] + TYPICAL_LOG_SIZE, log_size[-1:] + STILL_LOG_SIZE])
-        distance = (log_size[:-1, None] + TYPICAL_LOG_RATIO + pose[:-1, :, 10]).exp()
-        centres = torch.cat([0.5 * pose[:-1, :, 8:10], torch.ones_like(distance)[..., None]], -1) * distance[..., None]
-        centres = torch.cat([centres, 0.1 * log_size[-1].exp() * pose[-1:, :, 8:11]])
+        codes, log_box = (trust[..., None] * slots).sum(1), (trust[..., None] * pose[..., 7:10]).sum(1)
+        boxes = torch.cat([log_box[:-1] + TYPICAL_LOG_BOX, log_box[-1:] + STILL_LOG_BOX]).exp()
+        sizes = 2 * boxes.norm(dim=-1)
+        distance = (sizes[:-1, None].log() + TYPICAL_LOG_RATIO + pose[:-1, :, 12]).exp()
+        centres = torch.cat([0.5 * pose[:-1, :, 10:12], torch.ones_like(distance)[..., None]], -1) * distance[..., None]
+        centres = torch.cat([centres, 0.05 * sizes[-1] * pose[-1:, :, 10:13]])
         tokens = self.tokens(codes, memory)
         fields = [self.shape(tokens[:-1])] * (len(objects) > 0) + [self.still_shape(tokens[-1:])]
-        return dict(fields=torch.cat(fields), log_size=log_size, turns=rotation_from_6d(pose[..., :6]), centres=centres)
+        return dict(fields=torch.cat(fields), boxes=boxes, sizes=sizes, turns=rotation_from_6d(pose[..., :6]), centres=centres)
 
 
-def gap(fields, where):
-    kept = where.clamp(-HALF, HALF)
-    read = F.grid_sample(fields[:, None], kept.flip(-1).reshape(len(fields), -1, 1, 1, 3) / HALF, align_corners=False, padding_mode="border").reshape(where.shape[:-1])
-    return read + (where - kept).square().sum(-1).add(1e-12).sqrt()
+def read_at(fields, where):
+    return F.grid_sample(fields[:, None], where.flip(-1).reshape(len(fields), -1, 1, 1, 3), align_corners=False, padding_mode="border").reshape(where.shape[:-1])
+
+
+def in_box(made, directions, which):
+    turns, boxes = made["turns"][:, which], made["boxes"][:, None]
+    return torch.einsum("okji,kj->oki", turns, directions) / boxes, torch.einsum("okji,okj->oki", turns, made["centres"][:, which]) / boxes
 
 
 def gap_along(made, directions, which, depths):
-    turns, size = made["turns"][:, which], made["log_size"].exp()[:, None, None]
-    along, start = torch.einsum("okji,kj->oki", turns, directions) / size, torch.einsum("okji,okj->oki", turns, made["centres"][:, which]) / size
-    return gap(made["fields"], along[:, :, None] * depths[..., None] - start[:, :, None])
+    along, start = in_box(made, directions, which)
+    where = along[:, :, None] * depths[..., None] - start[:, :, None]
+    kept, share = where.clamp(-1, 1), (made["boxes"] / made["sizes"][:, None])[:, None, None]
+    return read_at(made["fields"], kept) + ((where - kept) * share).square().sum(-1).add(1e-12).sqrt()
 
 
 def span(made, directions, which):
-    middle, reach = made["centres"][:, which, 2], made["log_size"].exp()[:, None] * HALF * 3 ** 0.5 * directions.norm(dim=-1)
-    near, far = middle - reach, middle + reach
-    floor = 0.002 * far[-1:].detach()
-    return torch.maximum(near, floor), torch.maximum(far, 2 * floor)
+    along, start = in_box(made, directions, which)
+    along = torch.where(along.abs() < 1e-6, 1e-6, along)
+    ends = torch.stack([(start - ROOM) / along, (start + ROOM) / along])
+    near = ends.amin(0).amax(-1).clamp_min(0.001 * made["sizes"][-1])
+    return near, ends.amax(0).amin(-1).maximum(near)
 
 
 def drawn(made, rays, which):
@@ -137,23 +146,32 @@ def drawn(made, rays, which):
             half = (start + end) / 2
             outside = at(half) > 0
             start, end = torch.where(outside, half, start), torch.where(outside, end, half)
-        depth, size = (start + end) / 2, made["log_size"].exp()[:, None]
-        step = 0.01 * size
+        depth, size = (start + end) / 2, made["sizes"][:, None]
+        step = 0.003 * size
         slope = ((at(depth + step) - at(depth - step)) / (2 * step)).minimum(-0.1 / size)
     return torch.where(hit, depth - at(depth) / slope, torch.inf)
 
 
 def depth_map(made, rays, frames):
     whole, which = rays.repeat(len(frames), 1), frames.repeat_interleave(len(rays))
-    nearest = [drawn(made, some, k).min(0) for some, k in zip(whole.split(4608), which.split(4608))]
+    nearest = [drawn(made, some, k).min(0) for some, k in zip(whole.split(2304), which.split(2304))]
     return [torch.cat(part).reshape(len(frames), -1) for part in zip(*nearest)]
 
 
 def as_first_seen(truth):
     first = ((truth["labels"][None] == truth["bodies"][:, None, None, None] + 1).sum((-1, -2)) >= SEEN_CELLS).float().argmax(1)
-    turn = truth["turns"][torch.arange(len(first), device=first.device), first]
-    where = cell_centres().to(turn.device).reshape(1, -1, 3) @ turn
-    return truth | dict(shapes=gap(truth["shapes"], where).reshape_as(truth["shapes"]), turns=truth["turns"] @ turn[:, None].transpose(-1, -2))
+    fields, diameters, turn = truth["shapes"], truth["diameters"][:, None], truth["turns"][torch.arange(len(first), device=first.device), first]
+    turns, cell = truth["turns"] @ turn[:, None].transpose(-1, -2), 2 * HALF / CELLS
+    where = HALF * cell_centres().to(turn.device)
+    inside = [where[field < cell / 2] @ own.T for field, own in zip(fields, turn)]
+    low, high = [torch.stack([end(points, 0).values for points in inside]) for end in (torch.min, torch.max)]
+    middle, boxes = (low + high) / 2, (high - low) / 2 + MARGIN
+    sizes, wall = 2 * boxes.norm(dim=-1), THINNEST * (2 * boxes / CELLS).square().mean(-1).sqrt()[:, None]
+    places = (cell_centres().to(turn.device).reshape(1, -1, 3) * boxes[:, None] + middle[:, None]) @ turn / HALF
+    deepest = -F.max_pool3d(-fields[:, None], 5, 1, 2)[:, 0]
+    thicker = read_at(fields, places) - (wall + read_at(deepest, places)).clamp_min(0).minimum(wall) - ROUNDED_OFF
+    return truth | dict(shapes=(thicker / sizes[:, None]).reshape(-1, CELLS, CELLS, CELLS), turns=turns, boxes=boxes * diameters, sizes=sizes * diameters[:, 0],
+                        centres=truth["centres"] + torch.einsum("ktij,kj->kti", turns, middle * diameters))
 
 
 def own_unit(made, truth, objects):
@@ -202,7 +220,7 @@ def shape_losses(made, truth, objects, unit):
     owners = torch.cat([truth["bodies"][objects] + 1, torch.zeros_like(objects[:1])])
     mine, known = owners[:, None] == label, torch.isin(label, owners)
     directions = F.pad(rays, (0, 1), value=1.0)
-    size = made["log_size"].exp()[:, None]
+    size = made["sizes"][:, None]
     relative = size / torch.where(owners[:, None] > 0, size.detach(), depth)
     at = lambda distance: gap_along(made, directions, which, distance[None, :, None].expand(len(owners), -1, -1))[..., 0] * relative
     behind = size / torch.where(owners[:, None] > 0, size.detach(), torch.where((label > 0) & known, (size.detach() * mine).sum(0), depth))
@@ -214,7 +232,7 @@ def shape_losses(made, truth, objects, unit):
     around = (at(depth * (1 + aside))[-1] + aside).abs()[label == 0]
     true = truth["shapes"][objects]
     near = (true.abs() < 0.1).float() + 0.1
-    centres, diameters = truth["centres"][objects], truth["diameters"][objects]
+    centres, sizes = truth["centres"][objects], truth["sizes"][objects]
     ahead, far = centres[..., 2] > 0.5, centres[..., 2].clamp_min(0.5)
     counts = ahead * torch.where(truth["seen"][objects], 1.0, HIDDEN)
     each = lambda error: (error * counts).sum() / counts.sum()
@@ -225,9 +243,9 @@ def shape_losses(made, truth, objects, unit):
             "drawn": 3 * off.sum() / hit.sum().clamp_min(1),
             "shape": 10 * (((made["fields"][:-1] - true).abs() * near).sum((1, 2, 3)) / near.sum((1, 2, 3)) * taught).sum() / taught.sum().clamp_min(1),
             "object turn": each((made["turns"][:-1] - truth["turns"][objects]).square().sum((-1, -2))),
-            "size": (made["log_size"][:-1] - (diameters / unit).log()).abs().mean(),
+            "size": (made["boxes"][:-1].log() - (truth["boxes"][objects] / unit).log()).abs().mean(),
             "distance": 3 * each((placed[..., 2].log() - (far / unit).log()).abs()),
-            "centre": each(((placed[..., :2] / placed[..., 2:] - centres[..., :2] / far[..., None]).norm(dim=-1) * far / diameters[:, None]).clamp(max=5)),
+            "centre": each(((placed[..., :2] / placed[..., 2:] - centres[..., :2] / far[..., None]).norm(dim=-1) * far / sizes[:, None]).clamp(max=5)),
             "camera": 3 * camera_loss(made, truth, unit)}
 
 
@@ -254,14 +272,14 @@ def depth_scores(maps, truth, frames):
 def shape_scores(made, truth, objects, unit):
     true, fields, seen = truth["shapes"][objects] < 0, made["fields"][:-1] < 0, truth["seen"][objects]
     apart = (made["fields"][:-1] - truth["shapes"][objects]).abs()
-    either = [f.abs() < HALF / CELLS for f in (made["fields"][:-1], truth["shapes"][objects])]
+    either = [f.abs() < 0.5 / CELLS for f in (made["fields"][:-1], truth["shapes"][objects])]
     surface = sum((apart * near).sum((1, 2, 3)) / near.sum((1, 2, 3)).clamp_min(1) for near in either) / 2
     both, new = (fields & true).sum((1, 2, 3)), truth["held_out"][objects]
     alike, covered = both / (fields | true).sum((1, 2, 3)).clamp_min(1), both / true.sum((1, 2, 3)).clamp_min(1)
     return {"surface off %": 100 * surface[~new].mean(), "shape IoU": alike[~new].mean(), "shape covered": covered[~new].mean(), "new scans IoU": alike[new].mean(), "new scans covered": covered[new].mean(),
             "object turn deg": degrees(made["turns"][:-1], truth["turns"][objects])[seen].mean(),
             "object never turning deg": degrees(torch.eye(3, device=seen.device).expand_as(truth["turns"][objects]), truth["turns"][objects])[seen].mean(),
-            "size %": 100 * (made["log_size"][:-1] - (truth["diameters"][objects] / unit).log()).abs().mean()}
+            "size %": 100 * (made["boxes"][:-1].log() - (truth["boxes"][objects] / unit).log()).abs().mean()}
 
 
 def true_shape(path):
@@ -270,7 +288,7 @@ def true_shape(path):
     centre, diameter = (vertices.min(0) + vertices.max(0)) / 2, float(mesh["diameter"])
     scene = o3d.t.geometry.RaycastingScene(nthreads=1)
     scene.add_triangles(o3d.core.Tensor((vertices - centre) / diameter), o3d.core.Tensor(faces))
-    field = scene.compute_signed_distance(o3d.core.Tensor(cell_centres().numpy()), nthreads=1, nsamples=5).numpy()
+    field = scene.compute_signed_distance(o3d.core.Tensor((HALF * cell_centres()).numpy()), nthreads=1, nsamples=5).numpy()
     np.savez(SHAPES / path.name, field=field.astype(np.float16), centre=centre, diameter=diameter)
 
 

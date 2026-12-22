@@ -30,10 +30,8 @@ BLOCKS = importlib.import_module("pi4_parts.layers")
 CAMERA = importlib.import_module("pi4_parts.heads.camera")
 
 
-def frame_pixels(c, f, size=SIZE):
-    H, W = np.asarray(c.depth[f]).shape
-    v, u = np.mgrid[0:size, 0:size]
-    return (u + 0.5) * W / size, (v + 0.5) * H / size
+def frame_pixels(c, size=SIZE):
+    return np.meshgrid(*c.pixel_centres(size))
 
 
 def rays(c, f, x, y):
@@ -78,7 +76,7 @@ def saved_targets(out, zs, counts, sizes):
 
 
 def own_crossings(c, f, labels):
-    directions = rays(c, f, *frame_pixels(c, f, SIZE))
+    directions = rays(c, f, *frame_pixels(c))
     z, count = np.zeros((SIZE, SIZE, LAYERS), np.float32), np.zeros((SIZE, SIZE), np.int64)
     for label in np.unique(labels[labels > 0]):
         mine = labels == label

@@ -36,7 +36,7 @@ def fused_clip(job):
         inside, covered = np.zeros(CELLS ** 3), np.zeros(CELLS ** 3)
         for p in sorted(layers_dir.glob(f"{n}_*.npz")):
             f = int(p.stem.rsplit("_", 1)[1])
-            x, y = frame_pixels(c, f)
+            x, y = frame_pixels(c)
             seen, _ = visible(c, b, f, x, y)
             layers = np.load(p)
             directions = rays(c, f, x, y)

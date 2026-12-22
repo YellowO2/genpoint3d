@@ -15,7 +15,7 @@ from skimage.measure import marching_cubes
 
 from genpoint3d.data.clips import load
 from genpoint3d.evaluate.shape.score import score, surface
-from genpoint3d.model.fourd.data import COLOURED, KUBRIC_VAL, MOVI, SCRATCH
+from genpoint3d.model.fourd.data import COLOURED, KUBRIC_VAL, MOVI, SCRATCH, copied_from
 
 CUBES = SCRATCH / "cache" / "gso_cubes"
 TRUNCATION = 3.0
@@ -31,13 +31,14 @@ class Clip:
         if name.startswith("f"):
             camera = np.load(MOVI / f"{name}.camera.npz")
             self.rgb, self.depth = np.load(MOVI / f"{name}.npy", mmap_mode="r"), np.load(MOVI / f"{name}.depth384.npy", mmap_mode="r")
-            H, W = camera["hw"]
+            H, W = self.full = camera["hw"]
             self.K = camera["intrinsics"] * np.array([[self.rgb.shape[2] / W], [self.rgb.shape[1] / H], [1.0]])
             self.in_cam = camera["extrinsics"][None].astype(np.float64) @ np.load(MOVI / f"{name}.poses.npy").astype(np.float64)
             folder = MOVI
         else:
             clip, _ = load(Path(data) / "kubric" / name, "true", "tracking")
             self.rgb, self.depth = clip.frames, clip.depth
+            self.full = clip.depth.shape[1:]
             self.K = np.repeat(clip.intrinsics[None], len(clip.frames), 0)
             self.in_cam = clip.world_to_cam[None] @ np.linalg.inv(clip.world_to_cam[0]) @ np.load(KUBRIC_VAL / f"{name}.poses.npy").astype(np.float64)
             folder = KUBRIC_VAL
@@ -45,6 +46,9 @@ class Clip:
         self.folder = folder
         meshes = np.load(folder / f"{name}.meshes.npz")
         self.assets, self.scales, self.turns = [str(a) for a in meshes["asset"]], meshes["scale"].astype(np.float64), meshes["turn"].astype(np.float64)
+
+    def pixel_centres(self, size):
+        return [copied_from(size, full) * shown / full for shown, full in zip(self.depth.shape[2:0:-1], self.full[::-1])]
 
     @cached_property
     def cells(self):
@@ -102,6 +106,7 @@ def depth_field(clip, b, frames, box, n):
         z = cam[..., 2]
         u = K[:, None, 0, 0] * cam[..., 0] / z + K[:, None, 0, 2]
         v = K[:, None, 1, 1] * cam[..., 1] / z + K[:, None, 1, 2]
+        u, v = [torch.from_numpy(np.interp(at.cpu().numpy(), centres, np.arange(len(centres)) + 0.5)).to(at) for at, centres in ((u, clip.pixel_centres(W)[0]), (v, clip.pixel_centres(H)[1]))]
         inside = (z > 0) & (u >= 0.5) & (u < W - 0.5) & (v >= 0.5) & (v < H - 0.5)
         ui, vi = u.long().clamp(0, W - 1), v.long().clamp(0, H - 1)
         smooth, flat = between_pixels(depth, seen, u, v)
@@ -154,7 +159,7 @@ def seen_points(clip, b, frames, inner=False):
         v, u = np.nonzero(mine[np.arange(H)[:, None] * mine.shape[0] // H, np.arange(W)[None] * mine.shape[1] // W] & (depth > 0))
         z = depth[v, u]
         K = clip.K[t]
-        cam = np.stack([(u + 0.5 - K[0, 2]) * z / K[0, 0], (v + 0.5 - K[1, 2]) * z / K[1, 1], z, np.ones_like(z)], 1)
+        cam = np.stack([(clip.pixel_centres(W)[0][u] - K[0, 2]) * z / K[0, 0], (clip.pixel_centres(H)[1][v] - K[1, 2]) * z / K[1, 1], z, np.ones_like(z)], 1)
         points.append((np.linalg.inv(clip.in_cam[b, t]) @ cam.T).T[:, :3])
     return np.concatenate(points)
 
