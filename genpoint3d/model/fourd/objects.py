@@ -14,7 +14,7 @@ from scipy.optimize import linear_sum_assignment
 from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file
 from genpoint3d.model.fourd.data import MOVI, copied_from, held_out, movi_clips
-from genpoint3d.model.fourd.drawn import SEEN_CELLS, SHAPES, Said, as_first_seen, degrees, depth_map, depth_scores, moves, own_unit, shape_losses, shape_scores
+from genpoint3d.model.fourd.drawn import SEEN_CELLS, SHAPES, Said, as_first_seen, degrees, depth_map, depth_scores, moves, own_unit, shape_losses, shape_scores, observed, with_likely
 from genpoint3d.model.fourd.pi4_layers import BLOCKS, part, time_gates
 from genpoint3d.model.fourd.scene import saved_scenes, surface_of
 
@@ -236,6 +236,11 @@ def matched(is_object, masks, wanted):
     return torch.as_tensor(rows, device=masks.device), torch.as_tensor(columns, device=masks.device)
 
 
+def outline_losses(made, true_masks, rows, columns):
+    wanted = torch.zeros_like(made["is_object"]); wanted[rows] = 1
+    return {"class": F.binary_cross_entropy_with_logits(made["is_object"], wanted), "mask": mask_costs(made["masks"][rows], true_masks[columns].float()).diagonal().mean()}
+
+
 def overlap(made, true):
     return ((made & true).sum((1, 2, 3)) / (made | true).sum((1, 2, 3)).clamp_min(1)).mean()
 
@@ -245,12 +250,9 @@ def errors(model, truth, made):
     masks, is_object = made["masks"], made["is_object"]
     true_masks = truth["labels"][None] == truth["bodies"][:, None, None, None] + 1
     rows, columns = matched(is_object, masks, true_masks.float())
-    wanted = torch.zeros_like(is_object); wanted[rows] = 1
     said = model.say(made, rows)
     unit = own_unit(said, truth, columns)
-    losses = {"class": F.binary_cross_entropy_with_logits(is_object, wanted),
-              "mask": mask_costs(masks[rows], true_masks[columns].float()).diagonal().mean(),
-              **shape_losses(said, truth, columns, unit)}
+    losses = outline_losses(made, true_masks, rows, columns) | shape_losses(said, truth, columns, unit)
     if model.training:
         return losses
     turns, shifts = moves(said)
@@ -361,8 +363,10 @@ def scene(model, made, truth):
     places = torch.zeros(len(found) + 1, FRAMES, 4, 4, device=rays.device); places[..., 3, 3] = 1
     places[..., :3, :3], places[..., :3, 3] = said["turns"], said["centres"]
     camera = places[-1] @ torch.linalg.inv(places[-1, 0])
-    meshes = [surface_of(-field.cpu().numpy(), -box, 2 * box) for field, box in zip(said["fields"][:-1], said["boxes"].cpu().numpy())]
-    return dict(depth=maps.reshape(FRAMES, MASK, MASK), owner=owner.reshape(FRAMES, MASK, MASK), camera=camera, to_camera=places[:-1], meshes={"drawn": meshes})
+    owner = owner.reshape(FRAMES, MASK, MASK)
+    likely = with_likely(said["fields"][:-1], *observed(said["turns"][:-1], said["centres"][:-1], said["boxes"][:-1], owner, maps.reshape_as(owner), rays))
+    meshes = {way: [surface_of(-field.cpu().numpy(), -box, 2 * box) for field, box in zip(fields, said["boxes"].cpu().numpy())] for way, fields in {"half likely": said["fields"][:-1], "less likely where hidden": likely}.items()}
+    return dict(depth=maps.reshape(FRAMES, MASK, MASK), owner=owner, camera=camera, to_camera=places[:-1], meshes=meshes)
 
 
 def from_sixteen(path, model):

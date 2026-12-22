@@ -21,6 +21,12 @@ ROOM = 1.1
 STEPS = 384
 THINNEST = 0.5
 ROUNDED_OFF = 0.001
+BLOCK = 8
+SOFT = 0.005
+EMPTY_COUNTS = 0.1
+NEVER_SEEN_COUNTS = 0.0625
+PLACE_COUNTS = 5
+LIKELY = 0.3
 RAYS = 1536
 STILL_LOG_BOX = 4.0
 TYPICAL_LOG_BOX = 0.0
@@ -38,8 +44,9 @@ def degrees(made, true):
     return torch.rad2deg(cosine.detach().clamp(-1, 1).acos())
 
 
-def cell_centres():
-    line = (torch.arange(CELLS) + 0.5) / CELLS * 2 - 1
+def cell_centres(cells=None):
+    cells = cells or CELLS
+    line = (torch.arange(cells) + 0.5) / cells * 2 - 1
     return torch.stack(torch.meshgrid(line, line, line, indexing="ij"), -1)
 
 
@@ -170,8 +177,61 @@ def as_first_seen(truth):
     places = (cell_centres().to(turn.device).reshape(1, -1, 3) * boxes[:, None] + middle[:, None]) @ turn / HALF
     deepest = -F.max_pool3d(-fields[:, None], 5, 1, 2)[:, 0]
     thicker = read_at(fields, places) - (wall + read_at(deepest, places)).clamp_min(0).minimum(wall) - ROUNDED_OFF
-    return truth | dict(shapes=(thicker / sizes[:, None]).reshape(-1, CELLS, CELLS, CELLS), turns=turns, boxes=boxes * diameters, sizes=sizes * diameters[:, 0],
-                        centres=truth["centres"] + torch.einsum("ktij,kj->kti", turns, middle * diameters))
+    boxes, centres = boxes * diameters, truth["centres"] + torch.einsum("ktij,kj->kti", turns, middle * diameters)
+    owner = torch.where((truth["labels"][None] == truth["bodies"][:, None, None, None] + 1).any(0), (truth["labels"][None] == truth["bodies"][:, None, None, None] + 1).float().argmax(0), -1)
+    surface, through = observed(turns, centres, boxes, owner, truth["depth"], truth["rays"])
+    return truth | dict(shapes=(thicker / sizes[:, None]).reshape(-1, CELLS, CELLS, CELLS), turns=turns, boxes=boxes, sizes=sizes * diameters[:, 0], centres=centres, surface=surface, through=through, slant=slant(truth["depth"], truth["labels"], truth["rays"]))
+
+
+def observed(turns, centres, boxes, owner, depth, rays):
+    n, T = CELLS // BLOCK * 2, len(depth)
+    places = cell_centres(n).to(depth.device).reshape(1, -1, 3) * boxes[:, None]
+    reach = 2 * boxes.norm(dim=-1)[:, None, None] / n
+    here = torch.einsum("ktij,knj->ktni", turns, places) + centres[:, :, None]
+    lines = [(line[1:] + line[:-1]) / 2 for line in (rays[0, :, 0], rays[:, 0, 1])]
+    lines = [torch.cat([2 * line[:1] - line[1:2], line, 2 * line[-1:] - line[-2:-1]]).contiguous() for line in lines]
+    column, row = [torch.bucketize((here[..., k] / here[..., 2].clamp_min(1e-3)).contiguous(), line) - 1 for k, line in enumerate(lines)]
+    inside = (here[..., 2] > 0) & (column >= 0) & (column < rays.shape[1]) & (row >= 0) & (row < rays.shape[0])
+    column, row, frame = column.clamp(0, rays.shape[1] - 1), row.clamp(0, rays.shape[0] - 1), torch.arange(T, device=depth.device)[None, :, None]
+    ahead = here[..., 2] - depth[frame, row, column]
+    surface = (inside & (owner[frame, row, column] == torch.arange(len(boxes), device=depth.device)[:, None, None]) & (ahead.abs() < reach)).any(1)
+    through = (inside & (depth[frame, row, column] > 0) & (ahead < -reach)).any(1)
+    in_blocks = lambda cells, joined: joined(cells.reshape(-1, 1, n, n, n).float())[:, 0] > 0.5
+    surface = in_blocks(surface, lambda c: F.max_pool3d(c, 2))
+    return surface, ~surface & in_blocks(through, lambda c: -F.max_pool3d(-c, 2))
+
+
+def slant(depth, labels, rays):
+    points = F.pad(rays, (0, 1), value=1.0) * depth[..., None]
+    across, down = points[:, 1:-1, 2:] - points[:, 1:-1, :-2], points[:, 2:, 1:-1] - points[:, :-2, 1:-1]
+    normal = F.normalize(torch.linalg.cross(across, down), dim=-1)
+    still = (labels == 0) & (depth > 0)
+    flat = still[:, 1:-1, 1:-1] & still[:, 1:-1, 2:] & still[:, 1:-1, :-2] & still[:, 2:, 1:-1] & still[:, :-2, 1:-1]
+    leaning = (normal * F.pad(rays, (0, 1), value=1.0)[1:-1, 1:-1]).sum(-1).abs()
+    return F.pad(leaning.masked_fill(~flat, -1), (1, 1, 1, 1), value=-1)
+
+
+def filled(fields):
+    n = CELLS // BLOCK
+    blocks = -fields.reshape(-1, n, BLOCK, n, BLOCK, n, BLOCK).permute(0, 1, 3, 5, 2, 4, 6).flatten(4) / SOFT
+    return [F.logsigmoid(sign * blocks).logsumexp(-1) - 3 * np.log(BLOCK) for sign in (1, -1)]
+
+
+def every_cell(blocks):
+    return blocks.repeat_interleave(BLOCK, 1).repeat_interleave(BLOCK, 2).repeat_interleave(BLOCK, 3)
+
+
+def shape_loss(made, true, surface, through):
+    near = ((true.abs() < 0.1).float() + 0.1) * every_cell(surface)
+    seen = 10 * ((made - true).abs() * near).sum((1, 2, 3)) / near.sum((1, 2, 3)).clamp_min(1)
+    (full, empty), (truly_full, truly_empty) = filled(made), filled(true)
+    counts = torch.where(through, EMPTY_COUNTS, 1.0) * ~surface
+    unlike = truly_full.exp() * (truly_full - full) + truly_empty.exp() * (truly_empty - empty)
+    return seen, (unlike * counts).sum((1, 2, 3)) / counts.sum((1, 2, 3)).clamp_min(1)
+
+
+def with_likely(fields, surface, through):
+    return fields - SOFT * np.log(1 / LIKELY - 1) * every_cell(~surface & ~through)
 
 
 def own_unit(made, truth, objects):
@@ -229,9 +289,9 @@ def shape_losses(made, truth, objects, unit):
     hit = own.isfinite()
     off = (own[hit].clamp_min(1e-3).log() - depth.expand_as(mine)[mine][hit].log()).abs().clamp_max(0.3)
     aside = 0.4 * torch.rand_like(depth) - 0.2
-    around = (at(depth * (1 + aside))[-1] + aside).abs()[label == 0]
-    true = truth["shapes"][objects]
-    near = (true.abs() < 0.1).float() + 0.1
+    leaning = truth["slant"][which, row, column]
+    around = (at(depth * (1 + aside))[-1] + aside * leaning).abs()[leaning >= 0]
+    seen_shape, never_seen = shape_loss(made["fields"][:-1], truth["shapes"][objects], truth["surface"][objects], truth["through"][objects])
     centres, sizes = truth["centres"][objects], truth["sizes"][objects]
     ahead, far = centres[..., 2] > 0.5, centres[..., 2].clamp_min(0.5)
     counts = ahead * torch.where(truth["seen"][objects], 1.0, HIDDEN)
@@ -241,11 +301,11 @@ def shape_losses(made, truth, objects, unit):
             "front": averaged(F.relu(-deepest_before(made, directions, which, depth) * behind).clamp_max(1), known & torch.cat([taught, taught.new_ones(1)])[:, None]),
             "still": 5 * around.clamp_max(1).sum() / max(len(around), 1),
             "drawn": 3 * off.sum() / hit.sum().clamp_min(1),
-            "shape": 10 * (((made["fields"][:-1] - true).abs() * near).sum((1, 2, 3)) / near.sum((1, 2, 3)) * taught).sum() / taught.sum().clamp_min(1),
-            "object turn": each((made["turns"][:-1] - truth["turns"][objects]).square().sum((-1, -2))),
-            "size": (made["boxes"][:-1].log() - (truth["boxes"][objects] / unit).log()).abs().mean(),
+            "shape": (seen_shape * taught).sum() / taught.sum().clamp_min(1), "never seen": NEVER_SEEN_COUNTS * (never_seen * taught).sum() / taught.sum().clamp_min(1),
+            "object turn": PLACE_COUNTS * each((made["turns"][:-1] - truth["turns"][objects]).square().sum((-1, -2))),
+            "size": PLACE_COUNTS * (made["boxes"][:-1].log() - (truth["boxes"][objects] / unit).log()).abs().mean(),
             "distance": 3 * each((placed[..., 2].log() - (far / unit).log()).abs()),
-            "centre": each(((placed[..., :2] / placed[..., 2:] - centres[..., :2] / far[..., None]).norm(dim=-1) * far / sizes[:, None]).clamp(max=5)),
+            "centre": PLACE_COUNTS * each(((placed[..., :2] / placed[..., 2:] - centres[..., :2] / far[..., None]).norm(dim=-1) * far / sizes[:, None]).clamp(max=5)),
             "camera": 3 * camera_loss(made, truth, unit)}
 
 
@@ -272,11 +332,14 @@ def depth_scores(maps, truth, frames):
 def shape_scores(made, truth, objects, unit):
     true, fields, seen = truth["shapes"][objects] < 0, made["fields"][:-1] < 0, truth["seen"][objects]
     apart = (made["fields"][:-1] - truth["shapes"][objects]).abs()
-    either = [f.abs() < 0.5 / CELLS for f in (made["fields"][:-1], truth["shapes"][objects])]
+    either = [(f.abs() < 0.5 / CELLS) & every_cell(truth["surface"][objects]) for f in (made["fields"][:-1], truth["shapes"][objects])]
     surface = sum((apart * near).sum((1, 2, 3)) / near.sum((1, 2, 3)).clamp_min(1) for near in either) / 2
     both, new = (fields & true).sum((1, 2, 3)), truth["held_out"][objects]
     alike, covered = both / (fields | true).sum((1, 2, 3)).clamp_min(1), both / true.sum((1, 2, 3)).clamp_min(1)
-    return {"surface off %": 100 * surface[~new].mean(), "shape IoU": alike[~new].mean(), "shape covered": covered[~new].mean(), "new scans IoU": alike[new].mean(), "new scans covered": covered[new].mean(),
+    never, (guess, share) = ~truth["surface"][objects] & ~truth["through"][objects], [filled(f)[0].exp() for f in (made["fields"][:-1], truth["shapes"][objects])]
+    solid = never & (share > 0.5)
+    hidden = {"never seen off": (guess - share).abs()[never].mean()} | {f"never seen covered at {least}": (guess > least)[solid].float().mean() for least in (0.5, LIKELY)} | {f"never seen wrongly filled at {least}": (guess > least)[never & (share < 0.1)].float().mean() for least in (0.5, LIKELY)}
+    return hidden | {"surface off %": 100 * surface[~new].mean(), "shape IoU": alike[~new].mean(), "shape covered": covered[~new].mean(), "new scans IoU": alike[new].mean(), "new scans covered": covered[new].mean(),
             "object turn deg": degrees(made["turns"][:-1], truth["turns"][objects])[seen].mean(),
             "object never turning deg": degrees(torch.eye(3, device=seen.device).expand_as(truth["turns"][objects]), truth["turns"][objects])[seen].mean(),
             "size %": 100 * (made["boxes"][:-1].log() - (truth["boxes"][objects] / unit).log()).abs().mean()}
