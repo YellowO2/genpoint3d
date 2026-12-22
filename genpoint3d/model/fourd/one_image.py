@@ -13,6 +13,7 @@ from torch.utils.checkpoint import checkpoint
 from genpoint3d.model.fourd.data import MOVI, copied_from, held_out
 
 MOGE = Path.home() / "src/MoGe"
+ROOMS = Path.home() / "scratch/cache/hypersim384"
 sys.path.insert(0, str(MOGE))
 from moge.model.v2 import MoGeModel
 from moge.train.losses import affine_invariant_global_loss, affine_invariant_local_loss, edge_loss
@@ -25,9 +26,11 @@ VAL = [f"f{i:06d}" for i in range(900, 1000)]
 VAL_FRAMES = (4, 16)
 LEAST = 20
 EDGE = 3
-MOST_OBJECTS, NEAR, COARSE, ALONG = 32, 0.15, 8, 0.5
+MOST_OBJECTS, NEAR, COARSE, ALONG = 64, 0.1, 6, 0.5
 ASIDE = 0.1
 TOGETHER = 4
+THIN = 0.9
+GROUPS = {"toys": ("known", "new"), "rooms": ("thick", "thin")}
 KINDS = ("pixels", "distance", "shape", "edge")
 WAYS = {"depth": ("depth",), "beside": ("depth", "objects"), "made": ("depth", "objects", "redrawn", "trust"), "forced": ("depth", "objects", "redrawn")}
 
@@ -52,7 +55,7 @@ class OneImage(MoGeModel):
         if "objects" in self.taught:
             said = F.interpolate(self.objects_head(self.notes)[-1].float(), (SIZE, SIZE), mode="bilinear")
             made |= dict(on_object=said[:, 0], where=said[:, 1:4].permute(0, 2, 3, 1), own_size=said[:, 4], trust=said[:, 5] if "trust" in self.taught else torch.full_like(said[:, 5], 20))
-            redrawn, owner = zip(*[checkpoint(gathered, *one, rays, use_reentrant=False) for one in zip(*[made[k] for k in ("log_depth", "on_object", "where", "own_size", "trust")])])
+            redrawn, owner = zip(*[checkpoint(gathered, *one, use_reentrant=False) for one in zip(*[made[k] for k in ("log_depth", "on_object", "where", "own_size", "trust")], rays)])
             made |= dict(redrawn=torch.stack(redrawn), owner=torch.stack(owner))
         return made
 
@@ -94,7 +97,7 @@ def gathered(log_depth, on, where, own_size, trust, rays):
     return (kept * redrawn + (1 - kept) * log_depth.flatten()).reshape(on.shape), torch.where((on.flatten() > 0) & (share > 0.1), votes.argmax(1), -1).reshape(on.shape)
 
 
-class Images(torch.utils.data.Dataset):
+class Toys(torch.utils.data.Dataset):
     def __init__(self, images):
         self.images = images
 
@@ -113,8 +116,30 @@ class Images(torch.utils.data.Dataset):
         points = np.stack([x, y, np.ones_like(x)], -1) * depth[..., None]
         whose = np.maximum(labels.astype(int) - 1, 0)
         new = np.array([held_out(str(asset)) for asset in meshes["asset"]])
-        truth = dict(rays=np.stack([x, y], -1), focal=np.float32(np.hypot(K[0, 0] * 2 / width, K[1, 1] * 2 / height) / 2), points=points, labels=labels.astype(np.int64), depth=depth, where=(points - middles[whose]) / sizes[whose][..., None], own_size=np.log(sizes[whose] / np.maximum(depth, 1e-3)), new=new[whose] & (labels > 0))
-        return torch.from_numpy(np.load(MOVI / f"{name}.npy", mmap_mode="r")[t].copy()).permute(2, 0, 1).float() / 255, {k: torch.from_numpy(np.asarray(v, np.float32) if np.asarray(v).dtype.kind == "f" else v) for k, v in truth.items()}
+        truth = dict(rays=np.stack([x, y], -1), focal=np.float32(np.hypot(K[0, 0] * 2 / width, K[1, 1] * 2 / height) / 2), points=points, labels=labels.astype(np.int64), depth=depth, where=(points - middles[whose]) / sizes[whose][..., None], own_size=np.log(sizes[whose] / np.maximum(depth, 1e-3)), new=new[whose] & (labels > 0), place=int(name[1:]))
+        return tensors(np.load(MOVI / f"{name}.npy", mmap_mode="r")[t].copy(), truth)
+
+
+class Rooms(torch.utils.data.Dataset):
+    def __init__(self, images):
+        self.images = images
+
+    def __len__(self):
+        return len(self.images)
+
+    def __getitem__(self, i):
+        room = np.load(self.images[i])
+        labels, depth, K = room["labels"].astype(np.int64), room["depth"], room["K"]
+        at = np.arange(SIZE) + 0.5
+        x, y = np.meshgrid((at - K[0, 2]) / K[0, 0], (at - K[1, 2]) / K[1, 1])
+        points, whose = np.stack([x, y, np.ones_like(x)], -1) * depth[..., None], np.maximum(labels - 1, 0)
+        truth = dict(rays=np.stack([x, y], -1), focal=np.hypot(K[0, 0] * 2 / SIZE, K[1, 1] * 2 / SIZE) / 2, points=points, labels=labels, depth=depth, where=(points - room["middles"][whose]) / room["sizes"][whose][..., None], own_size=np.log(room["sizes"][whose] / np.maximum(depth, 1e-3)), new=np.zeros_like(labels, bool), place=int(self.images[i].name.split(".")[0].replace("ai_", "").replace("_", "")))
+        return tensors(room["picture"], truth)
+
+
+def tensors(picture, truth):
+    truth = {k: np.asarray(v) for k, v in truth.items()}
+    return torch.from_numpy(picture).permute(2, 0, 1).float() / 255, {k: torch.from_numpy(np.asarray(v, np.float32) if v.dtype.kind == "f" else v) for k, v in truth.items()}
 
 
 def aligned(log_depth, truth):
@@ -155,7 +180,7 @@ def losses(made, truth, taught, rule):
         redrawn = F.pad(truth["rays"], (0, 1), value=1.0) * made["redrawn"].exp()[..., None]
         parts = {"depth": parts["depth"] / 2, "redrawn": point_losses(redrawn, truth, rule) / 2}
     if "objects" in taught:
-        valid = (truth["depth"] > 0) & ~truth["new"]
+        valid = (truth["depth"] > 0) & ~truth["new"] & (truth["labels"] >= 0)
         on = (truth["labels"] > 0) & valid
         parts |= {"on object": ASIDE * average(F.binary_cross_entropy_with_logits(made["on_object"], on.float(), reduction="none"), valid),
                   "where": ASIDE * average((made["where"] - truth["where"]).norm(dim=-1), on),
@@ -165,21 +190,21 @@ def losses(made, truth, taught, rule):
 
 @torch.no_grad()
 def measured(model, images, batch):
-    objects, still = [], []
-    for at, (start, truth) in enumerate(loader(images, batch)):
+    objects, still, rooms = [], [], isinstance(images, Rooms)
+    for start, truth in loader(images, batch):
         truth = {k: v.cuda() for k, v in truth.items()}
-        made = model(start.cuda(), truth["rays"][0], truth["focal"])
+        made = model(start.cuda(), truth["rays"], truth["focal"])
         offs = [aligned(made[k], truth) for k in ("log_depth", "redrawn") if k in made]
         for k, labels in enumerate(truth["labels"]):
-            clip = int(images[at * batch + k][0][1:])
-            still.append([clip] + [100 * off[k][labels == 0].abs().nanmean().item() for off in offs])
+            place = truth["place"][k].item()
+            still.append([place] + [100 * off[k][labels == 0].abs().nanmean().item() for off in offs])
             around = labels[None, None].float()
             edge = (F.max_pool2d(around, 2 * EDGE + 1, 1, EDGE) != -F.max_pool2d(-around, 2 * EDGE + 1, 1, EDGE))[0, 0]
             for body in labels.unique()[labels.unique() > 0]:
                 mine = (labels == body) & (truth["depth"][k] > 0)
                 if mine.sum() < LEAST:
                     continue
-                row = [clip, truth["new"][k][mine][0].item(), mine.sum().item()]
+                row = [place, (edge[mine].float().mean() > THIN if rooms else truth["new"][k][mine][0]).item(), mine.sum().item()]
                 for off in offs:
                     own = off[k][mine]
                     row += [100 * v.item() for v in (own.abs().mean(), own.median().abs(), (own - own.median()).abs().mean(), (own - own.median()).abs()[edge[mine]].mean())]
@@ -188,27 +213,31 @@ def measured(model, images, batch):
                     best = owner[mine][owner[mine] >= 0].mode().values if (owner[mine] >= 0).any() else -2
                     row += [(made["where"][k][mine] - truth["where"][k][mine]).norm(dim=-1).mean().item(), (made["own_size"][k][mine] - truth["own_size"][k][mine]).abs().mean().item(), made["trust"][k][mine].sigmoid().mean().item(), ((owner == best) & mine).sum().item() / ((owner == best) | mine).sum().item()]
                 objects.append(row)
-    return dict(objects=np.array(objects), still=np.array(still))
+    return dict(objects=np.array(objects), still=np.array(still), groups=np.array(GROUPS["rooms" if rooms else "toys"]))
 
 
 def shown(scores):
     objects = scores["objects"]
-    lines = ["still " + " / ".join(f"{v:.2f}%" for v in scores["still"][:, 1:].mean(0))]
-    for name, chosen in {"known": objects[:, 1] == 0, "new": objects[:, 1] == 1}.items():
+    lines = ["still " + " / ".join(f"{v:.2f}%" for v in np.nanmean(scores["still"][:, 1:], 0))]
+    for name, chosen in ((name, objects[:, 1] == k) for k, name in enumerate(scores["groups"])):
         names = [f"{k} %" for k in KINDS] + [f"redrawn {k} %" for k in KINDS] + ["where off", "size off", "trust", "outline"]
-        lines.append(f"{name} ({chosen.sum()}): " + ", ".join(f"{k} {v:.3f}" for k, v in zip(names, objects[chosen, 3:].mean(0))))
+        lines.append(f"{name} ({chosen.sum()}): " + ", ".join(f"{k} {v:.3f}" for k, v in zip(names, np.nanmean(objects[chosen, 3:], 0))))
     return " | ".join(lines)
 
 
 def loader(images, batch, **options):
-    return torch.utils.data.DataLoader(Images(images), batch, num_workers=6, pin_memory=True, **options)
+    return torch.utils.data.DataLoader(images, batch, num_workers=6, pin_memory=True, **options)
 
 
 def train(args):
-    names = args.clips or [n for n in sorted(p.name.split(".")[0] for p in MOVI.glob("*.labels384.npy")) if n not in VAL]
-    images, val = [(n, t) for n in names for t in range(FRAMES)], [(n, t) for n in args.clips or VAL for t in VAL_FRAMES]
-    if args.clips:
-        images = val
+    if args.data == "rooms":
+        images, val = [sorted((ROOMS / split).glob("*.npz")) for split in ("train", "val")]
+        images, val = Rooms(images), Rooms(val)
+    else:
+        names = [n for n in sorted(p.name.split(".")[0] for p in MOVI.glob("*.labels384.npy")) if n not in VAL]
+        images, val = Toys([(n, t) for n in names for t in range(FRAMES)]), Toys([(n, t) for n in VAL for t in VAL_FRAMES])
+    if args.heart:
+        images = val = type(images)(images.images[::len(images) // args.heart][:args.heart])
     torch.manual_seed(args.seed)
     model = OneImage.from_pretrained("microsoft/moge-2-vits-normal").knowing(args.way).cuda()
     rule = moge_rule()
@@ -226,7 +255,7 @@ def train(args):
     recent, started = [], time.time()
     for step, (start, truth) in enumerate(loader(images, args.batch, sampler=draws), 1):
         truth = {k: v.cuda(non_blocking=True) for k, v in truth.items()}
-        parts = losses(model(start.cuda(non_blocking=True), truth["rays"][0], truth["focal"]), truth, model.taught, rule)
+        parts = losses(model(start.cuda(non_blocking=True), truth["rays"], truth["focal"]), truth, model.taught, rule)
         sum(parts.values()).backward()
         pull = nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         optimiser.step(); optimiser.zero_grad(); schedule.step()
@@ -245,18 +274,18 @@ def compared(args):
     first, second = [np.load(path) for path in args.scores]
     a, b = first["objects"], second["objects"]
     assert (a[:, :3] == b[:, :3]).all(), "not the same objects"
-    by_clip = lambda clips, values: np.array([values[clips == clip].mean() for clip in np.unique(clips)])
+    by_place = lambda places, values: np.array([np.nanmean(values[places == place]) for place in np.unique(places[~np.isnan(values)])])
     shift = len(KINDS) * args.redrawn
-    lines = {f"{name} {kind}": (a[chosen, 0], a[chosen, 3 + k], b[chosen, 3 + k + shift]) for name, chosen in {"known": a[:, 1] == 0, "new": a[:, 1] == 1}.items() for k, kind in enumerate(KINDS)}
-    for name, (clips, one, two) in (lines | {"still": (first["still"][:, 0], first["still"][:, 1], second["still"][:, 1 + args.redrawn])}).items():
-        change = by_clip(clips, two - one)
-        print(f"{name}: {by_clip(clips, one).mean():.3f}% to {by_clip(clips, two).mean():.3f}%, change {change.mean():+.3f} +- {change.std(ddof=1) / len(change) ** 0.5:.3f}")
+    lines = {f"{name} {kind}": (a[chosen, 0], a[chosen, 3 + k], b[chosen, 3 + k + shift]) for name, chosen in ((name, a[:, 1] == g) for g, name in enumerate(first["groups"])) for k, kind in enumerate(KINDS)}
+    for name, (places, one, two) in (lines | {"still": (first["still"][:, 0], first["still"][:, 1], second["still"][:, 1 + args.redrawn])}).items():
+        change = by_place(places, two - one)
+        print(f"{name}: {by_place(places, one).mean():.3f}% to {by_place(places, two).mean():.3f}%, change {change.mean():+.3f} +- {change.std(ddof=1) / len(change) ** 0.5:.3f}")
 
 
 def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="command", required=True)
-    t = sub.add_parser("train"); t.add_argument("--way", choices=WAYS, required=True); t.add_argument("--seed", type=int, default=0); t.add_argument("--clips", nargs="+", help="learn these by heart: trained and scored on the same images"); t.add_argument("--steps", type=int, default=4000)
+    t = sub.add_parser("train"); t.add_argument("--way", choices=WAYS, required=True); t.add_argument("--seed", type=int, default=0); t.add_argument("--data", choices=GROUPS, default="rooms"); t.add_argument("--heart", type=int, help="learn this many images by heart: trained and scored on the same ones"); t.add_argument("--steps", type=int, default=4000)
     t.add_argument("--batch", type=int, default=16); t.add_argument("--lr", type=float, default=1e-4, help="MoGe's rate for the heads; its encoder learns at a tenth"); t.add_argument("--new-lr", type=float, default=5e-4, help="the object head, which starts from nothing"); t.add_argument("--frozen", action="store_true", help="MoGe stays as it is, only the object head learns"); t.add_argument("--every", type=int, default=500); t.add_argument("--out", type=Path, required=True)
     c = sub.add_parser("compare"); c.add_argument("scores", nargs=2, type=Path); c.add_argument("--redrawn", action="store_true", help="the second one's redrawn depth")
     args = p.parse_args()
