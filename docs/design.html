@@ -325,85 +325,87 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 </g>
 <g transform="translate(20 1100)">
 <rect x="0" y="0" width="2260" height="810" rx="14" fill="none" stroke="#e6194b" stroke-width="1.8" stroke-dasharray="8 5"/>
-<text x="24" y="46" style="font-size:28px;font-weight:700">proposed: depth comes from the objects</text>
-<text x="620" y="46" class="s" style="font-size:19px">built, passes one clip · yellow: ours, learns · grey: fixed · blue: Pi4, only its last 2 motion passes learn · dashed: not built</text>
-<text x="140" y="250" text-anchor="middle" style="font-size:26px;font-weight:700">video</text>
-<g transform="translate(40 268)"><rect x="24" y="0" width="180" height="116" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><rect x="12" y="12" width="180" height="116" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><rect x="0" y="24" width="180" height="116" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><path d="M0 112 H180" stroke="#7fa35a" stroke-width="4"/><circle cx="55" cy="90" r="22" fill="#e0954a"/><rect x="108" y="66" width="44" height="46" fill="#5b8fd6"/></g>
-<path class="a" style="stroke-width:2.4" d="M250 345 H318" marker-end="url(#ar)"/>
-<rect class="dm" x="320" y="130" width="400" height="430" rx="18"/>
-<text x="520" y="185" text-anchor="middle" style="font-size:30px;font-weight:700">the brain</text>
-<text x="520" y="215" text-anchor="middle" class="s" style="font-size:20px">Pi4's transformer</text>
-<text x="520" y="300" text-anchor="middle" style="font-size:23px">sees each frame,</text>
-<text x="520" y="334" text-anchor="middle" style="font-size:23px">compares all the frames,</text>
-<text x="520" y="368" text-anchor="middle" style="font-size:23px">and understands what is</text>
-<text x="520" y="402" text-anchor="middle" style="font-size:23px">there and how it moves</text>
-<text x="520" y="505" text-anchor="middle" class="s" style="font-size:19px">out: its motion tokens (what we read)</text>
-<path class="a" style="stroke-width:2.4" d="M720 345 H808" marker-end="url(#ar)"/>
-<rect class="h" x="810" y="130" width="640" height="430" rx="18"/>
-<text x="1130" y="175" text-anchor="middle" class="ht" style="font-size:30px;font-weight:700">one decoder</text>
-<text x="1130" y="205" text-anchor="middle" class="ht" style="font-size:19px">16 slots for objects, 1 for the ground; 4 layers; each says all at once</text>
-<text x="1105" y="240" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">shape (64³ grid), size</text>
-<text x="1315" y="240" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">place, turn: each frame</text>
-<rect x="835" y="254" width="590" height="64" rx="8" fill="none" stroke="#101418" stroke-width="1.4"/>
-<text x="850" y="283" class="ht" style="font-size:19px;font-weight:700">slot 1</text>
-<text x="850" y="304" class="ht" style="font-size:17px">a ball</text>
-<circle cx="1130" cy="286" r="22" fill="#e0954a"/>
-<path d="M1225 300 Q1300 252 1375 300" fill="none" stroke="#101418" stroke-width="2.4" stroke-dasharray="3 7" stroke-linecap="round"/>
-<rect x="835" y="326" width="590" height="64" rx="8" fill="none" stroke="#101418" stroke-width="1.4"/>
-<text x="850" y="355" class="ht" style="font-size:19px;font-weight:700">slot 2</text>
-<text x="850" y="376" class="ht" style="font-size:17px">a box</text>
-<rect x="1108" y="336" width="44" height="44" fill="#5b8fd6"/>
-<path d="M1225 372 Q1300 372 1375 372" fill="none" stroke="#101418" stroke-width="2.4" stroke-dasharray="3 7" stroke-linecap="round"/>
-<rect x="835" y="398" width="590" height="64" rx="8" fill="none" stroke="#101418" stroke-width="1.4"/>
-<text x="850" y="427" class="ht" style="font-size:19px;font-weight:700">slot 3</text>
-<text x="850" y="448" class="ht" style="font-size:17px">ground and walls</text>
-<path d="M1080 430 H1180" stroke="#7fa35a" stroke-width="10"/>
-<path d="M1225 430 Q1300 430 1375 430" fill="none" stroke="#101418" stroke-width="2.4" stroke-dasharray="3 7" stroke-linecap="round"/>
-<text x="1130" y="492" text-anchor="middle" class="ht" style="font-size:19px">place and turn are as seen from the camera in that frame;</text>
-<text x="1130" y="518" text-anchor="middle" class="ht" style="font-size:19px">against the ground slot, they give the path in the world</text>
-<path class="a" style="stroke-width:2.4" d="M1450 345 H1538" marker-end="url(#ar)"/>
-<rect class="b" x="1540" y="230" width="250" height="230" rx="18"/>
-<text x="1665" y="490" text-anchor="middle" class="s" style="font-size:17px">no colours, nothing learns;</text>
-<text x="1665" y="512" text-anchor="middle" class="s" style="font-size:17px">given the true focal length for now</text>
-<text x="1130" y="545" text-anchor="middle" class="ht" style="font-size:15px">in training only, a rough mask per slot helps tell which slot is which object</text>
-<text x="1665" y="285" text-anchor="middle"  style="font-size:30px;font-weight:700">measure</text>
-<text x="1665" y="330" text-anchor="middle"  style="font-size:21px">one line per pixel:</text>
-<text x="1665" y="362" text-anchor="middle"  style="font-size:21px">which object it hits</text>
-<text x="1665" y="394" text-anchor="middle"  style="font-size:21px">first, and how far</text>
-<path class="a" style="stroke-width:2.4" d="M1790 345 H1868" marker-end="url(#ar)"/>
-<rect x="1870" y="225" width="200" height="105" fill="url(#depth)" stroke="var(--bg)"/>
-<text x="2090" y="285" style="font-size:23px;font-weight:700">depth map</text>
-<text x="2090" y="308" class="s" style="font-size:16px">to check and teach it</text>
-
-<g transform="translate(1870 365)"><rect width="200" height="105" fill="#7fa35a"/><circle cx="62" cy="60" r="24" fill="#e0954a"/><rect x="118" y="32" width="50" height="52" fill="#5b8fd6"/></g>
-<text x="2090" y="425" style="font-size:23px;font-weight:700">outlines</text>
-<text x="2090" y="448" class="s" style="font-size:16px">to score it</text>
-
-<path class="a" style="stroke-width:3" d="M1665 230 V92 H1130 V128" marker-end="url(#ar)"/>
-<text x="1398" y="82" text-anchor="middle" style="font-size:20px">each patch of the video is told which object was hit there and how far; the slots look again: two rounds</text>
-<path d="M20 600 H2240" stroke="var(--line)" stroke-width="1.2"/>
-<rect class="b" x="980" y="665" width="300" height="100" rx="14" stroke-dasharray="6 4"/>
-<text x="1130" y="706" text-anchor="middle" style="font-size:26px;font-weight:700">physics</text>
-<text x="1130" y="738" text-anchor="middle" class="s" style="font-size:19px">moves each object on</text>
-<path class="a d" style="stroke-width:2.4" d="M1050 560 V663" marker-end="url(#ar)"/>
-<path class="a d" style="stroke-width:2.4" d="M1210 665 V562" marker-end="url(#ar)"/>
-<text x="960" y="625" text-anchor="middle" class="s" style="font-size:19px">the slots</text>
-<text x="1225" y="625" class="s" style="font-size:19px">its guess for the next frames, or while an object is hidden</text>
-<path class="a d" style="stroke-width:2.4" d="M1280 715 H1448" marker-end="url(#ar)"/>
-<text x="1465" y="710" style="font-size:24px;font-weight:700">OUT: the world in an engine</text>
-<text x="1465" y="738" class="s" style="font-size:19px">shapes, places, and where they go next</text>
-
-<text x="40" y="640" class="" style="font-size:21px;font-weight:700">how it learns (the truth is used in training only)</text>
-<text x="40" y="670" class="s" style="font-size:18px">1. each slot is paired with the true object its rough mask fits best</text>
-<text x="40" y="696" class="s" style="font-size:18px">2. then told the true shape, size, place and turn of that object</text>
-<text x="40" y="722" class="s" style="font-size:18px">3. the measured depth is compared with the true depth</text>
-<text x="40" y="748" class="s" style="font-size:18px">4. the camera's motion is read off the ground slot, and compared</text>
-<text x="40" y="774" class="s" style="font-size:18px">errors go back through the decoder into the brain's last 2 passes</text>
-<text x="1960" y="640" class="" style="font-size:21px;font-weight:700">known weak spots</text>
-<text x="1960" y="670" class="s" style="font-size:18px">“turn” needs a front (being fixed:</text>
-<text x="1960" y="696" class="s" style="font-size:18px">counted from when first seen)</text>
-<text x="1960" y="722" class="s" style="font-size:18px">16 slots are too few for a street</text>
-<text x="1960" y="748" class="s" style="font-size:18px">one coarse shape for all the ground</text>
+<text x="24" y="46" style="font-size:28px;font-weight:700">version 7: one brain, one decoder, one pass</text>
+<text x="700" y="46" class="s" style="font-size:19px">yellow: learns · white: Pi4's, frozen · grey: a fixed rule, nothing learns · dashed: not built</text>
+<text x="125" y="195" text-anchor="middle" style="font-size:26px;font-weight:700">video</text>
+<text x="125" y="385" text-anchor="middle" class="s" style="font-size:19px">24 frames</text>
+<g transform="translate(25 215)"><rect x="24" y="0" width="180" height="116" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><rect x="12" y="12" width="180" height="116" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><rect x="0" y="24" width="180" height="116" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><path d="M0 112 H180" stroke="#7fa35a" stroke-width="4"/><circle cx="55" cy="90" r="22" fill="#e0954a"/><rect x="108" y="66" width="44" height="46" fill="#5b8fd6"/></g>
+<path class="a" style="stroke-width:2.6" d="M235 290 H288" marker-end="url(#ar)"/>
+<rect class="dm" x="290" y="80" width="610" height="420" rx="18"/>
+<text x="595" y="118" text-anchor="middle" style="font-size:28px;font-weight:700">the brain (Pi4)</text>
+<rect class="b" x="310" y="150" width="130" height="320" rx="14"/>
+<text x="375" y="300" text-anchor="middle" style="font-size:20px;font-weight:700">look at</text>
+<text x="375" y="325" text-anchor="middle" style="font-size:20px;font-weight:700">each frame</text>
+<path class="a" style="stroke-width:2.6" d="M440 225 H473" marker-end="url(#ar)"/>
+<path class="a" style="stroke-width:2.6" d="M440 395 H473" marker-end="url(#ar)"/>
+<rect class="b" x="475" y="150" width="405" height="145" rx="14"/>
+<text x="677" y="182" text-anchor="middle" style="font-size:22px;font-weight:700">what is where</text>
+<text x="677" y="206" text-anchor="middle" class="s" style="font-size:17px">compares all frames, 16 times</text>
+<rect class="b" x="490" y="222" width="215" height="56" rx="8"/>
+<text x="597" y="256" text-anchor="middle" style="font-size:18px">first 14: frozen</text>
+<rect class="h" x="715" y="222" width="150" height="56" rx="8"/>
+<text x="790" y="256" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">last 2: learn</text>
+<rect class="b" x="475" y="325" width="405" height="145" rx="14"/>
+<text x="677" y="357" text-anchor="middle" style="font-size:22px;font-weight:700">what moves</text>
+<text x="677" y="381" text-anchor="middle" class="s" style="font-size:17px">compares all frames, 8 times</text>
+<rect class="b" x="490" y="397" width="215" height="56" rx="8"/>
+<text x="597" y="431" text-anchor="middle" style="font-size:18px">first 6: frozen</text>
+<rect class="h" x="715" y="397" width="150" height="56" rx="8"/>
+<text x="790" y="431" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">last 2: learn</text>
+<path class="a" style="stroke-width:2.6" d="M677 295 V323" marker-end="url(#ar)"/>
+<text x="690" y="315" class="s" style="font-size:16px">helps</text>
+<path class="a" style="stroke-width:2.6" d="M880 222 H925 V397 M880 397 H925"/>
+<path class="a" style="stroke-width:2.6" d="M925 300 H978" marker-end="url(#ar)"/>
+<text x="940" y="535" text-anchor="middle" class="s" style="font-size:17px">both go to the decoder</text>
+<rect class="h" x="980" y="80" width="620" height="420" rx="14"/>
+<text x="1290" y="118" text-anchor="middle" class="ht" style="font-size:28px;font-weight:700">the decoder</text>
+<text x="1290" y="146" text-anchor="middle" class="ht" style="font-size:19px">20 slots for objects, 1 for the ground and walls</text>
+<text x="1235" y="182" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">shape and size</text>
+<text x="1455" y="182" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">path: place and turn, each frame</text>
+<rect x="1000" y="194" width="580" height="64" rx="8" fill="none" stroke="#101418" stroke-width="1.4"/>
+<text x="1016" y="223" class="ht" style="font-size:19px;font-weight:700">slot 1</text>
+<text x="1016" y="244" class="ht" style="font-size:17px">a ball</text>
+<circle cx="1235" cy="226" r="22" fill="#e0954a"/>
+<path d="M1360 240 Q1450 192 1540 240" fill="none" stroke="#101418" stroke-width="2.4" stroke-dasharray="3 7" stroke-linecap="round"/>
+<rect x="1000" y="266" width="580" height="64" rx="8" fill="none" stroke="#101418" stroke-width="1.4"/>
+<text x="1016" y="295" class="ht" style="font-size:19px;font-weight:700">slot 2</text>
+<text x="1016" y="316" class="ht" style="font-size:17px">a box</text>
+<rect x="1213" y="276" width="44" height="44" fill="#5b8fd6"/>
+<path d="M1360 312 Q1450 312 1540 312" fill="none" stroke="#101418" stroke-width="2.4" stroke-dasharray="3 7" stroke-linecap="round"/>
+<rect x="1000" y="338" width="580" height="64" rx="8" fill="none" stroke="#101418" stroke-width="1.4"/>
+<text x="1016" y="367" class="ht" style="font-size:19px;font-weight:700">ground</text>
+<text x="1016" y="388" class="ht" style="font-size:17px">and walls</text>
+<path d="M1185 370 H1285" stroke="#7fa35a" stroke-width="10"/>
+<path d="M1360 370 Q1450 370 1540 370" fill="none" stroke="#101418" stroke-width="2.4" stroke-dasharray="3 7" stroke-linecap="round"/>
+<text x="1290" y="436" text-anchor="middle" class="ht" style="font-size:17.5px">place: as seen from the camera; against the ground = path in the world</text>
+<text x="1290" y="464" text-anchor="middle" class="ht" style="font-size:17.5px">turn: counted from how it looked when first seen</text>
+<path class="a" style="stroke-width:2.6" d="M1600 290 H1658" marker-end="url(#ar)"/>
+<g transform="translate(1660 180)"><rect width="330" height="220" rx="12" fill="light-dark(#eef3f7,#1c252d)" stroke="currentColor" stroke-width="2"/><path d="M20 195 L85 120 H310 L320 195 Z" fill="#7fa35a"/><rect x="215" y="85" width="62" height="70" fill="#5b8fd6"/><path d="M215 85 L233 70 H295 L277 85 Z M277 85 L295 70 V138 L277 155 Z" fill="#3f6fb3"/><circle cx="110" cy="140" r="27" fill="#e0954a"/><path d="M40 60 Q85 40 108 105" fill="none" stroke="currentColor" stroke-width="2.4" stroke-dasharray="3 7" stroke-linecap="round"/></g>
+<text x="1825" y="130" text-anchor="middle" style="font-size:28px;font-weight:700">OUT: the objects</text>
+<text x="1825" y="158" text-anchor="middle" class="s" style="font-size:19px">whole 3D shapes and their paths</text>
+<rect class="b" x="2070" y="240" width="160" height="100" rx="14" stroke-dasharray="6 4"/>
+<path class="a d" style="stroke-width:2.6" d="M1990 290 H2068" marker-end="url(#ar)"/>
+<text x="2150" y="283" text-anchor="middle" style="font-size:22px;font-weight:700">physics</text>
+<text x="2150" y="310" text-anchor="middle" class="s" style="font-size:17px">hidden, future</text>
+<path d="M20 560 H2240" stroke="var(--line)" stroke-width="1.2"/>
+<text x="24" y="596" style="font-size:24px;font-weight:700">only while training</text>
+<text x="24" y="624" class="s" style="font-size:18px">this is how it is corrected</text>
+<rect class="b" x="1660" y="620" width="330" height="130" rx="14"/>
+<text x="1825" y="655" text-anchor="middle" style="font-size:22px;font-weight:700">measure depth</text>
+<text x="1825" y="684" text-anchor="middle" class="s" style="font-size:18px">at each pixel, how far is</text>
+<text x="1825" y="708" text-anchor="middle" class="s" style="font-size:18px">the first thing you would hit</text>
+<text x="1825" y="732" text-anchor="middle" class="s" style="font-size:16px">(given the true focal length)</text>
+<path class="a" style="stroke-width:2.6" d="M1825 402 V618" marker-end="url(#ar)"/>
+<rect class="b" x="980" y="620" width="620" height="130" rx="14"/>
+<text x="1290" y="655" text-anchor="middle" style="font-size:22px;font-weight:700">compare with the truth</text>
+<text x="1290" y="684" text-anchor="middle" class="s" style="font-size:18px">the measured depth with the true depth</text>
+<text x="1290" y="708" text-anchor="middle" class="s" style="font-size:18px">each slot with its true object: shape, size, path</text>
+<text x="1290" y="732" text-anchor="middle" class="s" style="font-size:16px">(a rough outline per slot says which object is its own)</text>
+<path class="a" style="stroke-width:2.6" d="M1658 685 H1602" marker-end="url(#ar)"/>
+<path class="a" style="stroke-width:2.6" d="M1290 502 V618" marker-end="url(#ar)"/>
+<path style="stroke:#e6194b;stroke-width:3;fill:none" d="M980 700 H790 V474"/><path fill="#e6194b" d="M790 456 l-9 20 h18 z"/>
+<path style="stroke:#e6194b;stroke-width:3;fill:none" d="M1040 620 V518"/><path fill="#e6194b" d="M1040 501 l-9 20 h18 z"/>
+<text x="775" y="650" text-anchor="end" style="font-size:19px;font-weight:700;fill:#e6194b">red: the error corrects</text><text x="775" y="676" text-anchor="end" style="font-size:19px;font-weight:700;fill:#e6194b">only the yellow parts</text>
 </g>
 </svg>
 </figure>
