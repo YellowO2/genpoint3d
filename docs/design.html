@@ -32,6 +32,9 @@ svg .h{fill:var(--hi);stroke:#c9a400}
 svg .ht{fill:#101418}
 svg .tag{fill:#e6194b}
 svg .tagt{fill:#fff;font-weight:700;font-size:12px}
+svg .built{fill:#2e8b57}
+svg .truth{fill:#8e44ad}
+svg .idle{fill:#7a838c}
 h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-weight:400;color:var(--soft)}
 </style>
 </head>
@@ -352,6 +355,15 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="1265" y="232" class="s">replaces: build's network</text>
 <text x="1265" y="297" class="s">replaces: find</text>
 <text x="1265" y="362" class="s">replaces: correct</text>
+<text x="290" y="60" class="s">now: green built · purple not built yet, the truth stands in · grey not connected yet</text>
+<rect class="built" x="1265" y="110" width="51" height="20" rx="10"/><text x="1290" y="124" text-anchor="middle" class="tagt">built</text>
+<rect class="built" x="1265" y="152" width="51" height="20" rx="10"/><text x="1290" y="166" text-anchor="middle" class="tagt">built</text>
+<rect class="built" x="1265" y="240" width="114" height="20" rx="10"/><text x="1322" y="254" text-anchor="middle" class="tagt">built, trained</text>
+<rect class="truth" x="1265" y="305" width="163" height="20" rx="10"/><text x="1346" y="319" text-anchor="middle" class="tagt">not built: true masks</text>
+<rect class="truth" x="1265" y="370" width="163" height="20" rx="10"/><text x="1346" y="384" text-anchor="middle" class="tagt">not built: true poses</text>
+<rect class="truth" x="420" y="504" width="149" height="20" rx="10"/><text x="494" y="518" text-anchor="middle" class="tagt">not built: true IDs</text>
+<rect class="truth" x="650" y="504" width="121" height="20" rx="10"/><text x="710" y="518" text-anchor="middle" class="tagt">built; true box</text>
+<rect class="idle" x="1480" y="504" width="135" height="20" rx="10"/><text x="1548" y="518" text-anchor="middle" class="tagt">not connected yet</text>
 <path d="M20 490 H2240" stroke="var(--line)" stroke-width="1.2"/>
 <text x="240" y="520" class="t">outside: the memory</text>
 <path class="a" d="M405 466 V538" marker-end="url(#ar)"/>
