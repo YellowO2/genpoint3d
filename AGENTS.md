@@ -110,6 +110,7 @@ Timed jobs. They live only in a session, so the orchestrator sets them again (Cr
 - Explain with physical, everyday analogies: how a person would do it, or how a thing behaves in the real world (a ball rolling into a bowl ends at its bottom wherever it is dropped).
 - Answer as simply and as shortly as possible: when there is a simple direct answer, give only that. Do not lecture: no moral commentary, useless disclaimers, or explanations the user did not ask for, such as "One honest caveat".
 - When showing the user a file (an image, a GIF, a page), show it in Finder on the Mac (open -R).
+- When proposing a new design, draw the diagram and send it to the user as a tall picture they can read on a phone (SendUserFile), besides docs/design.html.
 - When a background result comes in on a topic the user is not on now, say only that it finished. Bring it up once the current thought is settled, so the train of thought is not broken.
 - The user's phrasing can be unclear. When not sure what the user means, restate their point in one line and ask, before answering or acting on a guess. Another agent asks the orchestrator, who asks the user.
 - When the user's reply suggests they understood something differently from what was meant, say so and settle it before acting.
