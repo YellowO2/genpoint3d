@@ -39,7 +39,7 @@ MIN_CELLS = 8
 MIN_SEEN = 4
 BATCH = 8
 VAL_PREFIXES = (1, 6, 24)
-SCORE_WORKERS = 3
+SCORE_WORKERS = 8
 FINE = 256
 FITTED = 96
 
@@ -542,8 +542,12 @@ def seen_points(clip, b, frames, inner=False):
     return np.concatenate(points)
 
 
+def turned(mesh, scale, turn):
+    return mesh["vertices"] * scale @ turn.T, mesh["faces"]
+
+
 def placed(mesh, clip, b):
-    return mesh["vertices"] * clip.scales[b] @ clip.turns[b].T, mesh["faces"]
+    return turned(mesh, clip.scales[b], clip.turns[b])
 
 
 def look_of(clip, b, frames):
@@ -562,29 +566,22 @@ def retrieved(asset, box):
     return {"vertices": (boxed(mesh["vertices"]) / scale) @ rotation.T + centre, "faces": mesh["faces"]}
 
 
-def scoring_clips(data):
-    global SCORED
-    SCORED = {c.name: c for c in val_clips(data)}
-
-
 def scored_one(job):
-    clip_name, b, frames, decoded, nearest_asset = job
-    c = SCORED[clip_name]
-    seen = seen_points(c, b, frames, inner=True)
+    seen, asset, scale, turn, decoded, nearest_asset = job
     if len(seen) < MIN_SEEN:
         return None
-    true_mesh = np.load(COLOURED / f"{c.assets[b]}.npz")
-    size = float(true_mesh["diameter"]) * c.scales[b]
-    true = surface(*placed(true_mesh, c, b))
-    made = score(surface(*placed(np.load(decoded), c, b)), true, seen, size)
+    true_mesh = np.load(COLOURED / f"{asset}.npz")
+    size = float(true_mesh["diameter"]) * scale
+    true = surface(*turned(true_mesh, scale, turn))
+    made = score(surface(*turned(np.load(decoded), scale, turn)), true, seen, size)
     if nearest_asset is None:
         return (made,)
-    tight = cube(CUBES / f"{c.assets[b]}.npz")["box"]
-    return made, score(surface(*hull(seen)), true, seen, size), score(surface(*placed(retrieved(nearest_asset, tight), c, b)), true, seen, size)
+    tight = cube(CUBES / f"{asset}.npz")["box"]
+    return made, score(surface(*hull(seen)), true, seen, size), score(surface(*turned(retrieved(nearest_asset, tight), scale, turn)), true, seen, size)
 
 
 def scored(args):
-    clips = val_clips(args.data)
+    clips = [Clip(n, args.data) for n in sorted({p.stem.rsplit("_", 1)[0] for p in (args.out / "decoded").glob("*.npz")})]
     val_assets = {a for c in clips for a in c.assets}
     if args.baselines:
         taught = [(c, b) for c in (Clip(n, args.data) for n in movi_clips()) for b in range(len(c.assets)) if c.assets[b] not in val_assets and c.first_seen(b) is not None]
@@ -595,14 +592,14 @@ def scored(args):
         if decoded.exists():
             frames = prefix(c, b, args.frames)
             nearest = taught[int(np.argmax(library @ look_of(c, b, frames)))] if args.baselines else None
-            jobs.append((c.name, b, frames, decoded, nearest and nearest[0].assets[nearest[1]]))
-    with ProcessPoolExecutor(args.workers, get_context("spawn"), scoring_clips, (args.data,)) as pool:
+            jobs.append((seen_points(c, b, frames, inner=True), c.assets[b], c.scales[b], c.turns[b], decoded, nearest and nearest[0].assets[nearest[1]]))
+    with ProcessPoolExecutor(args.workers, get_context("spawn")) as pool:
         rows = list(pool.map(scored_one, jobs))
     print(sum(r is None for r in rows), "bodies left out: under", MIN_SEEN, "seen points once the masks shrink by one label cell", flush=True)
     jobs, rows = zip(*[(job, row) for job, row in zip(jobs, rows) if row is not None])
     names = ("made", "hull", "nearest train object by Pi4 look")[:len(rows[0])]
     for job, row in zip(jobs, rows):
-        print(f"{job[0]}_{job[1]}", " ".join(f"{name.split()[0]} {r.unseen_chamfer_share:.3f}/{r.chamfer_share:.3f}" for name, r in zip(names, row)), "(never-seen side / all chamfer, share of size)", flush=True)
+        print(job[4].stem, " ".join(f"{name.split()[0]} {r.unseen_chamfer_share:.3f}/{r.chamfer_share:.3f}" for name, r in zip(names, row)), "(never-seen side / all chamfer, share of size)", flush=True)
     for i, name in enumerate(names):
         print(f"{name}: {len(rows)} bodies, {args.frames} frames: never-seen chamfer {np.nanmean([r[i].unseen_chamfer_share for r in rows]):.3f} (median {np.nanmedian([r[i].unseen_chamfer_share for r in rows]):.3f}), "
               f"covered {np.nanmean([r[i].unseen_covered for r in rows]):.2f}, seen-side chamfer {np.mean([r[i].seen_chamfer_share for r in rows]):.4f} (median {np.median([r[i].seen_chamfer_share for r in rows]):.4f}), chamfer {np.mean([r[i].chamfer_share for r in rows]):.3f}, IoU {np.mean([r[i].iou for r in rows]):.3f}", flush=True)
@@ -634,7 +631,7 @@ def main():
     p.add_argument("--flow", action="store_true", help="train: build as a denoiser of the field (flow matching) in place of a regression")
     p.add_argument("--filled", action="store_true", help="train: build regresses filled or empty per cell (weighted cross-entropy), as the build before the distance field")
     p.add_argument("--init", type=Path, help="train: start from these weights; new parts start at zero")
-    p.add_argument("--workers", type=int, default=SCORE_WORKERS, help="score: processes, about 2.6 GB of memory each")
+    p.add_argument("--workers", type=int, default=SCORE_WORKERS, help="score: processes")
     p.add_argument("--frames", type=int, default=24, help="make and score: the first frames each object is seen in")
     p.add_argument("--boxes", choices=tuple(FOLDERS), default="first_sight", help="train: each cube's box, the asset's true tight box (a stand-in) or set from the points seen at first sight")
     args = p.parse_args()

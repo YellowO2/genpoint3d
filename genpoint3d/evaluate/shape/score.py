@@ -32,9 +32,9 @@ def score(made, true, seen, size):
     true_some, made_some = _first(true, CHAMFER_SAMPLES), _first(made, CHAMFER_SAMPLES)
     true_gap, made_gap = made_tree.query(true_some)[0], true_tree.query(made_some)[0]
     chamfer = 0.5 * (made_gap.mean() + true_gap.mean())
-    true_unseen = seen_tree.query(true_some)[0] > UNSEEN_SHARE * size
-    made_unseen = seen_tree.query(made_some)[0] > UNSEEN_SHARE * size
-    true_seen, made_seen = seen_tree.query(true_some)[0] < SEEN_SHARE * size, seen_tree.query(made_some)[0] < SEEN_SHARE * size
+    true_from_seen, made_from_seen = seen_tree.query(true_some)[0], seen_tree.query(made_some)[0]
+    true_unseen, made_unseen = true_from_seen > UNSEEN_SHARE * size, made_from_seen > UNSEEN_SHARE * size
+    true_seen, made_seen = true_from_seen < SEEN_SHARE * size, made_from_seen < SEEN_SHARE * size
     seen_side = 0.5 * (true_gap[true_seen].mean() + made_gap[made_seen].mean()) / size
     if true_unseen.any():
         made_part = made_gap[made_unseen].mean() if made_unseen.any() else true_gap[true_unseen].mean()
