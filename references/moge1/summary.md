@@ -11,9 +11,9 @@ SurGe keeps the global and the sphere losses and adds one surface loss (tab:loss
 | added | ETH3D local AbsRel | ETH3D normal error | ETH3D global AbsRel | Sintel local AbsRel | Sintel normal error |
 | --- | --- | --- | --- | --- | --- |
 | nothing | 2.81 | 19.8 | 3.58 | 7.97 | 27.4 |
-| normals | 2.87 | 19.1 | - | 7.97 | 25.8 |
+| normals | 2.87 | 19.1 | 3.51 | 7.97 | 25.8 |
 | log-depth gradient | 2.78 | 18.4 | 3.72 | 7.86 | 24.8 |
-| point gradient (PGM) | 2.66 | 18.3 | best | 7.66 | 24.5 |
+| point gradient (PGM) | 2.66 | 18.3 | 3.51 | 7.66 | 24.5 |
 
 Sphere losses "only weakly constrain whether neighboring pixels form a locally consistent 3D surface". PGM is the 3D difference of two neighbours over the nearer one's depth, with pairs across occlusion edges left out.
 
