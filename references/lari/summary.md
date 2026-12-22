@@ -11,6 +11,8 @@ Key numbers
 - Network: ViT-Large backbone started from MoGe weights, a CNN regression head per layer; a separate ViT-Large for the stopping index (method, Networks).
 - Training: object model on 16K Objaverse objects, 192K images; scene model on 3D-FRONT (108K images) and ScanNet++ (about 48K); batch 96 on 4 A100 80G, 512 x 512 (Experiments, Datasets; Table lari_data).
 - All of GSO, canonical truth: LaRI chamfer 0.029, F 0.948 / 0.840 / 0.60; TRELLIS 0.027, 0.960 / 0.856 / 0.611. Scored in the camera's view, LaRI beats TRELLIS (F at 0.02 by 6%) (Sec. object-level comparison).
+- Scenes (tab:multi_dataset_overview): seen surface on real SCRREAM chamfer 0.057, F 0.589 against MoGe 0.035, 0.786 (the weights it starts from); 3D-FRONT 0.050, 0.839 against 0.040, 0.788. Unseen far better than others.
+- Scene training (scripts/train_scene.sh): start moge_full, 5 layers, batch 24 per GPU on 4 GPUs, rate 1e-5 to 1e-6, 100 epochs, 512 px, 3D-FRONT and ScanNet++ mixed.
 - Pretraining ablation (Table pretrain): no pretrained weights is much worse; DINOv2 or DINOv3 weights are similar or better than MoGe's on objects, MoGe's better on scenes.
 
 Quotes
@@ -33,4 +35,4 @@ Input and output, from the code (repo on omen ~/src/lari, read 21 Dec 2026)
 
 How much was read
 
-TeX: abstract, intro, method (networks, stopping index), datasets and training details, object-level comparison text, pretraining ablation; README of the repo. Appendix: data, evaluation and per-layer sections. Code: demo, tools, model head, Objaverse loader, loss alignment, training script. Not read: scene-level tables in full.
+TeX: abstract, intro, method (networks, stopping index), datasets and training details, object-level comparison text, pretraining ablation; README of the repo. Appendix: data, evaluation and per-layer sections. Code: demo, tools, model head, Objaverse loader, loss alignment, training script. Scene tables and scene training script read 23 Dec 2026.

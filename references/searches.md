@@ -1195,3 +1195,11 @@ How: Karpathy's recipe, Google's playbook, Full Stack Deep Learning lecture 7; c
 Found: quick tests: one fixed batch, constant rate, one part at a time, cut gradients only just above their usual size (over half the steps cut is extremely aggressive, Google); ours draws clips at random, decays to 0, teaches all at once and cuts every step. Real training: warmup then decay, weight decay about 0.05, several clips a step, pretrained part at a third to a twentieth of the new part's rate, bf16, notes normalised before the head (Pi4 motion.py:185, DA3 dpt.py), finer or several levels for masks (EoMT is the exception).
 Not found: a guide or paper that says which of these holds our five-clip overfit at 0.697.
 Not checked: whether a LayerNorm on Pi4's notes, a fixed batch or a looser cut helps in our code.
+
+## 23 Dec 2026: one still image, objects plus the scene, and depth that knows objects
+
+Question: in one pass, without given masks, who outputs whole objects plus the rest of the scene and how are they paired; does knowing objects' shapes make depth better, above all on thin things; did DA3 test depth with segmentation?
+How: references/ first (DA3, Depth Anything v1, OCH3R, LaRI, NOVA3R, World Tracing, SurGe, MoGe-3), then web searches; TeX, PDF text, model card and repos of the new ones.
+Found: Uni-3D, BUOL, Dahnert, NVPanoptix-3D (voxels; queries with matching, or grouping by centres); LaRI and World Tracing (layers per pixel, no objects apart); OCH3R (coordinates per pixel). OCH3R has the one clean depth gain. DA3 did not test it; Depth Anything v1 section 3.3 did, with class names. Answers in uni3d/summary.md and aux_depth/summary.md.
+Not found: any depth score on poles or trees with and without object knowledge; layers per pixel together with object coordinates; any of these trained on 8 GB.
+Not checked: RoSAMDepth, InstanceDepth, X-PDNet, MTV, 2602.05330, Amodal Depth Anything; plane models beyond abstracts (ZeroPlane 2506.02493, PlaneRAS).

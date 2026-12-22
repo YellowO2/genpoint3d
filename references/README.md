@@ -176,6 +176,7 @@ The projects above are not repeated below.
 | GenRecon | 2026-05 | TRELLIS.2 retrained for scenes; base of GenComplete and Complete3D | MIT, training code out (GitHub kasothaphie/GenRecon); not read | base for scene completion | 2605.23888 |
 | Lift4D | 2026-06 | SAM 3D per frame, 30 min for 32 frames | arXiv; no own weights (per-video training on gated SAM 3D), training code out, MIT code; GitHub yehonathanlitman/Lift4D | no, slow | 2606.23688 |
 | World Tracing | 2026-06 | layered rays by diffusion: every pixel's ordered crossings with surfaces, whole scene with no cut-outs; a video model by added temporal attention | World Labs, NeurIPS 2026; weights out, inference only, CC BY-NC-ND 4.0; 1.7B, trained on 64 H100; the video model needs an object mask; GitHub haoz19/world-tracing | not a start for us; the form to copy | 2606.13652, layered_geometry/ |
+| NVPanoptix-3D | 2025-11 | Uni-3D with a VGGT backbone: one image to objects, walls and floor as voxels; 1.4B, 40 GB to train | model card only; NVIDIA non-commercial, no comparison given | too big for us | nvidia/nvpanoptix-3d, nvpanoptix3d/ |
 | LaRI | 2025-04 | one image, one pass, regression: every pixel's ordered ray crossings (seen and hidden), objects and scenes, no masks | ICML 2026; weights, training code and data out, no licence file; ViT-L from MoGe, 16K Objaverse objects, 4 A100; on GSO within a little of TRELLIS; GitHub ruili3/lari | the form for a shape head in our network | 2504.18424, lari/ |
 | VolFill | 2026-05 | geometry features beat DINOv2 for filling hidden surfaces | weights out, training code not out (listed as todo), MIT code and weights; GitHub ngoductuanlhp/VolFill, HF TuanNgo/VolFill | hint on frozen features | 2605.31466, volfill/ |
 | DinoComplete | 2026-05 | 26M completion network, about 20 A40 hours | arXiv; weights not found, training code not found, licence not found | cost data point | 2605.26949 |
@@ -220,6 +221,9 @@ The projects above are not repeated below.
 | AdaPoinTr, PoinTr | 2021-23 | ShapeNet point completion | MIT | weak on unseen kinds | - |
 | Sonata, PTv3 | 2024-25 | point backbones | Meta | no completion evidence | - |
 | Uni3D, OpenShape, Point-MAE | 2022-23 | point encoders for meaning | weights out | no | - |
+| Uni-3D | 2023-10 | one image, no masks: 100 queries give masks, depth and the kernels that cut whole objects, walls and floor out of a voxel volume; bipartite matching; 3D-Front PRQ 53.5 | ICCV 2023; Apache-2.0, weights and training code | the small published form of queries plus scene; 3 cm voxels | uni3d/ |
+| BUOL | 2023-06 | same task, objects grouped by offsets to 2D centres, no matching; PRQ 54.01 | CVPR 2023; MIT code; TeX read in parts | grouping instead of pairing | 2306.00965, buol/ |
+| Panoptic 3D scene reconstruction (Dahnert) | 2021-11 | names the task; 2D instances and depth lifted into a sparse voxel U-Net; PRQ 42.60 | NeurIPS 2021; TeX read in parts | the first | 2111.02444, dahnert_panoptic3d/ |
 
 ### A per-object memory built over a video and decoded into the whole shape (17 Dec 2026)
 
@@ -645,6 +649,8 @@ Others: Mira-Scene (MIT, weights and training code) leads layout on BlendSwap, 3
 
 Best: Bri3D and DistScene report the best numbers but have no code. Best usable: 3D-Fixer (Apache-2.0, beats MIDI, SAM 3D behind it in DistScene's table on scene CD), with Mira-Scene (MIT) for layout.
 
+PixARMesh (2603.05888, pixarmesh/) writes the objects one after another as meshes, but takes masks from Grounded-SAM and depth from Depth Pro; true masks lift scene F from 33.55 to 46.15, true depth to 39.04, everything true 68.48 (tab:ablation_error_scene).
+
 ## 3D tracking benchmarks used in 2026, and who leads them (15 Dec 2026)
 
 Benchmarks used, counted in 76 papers from 2026 (arXiv listings and full text; venue as written on arXiv; searches.md, "Search: object pose benchmarks 2026"). 15 papers are tracking papers; about 10 of them use only their own data (event cameras, drones, in-hand).
@@ -832,6 +838,19 @@ Static scene for physics, what the papers say (20 Dec 2026): engines get either 
 | MegaSaM | 2024-12 | camera and depth from video | CVPR 2025 | TAPIP3D's camera; 5 times slower | - |
 | WAFT | 2025-06 | optical flow without a cost volume: each step samples frame 2 features at the current flow (one sample per pixel, 1/2 res), a ViT over the whole map predicts the residual; 5 steps; Spring 1st (EPE 0.304); ablation: no warp 1px 9.44 vs 1.43, CNN update 2.93, cost volume at 1/8 1.74 at 2.2x memory | ICLR 2026, code out | read 14 Dec: TeX method, ablations, waft_a1.py | 2506.21526, waft/ (no summary file; notes in searches.md) |
 | SEA-RAFT | 2024 | optical flow | ECCV 2024 | correlation code only: all-pairs volume once per pair, sampled per iteration | searaft/ |
+
+### Does knowing objects make the depth better (23 Dec 2026)
+
+Numbers in aux_depth/summary.md.
+
+| name | date | what it is | trust | verdict | link |
+| --- | --- | --- | --- | --- | --- |
+| OCH3R | 2026-05 | per-pixel object coordinates beside depth: delta1 88.2 to 95.6; the whole shape adds 0.4 | ablation on tabletop, no code | the one clean gain | 2605.13018, och3r/ |
+| MT-Depth | 2025-12 | depth completion with given instance masks: RMSE far better, MAE worse | arXiv; sparse depth input | weak evidence | 2512.04734, mt_depth/ |
+| Depth Anything 3 | 2025-11 | sky and object masks in the teacher, only to mark where truth is undefined | no ablation | did not test it | 2511.10647, depth_anything_3/ |
+| Auxiliary tasks for depth | 2025-01 | same images with segmentation: worse on 4 of 6 sets; with extra images better on most | arXiv | the gain is the extra images | 2501.12824, aux_depth/ |
+| Depth Anything v1 | 2024-01 | section 3.3: class names beside depth gave nothing | no number given | the source of the known negative, on names, not shapes | 2401.10891, depth_anything_v1/ |
+| Instance convolution | 2021-12 | no mixing across superpixel edges: sharper edges, whole depth slightly worse | arXiv; old | edges only | 2112.01521, inst_conv/ |
 
 ### Do depth and 3D encoders know objects, against the DINO they start from (17 Dec 2026)
 
