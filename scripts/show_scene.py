@@ -81,6 +81,11 @@ def mesh_of(shapes, clip, asset):
     return np.load((folder if folder.is_dir() else shapes) / f"{asset}.npz")
 
 
+def placed(gltf, mesh, scale, turn):
+    normals = mesh["normals"] @ turn.T if "normals" in mesh else None
+    return gltf.shape(mesh["vertices"] * scale @ turn.T, mesh["faces"], mesh["colours"], normals)
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--data", type=Path, required=True)
@@ -102,12 +107,9 @@ def main():
     shown = set()
     for k, (body, start) in enumerate(zip(found["bodies"], found["starts"])):
         asset, scale, turn = meshes["asset"][body - 1], float(meshes["scale"][body - 1]), meshes["turn"][body - 1]
-        mesh = mesh_of(args.shapes, args.clip, asset)
-        normals = mesh["normals"] @ turn.T if "normals" in mesh else None
-        attributes, indices = gltf.shape(mesh["vertices"] * scale @ turn.T, mesh["faces"], mesh["colours"], normals)
-        gltf.node(f"ours/{k} {asset}", attributes, indices, ours, found["poses"][k] @ true_poses[body - 1, start], times)
+        gltf.node(f"ours/{k} {asset}", *placed(gltf, mesh_of(args.shapes, args.clip, asset), scale, turn), ours, found["poses"][k] @ true_poses[body - 1, start], times)
         if body not in shown:
-            gltf.node(f"true/{asset}", attributes, indices, truth, true_poses[body - 1], times)
+            gltf.node(f"true/{asset}", *placed(gltf, mesh_of(COLOURED, args.clip, asset), scale, turn), truth, true_poses[body - 1], times)
             shown.add(body)
     for k, (middle, axes, size) in enumerate(zip(found["box_middle"], found["box_axes"], found["box_size"])):
         gltf.node(f"static/flat {k}", *gltf.shape(middle + (CORNERS * size / 2) @ axes.T, BOX_FACES, np.full((8, 3), 150)), ours, None, times)
