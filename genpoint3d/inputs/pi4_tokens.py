@@ -1,4 +1,4 @@
-# Pi4's tokens for each cached clip: the geometry tokens its point head reads, the motion tokens its track head reads, the tokens going into the geometry decoder's first and last steps, the tokens going into the motion decoder's last passes, and the geometry registers
+# Pi4's tokens for each cached clip: the geometry tokens its point head reads, the motion tokens its track head reads, the tokens going into the geometry decoder's first and last steps, the tokens going into the motion decoder's last passes, the geometry registers, and Pi4's rough ray and log depth of every fourth pixel
 import argparse
 import time
 
@@ -90,10 +90,20 @@ def tokens_saved(kind, tokens, images):
     return motion_saved(tokens, images)
 
 
+@torch.inference_mode()
+def rough_points(model, geometry):
+    frames = [model.point_head(tokens, MAX_SIZE, MAX_SIZE)[:2] for tokens in torch.from_numpy(geometry).cuda().flatten(1, 2).split(8)]
+    return torch.cat([torch.cat([rays, log_depth[..., None]], -1)[:, 2::4, 2::4] for rays, log_depth in frames])
+
+
 def saved_tokens(model, folder, name, kinds):
     paths = {kind: folder / f"{name}.{kind}{MAX_SIZE}.npy" for kind in kinds}
     if all(p.exists() for p in paths.values()):
         return False
+    if kinds == ["pi4rough"]:
+        points = rough_points(model, np.load(folder / f"{name}.pi4geometry{MAX_SIZE}.npy"))
+        written(paths["pi4rough"], lambda f: np.save(f, points.half().cpu().numpy()))
+        return True
     images = pi4_input(np.load(folder / f"{name}.npy"), MAX_SIZE)
     tokens = pi4_tokens(model, images, kinds)
     for kind, path in paths.items():
@@ -106,7 +116,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--val", type=int, default=0)
     p.add_argument("--movi", type=int)
-    p.add_argument("--kinds", nargs="+", default=list(KINDS), choices=KINDS + ("pi4enc", "pi4late", "pi4registers"))
+    p.add_argument("--kinds", nargs="+", default=list(KINDS), choices=KINDS + ("pi4enc", "pi4late", "pi4registers", "pi4rough"))
     args = p.parse_args()
     model = Pi4.from_pretrained("yyfz233/Pi4").cuda()
     clips = movi_clips()[:args.movi]

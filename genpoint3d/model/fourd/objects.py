@@ -23,6 +23,7 @@ FRAMES = 24
 GRID = 24
 MASK = 96
 HEADER = 128
+LOOK = 1.2
 TOKENS = {False: ["pi4motion384"], True: ["pi4late384", "pi4registers384", "pi4geometry384"]}
 WORKERS = 6
 VAL = [f"f{i:06d}" for i in range(980, 1000)]
@@ -61,8 +62,37 @@ class LastPasses(nn.Module):
             return motion.readout(features.reshape(B * T, N, C), positions).float()[:, 5:].reshape(B, T, GRID * GRID, C)
 
 
+class Place(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.rough = nn.Linear(3, WIDTH)
+        self.size = nn.Sequential(nn.Linear(2 * WIDTH + 5, WIDTH), nn.GELU(), nn.Linear(WIDTH, 2))
+        self.frame = nn.Sequential(nn.Linear(2 * WIDTH + 5, WIDTH), nn.GELU(), nn.Linear(WIDTH, 3))
+        for last in [self.rough, self.size[-1], self.frame[-1]]:
+            nn.init.zeros_(last.weight); nn.init.zeros_(last.bias)
+
+    def seen(self, rough):
+        small = F.adaptive_avg_pool2d(rough.flatten(0, 1).permute(0, 3, 1, 2), GRID).permute(0, 2, 3, 1).reshape(*rough.shape[:2], GRID * GRID, 3)
+        return self.rough(torch.cat([small[..., :2], small[..., 2:] - rough[..., 2].flatten(1).median(1).values[:, None, None, None]], -1))
+
+    def forward(self, queries, looked, masks, rough):
+        inside = masks.detach().sigmoid() * (masks.detach() > 0) + 1e-6
+        area = inside.sum((-1, -2))
+        mean = torch.einsum("bqthw,bthwc->bqtc", inside, rough) / area[..., None]
+        spread = torch.einsum("bqthw,bthwc->bqtc", inside, rough[..., :2].square()) / area[..., None] - mean[..., :2].square()
+        look = 0.5 * spread.sum(-1).clamp_min(1e-5).log()
+        level = rough[..., 2].flatten(1).median(1).values[:, None, None]
+        measured = torch.cat([mean[..., :2], mean[..., 2:] - level[..., None], look[..., None], (area + 1).log()[..., None] / 5], -1)
+        known = torch.cat([queries[:, :, None].expand_as(looked), looked, measured], -1)
+        trust, scale = self.size(known).unbind(-1)
+        trust = (trust + (area + 1).log()).softmax(-1)
+        log_size = (trust * (mean[..., 2] + look + LOOK + scale)).sum(-1)
+        frame = self.frame(known)
+        return log_size, frame[..., 0] - look - LOOK, mean[..., :2] + look.exp()[..., None] * frame[..., 1:]
+
+
 class Objects(nn.Module):
-    def __init__(self, layers=4, heads=8, look_in_mask=False, last_passes=False):
+    def __init__(self, layers=4, heads=8, look_in_mask=False, last_passes=False, place=False):
         super().__init__()
         self.last_passes = LastPasses() if last_passes else None
         self.heads, self.look_in_mask = heads, look_in_mask
@@ -80,36 +110,42 @@ class Objects(nn.Module):
         nn.init.zeros_(self.move[-1].weight)
         with torch.no_grad():
             self.move[-1].bias.copy_(torch.tensor([1.0, 0, 0, 0, 1, 0, 0, 0, 0]))
+        self.place = Place() if place else None
 
     def forward(self, *tokens):
+        *tokens, rough = tokens if self.place else (*tokens, None)
         tokens = self.last_passes(*tokens) if self.last_passes else tokens[0]
         B, T = tokens.shape[:2]
         memory = self.read(tokens.reshape(B, T, GRID * GRID, 1024).float()) + self.position + self.frame.weight[:T, None]
+        if self.place:
+            rough = rough.reshape(B, T, MASK, MASK, 3).float()
+            memory = memory + self.place.seen(rough)
         with torch.autocast("cuda", torch.bfloat16):
             pixels = self.pixels(memory.reshape(B * T, GRID, GRID, WIDTH).permute(0, 3, 1, 2)).reshape(B, T, WIDTH, MASK, MASK).float()
         queries = self.queries.weight.expand(B, -1, -1)
-        made = [self.answers(queries, memory, pixels)] if self.look_in_mask else []
+        made = [self.answers(queries, memory, pixels, rough)] if self.look_in_mask else []
         for layer in self.decoder.layers:
             outside = self.outside(made[-1][1]) if self.look_in_mask else None
             with torch.autocast("cuda", torch.bfloat16):
                 queries = layer(queries, memory.flatten(1, 2), memory_mask=outside).float()
             if self.look_in_mask:
-                made.append(self.answers(queries, memory, pixels))
-        return made or [self.answers(queries, memory, pixels)]
+                made.append(self.answers(queries, memory, pixels, rough))
+        return made or [self.answers(queries, memory, pixels, rough)]
 
     def outside(self, masks):
         away = F.adaptive_avg_pool2d(masks.detach().flatten(0, 1), GRID).reshape(len(masks), QUERIES, -1) < 0
         away = away & ~away.all(-1, keepdim=True)
         return away.repeat_interleave(self.heads, 0)
 
-    def answers(self, queries, memory, pixels):
+    def answers(self, queries, memory, pixels, rough):
         queries = self.norm(queries)
         T = memory.shape[1]
         masks = torch.einsum("bqc,btchw->bqthw", self.mask_key(queries), pixels) / WIDTH ** 0.5
         small = F.adaptive_avg_pool2d(masks.flatten(0, 1), GRID).sigmoid().reshape(len(queries), QUERIES, T, GRID * GRID)
         looked = torch.einsum("bqtn,btnc->bqtc", small, memory) / small.sum(-1, keepdim=True).clamp_min(1e-3)
         six_shift = self.move(torch.cat([queries[:, :, None].expand(-1, -1, T, -1), looked, looked - looked[:, :, :1]], -1))
-        return self.is_object(queries)[..., 0], masks, rotation_from_6d(six_shift[..., :6]), six_shift[..., 6:]
+        made = self.is_object(queries)[..., 0], masks, rotation_from_6d(six_shift[..., :6]), six_shift[..., 6:]
+        return made + self.place(queries, looked, masks, rough) if self.place else made
 
 
 def tokens_past_page_cache(path):
@@ -122,8 +158,8 @@ def tokens_past_page_cache(path):
 
 
 class Clips(torch.utils.data.Dataset):
-    def __init__(self, names, last_passes=False):
-        self.names, self.kinds = names, TOKENS[last_passes]
+    def __init__(self, names, last_passes=False, place=False):
+        self.names, self.kinds, self.place = names, TOKENS[last_passes] + ["pi4rough384"] * place, place
 
     def __len__(self):
         return len(self.names)
@@ -141,15 +177,36 @@ class Clips(torch.utils.data.Dataset):
         truth = dict(labels=torch.from_numpy(labels), bodies=torch.tensor(bodies), points=points,
                      rotations=torch.from_numpy(moves[..., :3, :3]).float(), shifts=torch.from_numpy(moves[..., :3, 3]).float(),
                      size=(points.amax(1) - points.amin(1)).norm(dim=-1))
-        return [tokens_past_page_cache(MOVI / f"{name}.{kind}.npy") for kind in self.kinds], truth
+        tokens = [tokens_past_page_cache(MOVI / f"{name}.{kind}.npy") for kind in self.kinds]
+        if self.place:
+            truth |= true_places(name, surface[bodies], extrinsics[None] @ poses[bodies], truth["labels"][None] == truth["bodies"][:, None, None, None] + 1, tokens[-1])
+        return tokens, truth
+
+
+def true_places(name, surface, in_camera, masks, rough):
+    depth = torch.from_numpy(np.load(MOVI / f"{name}.depth.npy")).float().reshape(FRAMES, MASK, MASK)
+    rough_depth = rough.reshape(FRAMES, MASK, MASK, 3)[..., 2].float().exp()
+    scale = (depth / rough_depth)[depth > 0].median()
+    camera = np.load(MOVI / f"{name}.camera.npz")
+    points = torch.from_numpy(np.einsum("ktij,knj->ktni", in_camera[..., :3, :3], surface) + in_camera[:, :, None, :3, 3]).float()
+    diameters = torch.stack([torch.cdist(p, p).max() for p in torch.from_numpy(surface[:, ::4]).float()])
+    pixels = torch.einsum("tij,ktnj->ktni", torch.from_numpy(camera["intrinsics"]).float(), points)
+    pixels = pixels[..., :2] / pixels[..., 2:].clamp_min(1e-3) * MASK / float(camera["hw"][0])
+    box = (pixels.amax(2) - pixels.amin(2)).clamp_min(1).prod(-1)
+    whole = ((pixels > 0) & (pixels < MASK)).all(-1).all(-1)
+    extent = lambda line: (MASK - line.argmax(-1) - line.flip(-1).argmax(-1)) * line.any(-1)
+    clear = whole & (extent(masks.any(2).float()) * extent(masks.any(3).float()) > 0.8 * box)
+    log_ratio = (rough_depth * scale / depth.clamp_min(1e-3)).log()
+    own = torch.stack([torch.stack([log_ratio[t][m[t] & (depth[t] > 0)].nanmedian() for t in range(FRAMES)]) for m in masks])
+    return dict(centres=points.mean(2), diameters=diameters, scale=scale, clear=clear, seen=masks.any(-1).any(-1), pi4_distance=own)
 
 
 def stacked(items):
     return [torch.stack(kind) for kind in zip(*(tokens for tokens, _ in items))], [truth for _, truth in items]
 
 
-def loader(names, batch, last_passes=False, **options):
-    return torch.utils.data.DataLoader(Clips(names, last_passes), batch, collate_fn=stacked, num_workers=WORKERS, pin_memory=True, persistent_workers=True, **options)
+def loader(names, batch, last_passes=False, place=False, **options):
+    return torch.utils.data.DataLoader(Clips(names, last_passes, place), batch, collate_fn=stacked, num_workers=WORKERS, pin_memory=True, persistent_workers=True, **options)
 
 
 def moved(points, rotations, shifts):
@@ -177,44 +234,68 @@ def matched(is_object, masks, wanted):
     return torch.as_tensor(rows, device=masks.device), torch.as_tensor(columns, device=masks.device)
 
 
-def errors(is_object, masks, rotations, shifts, truth):
+def errors(truth, is_object, masks, rotations, shifts, *place):
     truth = {k: v.cuda(non_blocking=True) for k, v in truth.items()}
     true_masks = (truth["labels"][None] == truth["bodies"][:, None, None, None] + 1).float()
     rows, columns = matched(is_object, masks, true_masks)
     wanted = torch.zeros_like(is_object); wanted[rows] = 1
-    class_error = F.binary_cross_entropy_with_logits(is_object, wanted)
-    mask_error = mask_costs(masks[rows], true_masks[columns]).diagonal().mean()
     target = moved(truth["points"][columns], truth["rotations"][columns], truth["shifts"][columns])
     made = moved(truth["points"][columns], rotations[rows], shifts[rows])
-    move_errors = (made - target).norm(dim=-1).mean((1, 2)) / truth["size"][columns]
     turns = rotations[rows], truth["rotations"][columns]
-    turn_error = (turns[0] - turns[1]).square().sum((-1, -2)).mean()
-    return class_error, mask_error, move_errors, turn_error, turn_degrees(*turns), (masks[rows] > 0, true_masks[columns] > 0)
+    seen, true = masks[rows] > 0, true_masks[columns] > 0
+    losses = {"class": F.binary_cross_entropy_with_logits(is_object, wanted),
+              "mask": mask_costs(masks[rows], true_masks[columns]).diagonal().mean(),
+              "move": ((made - target).norm(dim=-1).mean((1, 2)) / truth["size"][columns]).mean(),
+              "turn": (turns[0] - turns[1]).square().sum((-1, -2)).mean()}
+    scores = {"IoU": ((seen & true).sum((1, 2, 3)) / (seen | true).sum((1, 2, 3)).clamp_min(1)).mean(), "move": losses["move"], "turn deg": turn_degrees(*turns).mean()}
+    if place:
+        placed_losses, placed_scores = placed(truth, columns, *[p[rows] for p in place])
+        losses |= placed_losses; scores |= placed_scores
+    return losses, scores
+
+
+def placed(truth, columns, log_size, log_ratio, rays):
+    centres, diameters = truth["centres"][columns], truth["diameters"][columns]
+    ahead = centres[..., 2] > 0.5
+    distance = centres[..., 2].clamp_min(0.5)
+    ratio_error = log_ratio - (distance / diameters[:, None]).log()
+    size_error = log_size - (diameters / truth["scale"]).log()
+    centre_error = (rays - centres[..., :2] / distance[..., None]).norm(dim=-1) * distance / diameters[:, None]
+    distance_error = (log_size[:, None] + log_ratio - (distance / truth["scale"]).log()).abs()
+    losses = {"size": size_error.abs().mean(), "ratio": ratio_error.abs()[ahead].mean(), "centre": centre_error[ahead].clamp(max=5).mean()}
+    scores = {"size %": 100 * losses["size"], "centre": losses["centre"]}
+    seen, clear, own = truth["seen"][columns] & ahead, truth["clear"][columns], truth["pi4_distance"][columns].abs()
+    for name, frames in {"clear": seen & clear, "part hidden": seen & ~clear, "unseen": ahead & ~seen}.items():
+        if frames.any():
+            scores[f"distance % {name}"] = 100 * distance_error[frames].mean()
+            if name != "unseen":
+                scores[f"Pi4 % {name}"] = 100 * own[frames].nanmean()
+    return losses, scores
 
 
 def measured(model, clips):
     model.eval()
-    ious, moves, turns = [], [], []
+    rows = []
     with torch.no_grad():
         for tokens, truths in clips:
-            for *made, truth in zip(*model(*[t.cuda(non_blocking=True) for t in tokens])[-1], truths):
-                _, _, move_errors, _, turn_errors, (seen, wanted) = errors(*made, truth)
-                ious.append(((seen & wanted).sum((1, 2, 3)) / (seen | wanted).sum((1, 2, 3)).clamp_min(1)).mean().item())
-                moves.append(move_errors.mean().item())
-                turns.append(turn_errors.mean().item())
+            rows += [errors(truth, *made)[1] for *made, truth in zip(*model(*[t.cuda(non_blocking=True) for t in tokens])[-1], truths)]
     model.train()
-    return float(np.mean(ious)), float(np.mean(moves)), float(np.mean(turns))
+    return {k: float(np.nanmean([r[k].item() for r in rows if k in r])) for k in {k: 0 for r in rows for k in r}}
+
+
+def shown(scores):
+    return ", ".join(f"{k} {v:.3f}" if v < 1 else f"{k} {v:.1f}" for k, v in scores.items())
 
 
 def train(args):
-    names = args.clips or [n for n in movi_clips() if all((MOVI / f"{n}.{kind}.npy").exists() for kind in TOKENS[args.last_passes]) and n not in VAL][:args.train_clips]
+    names = args.clips or [n for n in movi_clips() if all((MOVI / f"{n}.{kind}.npy").exists() for kind in TOKENS[args.last_passes] + ["pi4rough384"] * args.place) and n not in VAL][:args.train_clips]
     val_names = args.clips or VAL
     print(len(names), "train clips,", len(val_names), "val clips", flush=True)
     args.out.mkdir(parents=True, exist_ok=True)
-    model = Objects(look_in_mask=args.look_in_mask, last_passes=args.last_passes).cuda()
+    model = Objects(look_in_mask=args.look_in_mask, last_passes=args.last_passes, place=args.place).cuda()
     if args.init:
         lacking = model.load_state_dict(torch.load(args.init), strict=False)
-        assert not lacking.unexpected_keys and all(k.startswith("last_passes.") for k in lacking.missing_keys), lacking
+        assert not lacking.unexpected_keys and all(k.startswith(("last_passes.", "place.")) for k in lacking.missing_keys), lacking
     ours = [p for n, p in model.named_parameters() if not n.startswith("last_passes.")]
     pi4 = [p for n, p in model.named_parameters() if n.startswith("last_passes.") and p.requires_grad]
     groups, rates = [{"params": ours}], [args.lr]
@@ -223,28 +304,28 @@ def train(args):
     optimiser = torch.optim.AdamW(groups, lr=args.lr, weight_decay=0.01)
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimiser, rates, total_steps=args.steps, pct_start=0.05)
     draws = torch.utils.data.RandomSampler(names, replacement=True, num_samples=args.steps * args.batch * args.batches_a_step, generator=torch.Generator().manual_seed(0))
-    clips = loader(names, args.batch, args.last_passes, sampler=draws)
-    val, same = loader(val_names, args.batch, args.last_passes), loader(names[:len(val_names)], args.batch, args.last_passes)
-    iou, move, turn = measured(model, val)
-    print(f"step 0 val mask IoU {iou:.3f}, move error {move:.3f} object sizes, turn error {turn:.1f} deg", flush=True)
+    clips = loader(names, args.batch, args.last_passes, args.place, sampler=draws)
+    val, same = [loader(some, args.batch, args.last_passes, args.place) for some in (val_names, names[:len(val_names)])]
+    print(f"step 0 val: {shown(measured(model, val))}", flush=True)
+    weights = {"turn": args.turn_weight}
     recent, best, started = [], 0, time.time()
     for batch, (tokens, truths) in enumerate(clips, 1):
         made = model(*[t.cuda(non_blocking=True) for t in tokens])
-        by_layer = torch.stack([torch.stack([torch.stack([c, m, v.mean(), args.turn_weight * r]) for c, m, v, r, _, _ in (errors(*one, truth) for *one, truth in zip(*layer, truths))]).mean(0) for layer in made])
-        (by_layer.sum(1).mean() / args.batches_a_step).backward()
-        recent.append(by_layer[-1].detach())
+        by_layer = [[errors(truth, *one)[0] for *one, truth in zip(*layer, truths)] for layer in made]
+        total = sum(weights.get(k, 1) * v for layer in by_layer for one in layer for k, v in one.items())
+        (total / len(made) / len(truths) / args.batches_a_step).backward()
+        recent += [{k: v.detach() for k, v in one.items()} for one in by_layer[-1]]
         if batch % args.batches_a_step:
             continue
         optimiser.step(); optimiser.zero_grad(); schedule.step()
         step = batch // args.batches_a_step
         if step % args.every == 0:
-            c, m, v, r = torch.stack(recent).mean(0).tolist(); recent = []
+            losses = {k: torch.stack([one[k] for one in recent]).mean().item() for k in recent[0]}; recent = []
             seconds = (time.time() - started) / args.every
-            iou, move, turn = measured(model, val)
-            train_iou, train_move, train_turn = measured(model, same)
-            print(f"step {step} loss class {c:.3f} mask {m:.3f} move {v:.3f} turn {r:.3f}; mask IoU train {train_iou:.3f} val {iou:.3f}, move error train {train_move:.3f} val {move:.3f} object sizes, turn error train {train_turn:.1f} val {turn:.1f} deg ({seconds:.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
-            if iou > best:
-                best = iou
+            scores = measured(model, val)
+            print(f"step {step} loss: {shown(losses)} ({seconds:.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)\n  val: {shown(scores)}\n  train: {shown(measured(model, same))}", flush=True)
+            if scores["IoU"] > best:
+                best = scores["IoU"]
                 torch.save(model.state_dict(), args.out / "objects.pt")
             started = time.time()
 
@@ -255,6 +336,7 @@ def main():
     p.add_argument("--train-clips", type=int, help="only the first so many")
     p.add_argument("--look-in-mask", action="store_true", help="each layer's queries look only inside their last mask, a loss on every layer")
     p.add_argument("--last-passes", action="store_true", help="Pi4's last two motion passes and its readout learn too, at a tenth of the rate")
+    p.add_argument("--place", action="store_true", help="each object's size over the clip, and its distance and centre in every frame, with Pi4's rough depth going in")
     p.add_argument("--init", type=Path)
     p.add_argument("--turn-weight", type=float, default=0, help="a squared loss on the turn itself")
     p.add_argument("--batch", type=int, default=8)
