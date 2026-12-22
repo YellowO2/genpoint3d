@@ -9,7 +9,7 @@ from torch.utils.checkpoint import checkpoint
 
 from genpoint3d.model.fourd.data import MOVI
 from genpoint3d.model.fourd.drawn import HIDDEN, degrees, depth_scores, rotation_from_6d
-from genpoint3d.model.fourd.objects import BRAIN, DRAWN_FRAMES, FRAMES, GRID, MARKS, QUERIES, SEEN_CELLS, WIDTH, Clips, Pi4Ends, from_sixteen, matched, moved, options, outline_losses, overlap, ready, share, sincos, train, turn_scores
+from genpoint3d.model.fourd.objects import BRAIN, DRAWN_FRAMES, FRAMES, GRID, MARKS, QUERIES, SEEN_CELLS, WIDTH, Clips, Pi4Ends, from_sixteen, mask_key, matched, moved, options, outline_losses, outline_scores, overlap, painter, ready, share, sincos, train, turn_scores
 from genpoint3d.model.fourd.scene import saved_scenes, surface_of
 from genpoint3d.model.fourd.pi4_layers import BEHIND, BLOCKS, CAMERA, LAYERS, SIZE, STEP, part
 
@@ -23,21 +23,22 @@ PRETRAINED = (*BRAIN, "depth.", "camera.")
 class ObjectsHead(nn.Module):
     def __init__(self, layers=4, heads=8):
         super().__init__()
+        self.level, self.level_geometry = nn.LayerNorm(1024), nn.LayerNorm(1024)
         self.read, self.read_geometry = nn.Linear(1024, WIDTH), nn.Linear(1024, WIDTH, bias=False)
         nn.init.zeros_(self.read_geometry.weight)
         self.frame = nn.Embedding(FRAMES, WIDTH)
         self.register_buffer("position", torch.cat([sincos(GRID, WIDTH // 2)[:, None].expand(GRID, GRID, -1), sincos(GRID, WIDTH // 2)[None].expand(GRID, GRID, -1)], -1).reshape(GRID * GRID, WIDTH))
         self.queries = nn.Embedding(QUERIES, WIDTH)
         self.decoder = nn.TransformerDecoder(nn.TransformerDecoderLayer(WIDTH, heads, 4 * WIDTH, dropout=0.0, activation="gelu", batch_first=True, norm_first=True), layers)
-        self.pixels = nn.Sequential(nn.ConvTranspose2d(WIDTH, WIDTH, 2, 2), nn.GELU(), nn.ConvTranspose2d(WIDTH, WIDTH, 2, 2))
-        self.is_object, self.mask_key = nn.Linear(WIDTH, 1), nn.Linear(WIDTH, WIDTH)
+        self.painter, self.is_object, self.mask_key = painter(), nn.Linear(WIDTH, 1), mask_key()
         self.move = nn.Sequential(nn.Linear(3 * WIDTH, WIDTH), nn.GELU(), nn.Linear(WIDTH, 9))
 
     def forward(self, motion, geometry):
+        motion, geometry = self.level(motion), self.level_geometry(geometry)
         first, added = self.read(motion), self.read_geometry(geometry)
         memory = first + added + self.position + self.frame.weight[:, None]
         with torch.autocast("cuda", torch.bfloat16):
-            pixels = self.pixels(memory.reshape(FRAMES, GRID, GRID, WIDTH).permute(0, 3, 1, 2)).float()
+            pixels = self.painter(torch.cat([motion, geometry], -1).reshape(FRAMES, GRID, GRID, 2048).permute(0, 3, 1, 2)).float()
             queries = self.decoder(self.queries.weight[None], memory.flatten(0, 1)[None])[0].float()
         masks = torch.einsum("qc,tchw->qthw", self.mask_key(queries), pixels) / WIDTH ** 0.5
         small = F.adaptive_avg_pool2d(masks, GRID).sigmoid().flatten(2)
@@ -110,6 +111,8 @@ def errors(model, truth, made):
     truth = {k: v.cuda(non_blocking=True) for k, v in truth.items()}
     some, true_masks = truth["some"], truth["labels"][None] == truth["bodies"][:, None, None, None] + 1
     rows, columns = matched(made["is_object"], made["masks"], true_masks.float())
+    if model.outline_alone:
+        return outline_losses(made, true_masks, rows, columns) if model.training else outline_scores(made["masks"][rows], true_masks[columns])
     log_depth, *backs = model.surfaces(made, some)
     taught = ~torch.isin(truth["full_labels"], truth["bodies"][truth["held_out"]] + 1)
     valid = truth["full_depth"] > 0
@@ -122,7 +125,7 @@ def errors(model, truth, made):
     if not model.training:
         found = torch.where(made["is_object"] > 0)[0]
         cells = true_masks[columns].sum((-1, -2))
-        return {"outline IoU": overlap(owners(made["masks"], found)[None, some] == rows[:, None, None, None], true_masks[columns][:, some]), "mask IoU": overlap(made["masks"][rows] > 0, true_masks[columns]), "move": move.mean(),
+        return {"outline IoU": overlap(owners(made["masks"], found)[None, some] == rows[:, None, None, None], true_masks[columns][:, some]), **outline_scores(made["masks"][rows], true_masks[columns]), "move": move.mean(),
                 **turn_scores(made["rotations"][rows], rotations, cells), "camera turn deg": camera_degrees, "camera move": camera_move, "objects' geometry share": made["geometry_share"], "other heads' motion share": made["motion_share"], "back": back, "real right": right, "new scans back": back_errors(*backs, truth, ~taught)[0],
                 **depth_scores(log_depth[:, 2::4, 2::4].exp().flatten(1), truth, some)}
     cells = true_masks[columns].sum((-1, -2))
@@ -196,7 +199,7 @@ def main():
     model = Heads().cuda()
     if args.init:
         lacking = model.objects.load_state_dict(from_sixteen(args.init, model.objects), strict=False)
-        assert not lacking.unexpected_keys and lacking.missing_keys == ["read_geometry.weight"], lacking
+        assert not lacking.unexpected_keys and all(k.startswith(("read_geometry.", "painter.", "mask_key.", "level")) for k in lacking.missing_keys), lacking
         with torch.no_grad():
             for kept in (model.objects.move[-1].weight, model.objects.move[-1].bias):
                 kept[6:] /= TRUE_OVER_PI4

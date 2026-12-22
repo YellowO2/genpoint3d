@@ -24,6 +24,7 @@ QUERIES = 20
 WIDTH = 256
 FRAMES = 24
 GRID = 24
+PIXELS = [0, 30, 100, 250, 9999]
 MASK = 96
 HEADER = 128
 DRAWN_FRAMES = [0, 4, 8, 12, 16, 20]
@@ -40,6 +41,14 @@ def sincos(n, width):
 
 def share(added, first):
     return (added - added.mean((-3, -2), keepdim=True)).norm() / (first - first.mean((-3, -2), keepdim=True)).norm()
+
+
+def painter():
+    return nn.Sequential(nn.ConvTranspose2d(2048, 1024, 2, 2), nn.GELU(), nn.ConvTranspose2d(1024, WIDTH, 2, 2))
+
+
+def mask_key():
+    return nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, WIDTH), nn.ReLU(), nn.Linear(WIDTH, WIDTH), nn.ReLU(), nn.Linear(WIDTH, WIDTH))
 
 
 class GeometryEnd(nn.Module):
@@ -90,6 +99,8 @@ class LastPasses(nn.Module):
 
 
 class Pi4Ends(nn.Module):
+    outline_alone = False
+
     def __init__(self):
         super().__init__()
         self.last_passes, self.geometry = LastPasses(), GeometryEnd(load_file(hf_hub_download("yyfz233/Pi4", "model.safetensors")))
@@ -103,6 +114,7 @@ class Pi4Ends(nn.Module):
 class Slots(Pi4Ends):
     def __init__(self, layers=4, heads=8):
         super().__init__()
+        self.level, self.level_geometry = nn.LayerNorm(1024), nn.LayerNorm(1024)
         self.read, self.read_geometry = nn.Linear(1024, WIDTH), nn.Linear(1024, WIDTH, bias=False)
         self.frame, self.when = nn.Embedding(FRAMES, WIDTH), nn.Embedding(FRAMES, WIDTH)
         position = torch.cat([sincos(GRID, WIDTH // 2)[:, None].expand(GRID, GRID, -1), sincos(GRID, WIDTH // 2)[None].expand(GRID, GRID, -1)], -1)
@@ -112,21 +124,21 @@ class Slots(Pi4Ends):
         self.is_object = nn.Linear(WIDTH, 1)
         self.says = Said(WIDTH)
         nn.init.zeros_(self.read_geometry.weight)
-        self.pixels = nn.Sequential(nn.ConvTranspose2d(WIDTH, WIDTH, 2, 2), nn.GELU(), nn.ConvTranspose2d(WIDTH, WIDTH, 2, 2))
-        self.mask_key = nn.Linear(WIDTH, WIDTH)
+        self.painter, self.mask_key = painter(), mask_key()
 
     def forward(self, mid, late):
         motion, geometry = self.understood(mid, late)
-        first, added = self.read(motion), self.read_geometry(geometry[:, :, 5:])
+        motion, geometry = self.level(motion), self.level_geometry(geometry[:, :, 5:])
+        first, added = self.read(motion), self.read_geometry(geometry)
         memory = first + added + self.position + self.frame.weight[:, None]
         slots = (torch.cat([self.queries.weight, self.still.weight])[:, None] + self.when.weight).expand(len(mid), -1, -1, -1)
-        slots, masks = checkpoint(self.guess, slots, memory, use_reentrant=False)
+        slots, masks = checkpoint(self.guess, slots, memory, torch.cat([motion, geometry], -1), use_reentrant=False)
         return [dict(slots=slot, masks=mask, geometry_share=share(added.detach(), first.detach()), memory=looked.flatten(0, 1), is_object=self.is_object(slot[:-1].mean(1))[:, 0]) for slot, mask, looked in zip(slots, masks, memory)]
 
-    def guess(self, slots, memory):
+    def guess(self, slots, memory, notes):
         B, S, T = slots.shape[:3]
         with torch.autocast("cuda", torch.bfloat16):
-            pixels = self.pixels(memory.reshape(B * T, GRID, GRID, WIDTH).permute(0, 3, 1, 2)).reshape(B, T, WIDTH, MASK, MASK)
+            pixels = self.painter(notes.reshape(B * T, GRID, GRID, 2048).permute(0, 3, 1, 2)).reshape(B, T, WIDTH, MASK, MASK)
             slots = slots.flatten(1, 2)
             for layer in self.decoder.layers:
                 slots = slots + layer._sa_block(layer.norm1(slots), None, None)
@@ -237,8 +249,18 @@ def outline_losses(made, true_masks, rows, columns):
     return {"class": F.binary_cross_entropy_with_logits(made["is_object"], wanted), "mask": mask_costs(made["masks"][rows], true_masks[columns].float()).diagonal().mean()}
 
 
+def overlaps(made, true):
+    return (made & true).sum((1, 2, 3)) / (made | true).sum((1, 2, 3))
+
+
 def overlap(made, true):
-    return ((made & true).sum((1, 2, 3)) / (made | true).sum((1, 2, 3))).nanmean()
+    return overlaps(made, true).nanmean()
+
+
+def outline_scores(masks, true_masks):
+    each, largest = overlaps(masks > 0, true_masks), true_masks.sum((-1, -2)).amax(1)
+    groups = {f"{low} to {high} px": (largest >= low) & (largest < high) for low, high in zip(PIXELS, PIXELS[1:])}
+    return {"mask IoU": each.nanmean()} | {f"mask IoU {name}": each[chosen].mean() for name, chosen in groups.items() if chosen.any()}
 
 
 def errors(model, truth, made):
@@ -246,6 +268,8 @@ def errors(model, truth, made):
     masks, is_object = made["masks"], made["is_object"]
     true_masks = truth["labels"][None] == truth["bodies"][:, None, None, None] + 1
     rows, columns = matched(is_object, masks, true_masks.float())
+    if model.outline_alone:
+        return outline_losses(made, true_masks, rows, columns) if model.training else outline_scores(masks[rows], true_masks[columns])
     said = model.say(made, rows)
     unit = own_unit(said, truth, columns)
     losses = outline_losses(made, true_masks, rows, columns) | shape_losses(said, truth, columns, unit)
@@ -256,7 +280,7 @@ def errors(model, truth, made):
     some, found = torch.tensor(DRAWN_FRAMES, device=masks.device), torch.where(is_object > 0)[0]
     maps, owner = depth_map(model.say(made, found), truth["rays"].flatten(0, 1), some)
     owner = torch.cat([found, found.new_tensor([-1])])[owner].masked_fill(maps.isinf(), -1).reshape(len(some), MASK, MASK)
-    return {"outline IoU": overlap(owner[None] == rows[:, None, None, None], true_masks[columns][:, some]), "mask IoU": overlap(masks[rows] > 0, true_masks[columns]),
+    return {"outline IoU": overlap(owner[None] == rows[:, None, None, None], true_masks[columns][:, some]), **outline_scores(masks[rows], true_masks[columns]),
             "move": (off.norm(dim=-1).mean((1, 2)) / truth["size"][columns]).mean(), **turn_scores(turns, truth["rotations"][columns], true_masks[columns].sum((-1, -2))),
             "geometry share": made["geometry_share"], "camera": losses["camera"] / 3, **shape_scores(said, truth, columns, unit), **depth_scores(maps, truth, some)}
 
@@ -277,7 +301,7 @@ def measured(model, clips, errors, features_of_another=False):
             rows += [errors(model, truth, made) for made, truth in zip(model(*[t.cuda(non_blocking=True) for t in tokens]), truths)]
     model.train()
     if len(rows) <= 5:
-        print("outline by clip:", *[f"{r['outline IoU'].item():.3f}" for r in rows], flush=True)
+        print("mask and outline by clip:", *[f"{r['mask IoU'].item():.3f}" + (f"/{r['outline IoU'].item():.3f}" if "outline IoU" in r else "") for r in rows], flush=True)
     return {k: float(np.nanmean([r[k].item() for r in rows if k in r])) for k in {k: 0 for r in rows for k in r}}
 
 
@@ -286,7 +310,12 @@ def shown(scores):
 
 
 BRAIN = ("last_passes.", "geometry.")
-MARKS = {"outline IoU": 1, "move": -1, "turn deg over 30": -1, "drawn distance % clear": -1, "drawn distance % part hidden": -1}
+MARKS = {"outline IoU": 1, "mask IoU": 1, "move": -1, "turn deg over 30": -1, "drawn distance % clear": -1, "drawn distance % part hidden": -1}
+
+
+PARTS = {"outline": ["class", "mask"], "place": ["distance", "centre", "camera", "move", "camera turn", "camera move"],
+         "shape": ["surface", "front", "still", "drawn", "shape", "never seen", "depth", "back", "real"], "turn": ["object turn", "turn"], "size": ["size"]}
+WARM = 50
 
 
 def ready(args):
@@ -298,15 +327,25 @@ def train(args, model, clips_of, errors, names, marks, brain):
     val_names = args.clips or VAL
     print(len(names), "train clips,", len(val_names), "val clips", flush=True)
     args.out.mkdir(parents=True, exist_ok=True)
+    if args.start:
+        model.load_state_dict(torch.load(args.start)["model"])
+    if args.overfit:
+        args.batch, args.batches_a_step, args.pi4_lr, model.outline_alone = 1, len(names), args.lr, args.overfit == ["outline"]
+        for end in (model.last_passes, model.geometry):
+            end.requires_grad_(False)
     ours = [p for n, p in model.named_parameters() if not n.startswith(brain) and p.requires_grad]
     pi4 = [p for n, p in model.named_parameters() if n.startswith(brain) and p.requires_grad]
     groups, rates = [{"params": ours}], [args.lr]
     if pi4:
         groups.append({"params": pi4}); rates.append(args.pi4_lr)
-    optimiser = torch.optim.AdamW(groups, lr=args.lr, weight_decay=0.01)
-    schedule = torch.optim.lr_scheduler.OneCycleLR(optimiser, rates, total_steps=args.steps, pct_start=0.05)
+    optimiser = torch.optim.AdamW(groups, lr=args.lr, weight_decay=0 if args.overfit else 0.01)
+    schedule = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda step: min(1, (step + 1) / WARM)) if args.overfit else torch.optim.lr_scheduler.OneCycleLR(optimiser, rates, total_steps=args.steps, pct_start=0.05)
     draws = list(torch.utils.data.RandomSampler(names, replacement=True, num_samples=args.steps * args.batch * args.batches_a_step, generator=torch.Generator().manual_seed(0)))
     val, same = [loader(clips_of(some), args.batch) for some in (val_names, names[:len(val_names)])]
+    if args.overfit:
+        with torch.no_grad():
+            val = [([notes.float() for notes in model.understood(*[t.cuda() for t in tokens])], truths) for tokens, truths in val]
+        model.understood = lambda *notes: notes
     recent, best, stale, done, kept = [], {}, 0, 0, args.out / "last.pt"
     if kept.exists():
         saved = torch.load(kept)
@@ -315,13 +354,14 @@ def train(args, model, clips_of, errors, names, marks, brain):
         print("going on from step", done // args.batches_a_step, flush=True)
     else:
         print(f"step 0 val: {shown(measured(model, val, errors))}", flush=True)
-    clips = loader(clips_of(names, True), args.batch, WORKERS, sampler=draws[done * args.batch:])
+    clips = val * (args.steps - done // len(names)) if args.overfit else loader(clips_of(names, True), args.batch, WORKERS, sampler=draws[done * args.batch:])
+    taught = [k for part in args.overfit or PARTS for k in PARTS[part]]
     started = time.time()
     for batch, (tokens, truths) in enumerate(clips, done + 1):
         torch.manual_seed(batch)
         made = model(*[t.cuda(non_blocking=True) for t in tokens])
         losses = [errors(model, truth, one) for one, truth in zip(made, truths)]
-        (sum(v for one in losses for v in one.values()) / len(truths) / args.batches_a_step).backward()
+        (sum(one[k] for one in losses for k in one if k in taught) / len(truths) / args.batches_a_step).backward()
         recent += [{k: v.detach() for k, v in one.items()} for one in losses]
         if batch % args.batches_a_step:
             continue
@@ -366,7 +406,7 @@ def scene(model, made, truth):
 
 
 def from_sixteen(path, model):
-    weights = torch.load(path)
+    weights = {k: v for k, v in torch.load(path).items() if not k.startswith(("pixels.", "mask_key."))}
     return weights | {"queries.weight": torch.cat([weights["queries.weight"], model.queries.weight.detach()[len(weights["queries.weight"]):]])}
 
 
@@ -378,6 +418,8 @@ def options():
     p.add_argument("--leave-out", nargs="*", default=[], help="train clips with too many objects for the GPU")
     p.add_argument("--pi4-lr", type=float, default=1e-4)
     p.add_argument("--init", type=Path)
+    p.add_argument("--start", type=Path, help="a run's last.pt to begin from, with a new schedule")
+    p.add_argument("--overfit", nargs="+", choices=PARTS, help="learn --clips by heart, only these parts: all the clips in every step, Pi4 frozen, one rate, no decay")
     p.add_argument("--batch", type=int, default=8)
     p.add_argument("--batches-a-step", type=int, default=1)
     p.add_argument("--steps", type=int, default=2000)
@@ -392,7 +434,7 @@ def main():
     model = Slots().cuda()
     if args.init:
         lacking = model.load_state_dict({k: v for k, v in from_sixteen(args.init, model).items() if not k.startswith("move.")}, strict=False)
-        assert not lacking.unexpected_keys and all(k.startswith((*BRAIN, "read_geometry.", "still.", "when.", "says.")) for k in lacking.missing_keys), lacking
+        assert not lacking.unexpected_keys and all(k.startswith((*BRAIN, "read_geometry.", "still.", "when.", "says.", "painter.", "mask_key.", "level")) for k in lacking.missing_keys), lacking
         model.when.load_state_dict(model.frame.state_dict())
     if args.scenes:
         return saved_scenes(args, model, Clips, scene)
