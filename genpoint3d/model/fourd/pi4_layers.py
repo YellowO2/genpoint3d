@@ -302,6 +302,17 @@ def predicted(args):
         print(name, flush=True)
 
 
+def geometry_tokens(args):
+    model = Pi4Extended().cuda().eval()
+    names = [p.name.split(".")[0] for p in sorted(MOVI.glob("*.pi4enc384.npy"))]
+    for name in [n for n in names if not (MOVI / f"{n}.pi4geometry384.npy").exists()][:args.count]:
+        start = torch.from_numpy(np.load(MOVI / f"{name}.pi4enc384.npy")).cuda()
+        with torch.no_grad():
+            made = model.geometry(start, BLOCKS.patch_positions(len(start), GRID, GRID, start.device))[:, 5:]
+        np.save(MOVI / f"{name}.pi4geometry384.npy", made.reshape(len(start), GRID, GRID, -1).half().cpu().numpy())
+        print(name, flush=True)
+
+
 def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="command", required=True)
@@ -310,13 +321,14 @@ def main():
     t.add_argument("--steps", type=int, default=2000); t.add_argument("--lr", type=float, default=1e-4); t.add_argument("--frames", type=int, default=4); t.add_argument("--pretrained-share", type=float, default=0.1); t.add_argument("--head-first", type=int, default=500, help="steps the new head trains alone before Pi4's parts join"); t.add_argument("--kept", nargs="+", default=[])
     t.add_argument("--clips-per-step", type=int, default=1); t.add_argument("--saved", action="store_true", help="Pi4 frozen: the layers head alone, on Pi4's saved geometry tokens over the whole clip")
     t.add_argument("--every", type=int, default=250); t.add_argument("--init", type=Path); t.add_argument("--out", type=Path, required=True)
+    g = sub.add_parser("geometry"); g.add_argument("--count", type=int)
     r = sub.add_parser("predict"); r.add_argument("--items", type=Path, required=True); r.add_argument("--weights", type=Path, required=True); r.add_argument("--out", type=Path, required=True); r.add_argument("--saved", action="store_true")
     args = p.parse_args()
     if args.command == "targets":
         with multiprocessing.Pool(args.workers) as pool:
             list(pool.imap_unordered(made_targets, [(n, args.data) for n in args.clips]))
     else:
-        {"train": train, "predict": predicted}[args.command](args)
+        {"train": train, "predict": predicted, "geometry": geometry_tokens}[args.command](args)
 
 
 if __name__ == "__main__":
