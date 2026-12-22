@@ -52,3 +52,7 @@ Architecture and cost (20 Dec 2026, from sec/3_methods.tex, X_suppl.tex, 5_exp.t
 - ORFA loss: cosine alignment of branch features to a frozen TRELLIS teacher fed the clean image, weights 0.1 / 0.5 / 0.5.
 - Training: base fine-tuned first (stage 1 150K steps, stage 2 450K), then branches 80K steps each (texturer 90K), plus 100K object pretraining; 32 RTX 5090, batch 128.
 - Inference: CFG 5, 25 steps, 30 s per scene on a 5090 (MIDI 40 s); at least 24 GB.
+
+Licence of its image encoder (22 Dec 2026)
+
+3D-Fixer's scene tokens come from MoGe-2. Its weights moved from Ruicheng/moge-2-vitl to microsoft/moge-2-vitl (Microsoft's MoGe README points there) and are now CC BY-NC-SA 4.0, non-commercial only; do not republish them. 3D-Fixer's own weights are Apache-2.0.
