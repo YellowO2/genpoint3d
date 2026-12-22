@@ -359,24 +359,28 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="850" y="448" class="ht" style="font-size:17px">ground and walls</text>
 <path d="M1080 430 H1180" stroke="#7fa35a" stroke-width="10"/>
 <path d="M1225 430 Q1300 430 1375 430" fill="none" stroke="#101418" stroke-width="2.4" stroke-dasharray="3 7" stroke-linecap="round"/>
-<text x="1130" y="492" text-anchor="middle" class="ht" style="font-size:19px">slots look at the tokens, and at each other,</text>
-<text x="1130" y="518" text-anchor="middle" class="ht" style="font-size:19px">so the ball knows it sits on the ground</text>
+<text x="1130" y="492" text-anchor="middle" class="ht" style="font-size:19px">place and turn are as seen from the camera in that frame;</text>
+<text x="1130" y="518" text-anchor="middle" class="ht" style="font-size:19px">against the ground slot, they give the path in the world</text>
 <path class="a" style="stroke-width:2.4" d="M1450 345 H1538" marker-end="url(#ar)"/>
 <rect class="b" x="1540" y="230" width="250" height="230" rx="18"/>
-<text x="1665" y="490" text-anchor="middle" class="s" style="font-size:17px">only geometry, nothing learns;</text>
+<text x="1665" y="490" text-anchor="middle" class="s" style="font-size:17px">no colours, nothing learns;</text>
 <text x="1665" y="512" text-anchor="middle" class="s" style="font-size:17px">given the true focal length for now</text>
 <text x="1130" y="545" text-anchor="middle" class="ht" style="font-size:15px">in training only, a rough mask per slot helps tell which slot is which object</text>
-<text x="1665" y="285" text-anchor="middle"  style="font-size:30px;font-weight:700">draw</text>
-<text x="1665" y="330" text-anchor="middle"  style="font-size:21px">put every shape at</text>
-<text x="1665" y="362" text-anchor="middle"  style="font-size:21px">its place; what is</text>
-<text x="1665" y="394" text-anchor="middle"  style="font-size:21px">nearest is seen</text>
+<text x="1665" y="285" text-anchor="middle"  style="font-size:30px;font-weight:700">measure</text>
+<text x="1665" y="330" text-anchor="middle"  style="font-size:21px">one line per pixel:</text>
+<text x="1665" y="362" text-anchor="middle"  style="font-size:21px">which object it hits</text>
+<text x="1665" y="394" text-anchor="middle"  style="font-size:21px">first, and how far</text>
 <path class="a" style="stroke-width:2.4" d="M1790 345 H1868" marker-end="url(#ar)"/>
 <rect x="1870" y="225" width="200" height="105" fill="url(#depth)" stroke="var(--bg)"/>
 <text x="2090" y="285" style="font-size:23px;font-weight:700">depth map</text>
+<text x="2090" y="308" class="s" style="font-size:16px">to check and teach it</text>
+
 <g transform="translate(1870 365)"><rect width="200" height="105" fill="#7fa35a"/><circle cx="62" cy="60" r="24" fill="#e0954a"/><rect x="118" y="32" width="50" height="52" fill="#5b8fd6"/></g>
 <text x="2090" y="425" style="font-size:23px;font-weight:700">outlines</text>
+<text x="2090" y="448" class="s" style="font-size:16px">to score it</text>
+
 <path class="a" style="stroke-width:3" d="M1665 230 V92 H1130 V128" marker-end="url(#ar)"/>
-<text x="1398" y="82" text-anchor="middle" style="font-size:20px">looks at its own drawing beside the video, and fixes its guess: two rounds</text>
+<text x="1398" y="82" text-anchor="middle" style="font-size:20px">each patch of the video is told which object was hit there and how far; the slots look again: two rounds</text>
 <path d="M20 600 H2240" stroke="var(--line)" stroke-width="1.2"/>
 <rect class="b" x="980" y="665" width="300" height="100" rx="14" stroke-dasharray="6 4"/>
 <text x="1130" y="706" text-anchor="middle" style="font-size:26px;font-weight:700">physics</text>
@@ -386,17 +390,18 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="960" y="625" text-anchor="middle" class="s" style="font-size:19px">the slots</text>
 <text x="1225" y="625" class="s" style="font-size:19px">its guess for the next frames, or while an object is hidden</text>
 <path class="a d" style="stroke-width:2.4" d="M1280 715 H1448" marker-end="url(#ar)"/>
-<text x="1465" y="710" style="font-size:24px;font-weight:700">the world in an engine</text>
+<text x="1465" y="710" style="font-size:24px;font-weight:700">OUT: the world in an engine</text>
 <text x="1465" y="738" class="s" style="font-size:19px">shapes, places, and where they go next</text>
+
 <text x="40" y="640" class="" style="font-size:21px;font-weight:700">how it learns (the truth is used in training only)</text>
 <text x="40" y="670" class="s" style="font-size:18px">1. each slot is paired with the true object its rough mask fits best</text>
 <text x="40" y="696" class="s" style="font-size:18px">2. then told the true shape, size, place and turn of that object</text>
-<text x="40" y="722" class="s" style="font-size:18px">3. the drawn depth is compared with the true depth</text>
+<text x="40" y="722" class="s" style="font-size:18px">3. the measured depth is compared with the true depth</text>
 <text x="40" y="748" class="s" style="font-size:18px">4. the camera's motion is read off the ground slot, and compared</text>
 <text x="40" y="774" class="s" style="font-size:18px">errors go back through the decoder into the brain's last 2 passes</text>
 <text x="1960" y="640" class="" style="font-size:21px;font-weight:700">known weak spots</text>
-<text x="1960" y="670" class="s" style="font-size:18px">“turn” needs a front for each</text>
-<text x="1960" y="696" class="s" style="font-size:18px">object, even a ball or a bowl</text>
+<text x="1960" y="670" class="s" style="font-size:18px">“turn” needs a front (being fixed:</text>
+<text x="1960" y="696" class="s" style="font-size:18px">counted from when first seen)</text>
 <text x="1960" y="722" class="s" style="font-size:18px">16 slots are too few for a street</text>
 <text x="1960" y="748" class="s" style="font-size:18px">one coarse shape for all the ground</text>
 </g>
