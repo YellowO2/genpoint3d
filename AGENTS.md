@@ -68,7 +68,7 @@ genpoint3d/external/  — other people's models we compare with: TAPIP3D, and 3D
 genpoint3d/inputs/    — making the inputs and the training data
 scripts/              — job scripts and downloads still in use
 docs/design.md        — the design
-docs/design.html      — the design as one page: the loop (new parts in yellow, stand-ins in blue), then Pi4 inside; the only design drawing, redrawn with every design change
+docs/design.html      — the design as one page: on top what we test now on the laptop (checked against the code), below what it becomes on NSCC (not built); the only design drawing, redrawn with every design change
 docs/versions.html    — every version of the design we tried, how it did and why we left it; add one when the design changes
 docs/viewer.html      — the standard way to look at our output: plays a scene .glb in the browser (scripts/show_scene.py makes one from stage 1's output: each object's mesh moving by its poses, the true motion see-through, the static scene)
 docs/models.html      — the other models we build on or compare to, drawn the same way (Pi4, DA3, Depth Pro 2)

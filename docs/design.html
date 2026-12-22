@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#101418);--ink:light-dark(#101418,#e8ecef);--soft:light-dark(#5a6470,#9aa5b1);--line:light-dark(#d5dade,#2c343c);--box:light-dark(#f4f6f8,#182028);--hi:#ffd84a;--x:light-dark(#e4f0d6,#25321c);--xline:#7fa35a;--tok:light-dark(#a9d8c4,#2f6b55)}
+:root{color-scheme:light;--bg:light-dark(#ffffff,#101418);--ink:light-dark(#101418,#e8ecef);--soft:light-dark(#5a6470,#9aa5b1);--line:light-dark(#d5dade,#2c343c);--box:light-dark(#f4f6f8,#182028);--hi:#ffd84a;--x:light-dark(#e4f0d6,#25321c);--xline:#7fa35a;--tok:light-dark(#a9d8c4,#2f6b55)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Manrope,system-ui,sans-serif;overflow-x:clip}
@@ -42,291 +42,140 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <main>
 <h1>The design</h1>
 <figure id="proposed">
-<svg viewBox="0 0 2300 1930" role="img" aria-label="The design: Pi4 sees the video; the finder gives object masks; every frame each object is matched, corrected and predicted; out: object poses and point tracks">
+<svg viewBox="0 0 2300 1620" role="img" aria-label="The design now, tested on the laptop, and what it becomes later on NSCC">
 <defs>
 <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
-<linearGradient id="ray" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f06fa8"/><stop offset=".5" stop-color="#c9b6e8"/><stop offset="1" stop-color="#3f7fd0"/></linearGradient>
-<linearGradient id="depth" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#440154"/><stop offset=".35" stop-color="#3b528b"/><stop offset=".6" stop-color="#21918c"/><stop offset=".8" stop-color="#5ec962"/><stop offset="1" stop-color="#fde725"/></linearGradient>
-<linearGradient id="ray" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f06fa8"/><stop offset=".5" stop-color="#c9b6e8"/><stop offset="1" stop-color="#3f7fd0"/></linearGradient>
 </defs>
-<text x="205" y="18" class="t" style="font-size:20px">old pipeline (genpoint3d/old_pipeline), replaced by the one network below</text>
-<path class="dm" d="M205 28 H1232 V275 H375 V542 H205 Z"/>
-<text x="215" y="50" class="t" style="font-size:15px">depth model: runs, but its depth and camera are not used yet (true for now)</text>
-<path class="fm" d="M392 330 H676 V548 H392 Z"/>
-<text x="668" y="346" text-anchor="end" class="t" style="font-size:15px">flow model</text>
+<g transform="translate(20 20)"><g transform="scale(0.9)">
+<rect x="0" y="0" width="2515" height="810" rx="14" fill="none" stroke="#e6194b" stroke-width="1.8" stroke-dasharray="8 5"/>
+<text x="24" y="46" style="font-size:28px;font-weight:700">now, on the laptop</text>
+<text x="700" y="46" class="s" style="font-size:19px">green: an attention block (in the two brain halves each has its own MLP too) · yellow: learns · grey: frozen, or a fixed rule · dashed: not built</text>
+<text x="125" y="195" text-anchor="middle" style="font-size:26px;font-weight:700">video</text>
+<text x="125" y="385" text-anchor="middle" class="s" style="font-size:19px">24 frames</text>
+<g transform="translate(25 215)"><rect x="24" y="0" width="180" height="116" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><rect x="12" y="12" width="180" height="116" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><rect x="0" y="24" width="180" height="116" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><path d="M0 112 H180" stroke="#7fa35a" stroke-width="4"/><circle cx="55" cy="90" r="22" fill="#e0954a"/><rect x="108" y="66" width="44" height="46" fill="#5b8fd6"/></g>
+<path class="a" style="stroke-width:2.6" d="M235 310 H268" marker-end="url(#ar)"/>
+<rect class="b" x="270" y="80" width="190" height="470" rx="14"/>
+<text x="365" y="114" text-anchor="middle" style="font-size:23px;font-weight:700">DINOv3</text>
+<text x="365" y="140" text-anchor="middle" style="font-size:23px;font-weight:700">encoder</text>
+<text x="365" y="170" text-anchor="middle" class="s" style="font-size:17px">18 blocks, each:</text>
+<rect x="285" y="195" width="160" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="365.0" y="220" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">self-attention</text><text x="365.0" y="241" text-anchor="middle" style="font-size:16px;fill:#fff">in one frame</text>
+<path class="a" style="stroke-width:2.6" d="M365 253 V273" marker-end="url(#ar)"/>
+<rect class="b" x="285" y="275" width="160" height="42" rx="8"/>
+<text x="365" y="302" text-anchor="middle" style="font-size:18px">MLP</text>
+<text x="365" y="352" text-anchor="middle" class="s" style="font-size:17px">cuts a frame into</text>
+<text x="365" y="374" text-anchor="middle" class="s" style="font-size:17px">24×24 = 576 patches</text>
+<text x="365" y="520" text-anchor="middle" style="font-size:19px;font-weight:700">frozen</text>
+<path class="a" style="stroke-width:2.6" d="M460 190 H498" marker-end="url(#ar)"/>
+<path class="a" style="stroke-width:2.6" d="M460 440 H498" marker-end="url(#ar)"/>
+<rect class="b" x="500" y="80" width="530" height="220" rx="14"/>
+<text x="765" y="110" text-anchor="middle" style="font-size:23px;font-weight:700">brain, half 1: geometry</text>
+<rect x="520" y="138" width="150" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="595.0" y="163" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">self-attention</text><text x="595.0" y="184" text-anchor="middle" style="font-size:16px;fill:#fff">in one frame</text>
+<path class="a" style="stroke-width:2.6" d="M670 167 H688" marker-end="url(#ar)"/>
+<rect x="690" y="138" width="150" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="765.0" y="163" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">self-attention</text><text x="765.0" y="184" text-anchor="middle" style="font-size:16px;fill:#fff">across 24 frames</text>
+<path class="a" style="stroke-width:2.6" d="M840 167 H863" marker-end="url(#ar)"/>
+<rect x="865" y="138" width="150" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="940.0" y="163" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">self-attention</text><text x="940.0" y="184" text-anchor="middle" style="font-size:16px;fill:#fff">in one frame</text>
+<path class="a" style="stroke-width:2.2" d="M765 138 V124 H645 V136" marker-end="url(#ar)"/>
+<text x="520" y="122" style="font-size:18px;font-weight:700">loop ×16</text>
+<text x="940" y="128" text-anchor="middle" style="font-size:18px;font-weight:700">once</text>
+<rect class="b" x="520" y="220" width="235" height="58" rx="8"/>
+<text x="637" y="256" text-anchor="middle" style="font-size:18px">loops 1–14: frozen</text>
+<rect class="h" x="765" y="220" width="250" height="58" rx="8"/>
+<text x="890" y="245" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">loops 15–16 and</text>
+<text x="890" y="267" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">the last block: learn</text>
+<rect class="b" x="500" y="330" width="530" height="220" rx="14"/>
+<text x="765" y="360" text-anchor="middle" style="font-size:23px;font-weight:700">brain, half 2: motion</text>
+<rect x="520" y="388" width="150" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="595.0" y="413" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">self-attention</text><text x="595.0" y="434" text-anchor="middle" style="font-size:16px;fill:#fff">in one frame</text>
+<path class="a" style="stroke-width:2.6" d="M670 417 H688" marker-end="url(#ar)"/>
+<rect x="690" y="388" width="150" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="765.0" y="413" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">self-attention</text><text x="765.0" y="434" text-anchor="middle" style="font-size:16px;fill:#fff">across 24 frames</text>
+<path class="a" style="stroke-width:2.6" d="M840 417 H863" marker-end="url(#ar)"/>
+<rect x="865" y="388" width="150" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="940.0" y="413" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">self-attention</text><text x="940.0" y="434" text-anchor="middle" style="font-size:16px;fill:#fff">in one frame</text>
+<path class="a" style="stroke-width:2.2" d="M765 388 V374 H645 V386" marker-end="url(#ar)"/>
+<text x="520" y="372" style="font-size:18px;font-weight:700">loop ×8</text>
+<text x="940" y="378" text-anchor="middle" style="font-size:18px;font-weight:700">once</text>
+<rect class="b" x="520" y="470" width="235" height="58" rx="8"/>
+<text x="637" y="506" text-anchor="middle" style="font-size:18px">loops 1–6: frozen</text>
+<rect class="h" x="765" y="470" width="250" height="58" rx="8"/>
+<text x="890" y="495" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">loops 7–8 and</text>
+<text x="890" y="517" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">the last block: learn</text>
+<path class="a" style="stroke-width:2.6" d="M637 300 V328" marker-end="url(#ar)"/>
+<text x="650" y="321" class="s" style="font-size:16px">adjusts every loop (not attention)</text>
+<path class="a" style="stroke-width:2.6" d="M1030 190 H1055 V440 M1030 440 H1055"/>
 
-
-
-<text x="95" y="100" text-anchor="middle" class="t">last 8 frames</text>
-<image x="20" y="116" width="150" height="84" href="data:image/jpeg;base64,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"/><rect x="20" y="116" width="150" height="84" fill="none" stroke="var(--line)"/>
-<image x="20" y="210" width="150" height="84" href="data:image/jpeg;base64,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"/><rect x="20" y="210" width="150" height="84" fill="none" stroke="var(--line)"/>
-
-<text x="95" y="512" text-anchor="middle" class="s">8 × 384×384</text>
-<line class="a" x1="174" y1="300" x2="213" y2="300" marker-end="url(#ar)"/>
-
-<rect class="b" x="215" y="110" width="70" height="380" rx="10"/>
-<text transform="translate(256 300) rotate(-90)" text-anchor="middle" class="t">DINOv3 encoder</text>
-<text transform="translate(275 300) rotate(-90)" text-anchor="middle" class="s">one frame at a time</text>
-<line class="a" x1="285" y1="300" x2="308" y2="300" marker-end="url(#ar)"/>
-<rect class="tok" x="312" y="128" width="22" height="30" rx="3"/><rect class="tok" x="312" y="168" width="22" height="30" rx="3"/><rect class="tok" x="312" y="208" width="22" height="30" rx="3"/><rect class="tok" x="312" y="248" width="22" height="30" rx="3"/><rect class="tok" x="312" y="288" width="22" height="30" rx="3"/><rect class="tok" x="312" y="328" width="22" height="30" rx="3"/><rect class="tok" x="312" y="368" width="22" height="30" rx="3"/><rect class="tok" x="312" y="408" width="22" height="30" rx="3"/><rect class="tok" x="312" y="448" width="22" height="30" rx="3"/>
-<text x="323" y="512" text-anchor="middle" class="s">tokens</text>
-<text x="323" y="528" text-anchor="middle" class="s">8×576</text>
-
-<path class="a" d="M334 300 H365 V160 H398" marker-end="url(#ar)"/>
-<path class="a" d="M365 300 V440 H398" marker-end="url(#ar)"/>
-
-<rect class="b" x="400" y="70" width="260" height="180" rx="12"/>
-<text x="530" y="98" text-anchor="middle" class="t">frames talk to each other</text>
-<rect class="b" x="425" y="115" width="180" height="34" rx="5"/>
-<text x="515" y="137" text-anchor="middle">frame attention</text>
-<rect class="x" x="425" y="163" width="180" height="34" rx="5"/>
-<text x="515" y="185" text-anchor="middle">cross-view attention</text>
-<path class="a" d="M605 180 H622 V132 H607" marker-end="url(#ar)"/>
-<text x="628" y="161" class="t">×16</text>
-<text x="530" y="230" text-anchor="middle" class="s">same 2 layers, ×16, after the encoder</text>
-
-<path class="a" d="M660 160 H685 V90 H708" marker-end="url(#ar)"/>
-<path class="a" d="M685 160 H708" marker-end="url(#ar)"/>
-<path class="a" d="M685 160 V230 H708" marker-end="url(#ar)"/>
-<rect class="b" x="710" y="70" width="130" height="40" rx="6"/>
-<text x="775" y="95" text-anchor="middle" class="t">DPT head</text>
-<rect class="b" x="710" y="140" width="130" height="40" rx="6"/>
-<text x="775" y="165" text-anchor="middle" class="t">camera head</text>
-<rect class="b" x="710" y="210" width="130" height="40" rx="6"/>
-<text x="775" y="235" text-anchor="middle" class="t">scale head</text>
-<line class="a" x1="840" y1="90" x2="878" y2="90" marker-end="url(#ar)"/>
-<line class="a" x1="840" y1="160" x2="878" y2="160" marker-end="url(#ar)"/>
-<line class="a" x1="840" y1="230" x2="878" y2="230" marker-end="url(#ar)"/>
-
-<rect class="in" x="866" y="48" width="354" height="220" rx="10"/>
-<rect x="896" y="58" width="80" height="45" fill="url(#depth)" stroke="var(--bg)"/>
-<rect x="886" y="68" width="80" height="45" fill="url(#depth)" stroke="var(--bg)"/>
-<text x="1000" y="86" class="t">depth and points</text>
-<text x="1000" y="104" class="s">per frame, 8×384×384×3</text>
-<g class="fr">
-<path d="M890 160 L910 148 L910 172 Z"/><path d="M915 150 L935 140 L935 164 Z"/><path d="M942 148 L962 140 L962 164 Z" transform="rotate(8 952 152)"/>
-</g>
-<text x="1000" y="156" class="t">camera</text>
-<text x="1000" y="174" class="s">per frame, 8×4×4</text>
-<g class="fr"><rect x="888" y="222" width="80" height="16" rx="2"/>
-<path d="M898 222 v7 M908 222 v5 M918 222 v7 M928 222 v5 M938 222 v7 M948 222 v5 M958 222 v7"/></g>
-<text x="1000" y="226" class="t">metric scale</text>
-<text x="1000" y="244" class="s">one number for the video</text>
-
-<path class="a d" d="M530 250 V348" marker-end="url(#ar)"/>
-<text x="540" y="305" class="s">reads the geometry</text>
-
-<rect class="b" x="400" y="350" width="260" height="180" rx="12"/>
-<text x="530" y="378" text-anchor="middle" class="t">Motion decoder</text>
-
-<rect class="b" x="425" y="395" width="180" height="34" rx="5"/>
-<text x="515" y="417" text-anchor="middle">frame attention</text>
-<rect class="x" x="425" y="443" width="180" height="34" rx="5"/>
-<text x="515" y="465" text-anchor="middle">cross-view attention</text>
-<path class="a" d="M605 460 H622 V412 H607" marker-end="url(#ar)"/>
-<text x="628" y="441" class="t">×8</text>
-<text x="530" y="510" text-anchor="middle" class="s">the same two blocks, looped</text>
-
-<line class="a" x1="660" y1="425" x2="718" y2="425" marker-end="url(#ar)"/>
-<text x="689" y="416" text-anchor="middle" class="s">features</text>
-<rect class="h" x="720" y="390" width="160" height="96" rx="8"/>
-<text x="800" y="413" text-anchor="middle" class="t ht">find</text>
-<text x="800" y="433" text-anchor="middle" class="ht" style="font-size:13px">flow, features, fine look,</text>
-<text x="800" y="448" text-anchor="middle" class="ht" style="font-size:13px">expected spot + look;</text>
-<text x="800" y="463" text-anchor="middle" class="ht" style="font-size:13px">new mask: new object;</text>
-<text x="800" y="478" text-anchor="middle" class="ht" style="font-size:13px">same pixels: one object</text>
-<rect class="tag" x="816" y="378" width="58" height="20" rx="10"/><text x="845" y="392" text-anchor="middle" class="tagt">trained</text>
-<rect class="b" x="720" y="508" width="160" height="72" rx="8"/>
-<text x="800" y="526" text-anchor="middle" class="t" style="font-size:14px">draw + crop</text>
-<text x="800" y="543" text-anchor="middle" class="s" style="font-size:12px">per start: draw the cells;</text>
-<text x="800" y="558" text-anchor="middle" class="s" style="font-size:12px">cut the frame's colour + 3D</text>
-<text x="800" y="573" text-anchor="middle" class="s" style="font-size:12px">points (depth, camera)</text>
-<path class="a" d="M670 605 H680 M680 677 V455 H718" marker-end="url(#ar)"/>
-<path class="a" d="M800 486 V506" marker-end="url(#ar)"/>
-<text x="806" y="500" class="s" style="font-size:12px">rough spot (one guess)</text>
-<path class="a" d="M800 580 V598" marker-end="url(#ar)"/>
-<text x="806" y="593" class="s" style="font-size:12px">imagined + real picture, per guess</text>
-<path class="a" d="M1250 390 V362 H800 V388" marker-end="url(#ar)"/>
-<text x="1025" y="354" text-anchor="middle" class="s" style="font-size:12px">where each object should be</text>
-<path class="a" d="M1170 450 H1110 V556 H882" marker-end="url(#ar)"/>
-<text x="996" y="549" text-anchor="middle" class="s" style="font-size:12px">starts + shape</text>
-
-<rect class="h" x="720" y="600" width="160" height="94" rx="8"/>
-<text x="800" y="626" text-anchor="middle" class="t ht">correct</text>
-<text x="800" y="646" text-anchor="middle" class="ht" style="font-size:13px">imagined vs real picture:</text>
-<text x="800" y="661" text-anchor="middle" class="ht" style="font-size:13px">turn and move (2 rounds);</text>
-<text x="800" y="676" text-anchor="middle" class="ht" style="font-size:13px">a scorer keeps the best start</text>
-<rect class="tag" x="726" y="588" width="58" height="20" rx="10"/><text x="755" y="602" text-anchor="middle" class="tagt">trained</text>
-<line class="a" x1="880" y1="640" x2="1158" y2="640" marker-end="url(#ar)"/>
-<text x="1019" y="632" text-anchor="middle" class="s" style="font-size:12px">pose</text>
-
-<rect class="h" x="1160" y="520" width="180" height="197" rx="8"/>
-<text x="1250" y="543" text-anchor="middle" class="t ht">object state</text>
-<text x="1172" y="562" class="s" style="font-size:11px">stays the whole video</text>
-<rect class="b" x="1172" y="566" width="156" height="24" rx="5"/>
-<text x="1250" y="583" text-anchor="middle" style="font-size:12.5px">shape + colour (cube)</text>
-<rect class="b" x="1172" y="593" width="156" height="24" rx="5"/>
-<text x="1250" y="610" text-anchor="middle" style="font-size:12.5px">kind: one DINOv3 vector</text>
-<rect class="h" x="1172" y="620" width="156" height="24" rx="5"/>
-<text x="1250" y="637" text-anchor="middle" class="ht" style="font-size:12.5px">how it behaves (learned)</text>
-<text x="1172" y="659" class="s" style="font-size:11px">changes each frame</text>
-<rect class="b" x="1172" y="663" width="156" height="24" rx="5"/>
-<text x="1250" y="680" text-anchor="middle" style="font-size:12.5px">pose, speed</text>
-<rect class="b" x="1172" y="690" width="156" height="24" rx="5"/>
-<text x="1250" y="707" text-anchor="middle" style="font-size:12.5px">fine look on seen cells (later)</text>
-<line class="a" x1="1250" y1="520" x2="1250" y2="472" marker-end="url(#ar)"/>
-
-<rect class="h" x="1170" y="390" width="160" height="80" rx="8"/>
-<text x="1250" y="418" text-anchor="middle" class="t ht">predict</text>
-<text x="1250" y="438" text-anchor="middle" class="ht" style="font-size:13px">learned physics, all</text>
-<text x="1250" y="453" text-anchor="middle" class="ht" style="font-size:13px">objects at once</text>
-<text x="720" y="717" fill="#e6194b" style="font-size:13px;font-weight:700">no window, once per frame: find, draw + crop, correct, predict</text>
-
-<path class="a d" d="M1060 268 V526 H882" marker-end="url(#ar)"/>
-<path class="a d" d="M1060 526 V738" marker-end="url(#ar)"/>
-<text x="1054" y="694" text-anchor="end" class="s" style="font-size:11px">depth, camera</text>
-<text x="1068" y="300" class="s">now: true depth, camera</text>
-
-<rect class="h" x="880" y="740" width="240" height="90" rx="8"/>
-<rect class="tag" x="890" y="820" width="58" height="20" rx="10"/><text x="919" y="834" text-anchor="middle" class="tagt">trained</text>
-<text x="1010" y="766" text-anchor="middle" class="t ht">build</text>
-<text x="1010" y="786" text-anchor="middle" class="ht" style="font-size:12px">each frame: every surface on</text>
-<text x="1010" y="802" text-anchor="middle" class="ht" style="font-size:12px">each ray → the whole shape</text>
-<path class="a" d="M1120 785 H1250 V719" marker-end="url(#ar)"/>
-<path class="a" d="M720 470 H700 V800 H878" marker-end="url(#ar)"/>
-<text x="706" y="820" class="s" style="font-size:11px">masks, and each frame's</text>
-<text x="706" y="834" class="s" style="font-size:11px">colour in them</text>
-<path class="a" d="M1166 717 V728 H1095 V738" marker-end="url(#ar)"/>
-<text x="1100" y="724" class="s" style="font-size:11px">poses, kind</text>
-<text x="1185" y="777" text-anchor="middle" class="s" style="font-size:11px">the cube</text>
-<text x="1130" y="805" class="s" style="font-size:11px">now: fused with true masks, poses</text>
-
-
-<line class="a" x1="1340" y1="580" x2="1358" y2="580" marker-end="url(#ar)"/>
-<g class="fr"><rect x="1366" y="530" width="18" height="18"/><rect x="1396" y="527" width="18" height="18" transform="rotate(20 1405 536)"/><path class="d" d="M1386 539 H1394"/></g>
-<text x="1366" y="568" class="t">object pose</text>
-<text x="1366" y="584" class="s">each frame</text>
-<g fill="none" stroke-width="2"><path d="M1366 625 C1376 605 1388 617 1408 600" stroke="#e6194b"/><path d="M1369 631 C1382 621 1394 631 1412 614" stroke="#3cb44b"/></g>
-<text x="1366" y="652" class="t">point tracks</text>
-<text x="1366" y="668" class="s">hidden too</text>
-
-<line class="a" x1="530" y1="548" x2="530" y2="578" marker-end="url(#ar)"/>
-<rect class="b" x="405" y="580" width="180" height="100" rx="6"/>
-<text x="495" y="598" text-anchor="middle" class="t">track head</text>
-<text x="495" y="613" text-anchor="middle" class="s" style="font-size:12px">t−1 to t</text>
-<text x="415" y="634" class="s" style="font-size:12px">1 DINOv3 features upscaled</text>
-<text x="415" y="651" class="s" style="font-size:12px">2 + small CNN: fine look map</text>
-<text x="415" y="668" class="s" style="font-size:12px">3 match, flow upsampled</text>
-<line class="a" x1="585" y1="605" x2="598" y2="605" marker-end="url(#ar)"/>
-<rect class="b" x="600" y="580" width="70" height="50" rx="3"/>
-<g fill="none" stroke="currentColor" stroke-width="1.4"><path d="M610 595 l12 -6 M610 607 l14 -4 M610 619 l14 -2 M640 595 l12 -6 M640 607 l14 -4 M640 619 l14 -2"/></g>
-<text x="635" y="652" text-anchor="middle" class="t">flow map</text>
-<text x="635" y="670" text-anchor="middle" class="s">how each pixel moved</text>
-<path class="a" d="M585 677 H680"/>
-<text transform="translate(693 600) rotate(-90)" text-anchor="middle" class="s" style="font-size:11px">flow + fine look</text>
-
-
-<rect class="b" x="400" y="868" width="22" height="16" rx="3"/>
-<text x="430" y="881" class="s">within each frame</text>
-<rect class="x" x="560" y="868" width="22" height="16" rx="3"/>
-<text x="590" y="881" class="s">across all frames</text>
-<rect class="h" x="720" y="868" width="22" height="16" rx="3"/>
-<text x="750" y="881" class="s">new, ours</text>
-<rect class="tag" x="840" y="866" width="58" height="20" rx="10"/><text x="869" y="880" text-anchor="middle" class="tagt">trained</text>
-<text x="906" y="881" class="s">we train it</text>
-<rect class="b d" x="1000" y="868" width="22" height="16" rx="3"/>
-<text x="1030" y="881" class="s">given for now</text>
-<path d="M365 58 H858 V300 H684 V682 H365 Z" fill="none" stroke="#e6194b" stroke-width="2.5" stroke-dasharray="9 6"/>
-<text x="370" y="702" fill="#e6194b" style="font-size:14px;font-weight:700">sliding window: reruns at every frame, on the last 8 frames</text>
-<text x="250" y="590" text-anchor="middle" fill="#e6194b" style="font-size:13px;font-weight:700">once per frame,</text>
-<text x="250" y="606" text-anchor="middle" fill="#e6194b" style="font-size:13px;font-weight:700">kept</text>
-
-<path d="M1330 430 H1430 V60 H1520" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4"/>
-<g transform="translate(1520 0)">
-<rect x="0" y="20" width="770" height="1040" rx="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4"/>
-<text x="20" y="50" class="t">predict, inside</text>
-<text x="160" y="50" class="s">every tracked object at once, each frame; played on its own outputs it is the forecast</text>
-
-<rect class="b" x="20" y="70" width="330" height="200" rx="8"/>
-<text x="185" y="96" text-anchor="middle" class="t">in, per object</text>
-<text x="36" y="124">its shape: surface points</text>
-<text x="36" y="142" class="s">(from build; the hidden side too)</text>
-<text x="36" y="168">its last two poses</text>
-<text x="36" y="194">the floor: height 0, z up</text>
-<text x="36" y="212" class="s">(from the static scene: its largest plane)</text>
-<text x="36" y="240" class="ht">its memory: how it behaves</text>
-<text x="36" y="258" class="s">(64 learned numbers, zero at first)</text>
-
-<rect class="b" x="400" y="70" width="350" height="200" rx="8"/>
-<text x="575" y="96" text-anchor="middle" class="t">1. place</text>
-<g fill="#101418">
-<circle cx="440" cy="160" r="3"/><circle cx="455" cy="145" r="3"/><circle cx="472" cy="150" r="3"/><circle cx="480" cy="168" r="3"/><circle cx="468" cy="184" r="3"/><circle cx="448" cy="180" r="3"/>
-<circle cx="512" cy="178" r="3"/><circle cx="528" cy="160" r="3"/><circle cx="550" cy="162" r="3"/><circle cx="558" cy="182" r="3"/><circle cx="540" cy="200" r="3"/><circle cx="520" cy="198" r="3"/>
-</g>
-<path d="M418 222 H580" stroke="#101418" stroke-width="2"/>
-<text x="500" y="238" text-anchor="middle" style="font-size:12px">floor</text>
-<text x="596" y="145" style="font-size:13px">each point: where</text>
-<text x="596" y="162" style="font-size:13px">it is from the centre,</text>
-<text x="596" y="179" style="font-size:13px">its height, its last step</text>
-<text x="416" y="258" class="s" style="font-size:12.5px">(nearby surfaces, tried: no gain; the objects talk in 3)</text>
-
-<rect class="b" x="400" y="320" width="350" height="190" rx="8"/>
-<text x="575" y="346" text-anchor="middle" class="t">2. one token per object</text>
-<text x="416" y="374">every point through the same small</text>
-<text x="416" y="392">network, then the max (PointNet)</text>
-<text x="416" y="420">plus its centre, last step, and its</text>
-<text x="416" y="438">8 box corners: where, how they moved</text>
-<text x="416" y="456" class="ht">and its memory</text>
-<text x="416" y="484" class="s">256 numbers per object</text>
-
-<rect class="b" x="20" y="320" width="330" height="190" rx="8"/>
-<text x="185" y="346" text-anchor="middle" class="t">3. the objects talk</text>
-<text x="36" y="374">a transformer over the objects,</text>
-<text x="36" y="392">4 layers: each looks at all others</text>
-<g fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="80" cy="450" r="16"/><circle cx="185" cy="432" r="16"/><circle cx="290" cy="455" r="16"/><path d="M96 446 L169 435 M201 436 L274 451 M96 454 Q185 492 274 459"/></g>
-
-<rect class="b" x="20" y="560" width="330" height="180" rx="8"/>
-<text x="185" y="586" text-anchor="middle" class="t">4. out: one rigid move</text>
-<text x="36" y="614">each corner where constant speed</text>
-<text x="36" y="632">puts it, plus a learned nudge</text>
-<text x="36" y="650" class="s">(starts at zero: constant speed)</text>
-<text x="36" y="680">the 8 corners to one turn and shift</text>
-<text x="36" y="698" class="s">(Kabsch), so the object cannot bend</text>
-
-<rect class="b" x="400" y="560" width="350" height="180" rx="8"/>
-<text x="575" y="586" text-anchor="middle" class="t">next pose</text>
-<text x="416" y="614">tracking: correct's start for the</text>
-<text x="416" y="632">frame; kept as is while hidden</text>
-<text x="416" y="666">forecasting: fed back as "now",</text>
-<text x="416" y="684">step after step</text>
-
-<path class="a" d="M350 170 H398" marker-end="url(#ar)"/>
-<path class="a" d="M575 270 V318" marker-end="url(#ar)"/>
-<path class="a" d="M400 415 H352" marker-end="url(#ar)"/>
-<path class="a" d="M185 510 V558" marker-end="url(#ar)"/>
-<path class="a" d="M350 650 H398" marker-end="url(#ar)"/>
-<path class="a d" d="M750 650 H762 V60 H185 V68" marker-end="url(#ar)"/>
-<text x="700" y="56" class="s" style="font-size:12px">fed back</text>
-
-<rect class="h" x="400" y="790" width="350" height="140" rx="8"/>
-<text x="575" y="816" text-anchor="middle" class="t ht">5. remember the surprise</text>
-<text x="416" y="844" class="ht">when the object is seen, the seen pose</text>
-<text x="416" y="862" class="ht">minus the guess, at the 8 corners,</text>
-<text x="416" y="880" class="ht">updates its memory (a GRU);</text>
-<text x="416" y="898" class="ht">hidden frames leave it as it was</text>
-<path class="a" d="M575 740 V788" marker-end="url(#ar)"/>
-<path class="a d" d="M400 860 H8 V250 H18" marker-end="url(#ar)"/>
-<text x="16" y="852" class="s" style="font-size:12px">next frame</text>
-
-<rect class="b d" x="20" y="960" width="730" height="80" rx="8"/>
-<text x="36" y="986" class="t">trained</text>
-<text x="36" y="1010">on the true motion of 5,037 MOVi clips (12 fps), 10 steps at a time: each object seen up to</text>
-<text x="36" y="1028">a random step, then played on its own outputs; the poses shaken a little (as correct's errors)</text>
-</g>
-<g transform="translate(20 1100)">
+<path class="a" style="stroke-width:2.6" d="M1030 190 H1681 V260" marker-end="url(#ar)"/>
+<rect class="h" x="1100" y="80" width="770" height="470" rx="14"/>
+<text x="1485" y="114" text-anchor="middle" class="ht" style="font-size:25px;font-weight:700">object decoder</text>
+<path class="a" style="stroke-width:2.6" d="M1056 190 H1329 V260" marker-end="url(#ar)"/>
+<path class="a" style="stroke-width:2.6" d="M1329 190 H1681 V260" marker-end="url(#ar)"/>
+<text x="1118" y="180" class="ht" style="font-size:17px;font-weight:700">the brain’s notes</text>
+<rect x="1118" y="215" width="362" height="140" rx="10" fill="none" stroke="#101418" stroke-width="1.6"/><rect x="1500" y="215" width="356" height="140" rx="10" fill="none" stroke="#101418" stroke-width="1.6"/>
+<rect x="1126" y="262" width="118" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="1185.0" y="287" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">attention</text><text x="1185.0" y="308" text-anchor="middle" style="font-size:16px;fill:#fff">with others</text>
+<path class="a" style="stroke-width:2.6" d="M1244 291 H1256" marker-end="url(#ar)"/>
+<rect x="1258" y="262" width="142" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="1329.0" y="287" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">cross-attention</text><text x="1329.0" y="308" text-anchor="middle" style="font-size:16px;fill:#fff">notes of its frame</text>
+<path class="a" style="stroke-width:2.6" d="M1400 291 H1412" marker-end="url(#ar)"/>
+<rect x="1414" y="262" width="58" height="58" rx="8" fill="#fff" stroke="#101418"/>
+<text x="1443" y="297" text-anchor="middle" class="ht" style="font-size:18px">MLP</text>
+<path class="a" style="stroke-width:2.6" d="M1480 291 H1507" marker-end="url(#ar)"/>
+<rect x="1509" y="262" width="99" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="1558.5" y="287" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">attention</text><text x="1558.5" y="308" text-anchor="middle" style="font-size:16px;fill:#fff">cell ↔ cell</text>
+<path class="a" style="stroke-width:2.6" d="M1608 291 H1618" marker-end="url(#ar)"/>
+<rect x="1620" y="262" width="152" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="1696.0" y="287" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">cross-attention</text><text x="1696.0" y="308" text-anchor="middle" style="font-size:16px;fill:#fff">notes of all frames</text>
+<path class="a" style="stroke-width:2.6" d="M1772 291 H1784" marker-end="url(#ar)"/>
+<rect x="1786" y="262" width="62" height="58" rx="8" fill="#fff" stroke="#101418"/>
+<text x="1817" y="297" text-anchor="middle" class="ht" style="font-size:18px">MLP</text>
+<text x="1335" y="344" text-anchor="middle" class="ht" style="font-size:17.5px;font-weight:700">1. find the objects, 4 layers</text>
+<text x="1678" y="344" text-anchor="middle" class="ht" style="font-size:17.5px;font-weight:700">2. make their shapes, 3 layers</text>
+<rect x="1118" y="400" width="200" height="92" rx="10" fill="none" stroke="#101418" stroke-width="1.6"/>
+<text x="1218" y="428" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">start: 20 blank</text>
+<text x="1218" y="451" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">objects</text>
+<text x="1218" y="476" text-anchor="middle" class="ht" style="font-size:16px">+ 1 for the ground</text>
+<path class="a" style="stroke-width:2.6" d="M1160 400 V322" marker-end="url(#ar)"/>
+<rect x="1365" y="400" width="72" height="42" rx="8" fill="#fff" stroke="#101418"/>
+<text x="1401.0" y="427" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">MLP</text>
+<text x="1446" y="418" class="ht" style="font-size:16.5px">place and turn in</text>
+<text x="1446" y="438" class="ht" style="font-size:16.5px">each frame; size</text>
+<rect x="1365" y="460" width="72" height="42" rx="8" fill="#fff" stroke="#101418"/>
+<text x="1401.0" y="487" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">linear</text>
+<text x="1446" y="487" class="ht" style="font-size:16.5px">a real object, or empty?</text>
+<path class="a" style="stroke-width:2.6" d="M1401 355 V398" marker-end="url(#ar)"/>
+<path d="M1345 355 V481" fill="none" stroke="#101418" stroke-width="2.6"/>
+<path class="a" style="stroke-width:2.6" d="M1345 481 H1363" marker-end="url(#ar)"/>
+<rect x="1665" y="400" width="85" height="42" rx="8" fill="#fff" stroke="#101418"/>
+<text x="1707.5" y="427" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">3D CNN</text>
+<text x="1760" y="418" class="ht" style="font-size:16.5px">the whole</text>
+<text x="1760" y="438" class="ht" style="font-size:16.5px">shape, 64³</text>
+<path class="a" style="stroke-width:2.6" d="M1707 355 V398" marker-end="url(#ar)"/>
+<text x="1485" y="532" text-anchor="middle" class="ht" style="font-size:16.5px">never sees the video, only the notes. a shape is 512 cells, each starting from its object</text>
+<path class="a" style="stroke-width:2.6" d="M1870 290 H1913" marker-end="url(#ar)"/>
+<g transform="translate(1915 180)"><rect width="330" height="220" rx="12" fill="light-dark(#eef3f7,#1c252d)" stroke="currentColor" stroke-width="2"/><path d="M20 195 L85 120 H310 L320 195 Z" fill="#7fa35a"/><rect x="215" y="85" width="62" height="70" fill="#5b8fd6"/><path d="M215 85 L233 70 H295 L277 85 Z M277 85 L295 70 V138 L277 155 Z" fill="#3f6fb3"/><circle cx="110" cy="140" r="27" fill="#e0954a"/><path d="M40 60 Q85 40 108 105" fill="none" stroke="currentColor" stroke-width="2.4" stroke-dasharray="3 7" stroke-linecap="round"/></g>
+<text x="2080" y="130" text-anchor="middle" style="font-size:28px;font-weight:700">OUT: the objects</text>
+<text x="2080" y="158" text-anchor="middle" class="s" style="font-size:19px">whole 3D shapes and their paths</text>
+<rect class="b" x="2325" y="240" width="160" height="100" rx="14" stroke-dasharray="6 4"/>
+<path class="a d" style="stroke-width:2.6" d="M2245 290 H2323" marker-end="url(#ar)"/>
+<text x="2405" y="283" text-anchor="middle" style="font-size:22px;font-weight:700">physics</text>
+<text x="2405" y="310" text-anchor="middle" class="s" style="font-size:17px">hidden, future</text>
+<path d="M20 585 H2495" stroke="var(--line)" stroke-width="1.2"/>
+<text x="24" y="618" style="font-size:24px;font-weight:700">only while training</text>
+<text x="24" y="646" class="s" style="font-size:18px">this is how it is corrected</text>
+<rect class="b" x="1915" y="640" width="330" height="130" rx="14"/>
+<text x="2080" y="675" text-anchor="middle" style="font-size:22px;font-weight:700">measure depth</text>
+<text x="2080" y="704" text-anchor="middle" class="s" style="font-size:18px">at each pixel, how far is</text>
+<text x="2080" y="728" text-anchor="middle" class="s" style="font-size:18px">the first thing you would hit</text>
+<text x="2080" y="752" text-anchor="middle" class="s" style="font-size:16px">(given the true focal length)</text>
+<path class="a" style="stroke-width:2.6" d="M2080 402 V638" marker-end="url(#ar)"/>
+<rect class="b" x="1000" y="640" width="615" height="130" rx="14"/>
+<text x="1307" y="675" text-anchor="middle" style="font-size:22px;font-weight:700">compare with the truth</text>
+<text x="1307" y="704" text-anchor="middle" class="s" style="font-size:18px">the measured depth with the true depth</text>
+<text x="1307" y="728" text-anchor="middle" class="s" style="font-size:18px">each slot with its true object: shape, size, path</text>
+<text x="1307" y="752" text-anchor="middle" class="s" style="font-size:16px">(a rough outline per slot says which object is its own)</text>
+<path class="a" style="stroke-width:2.6" d="M1913 705 H1618" marker-end="url(#ar)"/>
+<path class="a" style="stroke-width:2.6" d="M1307 552 V638" marker-end="url(#ar)"/>
+<path style="stroke:#e6194b;stroke-width:3;fill:none" d="M1000 705 H890 V548"/><path fill="#e6194b" d="M890 529 l-9 20 h18 z"/>
+<path style="stroke:#e6194b;stroke-width:3;fill:none" d="M1150 640 V570"/><path fill="#e6194b" d="M1150 551 l-9 20 h18 z"/>
+<text x="870" y="680" text-anchor="end" style="font-size:19px;font-weight:700;fill:#e6194b">red: the error corrects</text><text x="870" y="706" text-anchor="end" style="font-size:19px;font-weight:700;fill:#e6194b">only the yellow parts</text>
+</g></g>
+<g transform="translate(20 790)">
 <rect x="0" y="0" width="2260" height="810" rx="14" fill="none" stroke="#e6194b" stroke-width="1.8" stroke-dasharray="8 5"/>
-<text x="24" y="46" style="font-size:28px;font-weight:700">the clean version: video → one brain → one object decoder → objects</text>
-<text x="1130" y="46" class="s" style="font-size:18px">for NSCC, not built yet · green: an attention block · yellow: learns · grey: a fixed rule · dashed: later</text>
+<text x="24" y="46" style="font-size:28px;font-weight:700">later, on NSCC: one brain, one object decoder</text>
+<text x="1130" y="46" class="s" style="font-size:18px">not built yet · green: an attention block · yellow: learns · grey: a fixed rule · dashed: later</text>
 <text x="125" y="195" text-anchor="middle" style="font-size:26px;font-weight:700">video</text>
 <text x="125" y="385" text-anchor="middle" class="s" style="font-size:19px">24 frames</text>
 <g transform="translate(25 215)"><rect x="24" y="0" width="180" height="116" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><rect x="12" y="12" width="180" height="116" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><rect x="0" y="24" width="180" height="116" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><path d="M0 112 H180" stroke="#7fa35a" stroke-width="4"/><circle cx="55" cy="90" r="22" fill="#e0954a"/><rect x="108" y="66" width="44" height="46" fill="#5b8fd6"/></g>
@@ -336,15 +185,15 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="490" y="148" text-anchor="middle" class="ht" style="font-size:18px">watches the video, writes notes</text>
 <rect x="290" y="190" width="165" height="170" rx="10" fill="none" stroke="#101418" stroke-width="1.6"/>
 <text x="372" y="217" text-anchor="middle" class="ht" style="font-size:17px;font-weight:700">layers 1–13</text>
-<rect x="300" y="235" width="145" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="372.5" y="260" text-anchor="middle" style="font-size:18px;font-weight:700;fill:#fff">self-attention</text><text x="372.5" y="281" text-anchor="middle" style="font-size:15.5px;fill:#fff">in one frame</text>
+<rect x="300" y="235" width="145" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="372.5" y="260" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">self-attention</text><text x="372.5" y="281" text-anchor="middle" style="font-size:15.5px;fill:#fff">in one frame</text>
 <path class="a" style="stroke-width:2.6" d="M372 293 V308" marker-end="url(#ar)"/>
 <rect x="300" y="310" width="145" height="38" rx="8" fill="#fff" stroke="#101418"/>
 <text x="372.5" y="335.0" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">MLP</text>
 <path class="a" style="stroke-width:2.6" d="M455 275 H472" marker-end="url(#ar)"/>
 <rect x="474" y="190" width="221" height="170" rx="10" fill="none" stroke="#101418" stroke-width="1.6"/>
 <text x="584" y="217" text-anchor="middle" class="ht" style="font-size:17px;font-weight:700">layers 14–40, in turns</text>
-<rect x="480" y="235" width="104" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="532.0" y="260" text-anchor="middle" style="font-size:18px;font-weight:700;fill:#fff">attention</text><text x="532.0" y="281" text-anchor="middle" style="font-size:15.5px;fill:#fff">24 frames</text>
-<rect x="588" y="235" width="102" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="639.0" y="260" text-anchor="middle" style="font-size:18px;font-weight:700;fill:#fff">attention</text><text x="639.0" y="281" text-anchor="middle" style="font-size:15.5px;fill:#fff">one frame</text>
+<rect x="480" y="235" width="104" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="532.0" y="260" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">attention</text><text x="532.0" y="281" text-anchor="middle" style="font-size:15.5px;fill:#fff">24 frames</text>
+<rect x="588" y="235" width="102" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="639.0" y="260" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">attention</text><text x="639.0" y="281" text-anchor="middle" style="font-size:15.5px;fill:#fff">one frame</text>
 <path class="a" style="stroke-width:2.6" d="M532 293 V308" marker-end="url(#ar)"/>
 <path class="a" style="stroke-width:2.6" d="M639 293 V308" marker-end="url(#ar)"/>
 <rect x="480" y="310" width="104" height="38" rx="8" fill="#fff" stroke="#101418"/>
@@ -377,11 +226,11 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="1312" y="192" class="ht" style="font-size:17px">path</text>
 <path class="a" style="stroke-width:2.6" d="M960 220 V259" marker-end="url(#ar)"/>
 <rect x="870" y="240" width="500" height="134" rx="10" fill="none" stroke="#101418" stroke-width="1.6"/>
-<rect x="885" y="261" width="150" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="960.0" y="286" text-anchor="middle" style="font-size:18px;font-weight:700;fill:#fff">cross-attention</text><text x="960.0" y="307" text-anchor="middle" style="font-size:15.5px;fill:#fff">read the notes</text>
+<rect x="885" y="261" width="150" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="960.0" y="286" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">cross-attention</text><text x="960.0" y="307" text-anchor="middle" style="font-size:15.5px;fill:#fff">read the notes</text>
 <path class="a" style="stroke-width:2.6" d="M1035 290 H1049" marker-end="url(#ar)"/>
-<rect x="1051" y="261" width="115" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="1108.5" y="286" text-anchor="middle" style="font-size:18px;font-weight:700;fill:#fff">attention</text><text x="1108.5" y="307" text-anchor="middle" style="font-size:15.5px;fill:#fff">shape ↔ path</text>
+<rect x="1051" y="261" width="115" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="1108.5" y="286" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">attention</text><text x="1108.5" y="307" text-anchor="middle" style="font-size:15.5px;fill:#fff">shape ↔ path</text>
 <path class="a" style="stroke-width:2.6" d="M1166 290 H1180" marker-end="url(#ar)"/>
-<rect x="1182" y="261" width="115" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="1239.5" y="286" text-anchor="middle" style="font-size:18px;font-weight:700;fill:#fff">attention</text><text x="1239.5" y="307" text-anchor="middle" style="font-size:15.5px;fill:#fff">with others</text>
+<rect x="1182" y="261" width="115" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="1239.5" y="286" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">attention</text><text x="1239.5" y="307" text-anchor="middle" style="font-size:15.5px;fill:#fff">with others</text>
 <path class="a" style="stroke-width:2.6" d="M1297 290 H1309" marker-end="url(#ar)"/>
 <rect x="1311" y="261" width="50" height="58" rx="8" fill="#fff" stroke="#101418"/>
 <text x="1336.0" y="296.0" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">MLP</text>
