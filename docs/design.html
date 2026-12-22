@@ -153,7 +153,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 
 <rect class="h" x="720" y="600" width="160" height="94" rx="8"/>
 <text x="800" y="626" text-anchor="middle" class="t ht">correct</text>
-<text x="800" y="646" text-anchor="middle" class="ht" style="font-size:13px">imagined vs real picture:</text>
+<text x="800" y="657" text-anchor="middle" class="ht" style="font-size:13px">imagined vs real picture:</text>
 <text x="800" y="661" text-anchor="middle" class="ht" style="font-size:13px">turn and move (2 rounds);</text>
 <text x="800" y="676" text-anchor="middle" class="ht" style="font-size:13px">a scorer keeps the best start</text>
 <rect class="tag" x="726" y="588" width="58" height="20" rx="10"/><text x="755" y="602" text-anchor="middle" class="tagt">trained</text>
@@ -330,7 +330,8 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="125" y="195" text-anchor="middle" style="font-size:26px;font-weight:700">video</text>
 <text x="125" y="385" text-anchor="middle" class="s" style="font-size:19px">24 frames</text>
 <g transform="translate(25 215)"><rect x="24" y="0" width="180" height="116" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><rect x="12" y="12" width="180" height="116" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><rect x="0" y="24" width="180" height="116" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><path d="M0 112 H180" stroke="#7fa35a" stroke-width="4"/><circle cx="55" cy="90" r="22" fill="#e0954a"/><rect x="108" y="66" width="44" height="46" fill="#5b8fd6"/></g>
-<path class="a" style="stroke-width:2.6" d="M235 310 H268" marker-end="url(#ar)"/>
+<path class="a" style="stroke-width:2.6" d="M235 310 H258" marker-end="url(#ar)"/>
+<rect class="dm" x="260" y="70" width="780" height="512" rx="18"/><text x="560" y="573" text-anchor="middle" style="font-size:20px;font-weight:700">one brain (Pi4): an encoder and two halves</text>
 <rect class="b" x="270" y="80" width="190" height="470" rx="14"/>
 <text x="365" y="114" text-anchor="middle" style="font-size:23px;font-weight:700">DINOv3</text>
 <text x="365" y="140" text-anchor="middle" style="font-size:23px;font-weight:700">encoder</text>
@@ -376,19 +377,17 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="890" y="517" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">the last block: learn</text>
 <path class="a" style="stroke-width:2.6" d="M637 300 V328" marker-end="url(#ar)"/>
 <text x="650" y="321" class="s" style="font-size:16px">adjusts every loop (not attention)</text>
-<path class="a" style="stroke-width:2.6" d="M1030 190 H1063" marker-end="url(#ar)"/>
-<path class="a" style="stroke-width:2.6" d="M1030 440 H1063" marker-end="url(#ar)"/>
-<rect class="b" x="1065" y="134" width="140" height="112" rx="14"/>
-<text x="1135" y="161" text-anchor="middle" style="font-size:18.5px;font-weight:700">notes</text>
-<text x="1135" y="183" text-anchor="middle" class="s" style="font-size:15.5px">of half 1</text>
-<text x="1135" y="207" text-anchor="middle" class="s" style="font-size:15.5px">24 × 576</text>
-<text x="1135" y="227" text-anchor="middle" class="s" style="font-size:15.5px">× 1024</text>
-<rect class="b" x="1065" y="384" width="140" height="112" rx="14"/>
-<text x="1135" y="411" text-anchor="middle" style="font-size:18.5px;font-weight:700">notes</text>
-<text x="1135" y="433" text-anchor="middle" class="s" style="font-size:15.5px">of half 2</text>
-<text x="1135" y="457" text-anchor="middle" class="s" style="font-size:15.5px">24 × 576</text>
-<text x="1135" y="477" text-anchor="middle" class="s" style="font-size:15.5px">× 1024</text>
-<path d="M1205 190 H1232 M1232 116 V264" fill="none" stroke="currentColor" stroke-width="2.6"/>
+<rect class="b" x="1065" y="215" width="140" height="200" rx="14"/>
+<text x="1135" y="245" text-anchor="middle" style="font-size:18.5px;font-weight:700">the brain’s</text>
+<text x="1135" y="268" text-anchor="middle" style="font-size:18.5px;font-weight:700">notes</text>
+<text x="1135" y="302" text-anchor="middle" class="s" style="font-size:16px">24 frames</text>
+<text x="1135" y="324" text-anchor="middle" class="s" style="font-size:16px">× 576 patches</text>
+<text x="1135" y="346" text-anchor="middle" class="s" style="font-size:16px">× 1024 numbers</text>
+<text x="1135" y="382" text-anchor="middle" class="s" style="font-size:16px">from each half</text>
+<path class="a" style="stroke-width:2.6" d="M1030 190 H1135 V213" marker-end="url(#ar)"/>
+<path class="a" style="stroke-width:2.6" d="M1030 440 H1135 V417" marker-end="url(#ar)"/>
+<path d="M1205 300 H1232 M1232 116 V440" fill="none" stroke="currentColor" stroke-width="2.6"/>
+<path class="a" style="stroke-width:2.6" d="M1232 440 H1258" marker-end="url(#ar)"/>
 <rect class="h" x="1260" y="85" width="380" height="62" rx="14"/>
 <text x="1450" y="111" text-anchor="middle" class="ht" style="font-size:19px;font-weight:700">camera head</text>
 <text x="1450" y="134" text-anchor="middle" class="ht" style="font-size:16px">2 attention blocks, MLP: where the camera is</text>
@@ -419,7 +418,6 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="1450" y="487" text-anchor="middle" class="ht" style="font-size:16px;font-weight:700">4 layers</text>
 <text x="1450" y="518" text-anchor="middle" class="ht" style="font-size:16px;font-weight:700">each object: its outline and path</text>
 <text x="1450" y="540" text-anchor="middle" class="ht" style="font-size:16px">in each frame; real or empty</text>
-<path class="a" style="stroke-width:2.6" d="M1205 440 H1270" marker-end="url(#ar)"/>
 <path d="M1640 430 H1670" fill="none" stroke="currentColor" stroke-width="2.6"/>
 <path class="a" style="stroke-width:2.6" d="M1670 114 V638" marker-end="url(#ar)"/>
 <path class="a" style="stroke-width:2.6" d="M1670 290 H1698" marker-end="url(#ar)"/>
@@ -440,9 +438,9 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <path class="a d" style="stroke-width:2.6" d="M2245 290 H2323" marker-end="url(#ar)"/>
 <text x="2405" y="283" text-anchor="middle" style="font-size:22px;font-weight:700">physics</text>
 <text x="2405" y="310" text-anchor="middle" class="s" style="font-size:17px">hidden, future</text>
-<path d="M20 585 H2495" stroke="var(--line)" stroke-width="1.2"/>
-<text x="24" y="618" style="font-size:24px;font-weight:700">only while training</text>
-<text x="24" y="646" class="s" style="font-size:18px">this is how it is corrected</text>
+<path d="M20 598 H2495" stroke="var(--line)" stroke-width="1.2"/>
+<text x="24" y="630" style="font-size:24px;font-weight:700">only while training</text>
+<text x="24" y="657" class="s" style="font-size:18px">this is how it is corrected</text>
 
 
 
@@ -467,7 +465,8 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="125" y="195" text-anchor="middle" style="font-size:26px;font-weight:700">video</text>
 <text x="125" y="385" text-anchor="middle" class="s" style="font-size:19px">24 frames</text>
 <g transform="translate(25 215)"><rect x="24" y="0" width="180" height="116" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><rect x="12" y="12" width="180" height="116" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><rect x="0" y="24" width="180" height="116" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><path d="M0 112 H180" stroke="#7fa35a" stroke-width="4"/><circle cx="55" cy="90" r="22" fill="#e0954a"/><rect x="108" y="66" width="44" height="46" fill="#5b8fd6"/></g>
-<path class="a" style="stroke-width:2.6" d="M235 310 H268" marker-end="url(#ar)"/>
+<path class="a" style="stroke-width:2.6" d="M235 310 H258" marker-end="url(#ar)"/>
+<rect class="dm" x="260" y="70" width="780" height="512" rx="18"/><text x="560" y="573" text-anchor="middle" style="font-size:20px;font-weight:700">one brain (Pi4): an encoder and two halves</text>
 <rect class="b" x="270" y="80" width="190" height="470" rx="14"/>
 <text x="365" y="114" text-anchor="middle" style="font-size:23px;font-weight:700">DINOv3</text>
 <text x="365" y="140" text-anchor="middle" style="font-size:23px;font-weight:700">encoder</text>
@@ -573,9 +572,9 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <path class="a d" style="stroke-width:2.6" d="M2245 290 H2323" marker-end="url(#ar)"/>
 <text x="2405" y="283" text-anchor="middle" style="font-size:22px;font-weight:700">physics</text>
 <text x="2405" y="310" text-anchor="middle" class="s" style="font-size:17px">hidden, future</text>
-<path d="M20 585 H2495" stroke="var(--line)" stroke-width="1.2"/>
-<text x="24" y="618" style="font-size:24px;font-weight:700">only while training</text>
-<text x="24" y="646" class="s" style="font-size:18px">this is how it is corrected</text>
+<path d="M20 598 H2495" stroke="var(--line)" stroke-width="1.2"/>
+<text x="24" y="630" style="font-size:24px;font-weight:700">only while training</text>
+<text x="24" y="657" class="s" style="font-size:18px">this is how it is corrected</text>
 <rect class="b" x="1915" y="640" width="330" height="130" rx="14"/>
 <text x="2080" y="675" text-anchor="middle" style="font-size:22px;font-weight:700">measure depth</text>
 <text x="2080" y="704" text-anchor="middle" class="s" style="font-size:18px">at each pixel, how far is</text>
