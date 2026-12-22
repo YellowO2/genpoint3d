@@ -1203,3 +1203,11 @@ How: references/ first (DA3, Depth Anything v1, OCH3R, LaRI, NOVA3R, World Traci
 Found: Uni-3D, BUOL, Dahnert, NVPanoptix-3D (voxels; queries with matching, or grouping by centres); LaRI and World Tracing (layers per pixel, no objects apart); OCH3R (coordinates per pixel). OCH3R has the one clean depth gain. DA3 did not test it; Depth Anything v1 section 3.3 did, with class names. Answers in uni3d/summary.md and aux_depth/summary.md.
 Not found: any depth score on poles or trees with and without object knowledge; layers per pixel together with object coordinates; any of these trained on 8 GB.
 Not checked: RoSAMDepth, InstanceDepth, X-PDNet, MTV, 2602.05330, Amodal Depth Anything; plane models beyond abstracts (ZeroPlane 2506.02493, PlaneRAS).
+
+## 23 Dec 2026: fine-tuning a looped trunk, the loss for local shape, depth as centre plus offset
+
+Question: what rate, clip and warm-up do Pi4, Pi3, VGGT and DA3 fine-tunes use; is a log-depth gradient loss enough or are MoGe's spheres what matters; who predicts depth as an object's middle plus offset times size, shared by votes, and did depth get better?
+How: TeX in references/ and new (MoGe-1, P3Depth, PlaneRCNN, PlaneTR, DID-M3D, RoSAMDepth), InstanceDepth's PDF text, training configs of Pi3 and VGGT, web searches.
+Found: trunks at 5e-6 to 5e-5 or frozen, new parts about 1e-4; the gradient loss is the stronger one for surfaces and the spheres for position, the leaders use both; P3Depth's gain is from sharing. Answers in moge1/summary.md and p3depth/summary.md.
+Not found: a paper blaming the loop for instability; freezing only norms or gates; gradient alone against spheres alone; middle plus offset times size scored against plain depth.
+Not checked: Fin3R 2511.22429, FlashVGGT 2512.01540 and VG3T 2512.05988 beyond search results; ZeroPlane 2506.02493, PlaneRAS.
