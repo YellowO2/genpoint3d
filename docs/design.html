@@ -353,8 +353,9 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="639.0" y="315.0" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">MLP</text>
 <text x="490" y="368" text-anchor="middle" class="ht" style="font-size:18px">learns where things are and</text>
 <text x="490" y="392" text-anchor="middle" class="ht" style="font-size:18px">how they move, together</text>
-<text x="490" y="440" text-anchor="middle" class="ht" style="font-size:17px">starts from 4RC, a public model</text>
-<text x="490" y="463" text-anchor="middle" class="ht" style="font-size:17px">trained on depth and motion at once</text>
+<text x="490" y="432" text-anchor="middle" class="ht" style="font-size:17px">starts from 4RC, a public model</text>
+<text x="490" y="455" text-anchor="middle" class="ht" style="font-size:17px">trained on depth and motion at once;</text>
+<text x="490" y="478" text-anchor="middle" class="ht" style="font-size:17px">keeps those lessons, so it does not forget</text>
 <rect class="h" x="765" y="80" width="835" height="430" rx="14"/>
 <text x="1100" y="116" text-anchor="middle" class="ht" style="font-size:27px;font-weight:700">one object decoder</text>
 <rect x="780" y="140" width="215" height="350" rx="10" fill="none" stroke="#101418" stroke-width="1.6"/>
@@ -376,8 +377,8 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <circle cx="957" cy="365" r="7" fill="#101418"/>
 <text x="887" y="399" text-anchor="middle" class="ht" style="font-size:17px;font-weight:700">24 path tokens,</text>
 <text x="887" y="420" text-anchor="middle" class="ht" style="font-size:16px">one for each frame</text>
-<text x="887" y="458" text-anchor="middle" class="ht" style="font-size:16px">20 objects + the ground</text>
-<text x="887" y="478" text-anchor="middle" class="ht" style="font-size:16px">all made at the same time</text>
+<text x="887" y="452" text-anchor="middle" class="ht" style="font-size:16px">20 objects + the ground</text>
+<text x="887" y="474" text-anchor="middle" class="ht" style="font-size:15px">(a finer ground: later)</text>
 <path class="a" style="stroke-width:2.6" d="M705 130 H735 V66 H1439 V190" marker-end="url(#ar)"/>
 <text x="1452" y="108" class="ht" style="font-size:16.5px;font-weight:700">the patches,</text>
 <text x="1452" y="129" class="ht" style="font-size:16.5px;font-weight:700">from the brain</text>
@@ -386,13 +387,13 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="1035" y="168" class="ht" style="font-size:18px;font-weight:700">6 layers, each</text>
 <rect x="1032" y="192" width="150" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="1107.0" y="217" text-anchor="middle" style="font-size:18px;font-weight:700;fill:#fff">self-attention</text><text x="1107.0" y="238" text-anchor="middle" style="font-size:15.5px;fill:#fff">inside one object</text>
 <path class="a" style="stroke-width:2.6" d="M1182 221 H1196" marker-end="url(#ar)"/>
-<rect x="1198" y="192" width="150" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="1273.0" y="217" text-anchor="middle" style="font-size:18px;font-weight:700;fill:#fff">self-attention</text><text x="1273.0" y="238" text-anchor="middle" style="font-size:15.5px;fill:#fff">object ↔ object</text>
+<rect x="1198" y="192" width="150" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="1273.0" y="217" text-anchor="middle" style="font-size:18px;font-weight:700;fill:#fff">self-attention</text><text x="1273.0" y="238" text-anchor="middle" style="font-size:15.5px;fill:#fff">path ↔ path</text>
 <path class="a" style="stroke-width:2.6" d="M1348 221 H1362" marker-end="url(#ar)"/>
 <rect x="1364" y="192" width="150" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="1439.0" y="217" text-anchor="middle" style="font-size:18px;font-weight:700;fill:#fff">cross-attention</text><text x="1439.0" y="238" text-anchor="middle" style="font-size:15.5px;fill:#fff">object → patches</text>
 <path class="a" style="stroke-width:2.6" d="M1514 221 H1526" marker-end="url(#ar)"/>
 <rect x="1528" y="192" width="48" height="58" rx="8" fill="#fff" stroke="#101418"/>
 <text x="1552.0" y="227.0" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">MLP</text>
-<text x="1302" y="284" text-anchor="middle" class="ht" style="font-size:15.5px">shape cells look at all 24 frames; a path token looks at its own frame</text>
+<text x="1302" y="284" text-anchor="middle" class="ht" style="font-size:15px">each layer guesses the place again; each cell looks where it falls in each frame</text>
 <path class="a" style="stroke-width:2.6" d="M1085 305 V338" marker-end="url(#ar)"/>
 <path class="a" style="stroke-width:2.6" d="M1085 305 V338" marker-end="url(#ar)"/>
 <rect x="1035" y="340" width="100" height="56" rx="8" fill="#fff" stroke="#101418"/>
@@ -403,8 +404,8 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <path class="a" style="stroke-width:2.6" d="M1025 446 H1033" marker-end="url(#ar)"/>
 <rect x="1035" y="418" width="100" height="56" rx="8" fill="#fff" stroke="#101418"/>
 <text x="1085.0" y="452.0" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">MLP</text>
-<text x="1150" y="444" class="ht" style="font-size:18px;font-weight:700">path tokens → place and turn in each frame</text>
-<text x="1150" y="466" class="ht" style="font-size:16.5px">also its size, and whether it is a real object or empty</text>
+<text x="1150" y="444" class="ht" style="font-size:18px;font-weight:700">path tokens → place, turn, size, real or empty</text>
+<text x="1150" y="466" class="ht" style="font-size:16px">place and turn: each frame. turn: from how it first looked</text>
 <path class="a" style="stroke-width:2.6" d="M1600 290 H1658" marker-end="url(#ar)"/>
 <g transform="translate(1660 180)"><rect width="330" height="220" rx="12" fill="light-dark(#eef3f7,#1c252d)" stroke="currentColor" stroke-width="2"/><path d="M20 195 L85 120 H310 L320 195 Z" fill="#7fa35a"/><rect x="215" y="85" width="62" height="70" fill="#5b8fd6"/><path d="M215 85 L233 70 H295 L277 85 Z M277 85 L295 70 V138 L277 155 Z" fill="#3f6fb3"/><circle cx="110" cy="140" r="27" fill="#e0954a"/><path d="M40 60 Q85 40 108 105" fill="none" stroke="currentColor" stroke-width="2.4" stroke-dasharray="3 7" stroke-linecap="round"/></g>
 <text x="1825" y="130" text-anchor="middle" style="font-size:28px;font-weight:700">OUT: the objects</text>
@@ -420,12 +421,13 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="1825" y="655" text-anchor="middle" style="font-size:22px;font-weight:700">measure depth</text>
 <text x="1825" y="684" text-anchor="middle" class="s" style="font-size:18px">at each pixel, how far is</text>
 <text x="1825" y="708" text-anchor="middle" class="s" style="font-size:18px">the first thing you would hit</text>
-<text x="1825" y="732" text-anchor="middle" class="s" style="font-size:16px">(no learning, only geometry)</text>
+<text x="1825" y="732" text-anchor="middle" class="s" style="font-size:16px">(given the true focal length)</text>
 <path class="a" style="stroke-width:2.6" d="M1825 402 V618" marker-end="url(#ar)"/>
 <rect class="b" x="980" y="620" width="620" height="130" rx="14"/>
 <text x="1290" y="655" text-anchor="middle" style="font-size:22px;font-weight:700">compare with the truth</text>
 <text x="1290" y="684" text-anchor="middle" class="s" style="font-size:18px">the measured depth with the true depth</text>
 <text x="1290" y="708" text-anchor="middle" class="s" style="font-size:18px">each object with its true one: shape, size, path</text>
+<text x="1290" y="732" text-anchor="middle" class="s" style="font-size:16px">(its true one: the nearest in place)</text>
 <path class="a" style="stroke-width:2.6" d="M1658 685 H1602" marker-end="url(#ar)"/>
 <path class="a" style="stroke-width:2.6" d="M1290 512 V618" marker-end="url(#ar)"/>
 <path style="stroke:#e6194b;stroke-width:3;fill:none" d="M980 700 H490 V530"/><path fill="#e6194b" d="M490 512 l-9 20 h18 z"/>
