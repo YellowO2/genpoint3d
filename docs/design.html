@@ -386,58 +386,88 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="1135" y="382" text-anchor="middle" class="s" style="font-size:16px">from each half</text>
 <path class="a" style="stroke-width:2.6" d="M1030 190 H1135 V213" marker-end="url(#ar)"/>
 <path class="a" style="stroke-width:2.6" d="M1030 440 H1135 V417" marker-end="url(#ar)"/>
-<path d="M1205 300 H1232 M1232 116 V440" fill="none" stroke="currentColor" stroke-width="2.6"/>
-<path class="a" style="stroke-width:2.6" d="M1232 440 H1258" marker-end="url(#ar)"/>
-<rect class="h" x="1260" y="85" width="380" height="62" rx="14"/>
-<text x="1450" y="111" text-anchor="middle" class="ht" style="font-size:19px;font-weight:700">camera head</text>
-<text x="1450" y="134" text-anchor="middle" class="ht" style="font-size:16px">2 attention blocks, MLP: where the camera is</text>
-<path class="a" style="stroke-width:2.6" d="M1232 116 H1258" marker-end="url(#ar)"/>
-<path d="M1640 116 H1670" fill="none" stroke="currentColor" stroke-width="2.6"/>
-<rect class="h" x="1260" y="159" width="380" height="62" rx="14"/>
-<text x="1450" y="185" text-anchor="middle" class="ht" style="font-size:19px;font-weight:700">depth head</text>
-<text x="1450" y="208" text-anchor="middle" class="ht" style="font-size:16px">CNN: layer 1, the front</text>
-<path class="a" style="stroke-width:2.6" d="M1232 190 H1258" marker-end="url(#ar)"/>
-<path d="M1640 190 H1670" fill="none" stroke="currentColor" stroke-width="2.6"/>
-<rect class="h" x="1260" y="233" width="380" height="62" rx="14"/>
-<text x="1450" y="259" text-anchor="middle" class="ht" style="font-size:19px;font-weight:700">layers head</text>
-<text x="1450" y="282" text-anchor="middle" class="ht" style="font-size:16px">CNN: layers 2 to 5, what is behind</text>
-<path class="a" style="stroke-width:2.6" d="M1232 264 H1258" marker-end="url(#ar)"/>
-<path d="M1640 264 H1670" fill="none" stroke="currentColor" stroke-width="2.6"/>
-<rect class="h" x="1260" y="312" width="380" height="238" rx="14"/>
-<text x="1450" y="338" text-anchor="middle" class="ht" style="font-size:19px;font-weight:700">objects head</text>
-<rect x="1272" y="350" width="356" height="32" rx="8" fill="#fff" stroke="#101418"/>
-<text x="1450" y="372" text-anchor="middle" class="ht" style="font-size:16.5px;font-weight:700">start: 20 blank objects</text>
-<path class="a" style="stroke-width:2.6" d="M1450 382 V400" marker-end="url(#ar)"/>
-<rect x="1272" y="402" width="356" height="92" rx="10" fill="none" stroke="#101418" stroke-width="1.6"/>
-<rect x="1280" y="410" width="100" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="1330.0" y="435" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">attention</text><text x="1330.0" y="456" text-anchor="middle" style="font-size:16px;fill:#fff">with others</text>
-<path class="a" style="stroke-width:2.6" d="M1380 439 H1392" marker-end="url(#ar)"/>
-<rect x="1394" y="410" width="150" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="1469.0" y="435" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">cross-attention</text><text x="1469.0" y="456" text-anchor="middle" style="font-size:16px;fill:#fff">all frames’ notes</text>
-<path class="a" style="stroke-width:2.6" d="M1544 439 H1556" marker-end="url(#ar)"/>
-<rect x="1558" y="410" width="62" height="58" rx="8" fill="#fff" stroke="#101418"/>
-<text x="1589.0" y="445.0" text-anchor="middle" class="ht" style="font-size:17px;font-weight:700">MLP</text>
-<text x="1450" y="487" text-anchor="middle" class="ht" style="font-size:16px;font-weight:700">4 layers</text>
-<text x="1450" y="518" text-anchor="middle" class="ht" style="font-size:16px;font-weight:700">each object: its outline and path</text>
-<text x="1450" y="540" text-anchor="middle" class="ht" style="font-size:16px">in each frame; real or empty</text>
-<path d="M1640 430 H1670" fill="none" stroke="currentColor" stroke-width="2.6"/>
-<path class="a" style="stroke-width:2.6" d="M1670 114 V638" marker-end="url(#ar)"/>
-<path class="a" style="stroke-width:2.6" d="M1670 290 H1698" marker-end="url(#ar)"/>
-<rect class="b" x="1700" y="175" width="170" height="240" rx="14"/>
-<text x="1785" y="204" text-anchor="middle" style="font-size:20px;font-weight:700">join them</text>
-<text x="1785" y="226" text-anchor="middle" class="s" style="font-size:15.5px">a fixed rule</text>
-<text x="1785" y="256" text-anchor="middle" class="s" style="font-size:15.5px">outline: which</text>
-<text x="1785" y="279" text-anchor="middle" class="s" style="font-size:15.5px">pixels are its own;</text>
-<text x="1785" y="302" text-anchor="middle" class="s" style="font-size:15.5px">take all their</text>
-<text x="1785" y="325" text-anchor="middle" class="s" style="font-size:15.5px">layers; put all</text>
-<text x="1785" y="348" text-anchor="middle" class="s" style="font-size:15.5px">frames together</text>
-<text x="1785" y="371" text-anchor="middle" class="s" style="font-size:15.5px">along its path</text>
-<path class="a" style="stroke-width:2.6" d="M1870 290 H1913" marker-end="url(#ar)"/>
-<g transform="translate(1915 180)"><rect width="330" height="220" rx="12" fill="light-dark(#eef3f7,#1c252d)" stroke="currentColor" stroke-width="2"/><path d="M20 195 L85 120 H310 L320 195 Z" fill="#7fa35a"/><rect x="215" y="85" width="62" height="70" fill="#5b8fd6"/><path d="M215 85 L233 70 H295 L277 85 Z M277 85 L295 70 V138 L277 155 Z" fill="#3f6fb3"/><circle cx="110" cy="140" r="27" fill="#e0954a"/><path d="M40 60 Q85 40 108 105" fill="none" stroke="currentColor" stroke-width="2.4" stroke-dasharray="3 7" stroke-linecap="round"/></g>
-<text x="2080" y="130" text-anchor="middle" style="font-size:28px;font-weight:700">OUT: the objects</text>
-<text x="2080" y="158" text-anchor="middle" class="s" style="font-size:19px">whole 3D shapes and their paths</text>
-<rect class="b" x="2325" y="240" width="160" height="100" rx="14" stroke-dasharray="6 4"/>
-<path class="a d" style="stroke-width:2.6" d="M2245 290 H2323" marker-end="url(#ar)"/>
-<text x="2405" y="283" text-anchor="middle" style="font-size:22px;font-weight:700">physics</text>
-<text x="2405" y="310" text-anchor="middle" class="s" style="font-size:17px">hidden, future</text>
+<path d="M1205 300 H1232 M1232 112 V425" fill="none" stroke="currentColor" stroke-width="2.6"/>
+<path class="a" style="stroke-width:2.6" d="M1232 112 H1258" marker-end="url(#ar)"/>
+<rect class="h" x="1260" y="84" width="320" height="56" rx="14"/>
+<text x="1420" y="108" text-anchor="middle" class="ht" style="font-size:19px;font-weight:700">camera head</text>
+<text x="1420" y="129" text-anchor="middle" class="ht" style="font-size:16px">2 attention blocks, then an MLP</text>
+<path class="a" style="stroke-width:2.6" d="M1580 112 H1608" marker-end="url(#ar)"/>
+<rect x="1610" y="84" width="250" height="56" rx="8" fill="#fff" stroke="#101418"/>
+<text x="1735" y="108" text-anchor="middle" class="ht" style="font-size:17px;font-weight:700">where the camera is</text>
+<text x="1735" y="129" text-anchor="middle" class="ht" style="font-size:15.5px">in each frame</text>
+<path d="M1860 112 H1885" fill="none" stroke="currentColor" stroke-width="2.6"/>
+<path class="a" style="stroke-width:2.6" d="M1232 178 H1258" marker-end="url(#ar)"/>
+<rect class="h" x="1260" y="150" width="320" height="56" rx="14"/>
+<text x="1420" y="174" text-anchor="middle" class="ht" style="font-size:19px;font-weight:700">depth head</text>
+<text x="1420" y="195" text-anchor="middle" class="ht" style="font-size:16px">CNN</text>
+<path class="a" style="stroke-width:2.6" d="M1580 178 H1608" marker-end="url(#ar)"/>
+<rect x="1610" y="150" width="250" height="56" rx="8" fill="#fff" stroke="#101418"/>
+<text x="1735" y="174" text-anchor="middle" class="ht" style="font-size:17px;font-weight:700">layer 1: the front surface</text>
+<text x="1735" y="195" text-anchor="middle" class="ht" style="font-size:15.5px">of every pixel</text>
+<path d="M1860 178 H1885" fill="none" stroke="currentColor" stroke-width="2.6"/>
+<path class="a" style="stroke-width:2.6" d="M1232 244 H1258" marker-end="url(#ar)"/>
+<rect class="h" x="1260" y="216" width="320" height="56" rx="14"/>
+<text x="1420" y="240" text-anchor="middle" class="ht" style="font-size:19px;font-weight:700">layers head</text>
+<text x="1420" y="261" text-anchor="middle" class="ht" style="font-size:16px">CNN</text>
+<path class="a" style="stroke-width:2.6" d="M1580 244 H1608" marker-end="url(#ar)"/>
+<rect x="1610" y="216" width="250" height="56" rx="8" fill="#fff" stroke="#101418"/>
+<text x="1735" y="240" text-anchor="middle" class="ht" style="font-size:17px;font-weight:700">layers 2 to 5: behind it</text>
+<text x="1735" y="261" text-anchor="middle" class="ht" style="font-size:15.5px">of every pixel; is each one there</text>
+<path d="M1860 244 H1885" fill="none" stroke="currentColor" stroke-width="2.6"/>
+<rect class="h" x="1260" y="284" width="608" height="270" rx="14"/>
+<text x="1420" y="310" text-anchor="middle" class="ht" style="font-size:19px;font-weight:700">objects head</text>
+<text x="1735" y="310" text-anchor="middle" class="ht" style="font-size:16px;font-weight:700">3 small heads, one answer each</text>
+<rect x="1272" y="322" width="296" height="32" rx="8" fill="#fff" stroke="#101418"/>
+<text x="1420" y="344" text-anchor="middle" class="ht" style="font-size:16.5px;font-weight:700">start: 20 blank objects</text>
+<path class="a" style="stroke-width:2.6" d="M1420 354 V376" marker-end="url(#ar)"/>
+<rect x="1268" y="378" width="304" height="96" rx="10" fill="none" stroke="#101418" stroke-width="1.6"/>
+<path class="a" style="stroke-width:2.6" d="M1232 425 H1266" marker-end="url(#ar)"/>
+<rect x="1276" y="388" width="92" height="56" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="1322.0" y="413" text-anchor="middle" style="font-size:15px;font-weight:700;fill:#fff">attention</text><text x="1322.0" y="434" text-anchor="middle" style="font-size:15px;fill:#fff">with others</text>
+<path class="a" style="stroke-width:2.6" d="M1368 416 H1379" marker-end="url(#ar)"/>
+<rect x="1381" y="388" width="130" height="56" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="1446.0" y="413" text-anchor="middle" style="font-size:15px;font-weight:700;fill:#fff">cross-attention</text><text x="1446.0" y="434" text-anchor="middle" style="font-size:15px;fill:#fff">all frames’ notes</text>
+<path class="a" style="stroke-width:2.6" d="M1511 416 H1522" marker-end="url(#ar)"/>
+<rect x="1524" y="388" width="42" height="56" rx="8" fill="#fff" stroke="#101418"/>
+<text x="1545" y="421" text-anchor="middle" class="ht" style="font-size:15px;font-weight:700">MLP</text>
+<text x="1420" y="464" text-anchor="middle" class="ht" style="font-size:16px;font-weight:700">4 layers</text>
+<text x="1420" y="503" text-anchor="middle" class="ht" style="font-size:16px">one summary for each object,</text>
+<text x="1420" y="525" text-anchor="middle" class="ht" style="font-size:16px">shared by the 3 small heads</text>
+<path d="M1572 425 H1590 M1590 357 V514" fill="none" stroke="currentColor" stroke-width="2.6"/>
+<path class="a" style="stroke-width:2.6" d="M1590 357 H1608" marker-end="url(#ar)"/>
+<rect x="1610" y="322" width="250" height="70" rx="8" fill="#fff" stroke="#101418"/>
+<text x="1735" y="351" text-anchor="middle" class="ht" style="font-size:15px;font-weight:700">outline: which pixels are its own</text>
+<text x="1735" y="373" text-anchor="middle" class="ht" style="font-size:13.5px">in each frame; matched with the notes</text>
+<path d="M1860 357 H1885" fill="none" stroke="currentColor" stroke-width="2.6"/>
+<path class="a" style="stroke-width:2.6" d="M1590 435 H1608" marker-end="url(#ar)"/>
+<rect x="1610" y="400" width="250" height="70" rx="8" fill="#fff" stroke="#101418"/>
+<text x="1735" y="429" text-anchor="middle" class="ht" style="font-size:15px;font-weight:700">path: how it moves and turns</text>
+<text x="1735" y="451" text-anchor="middle" class="ht" style="font-size:13.5px">in each frame; MLP, reads its own notes</text>
+<path d="M1860 435 H1885" fill="none" stroke="currentColor" stroke-width="2.6"/>
+<path class="a" style="stroke-width:2.6" d="M1590 513 H1608" marker-end="url(#ar)"/>
+<rect x="1610" y="478" width="250" height="64" rx="8" fill="#fff" stroke="#101418"/>
+<text x="1735" y="507" text-anchor="middle" class="ht" style="font-size:15px;font-weight:700">real or empty slot</text>
+<text x="1735" y="529" text-anchor="middle" class="ht" style="font-size:13.5px">one linear layer</text>
+<path d="M1860 513 H1885" fill="none" stroke="currentColor" stroke-width="2.6"/>
+<path class="a" style="stroke-width:2.6" d="M1885 110 V638" marker-end="url(#ar)"/>
+<path class="a" style="stroke-width:2.6" d="M1885 290 H1908" marker-end="url(#ar)"/>
+<rect class="b" x="1910" y="150" width="170" height="280" rx="14"/>
+<text x="1995" y="180" text-anchor="middle" class="" style="font-size:20px;font-weight:700">join them</text>
+<text x="1995" y="204" text-anchor="middle" class="s" style="font-size:15.5px">a fixed rule</text>
+<text x="1995" y="252" text-anchor="middle" class="s" style="font-size:15.5px">drop empty slots;</text>
+<text x="1995" y="276" text-anchor="middle" class="s" style="font-size:15.5px">outline: which</text>
+<text x="1995" y="300" text-anchor="middle" class="s" style="font-size:15.5px">pixels are its own;</text>
+<text x="1995" y="324" text-anchor="middle" class="s" style="font-size:15.5px">solid from layer 1</text>
+<text x="1995" y="348" text-anchor="middle" class="s" style="font-size:15.5px">to 2, and 3 to 4;</text>
+<text x="1995" y="372" text-anchor="middle" class="s" style="font-size:15.5px">put all frames</text>
+<text x="1995" y="396" text-anchor="middle" class="s" style="font-size:15.5px">together on its path</text>
+<path class="a" style="stroke-width:2.6" d="M2080 290 H2113" marker-end="url(#ar)"/>
+<g transform="translate(2115 209) scale(0.74)"><rect width="330" height="220" rx="12" fill="light-dark(#eef3f7,#1c252d)" stroke="currentColor" stroke-width="2"/><path d="M20 195 L85 120 H310 L320 195 Z" fill="#7fa35a"/><rect x="215" y="85" width="62" height="70" fill="#5b8fd6"/><path d="M215 85 L233 70 H295 L277 85 Z M277 85 L295 70 V138 L277 155 Z" fill="#3f6fb3"/><circle cx="110" cy="140" r="27" fill="#e0954a"/><path d="M40 60 Q85 40 108 105" fill="none" stroke="currentColor" stroke-width="2.4" stroke-dasharray="3 7" stroke-linecap="round"/></g>
+<text x="2237" y="150" text-anchor="middle" class="" style="font-size:26px;font-weight:700">OUT: the objects</text>
+<text x="2237" y="178" text-anchor="middle" class="s" style="font-size:18px">whole 3D shapes and paths</text>
+<path class="a d" style="stroke-width:2.6" d="M2359 290 H2393" marker-end="url(#ar)"/>
+<rect class="b" x="2395" y="240" width="104" height="100" rx="14" stroke-dasharray="6 4"/>
+<text x="2447" y="276" text-anchor="middle" class="" style="font-size:20px;font-weight:700">physics</text>
+<text x="2447" y="300" text-anchor="middle" class="s" style="font-size:16px">hidden,</text>
+<text x="2447" y="320" text-anchor="middle" class="s" style="font-size:16px">future</text>
 <path d="M20 598 H2495" stroke="var(--line)" stroke-width="1.2"/>
 <text x="24" y="630" style="font-size:24px;font-weight:700">only while training</text>
 <text x="24" y="657" class="s" style="font-size:18px">this is how it is corrected</text>
@@ -447,15 +477,15 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 
 
 
-<rect class="b" x="1000" y="640" width="870" height="130" rx="14"/>
-<text x="1435" y="675" text-anchor="middle" style="font-size:22px;font-weight:700">compare with the truth</text>
-<text x="1435" y="704" text-anchor="middle" class="s" style="font-size:18px">each head with its own truth:</text>
-<text x="1435" y="728" text-anchor="middle" class="s" style="font-size:18px">camera, all 5 layers, outline, path</text>
-<text x="1435" y="752" text-anchor="middle" class="s" style="font-size:16px">(nothing makes the answers agree with each other)</text>
+<rect class="b" x="1000" y="640" width="920" height="130" rx="14"/>
+<text x="1460" y="675" text-anchor="middle" style="font-size:22px;font-weight:700">compare with the truth</text>
+<text x="1460" y="704" text-anchor="middle" class="s" style="font-size:18px">every white answer with its own truth:</text>
+<text x="1460" y="728" text-anchor="middle" class="s" style="font-size:18px">camera, all 5 layers, outline, path, real or empty</text>
+<text x="1460" y="752" text-anchor="middle" class="s" style="font-size:16px">(nothing makes the answers agree with each other)</text>
 
 
 <path style="stroke:#e6194b;stroke-width:3;fill:none" d="M1000 705 H890 V548"/><path fill="#e6194b" d="M890 529 l-9 20 h18 z"/>
-<path style="stroke:#e6194b;stroke-width:3;fill:none" d="M1350 640 V570"/><path fill="#e6194b" d="M1350 551 l-9 20 h18 z"/>
+<path style="stroke:#e6194b;stroke-width:3;fill:none" d="M1350 640 V575"/><path fill="#e6194b" d="M1350 556 l-9 20 h18 z"/>
 <text x="870" y="680" text-anchor="end" style="font-size:19px;font-weight:700;fill:#e6194b">red: the error corrects</text><text x="870" y="706" text-anchor="end" style="font-size:19px;font-weight:700;fill:#e6194b">only the yellow parts</text>
 </g></g>
 <g transform="translate(20 1870)"><g transform="scale(0.9)">
