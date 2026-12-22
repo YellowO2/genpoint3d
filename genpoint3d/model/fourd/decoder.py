@@ -76,8 +76,8 @@ class Decoder(Pi4Ends):
         self.starts = nn.Parameter(torch.rand(QUERIES, 2) * 1.6 - 0.8)
         self.rounds = nn.ModuleList(Round() for _ in range(ROUNDS))
         self.told_place, self.told_size = nn.Linear(9, WIDTH), nn.Linear(3, WIDTH)
-        self.place, self.size = [nn.ModuleList(says(2, numbers) for _ in range(ROUNDS)) for numbers in (9, 3)]
-        for last in (say[-1] for both in [*self.place, *self.size] for say in both):
+        self.place, self.size = nn.ModuleList(says(2, 9) for _ in range(ROUNDS)), says(ROUNDS, 3)
+        for last in (say[-1] for both in [*self.place, self.size] for say in both):
             nn.init.normal_(last.weight, std=0.01); nn.init.zeros_(last.bias)
         self.is_object, self.after = nn.Linear(WIDTH, 1), nn.LayerNorm(WIDTH)
         cells = cell_centres()
@@ -99,14 +99,10 @@ class Decoder(Pi4Ends):
             place, size = place.detach(), size.detach()
             told = torch.cat([objects[:, :CELLS], objects[:, CELLS:-1] + self.told_place(place), objects[:, -1:] + self.told_size(size)[:, None]], 1)
             objects = checkpoint(one, told, notes.flatten(0, 1), frames, self.seen_from(place), use_reentrant=False)
-            place, grown = place + self.said(say_place, objects[:, CELLS:-1]), self.said(say_size, objects[:, -1])
-            size = size + (grown if one is self.rounds[-1] else torch.cat([grown[:-1], torch.zeros_like(grown[-1:])]))
+            place = place + torch.cat([say_place[0](objects[:-1, CELLS:-1]), say_place[1](objects[-1:, CELLS:-1])])
+            size = size + F.pad(say_size(objects[:-1, -1]), (0, 0, 0, 1))
             said.append(placed(place[..., :6], place[..., 6:], size) | dict(is_object=self.is_object(objects[:-1, -1])[:, 0]))
         return dict(said=said, cells=self.after(objects[:, :CELLS]), is_object=said[-1]["is_object"])
-
-    @staticmethod
-    def said(says, tokens):
-        return torch.cat([says[0](tokens[:-1]), says[1](tokens[-1:])])
 
     def seen_from(self, place):
         middle, width = place[..., None, 6:8], (-TYPICAL_LOG_RATIO - place[..., None, 8:]).exp()

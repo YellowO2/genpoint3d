@@ -46,6 +46,9 @@ SHAKE_DEG_S, ROLL_DEG, SHAKE_SMOOTH_S, SHAKE_MOVE_CAP, TUM_GAP_S, TUM_RATE = (5.
 OBJECTS_BELOW_CENTRE = (0.1, 0.25)
 AWAY_TURN, AWAY_LIFT, AWAY_START_S, TURN_S, HOLD_S, BACK_SHORT = (40.0, 65.0), (5.0, 20.0), (0.0, 0.3), (0.9, 1.4), (0.1, 0.4), (0.8, 1.0)
 GLANCE_START_S, GLANCE_TURN_S, GLANCE_HOLD_S, GLANCE_TURN, GLANCE_LIFT = (1.7, 2.1), (0.55, 0.75), (0.2, 0.4), (30.0, 50.0), (3.0, 10.0)
+BRISK_SHARE, BRISK_SPEED, BRISK_S, BRISK_START_S, BRISK_REACH = 0.6, (0.35, 0.6), (2.0, 3.0), (-0.8, -0.3), (0.6, 2.8)
+EARLY_SHARE, EARLY_TURN, EARLY_TURN_S, EARLY_HOLD_S, EARLY_END_S = 0.35, (30.0, 55.0), (0.6, 0.75), (0.0, 0.15), 1.6
+FAR_SHARE, FAR_TURN, FAR_START_S, FASTEST_TURN = 0.2, (60.0, 95.0), (0.0, 0.2), 140.0
 WALL_REACH, SIDE_TURN, WALK_IN_S = (0.85, 1.15), (25.0, 45.0), (1.3, 2.0)
 HIT_EARLIEST_S, HIT_LATEST_S = 0.15, 1.5
 SECOND_EVENT_S, QUIET_SPEED, LEAVE_VIEW_S, CONTACT_SPEED = (1.8, 2.8), 0.1, 0.3, 0.02
@@ -409,13 +412,17 @@ def walked_share(rng, record):
     if rng.random() < STANDING_SHARE:
         record.update(walk="standing")
         return np.zeros(PLAY), 0.0
-    speed, start, span = float(rng.uniform(*WALK_SPEED)), float(rng.uniform(*WALK_START_S)), float(rng.uniform(*WALK_S))
+    speeds, starts, spans = (BRISK_SPEED, BRISK_START_S, BRISK_S) if record["brisk"] else (WALK_SPEED, WALK_START_S, WALK_S)
+    speed, start, span = float(rng.uniform(*speeds)), float(rng.uniform(*starts)), float(rng.uniform(*spans))
     record.update(walk_speed_m_s=speed, walk_start_s=start, walk_s=span)
     return min_jerk((seconds(f) - start) / span), speed * span
 
 
 def arc_path(rng, azimuth, reach, height, share, length, record):
     direction, drift = int(rng.choice([-1, 1])), float(rng.uniform(-0.15, 0.15))
+    if record["brisk"]:
+        drift = float(np.clip(rng.uniform(*BRISK_REACH) - reach, -length, length))
+        length = np.sqrt(length ** 2 - drift ** 2)
     record.update(walk_direction=direction, reach_drift_m=drift)
     a = azimuth + direction * length / reach * share
     r = reach + drift * share
@@ -444,6 +451,7 @@ def walking_camera(rng, stage, record):
     azimuth = stand_spot(rng, stage, reach, height)
     if azimuth is None:
         return None
+    record.update(brisk=bool(rng.random() < BRISK_SHARE))
     share, length = walked_share(rng, record)
     eye = arc_path(rng, azimuth, reach, height, share, length, record)
     if stage.free_at(eye[:, :2]).min() <= STAND_CLEAR:
@@ -452,15 +460,15 @@ def walking_camera(rng, stage, record):
     return eye
 
 
-def look_away(rng, record, start_s, turn_s, hold_s, yaw_deg, lift_deg):
-    a = float(rng.uniform(*start_s))
-    b = a + float(rng.uniform(*turn_s))
-    c = b + float(rng.uniform(*hold_s))
-    e = c + float(rng.uniform(*turn_s))
+def look_away(rng, record, start_s, turn_s, hold_s, yaw_deg, lift_deg, end_s=None):
+    yaw, lift = float(rng.choice([-1, 1]) * rng.uniform(*yaw_deg)), float(rng.uniform(*lift_deg))
+    slowest = 1.875 * abs(yaw) / FASTEST_TURN
+    out_s, hold, back_s = max(slowest, float(rng.uniform(*turn_s))), float(rng.uniform(*hold_s)), max(slowest, float(rng.uniform(*turn_s)))
+    a = float(rng.uniform(*start_s)) if end_s is None else float(rng.uniform(0, max(0, end_s - out_s - hold - back_s)))
+    b, c, e = a + out_s, a + out_s + hold, a + out_s + hold + back_s
     t = seconds(np.arange(PLAY))
     back = float(rng.uniform(*BACK_SHORT))
     away = min_jerk((t - a) / (b - a)) - back * min_jerk((t - c) / (e - c))
-    yaw, lift = float(rng.choice([-1, 1]) * rng.uniform(*yaw_deg)), float(rng.uniform(*lift_deg))
     record.update(look_away=dict(out_start_s=a, out_end_s=b, back_start_s=c, back_end_s=e, yaw_deg=yaw, lift_deg=lift, back_share=back))
     return np.radians(yaw) * away, np.radians(lift) * away
 
@@ -469,7 +477,14 @@ def movi_camera(rng, stage, record):
     eye = walking_camera(rng, stage, record)
     if eye is None:
         return None
-    yaw, lift = look_away(rng, record, GLANCE_START_S, GLANCE_TURN_S, GLANCE_HOLD_S, GLANCE_TURN, GLANCE_LIFT)
+    look = str(rng.choice(["early", "far", "late"], p=[EARLY_SHARE, FAR_SHARE, 1 - EARLY_SHARE - FAR_SHARE]))
+    record.update(look=look)
+    if look == "early":
+        yaw, lift = look_away(rng, record, None, EARLY_TURN_S, EARLY_HOLD_S, EARLY_TURN, GLANCE_LIFT, EARLY_END_S)
+    elif look == "far":
+        yaw, lift = look_away(rng, record, FAR_START_S, TURN_S, HOLD_S, FAR_TURN, GLANCE_LIFT)
+    else:
+        yaw, lift = look_away(rng, record, GLANCE_START_S, GLANCE_TURN_S, GLANCE_HOLD_S, GLANCE_TURN, GLANCE_LIFT)
     return handheld(rng, stage, eye, gaze_points(rng, np.zeros(3), 0.15, record), yaw, lift)
 
 
