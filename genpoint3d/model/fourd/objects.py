@@ -99,7 +99,7 @@ class LastPasses(nn.Module):
 
 
 class Pi4Ends(nn.Module):
-    outline_alone = False
+    outline_alone = hinted = False
 
     def __init__(self):
         super().__init__()
@@ -364,7 +364,7 @@ def train(args, model, clips_of, errors, names, marks, brain):
     started = time.time()
     for batch, (tokens, truths) in enumerate(clips, done + 1):
         torch.manual_seed(batch)
-        made = model(*[t.cuda(non_blocking=True) for t in tokens])
+        made = model(*[t.cuda(non_blocking=True) for t in tokens], *[truths] * model.hinted)
         losses = [errors(model, truth, one) for one, truth in zip(made, truths)]
         assert set(losses[0]) <= set(sum(PARTS.values(), [])), "a loss that belongs to no part"
         (sum(one[k] for one in losses for k in one if k in taught) / len(truths) / args.batches_a_step).backward()
