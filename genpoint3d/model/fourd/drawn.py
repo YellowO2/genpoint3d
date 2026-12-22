@@ -12,6 +12,7 @@ from genpoint3d.model.fourd.data import COLOURED, MOVI
 
 SHAPES = MOVI.parent / "gso_shapes64"
 CELLS = 64
+COARSE = 8
 SEEN_CELLS = 8
 HIDDEN = 0.1
 HALF = 0.55
@@ -40,36 +41,57 @@ def cell_centres():
 
 
 class Shape(nn.Module):
-    def __init__(self, code, start):
+    def __init__(self, start):
         super().__init__()
-        self.start = nn.Linear(code, 256 * 4 ** 3)
-        widths = [256, 256, 128, 64, 16]
+        widths = [256, 128, 64, 16]
         self.grow = nn.ModuleList(nn.Sequential(nn.ConvTranspose3d(a, b, 4, 2, 1), nn.GroupNorm(8, b), nn.GELU(), nn.Conv3d(b, b, 3, padding=1), nn.GroupNorm(8, b), nn.GELU())
                                   for a, b in zip(widths, widths[1:]))
         self.last = nn.Conv3d(widths[-1], 1, 3, padding=1)
         nn.init.zeros_(self.last.weight); nn.init.zeros_(self.last.bias)
         self.register_buffer("first", start)
 
-    def forward(self, codes):
+    def forward(self, tokens):
         with torch.autocast("cuda", torch.bfloat16):
-            grown = self.start(codes).reshape(-1, 256, 4, 4, 4)
+            grown = tokens.transpose(1, 2).reshape(len(tokens), -1, COARSE, COARSE, COARSE)
             for step in self.grow:
                 grown = checkpoint(step, grown, use_reentrant=False)
         return self.last(grown.float())[:, 0] + self.first
 
 
+class ShapeTokens(nn.Module):
+    def __init__(self, width, layers=3, heads=8):
+        super().__init__()
+        self.before, self.after = nn.LayerNorm(width), nn.LayerNorm(width)
+        self.place = nn.Parameter(torch.randn(COARSE ** 3, width))
+        self.layers = nn.ModuleList(nn.TransformerDecoderLayer(width, heads, 4 * width, dropout=0.0, activation="gelu", batch_first=True, norm_first=True) for _ in range(layers))
+
+    def forward(self, codes, memory):
+        tokens = self.before(codes)[:, None] + self.place
+        for layer in self.layers:
+            tokens = checkpoint(self.looked, layer, tokens, memory, use_reentrant=False)
+        return self.after(tokens.float())
+
+    @staticmethod
+    def looked(layer, tokens, memory):
+        with torch.autocast("cuda", torch.bfloat16):
+            tokens = tokens + layer._sa_block(layer.norm1(tokens), None, None)
+            tokens = tokens + layer._mha_block(layer.norm2(tokens.flatten(0, 1)[None]), memory[None], None, None).reshape_as(tokens)
+            return tokens + layer._ff_block(layer.norm3(tokens))
+
+
 class Said(nn.Module):
     def __init__(self, width):
         super().__init__()
+        self.tokens = ShapeTokens(width)
         self.pose, self.still_pose = [nn.Sequential(nn.LayerNorm(width), nn.Linear(width, width), nn.GELU(), nn.Linear(width, 11)) for _ in range(2)]
         where = cell_centres()
-        self.shape, self.still_shape = Shape(width, where.norm(dim=-1) - 0.3), Shape(width, -where[..., 1])
+        self.shape, self.still_shape = Shape(where.norm(dim=-1) - 0.3), Shape(-where[..., 1])
         for pose, start in (self.pose, [0.0, 0, 0]), (self.still_pose, [0, 0.4, 0]):
             nn.init.normal_(pose[-1].weight, std=0.01)
             with torch.no_grad():
                 pose[-1].bias.copy_(torch.tensor([1.0, 0, 0, 0, 1, 0, 0, 0, *start]))
 
-    def forward(self, objects, still):
+    def forward(self, objects, still, memory):
         slots, pose = torch.cat([objects, still[None]]), torch.cat([self.pose(objects), self.still_pose(still)[None]])
         trust = pose[..., 6].softmax(-1)
         codes, log_size = (trust[..., None] * slots).sum(1), (trust * pose[..., 7]).sum(-1)
@@ -77,7 +99,8 @@ class Said(nn.Module):
         distance = (log_size[:-1, None] + TYPICAL_LOG_RATIO + pose[:-1, :, 10]).exp()
         centres = torch.cat([0.5 * pose[:-1, :, 8:10], torch.ones_like(distance)[..., None]], -1) * distance[..., None]
         centres = torch.cat([centres, 0.1 * log_size[-1].exp() * pose[-1:, :, 8:11]])
-        fields = [self.shape(codes[:-1])] * (len(objects) > 0) + [self.still_shape(codes[-1:])]
+        tokens = self.tokens(codes, memory)
+        fields = [self.shape(tokens[:-1])] * (len(objects) > 0) + [self.still_shape(tokens[-1:])]
         return dict(fields=torch.cat(fields), log_size=log_size, turns=rotation_from_6d(pose[..., :6]), centres=centres)
 
 
@@ -170,7 +193,9 @@ def camera_loss(made, truth, unit):
 
 def shape_losses(made, truth, objects, unit):
     depth, labels = truth["depth"] / unit, truth["labels"]
-    weight = torch.where(labels > 0, (labels == 0).sum() / (labels > 0).sum().clamp_min(1), 1.0) * (depth > 0)
+    taught = ~truth["held_out"][objects]
+    untaught = torch.isin(labels, truth["bodies"][truth["held_out"]] + 1)
+    weight = ~untaught * torch.where(labels > 0, (labels == 0).sum() / (labels > 0).sum().clamp_min(1), 1.0) * (depth > 0)
     chosen = torch.multinomial(weight.flatten(), RAYS, replacement=True)
     which, row, column = chosen // labels[0].numel(), chosen % labels[0].numel() // labels.shape[-1], chosen % labels.shape[-1]
     depth, label, rays = depth[which, row, column], labels[which, row, column], truth["rays"][row, column]
@@ -195,10 +220,10 @@ def shape_losses(made, truth, objects, unit):
     each = lambda error: (error * counts).sum() / counts.sum()
     placed = made["centres"][:-1]
     return {"surface": averaged(at(depth).abs().clamp_max(1), mine),
-            "front": averaged(F.relu(-deepest_before(made, directions, which, depth) * behind).clamp_max(1), known.expand_as(mine)),
+            "front": averaged(F.relu(-deepest_before(made, directions, which, depth) * behind).clamp_max(1), known & torch.cat([taught, taught.new_ones(1)])[:, None]),
             "still": 5 * around.clamp_max(1).sum() / max(len(around), 1),
             "drawn": 3 * off.sum() / hit.sum().clamp_min(1),
-            "shape": 10 * (((made["fields"][:-1] - true).abs() * near).sum((1, 2, 3)) / near.sum((1, 2, 3))).mean(),
+            "shape": 10 * (((made["fields"][:-1] - true).abs() * near).sum((1, 2, 3)) / near.sum((1, 2, 3)) * taught).sum() / taught.sum().clamp_min(1),
             "object turn": each((made["turns"][:-1] - truth["turns"][objects]).square().sum((-1, -2))),
             "size": (made["log_size"][:-1] - (diameters / unit).log()).abs().mean(),
             "distance": 3 * each((placed[..., 2].log() - (far / unit).log()).abs()),
@@ -228,8 +253,11 @@ def depth_scores(maps, truth, frames):
 
 def shape_scores(made, truth, objects, unit):
     true, fields, seen = truth["shapes"][objects] < 0, made["fields"][:-1] < 0, truth["seen"][objects]
-    return {"shape IoU": ((fields & true).sum((1, 2, 3)) / (fields | true).sum((1, 2, 3)).clamp_min(1)).mean(),
+    both, new = (fields & true).sum((1, 2, 3)), truth["held_out"][objects]
+    alike, covered = both / (fields | true).sum((1, 2, 3)).clamp_min(1), both / true.sum((1, 2, 3)).clamp_min(1)
+    return {"shape IoU": alike[~new].mean(), "shape covered": covered[~new].mean(), "new scans IoU": alike[new].mean(), "new scans covered": covered[new].mean(),
             "object turn deg": degrees(made["turns"][:-1], truth["turns"][objects])[seen].mean(),
+            "object never turning deg": degrees(torch.eye(3, device=seen.device).expand_as(truth["turns"][objects]), truth["turns"][objects])[seen].mean(),
             "size %": 100 * (made["log_size"][:-1] - (truth["diameters"][objects] / unit).log()).abs().mean()}
 
 

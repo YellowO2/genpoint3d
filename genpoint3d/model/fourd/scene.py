@@ -2,6 +2,7 @@
 import argparse
 import pickle
 from concurrent.futures import ProcessPoolExecutor
+from itertools import product
 from multiprocessing import get_context
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from scipy.spatial import cKDTree
 from skimage.measure import marching_cubes
 
 from genpoint3d.evaluate.shape.score import score, surface
-from genpoint3d.model.fourd.data import COLOURED
+from genpoint3d.model.fourd.data import COLOURED, MOVI, held_out
 
 FITS = 40
 
@@ -32,7 +33,7 @@ def saved_scenes(args, model, clips_of, scene):
     for name in names:
         tokens, truth = stacked([clips_of([name])[0]])
         with torch.no_grad():
-            made = scene(model, model(*[t.cuda() for t in tokens])[-1][0], truth[0]["rays"].cuda())
+            made = scene(model, model(*[t.cuda() for t in tokens])[0], truth[0]["rays"].cuda())
         with open(args.scenes / f"{name}.pkl", "wb") as f:
             pickle.dump({k: v.cpu().numpy() if torch.is_tensor(v) else v for k, v in made.items()}, f)
         print(name, flush=True)
@@ -127,10 +128,11 @@ def main():
         for k in ["outline", "found", "move seen", "move hidden", "turn over 30", "never turning"]:
             print(f"  {k}: {average([row[k] for row in rows if k in row]):.3f}")
     shared = set.intersection(*[set(rows) for rows in shapes.values()])
-    print(f"unseen side, never-seen chamfer / covered / whole chamfer in object sizes, on the {len(shared)} objects every version has")
-    for (version, way), rows in shapes.items():
-        z = np.array([rows[k] for k in shared], float)
-        print(f"  {version} ({way}): as placed in the camera's frame {average(z[:, 0]):.3f} / {average(z[:, 1]):.2f} / {average(z[:, 2]):.3f}, after lining it up {average(z[:, 3]):.3f} / {average(z[:, 4]):.2f} / {average(z[:, 5]):.3f}; has a shape for {len(rows)}")
+    new = {key for key in shared if held_out(str(np.load(MOVI / f"{key[0]}.meshes.npz")["asset"][key[1]]))}
+    print("unseen side, never-seen chamfer / covered / whole chamfer in object sizes, on the objects every version has")
+    for ((version, way), rows), (kind, keys) in product(shapes.items(), {"known scans": shared - new, "new scans": new}.items()):
+        z = np.array([rows[k] for k in keys], float)
+        print(f"  {kind} ({len(keys)}), {version} ({way}): as placed in the camera's frame {average(z[:, 0]):.3f} / {average(z[:, 1]):.2f} / {average(z[:, 2]):.3f}, after lining it up {average(z[:, 3]):.3f} / {average(z[:, 4]):.2f} / {average(z[:, 5]):.3f}; has a shape for {len(rows)}")
 
 
 if __name__ == "__main__":

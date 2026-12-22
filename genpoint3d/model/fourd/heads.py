@@ -9,11 +9,10 @@ from torch.utils.checkpoint import checkpoint
 
 from genpoint3d.model.fourd.data import MOVI
 from genpoint3d.model.fourd.drawn import HIDDEN, degrees, depth_scores, rotation_from_6d
-from genpoint3d.model.fourd.objects import BRAIN, DRAWN_FRAMES, FRAMES, GRID, MARKS, MASK, QUERIES, SEEN_CELLS, TOKENS, WIDTH, Clips, GeometryEnd, LastPasses, from_sixteen, mask_costs, matched, moved, options, overlap, ready, sincos, train, turn_scores
+from genpoint3d.model.fourd.objects import BRAIN, DRAWN_FRAMES, FRAMES, GRID, MARKS, MASK, QUERIES, SEEN_CELLS, WIDTH, Clips, GeometryEnd, LastPasses, from_sixteen, mask_costs, matched, moved, options, overlap, ready, share, sincos, train, turn_scores
 from genpoint3d.model.fourd.scene import saved_scenes, surface_of
 from genpoint3d.model.fourd.pi4_layers import BEHIND, BLOCKS, CAMERA, LAYERS, SIZE, STEP, part
 
-KINDS = TOKENS[True]
 TRUE_OVER_PI4 = 6.3
 VOTES = 24
 PRETRAINED = (*BRAIN, "depth.", "camera.")
@@ -22,7 +21,8 @@ PRETRAINED = (*BRAIN, "depth.", "camera.")
 class ObjectsHead(nn.Module):
     def __init__(self, layers=4, heads=8):
         super().__init__()
-        self.read = nn.Linear(1024, WIDTH)
+        self.read, self.read_geometry = nn.Linear(1024, WIDTH), nn.Linear(1024, WIDTH, bias=False)
+        nn.init.zeros_(self.read_geometry.weight)
         self.frame = nn.Embedding(FRAMES, WIDTH)
         self.register_buffer("position", torch.cat([sincos(GRID, WIDTH // 2)[:, None].expand(GRID, GRID, -1), sincos(GRID, WIDTH // 2)[None].expand(GRID, GRID, -1)], -1).reshape(GRID * GRID, WIDTH))
         self.queries = nn.Embedding(QUERIES, WIDTH)
@@ -31,8 +31,9 @@ class ObjectsHead(nn.Module):
         self.is_object, self.mask_key = nn.Linear(WIDTH, 1), nn.Linear(WIDTH, WIDTH)
         self.move = nn.Sequential(nn.Linear(3 * WIDTH, WIDTH), nn.GELU(), nn.Linear(WIDTH, 9))
 
-    def forward(self, tokens):
-        memory = self.read(tokens) + self.position + self.frame.weight[:, None]
+    def forward(self, motion, geometry):
+        first, added = self.read(motion), self.read_geometry(geometry)
+        memory = first + added + self.position + self.frame.weight[:, None]
         with torch.autocast("cuda", torch.bfloat16):
             pixels = self.pixels(memory.reshape(FRAMES, GRID, GRID, WIDTH).permute(0, 3, 1, 2)).float()
             queries = self.decoder(self.queries.weight[None], memory.flatten(0, 1)[None])[0].float()
@@ -40,7 +41,7 @@ class ObjectsHead(nn.Module):
         small = F.adaptive_avg_pool2d(masks, GRID).sigmoid().flatten(2)
         looked = torch.einsum("qtn,tnc->qtc", small, memory) / small.sum(-1, keepdim=True).clamp_min(1e-3)
         move = self.move(torch.cat([queries[:, None].expand(-1, FRAMES, -1), looked, looked - looked[:, :1]], -1))
-        return dict(is_object=self.is_object(queries)[:, 0], masks=masks, rotations=rotation_from_6d(move[..., :6]), shifts=move[..., 6:])
+        return dict(geometry_share=share(added.detach(), first.detach()), is_object=self.is_object(queries)[:, 0], masks=masks, rotations=rotation_from_6d(move[..., :6]), shifts=move[..., 6:])
 
 
 class Heads(nn.Module):
@@ -48,6 +49,8 @@ class Heads(nn.Module):
         super().__init__()
         weights = load_file(hf_hub_download("yyfz233/Pi4", "model.safetensors"))
         self.geometry, self.last_passes, self.objects = GeometryEnd(weights), LastPasses(), ObjectsHead()
+        self.read_motion = nn.Linear(1024, 1024, bias=False)
+        nn.init.zeros_(self.read_motion.weight)
         self.camera = CAMERA.CameraHead()
         self.camera.load_state_dict(part(weights, "camera_head."))
         self.depth, self.layers = [BLOCKS.ConvPyramid((512, 256, 128, 64, 32), 3) for _ in range(2)]
@@ -57,36 +60,37 @@ class Heads(nn.Module):
         nn.init.zeros_(self.layers.output.weight); nn.init.zeros_(self.layers.output.bias)
 
     def forward(self, mid, late, rays):
-        return [[self.answers(m, l) for m, l in zip(mid, late)]]
+        return [self.answers(m, l) for m, l in zip(mid, late)]
 
     def answers(self, mid, late):
         positions = BLOCKS.patch_positions(FRAMES, GRID, GRID, mid.device)
         geometry = self.geometry(mid, positions)
         motion = self.last_passes(late[None], geometry[None, :, :5], geometry[None, :, 5:])[0]
-        return self.objects(motion) | dict(geometry=geometry, poses=self.camera(geometry, positions))
+        whole = torch.cat([geometry[:, :5], geometry[:, 5:] + (added := self.read_motion(motion))], 1)
+        return self.objects(motion, geometry[:, 5:]) | dict(whole=whole, motion_share=share(added.detach(), geometry[:, 5:].detach()), poses=self.camera(whole, positions))
 
     def surfaces(self, made, frames):
-        pyramid = BLOCKS.feature_pyramid(made["geometry"][frames, 5:], SIZE, SIZE, 5)
-        log_depth = checkpoint(lambda *p: self.depth(p)[0][:, 2], *pyramid, use_reentrant=False)
-        behind = checkpoint(lambda *p: self.layers(p)[0], *pyramid, use_reentrant=False).permute(0, 2, 3, 1)
+        by_frame = [BLOCKS.feature_pyramid(one[None, 5:], SIZE, SIZE, 5) for one in made["whole"][frames]]
+        log_depth, behind = [torch.cat([checkpoint(lambda *p, head=head: head(p)[0], *one, use_reentrant=False) for one in by_frame]) for head in (self.depth, self.layers)]
+        log_depth, behind = log_depth[:, 2], behind.permute(0, 2, 3, 1)
         return log_depth, 1 + STEP * behind[..., :BEHIND].clamp(max=5).exp().cumsum(-1), behind[..., BEHIND:]
 
 
 class HeadClips(Clips):
     def __init__(self, names, some):
-        self.names, self.kinds, self.some = names, KINDS, some
+        self.names, self.some = names, some
 
     def __getitem__(self, i):
         tokens, truth = super().__getitem__(i)
         name, layers = self.names[i], np.load(MOVI / f"{self.names[i]}.layers384.npz")
         some = torch.tensor(DRAWN_FRAMES) if self.some is None else torch.randperm(FRAMES)[:self.some].sort().values
         labels = np.load(MOVI / f"{name}.labels384.npy", mmap_mode="r")[some.numpy()]
-        return tokens, truth | dict(some=some, unit=torch.from_numpy(np.r_[np.nan, layers["sizes"]][labels]).float(), full_depth=torch.from_numpy(np.load(MOVI / f"{name}.depth384.npy", mmap_mode="r")[some.numpy()].copy()),
+        return tokens, truth | dict(some=some, full_labels=torch.from_numpy(labels.copy()), unit=torch.from_numpy(np.r_[np.nan, layers["sizes"]][labels]).float(), full_depth=torch.from_numpy(np.load(MOVI / f"{name}.depth384.npy", mmap_mode="r")[some.numpy()].copy()),
                                     crossings=torch.from_numpy(np.stack([layers[f"z{t}"] for t in some.tolist()])).float(), count=torch.from_numpy(np.stack([layers[f"count{t}"] for t in some.tolist()])).long())
 
 
-def back_errors(ratios, real, truth):
-    on = (truth["count"] >= 1) & truth["unit"].isfinite()
+def back_errors(ratios, real, truth, taught):
+    on = taught & (truth["count"] >= 1) & truth["unit"].isfinite()
     truly = torch.arange(1, LAYERS, device=on.device) < truth["count"][..., None]
     error = (truth["crossings"][..., :1] * ratios - truth["crossings"][..., 1:]).abs() / truth["unit"].nan_to_num(1)[..., None]
     behind, asked = truly & on[..., None], on[..., None].expand_as(truly)
@@ -106,10 +110,11 @@ def errors(model, truth, made):
     rows, columns = matched(made["is_object"], made["masks"], true_masks.float())
     wanted = torch.zeros_like(made["is_object"]); wanted[rows] = 1
     log_depth, ratios, real = model.surfaces(made, some)
+    taught = ~torch.isin(truth["full_labels"], truth["bodies"][truth["held_out"]] + 1)
     valid = truth["full_depth"] > 0
     off = log_depth[valid] - truth["full_depth"][valid].log()
     unit = (-off.median()).exp()
-    back, back_real, right = back_errors(ratios, real, truth)
+    back, back_real, right = back_errors(ratios, real, truth, taught)
     camera_turn, camera_move, camera_degrees = camera_errors(made["poses"], truth, unit)
     points, rotations = truth["points"][columns], truth["rotations"][columns]
     move = (moved(points / unit.detach(), made["rotations"][rows], made["shifts"][rows]) * unit.detach() - moved(points, rotations, truth["shifts"][columns])).norm(dim=-1).mean(2) / truth["size"][columns][:, None]
@@ -117,7 +122,7 @@ def errors(model, truth, made):
         found = torch.where(made["is_object"] > 0)[0]
         cells = true_masks[columns].sum((-1, -2))
         return {"outline IoU": overlap(owners(made, found)[None, some] == rows[:, None, None, None], true_masks[columns][:, some]), "mask IoU": overlap(made["masks"][rows] > 0, true_masks[columns]), "move": move.mean(),
-                **turn_scores(made["rotations"][rows], rotations, cells), "camera turn deg": camera_degrees, "camera move": camera_move, "back": back, "real right": right,
+                **turn_scores(made["rotations"][rows], rotations, cells), "camera turn deg": camera_degrees, "camera move": camera_move, "objects' geometry share": made["geometry_share"], "other heads' motion share": made["motion_share"], "back": back, "real right": right, "new scans back": back_errors(ratios, real, truth, ~taught)[0],
                 **depth_scores(log_depth[:, 2::4, 2::4].exp().flatten(1), truth, some)}
     cells = true_masks[columns].sum((-1, -2))
     weight = (truth["centres"][columns][..., 2] > 0.5) * torch.where(truth["seen"][columns], 1.0, HIDDEN)
@@ -125,7 +130,7 @@ def errors(model, truth, made):
     counts = ((cells[:, :1] >= SEEN_CELLS) & (cells >= SEEN_CELLS)) * torch.where(degrees(still, rotations) < 10, 0.1, 1.0)
     return {"class": F.binary_cross_entropy_with_logits(made["is_object"], wanted), "mask": mask_costs(made["masks"][rows], true_masks[columns].float()).diagonal().mean(), "move": (move * weight).sum() / weight.sum(),
             "turn": ((made["rotations"][rows] - rotations).square().sum((-1, -2)) * counts).sum() / counts.sum().clamp_min(1),
-            "depth": 10 * (off + unit.log()).abs().mean(), "back": 10 * back, "real": back_real, "camera turn": 10 * camera_turn, "camera move": 10 * camera_move}
+            "depth": 10 * (off + unit.log()).abs()[taught[valid]].mean(), "back": 10 * back, "real": back_real, "camera turn": 10 * camera_turn, "camera move": 10 * camera_move}
 
 
 def owners(made, found):
@@ -191,14 +196,14 @@ def main():
     args = p.parse_args()
     model = Heads().cuda()
     if args.init:
-        model.objects.load_state_dict(from_sixteen(args.init, model.objects))
+        lacking = model.objects.load_state_dict(from_sixteen(args.init, model.objects), strict=False)
+        assert not lacking.unexpected_keys and lacking.missing_keys == ["read_geometry.weight"], lacking
         with torch.no_grad():
             for kept in (model.objects.move[-1].weight, model.objects.move[-1].bias):
                 kept[6:] /= TRUE_OVER_PI4
     if args.scenes:
         return saved_scenes(args, model, lambda names: HeadClips(names, None), scene)
-    names = ready(KINDS + ["pi4rough384"], args.train_clips)
-    train(args, model, lambda some, learning=False: HeadClips(some, args.frames if learning else None), errors, names, MARKS, PRETRAINED)
+    train(args, model, lambda some, learning=False: HeadClips(some, args.frames if learning else None), errors, ready(args.train_clips), MARKS, PRETRAINED)
 
 
 if __name__ == "__main__":
