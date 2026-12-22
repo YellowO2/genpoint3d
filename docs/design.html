@@ -364,7 +364,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <path class="a" d="M405 466 V538" marker-end="url(#ar)"/>
 <rect class="b" x="240" y="540" width="330" height="80" rx="10"/><text x="405" y="568" text-anchor="middle" class="t">link IDs to memory</text><text x="405" y="590" text-anchor="middle" class="s">same object if its surfaces land in the</text><text x="405" y="606" text-anchor="middle" class="s">same place on the frames windows share</text>
 <path class="a" d="M570 580 H648" marker-end="url(#ar)"/>
-<rect class="h" x="650" y="540" width="300" height="80" rx="10"/><text x="800" y="564" text-anchor="middle" class="t ht">shape decoder</text><text x="800" y="586" text-anchor="middle" class="ht" style="font-size:13px">a pretrained sculptor: one whole object</text><text x="800" y="603" text-anchor="middle" class="ht" style="font-size:13px">from its seen points and known-empty space</text>
+<rect class="h" x="650" y="540" width="300" height="80" rx="10"/><text x="800" y="564" text-anchor="middle" class="t ht">shape decoder</text><text x="800" y="586" text-anchor="middle" class="ht" style="font-size:13px">sculpts one whole object (which one: open)</text><text x="800" y="603" text-anchor="middle" class="ht" style="font-size:13px">from its seen points and known-empty space</text>
 <rect class="truth" x="650" y="504" width="238" height="20" rx="10"/><text x="769" y="518" text-anchor="middle" class="tagt">now: layers and fuse, true box</text>
 <path class="a" d="M950 580 H972 M1036 580 H1068" marker-end="url(#ar)"/>
 <g transform="translate(94 191)"><path d="M888 378 h40 v40 h-40Z M888 378 l12 -12 h40 l-12 12 M928 378 l12 -12 v40 l-12 12" fill="none" stroke="currentColor" stroke-width="1.2" transform="translate(-3 0)"/><circle cx="901" cy="399" r="11" fill="#e0954a"/><path d="M911 394 h5 q5 5 0 10 h-5" fill="none" stroke="#e0954a" stroke-width="3.5"/></g>
@@ -399,12 +399,12 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="24" y="318">unseen side covered</text><text x="516" y="318" text-anchor="end" class="t">66%</text>
 <rect x="24" y="330" width="492" height="16" rx="8" fill="var(--line)"/><rect x="24" y="330" width="325" height="16" rx="8" fill="#e0954a"/>
 <text x="24" y="376" class="s">Best error so far (0.025, layers 0.053; both had the true box), but lumpy.</text><text x="24" y="396" class="s">Two retries on more objects: fuller shapes, but only 32 to 38% covered.</text></g><g transform="translate(1140 330)"><rect class="b" width="540" height="430" rx="14"/>
-<text x="24" y="38" class="t" style="font-size:19px">C. Pretrained sculptor</text><text x="24" y="62">3D-Fixer: saw very many objects before ours</text>
-<rect class="truth" x="328" y="20" width="188" height="22" rx="11"/><text x="422" y="35" text-anchor="middle" class="tagt">to test: waits for NSCC</text>
+<text x="24" y="38" class="t" style="font-size:19px">C. Pretrained sculptor</text><text x="24" y="62">3D-Fixer after our own fine-tuning</text>
+<rect class="truth" x="328" y="20" width="188" height="22" rx="11"/><text x="422" y="35" text-anchor="middle" class="tagt">tested, not clearly better</text>
 <g class="fr"><rect x="56" y="176" width="28" height="28" rx="4"/><path d="M84 190 l14 -11 v22 z"/></g><circle cx="300" cy="190" r="70" fill="#e0954a" opacity=".55"/><path d="M365 166 h24 q22 24 0 48 h-24" fill="none" stroke="#e0954a" stroke-width="11" opacity=".75"/><path d="M300 260 A70 70 0 0 1 300 120" fill="none" stroke="#5b8fd6" stroke-width="5"/>
 <text x="24" y="318">unseen side covered</text><text x="516" y="318" text-anchor="end" class="t">64%</text>
 <rect x="24" y="330" width="492" height="16" rx="8" fill="var(--line)"/><rect x="24" y="330" width="315" height="16" rx="8" fill="#e0954a"/>
-<text x="24" y="376" class="s">It can know that mugs have handles.</text><text x="24" y="396" class="s">64% is from other objects and an older score: not comparable yet.</text></g>
+<text x="24" y="376" class="s">Error 0.058; as released, much worse. With estimated depth 0.253.</text><text x="24" y="396" class="s">From other objects and an older score, so only roughly comparable.</text></g>
 </svg>
 </figure>
 </main>
