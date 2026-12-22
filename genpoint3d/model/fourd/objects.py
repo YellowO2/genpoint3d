@@ -27,8 +27,8 @@ GRID = 24
 MASK = 96
 HEADER = 128
 DRAWN_FRAMES = [0, 4, 8, 12, 16, 20]
-FROZEN, LEARNING = (12, 13), (14, 15)
-TOKENS = ["pi4mid384", "pi4late384"]
+LEARNING = (14, 15)
+TOKENS = ["pi4mid14", "pi4late384"]
 WORKERS = 6
 VAL = [f"f{i:06d}" for i in range(980, 1000)]
 
@@ -46,7 +46,6 @@ class GeometryEnd(nn.Module):
     def __init__(self, weights):
         super().__init__()
         block = lambda name: self.loaded(weights, name)
-        self.before = nn.ModuleList([block("frame_block"), block("global_block")]).requires_grad_(False)
         self.frame_block, self.global_block, self.readout = block("frame_block"), block("global_block"), block("readout")
         for name in ["frame_gates", "global_gates"]:
             self.register_buffer(name, torch.stack([time_gates(weights, f"geometry_decoder.{name}", step) for step in range(16)]))
@@ -59,14 +58,11 @@ class GeometryEnd(nn.Module):
 
     def forward(self, features, positions):
         T, N, C = features.shape
-        passed = lambda f, step, in_frame, in_clip: in_clip(in_frame(f.reshape(T, N, C), positions, gates=self.frame_gates[step]).reshape(1, T * N, C), gates=self.global_gates[step])
+        passed = lambda f, step: self.global_block(self.frame_block(f.reshape(T, N, C), positions, gates=self.frame_gates[step]).reshape(1, T * N, C), gates=self.global_gates[step])
         features = features.float()
         with torch.autocast("cuda", torch.bfloat16):
-            with torch.no_grad():
-                for step in FROZEN:
-                    features = passed(features, step, *self.before)
             for step in LEARNING:
-                features = checkpoint(passed, features, step, self.frame_block, self.global_block, use_reentrant=False)
+                features = checkpoint(passed, features, step, use_reentrant=False)
             return self.readout(features.reshape(T, N, C), positions).float()
 
 
