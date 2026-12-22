@@ -12,6 +12,7 @@ import torch.nn.functional as F
 from scipy.optimize import linear_sum_assignment
 from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file
+from torchvision.models import ResNet50_Weights, resnet50
 from genpoint3d.model.fourd.data import MOVI, movi_clips
 from genpoint3d.model.fourd.pi4_layers import BLOCKS, part
 
@@ -91,8 +92,34 @@ class Place(nn.Module):
         return log_size, frame[..., 0] - look - LOOK, mean[..., :2] + look.exp()[..., None] * frame[..., 1:]
 
 
+class Fine(nn.Module):
+    def __init__(self, narrow=128):
+        super().__init__()
+        image = resnet50(weights=ResNet50_Weights.IMAGENET1K_V2)
+        self.quarter = nn.Sequential(image.conv1, image.bn1, image.relu, image.maxpool, image.layer1).requires_grad_(False)
+        self.eighth = image.layer2.requires_grad_(False)
+        self.top, self.from_eighth, self.from_quarter = nn.Conv2d(WIDTH, narrow, 1), nn.Conv2d(512, narrow, 1), nn.Conv2d(256, narrow, 1)
+        self.at_eighth, self.at_quarter = [nn.Sequential(nn.Conv2d(narrow, narrow, 3, padding=1), nn.GroupNorm(32, narrow), nn.ReLU()) for _ in range(2)]
+        self.last = nn.Conv2d(narrow, WIDTH, 3, padding=1)
+        nn.init.zeros_(self.last.weight); nn.init.zeros_(self.last.bias)
+        self.register_buffer("mean", torch.tensor([0.485, 0.456, 0.406])[:, None, None] * 255)
+        self.register_buffer("deviation", torch.tensor([0.229, 0.224, 0.225])[:, None, None] * 255)
+
+    def train(self, mode=True):
+        super().train(mode)
+        self.quarter.eval(); self.eighth.eval()
+        return self
+
+    def forward(self, coarse, frames):
+        with torch.no_grad():
+            quarter = self.quarter((frames.permute(0, 3, 1, 2).float() - self.mean) / self.deviation)
+            eighth = self.eighth(quarter)
+        up = self.at_eighth(F.interpolate(self.top(coarse), scale_factor=2.0) + self.from_eighth(eighth))
+        return self.last(self.at_quarter(F.interpolate(up, scale_factor=2.0) + self.from_quarter(quarter)))
+
+
 class Objects(nn.Module):
-    def __init__(self, layers=4, heads=8, look_in_mask=False, last_passes=False, place=False):
+    def __init__(self, layers=4, heads=8, look_in_mask=False, last_passes=False, place=False, fine=False):
         super().__init__()
         self.last_passes = LastPasses() if last_passes else None
         self.heads, self.look_in_mask = heads, look_in_mask
@@ -111,8 +138,10 @@ class Objects(nn.Module):
         with torch.no_grad():
             self.move[-1].bias.copy_(torch.tensor([1.0, 0, 0, 0, 1, 0, 0, 0, 0]))
         self.place = Place() if place else None
+        self.fine = Fine() if fine else None
 
     def forward(self, *tokens):
+        *tokens, frames = tokens if self.fine else (*tokens, None)
         *tokens, rough = tokens if self.place else (*tokens, None)
         tokens = self.last_passes(*tokens) if self.last_passes else tokens[0]
         B, T = tokens.shape[:2]
@@ -121,7 +150,11 @@ class Objects(nn.Module):
             rough = rough.reshape(B, T, MASK, MASK, 3).float()
             memory = memory + self.place.seen(rough)
         with torch.autocast("cuda", torch.bfloat16):
-            pixels = self.pixels(memory.reshape(B * T, GRID, GRID, WIDTH).permute(0, 3, 1, 2)).reshape(B, T, WIDTH, MASK, MASK).float()
+            coarse = memory.reshape(B * T, GRID, GRID, WIDTH).permute(0, 3, 1, 2)
+            pixels = self.pixels(coarse)
+            if self.fine:
+                pixels = pixels + self.fine(coarse, frames.flatten(0, 1))
+            pixels = pixels.reshape(B, T, WIDTH, MASK, MASK).float()
         queries = self.queries.weight.expand(B, -1, -1)
         made = [self.answers(queries, memory, pixels, rough)] if self.look_in_mask else []
         for layer in self.decoder.layers:
@@ -162,8 +195,8 @@ def tokens_past_page_cache(path):
 
 
 class Clips(torch.utils.data.Dataset):
-    def __init__(self, names, last_passes=False, place=False):
-        self.names, self.kinds, self.place = names, TOKENS[last_passes] + ["pi4rough384"] * place, place
+    def __init__(self, names, last_passes=False, place=False, fine=False):
+        self.names, self.kinds, self.place, self.fine = names, TOKENS[last_passes] + ["pi4rough384"] * place, place, fine
 
     def __len__(self):
         return len(self.names)
@@ -184,6 +217,8 @@ class Clips(torch.utils.data.Dataset):
         tokens = [tokens_past_page_cache(MOVI / f"{name}.{kind}.npy") for kind in self.kinds]
         if self.place:
             truth |= true_places(name, surface[bodies], extrinsics[None] @ poses[bodies], truth["labels"][None] == truth["bodies"][:, None, None, None] + 1, tokens[-1])
+        if self.fine:
+            tokens.append(past_page_cache(MOVI / f"{name}.npy", torch.uint8).reshape(FRAMES, 4 * MASK, 4 * MASK, 3))
         return tokens, truth
 
 
@@ -209,8 +244,8 @@ def stacked(items):
     return [torch.stack(kind) for kind in zip(*(tokens for tokens, _ in items))], [truth for _, truth in items]
 
 
-def loader(names, batch, last_passes=False, place=False, **options):
-    return torch.utils.data.DataLoader(Clips(names, last_passes, place), batch, collate_fn=stacked, num_workers=WORKERS, pin_memory=True, persistent_workers=True, **options)
+def loader(names, batch, last_passes=False, place=False, fine=False, **options):
+    return torch.utils.data.DataLoader(Clips(names, last_passes, place, fine), batch, collate_fn=stacked, num_workers=WORKERS, pin_memory=True, persistent_workers=True, **options)
 
 
 def moved(points, rotations, shifts):
@@ -220,6 +255,21 @@ def moved(points, rotations, shifts):
 def turn_degrees(made, true):
     cosine = ((made.transpose(-1, -2) @ true).diagonal(dim1=-2, dim2=-1).sum(-1) - 1) / 2
     return torch.rad2deg(cosine.detach().clamp(-1, 1).acos()).mean(1)
+
+
+def looks(masks):
+    steps = (torch.arange(MASK, device=masks.device) + 0.5) / MASK
+    area = masks.sum((-1, -2)).clamp_min(1)
+    spread = sum((line * steps ** 2).sum(-1) / area - ((line * steps).sum(-1) / area) ** 2 for line in (masks.sum(-1), masks.sum(-2)))
+    return 0.5 * (spread + 1 / 6 / MASK ** 2).log()
+
+
+def looks_error(made, true):
+    cells = true.sum((-1, -2))
+    error = 100 * (looks(made.float()) - looks(true.float())).abs()
+    seen = (cells > 0) & made.any(-1).any(-1)
+    groups = {"looks % under 100": cells < 100, "looks % 100-300": (cells >= 100) & (cells < 300), "looks % over 300": cells >= 300}
+    return {name: error[seen & group].mean() for name, group in groups.items() if (seen & group).any()}
 
 
 def mask_costs(masks, wanted):
@@ -251,7 +301,7 @@ def errors(truth, is_object, masks, rotations, shifts, *place):
               "mask": mask_costs(masks[rows], true_masks[columns]).diagonal().mean(),
               "move": ((made - target).norm(dim=-1).mean((1, 2)) / truth["size"][columns]).mean(),
               "turn": (turns[0] - turns[1]).square().sum((-1, -2)).mean()}
-    scores = {"IoU": ((seen & true).sum((1, 2, 3)) / (seen | true).sum((1, 2, 3)).clamp_min(1)).mean(), "move": losses["move"], "turn deg": turn_degrees(*turns).mean()}
+    scores = {"IoU": ((seen & true).sum((1, 2, 3)) / (seen | true).sum((1, 2, 3)).clamp_min(1)).mean(), "move": losses["move"], "turn deg": turn_degrees(*turns).mean(), **looks_error(seen, true)}
     if place:
         placed_losses, placed_scores = placed(truth, columns, *[p[rows] for p in place])
         losses |= placed_losses; scores |= placed_scores
@@ -296,11 +346,11 @@ def train(args):
     val_names = args.clips or VAL
     print(len(names), "train clips,", len(val_names), "val clips", flush=True)
     args.out.mkdir(parents=True, exist_ok=True)
-    model = Objects(look_in_mask=args.look_in_mask, last_passes=args.last_passes, place=args.place).cuda()
+    model = Objects(look_in_mask=args.look_in_mask, last_passes=args.last_passes, place=args.place, fine=args.fine).cuda()
     if args.init:
         lacking = model.load_state_dict(torch.load(args.init), strict=False)
-        assert not lacking.unexpected_keys and all(k.startswith(("last_passes.", "place.")) for k in lacking.missing_keys), lacking
-    ours = [p for n, p in model.named_parameters() if not n.startswith("last_passes.")]
+        assert not lacking.unexpected_keys and all(k.startswith(("last_passes.", "place.", "fine.")) for k in lacking.missing_keys), lacking
+    ours = [p for n, p in model.named_parameters() if not n.startswith("last_passes.") and p.requires_grad]
     pi4 = [p for n, p in model.named_parameters() if n.startswith("last_passes.") and p.requires_grad]
     groups, rates = [{"params": ours}], [args.lr]
     if pi4:
@@ -308,8 +358,8 @@ def train(args):
     optimiser = torch.optim.AdamW(groups, lr=args.lr, weight_decay=0.01)
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimiser, rates, total_steps=args.steps, pct_start=0.05)
     draws = torch.utils.data.RandomSampler(names, replacement=True, num_samples=args.steps * args.batch * args.batches_a_step, generator=torch.Generator().manual_seed(0))
-    clips = loader(names, args.batch, args.last_passes, args.place, sampler=draws)
-    val, same = [loader(some, args.batch, args.last_passes, args.place) for some in (val_names, names[:len(val_names)])]
+    clips = loader(names, args.batch, args.last_passes, args.place, args.fine, sampler=draws)
+    val, same = [loader(some, args.batch, args.last_passes, args.place, args.fine) for some in (val_names, names[:len(val_names)])]
     print(f"step 0 val: {shown(measured(model, val))}", flush=True)
     weights = {"turn": args.turn_weight}
     recent, best, started = [], 0, time.time()
@@ -341,6 +391,7 @@ def main():
     p.add_argument("--look-in-mask", action="store_true", help="each layer's queries look only inside their last mask, a loss on every layer")
     p.add_argument("--last-passes", action="store_true", help="Pi4's last two motion passes and its readout learn too, at a tenth of the rate")
     p.add_argument("--place", action="store_true", help="each object's size over the clip, and its distance and centre in every frame, with Pi4's rough depth going in")
+    p.add_argument("--fine", action="store_true", help="the masks also see the frames, through a pretrained image network at a quarter and an eighth of their size")
     p.add_argument("--init", type=Path)
     p.add_argument("--turn-weight", type=float, default=0, help="a squared loss on the turn itself")
     p.add_argument("--batch", type=int, default=8)

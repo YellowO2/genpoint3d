@@ -74,7 +74,7 @@ def frame(t):
 
 
 class Stage:
-    def __init__(self, name, rng, skies):
+    def __init__(self, name, rng, skies, fov):
         room = ROOMS[name]
         self.name, self.room = name, room
         free = np.load(HERE / "rooms" / f"{name}_free.npz")
@@ -88,7 +88,7 @@ class Stage:
         self.light = dict(sun_turn_deg=float(rng.uniform(-35, 35)), sun_tilt_deg=float(rng.uniform(-8, 8)),
                           sun_scale=0.0 if overcast else float(rng.uniform(0.6, 2.0)), fill_scale=float(rng.uniform(0.6, 1.4) * (1.6 if overcast else 1.0)),
                           sky_turn_deg=float(rng.uniform(0, 360)))
-        self.fov = float(rng.uniform(*FOV))
+        self.fov = float(rng.uniform(*fov))
         self.wall = None
 
     def free_at(self, xy):
@@ -124,14 +124,14 @@ def skies_of(home, split):
             if "outdoor" in assets[name]["metadata"]["categories"] and "night" not in assets[name]["metadata"]["categories"] and object_split(name, ids) == split]
 
 
-def catalog_of(home, split):
+def catalog_of(home, split, longest):
     assets = manifest(home, GSO)
     ids = sorted(assets)
     kept = []
     for name in ids:
         bounds = np.array(assets[name]["kwargs"]["bounds"])
         category = assets[name]["metadata"].get("category")
-        if LONGEST[0] <= np.ptp(bounds, 0).max() <= LONGEST[1] and category in CATEGORY_MASS:
+        if longest[0] <= np.ptp(bounds, 0).max() <= longest[1] and category in CATEGORY_MASS:
             kept.append((name, category, float(assets[name]["metadata"]["volume"])))
     rank = {}
     for category in CATEGORY_MASS:
@@ -738,12 +738,12 @@ def quiet_frame(world, play, skip):
 
 
 class Scene:
-    def __init__(self, rng, kind, split, catalog, skies, home):
+    def __init__(self, rng, kind, split, catalog, skies, home, fov):
         self.rng, self.kind, self.split, self.catalog, self.home = rng, kind, split, catalog, home
         rooms = [n for n, r in ROOMS.items() if r["split"] == split]
         if not rooms:
             raise SystemExit(f"no room in the {split} split")
-        self.stage = Stage(rooms[rng.integers(len(rooms))], rng, skies)
+        self.stage = Stage(rooms[rng.integers(len(rooms))], rng, skies, fov)
         self.camera = dict()
         self.events = []
         self.roles = {}
@@ -923,12 +923,12 @@ class Scene:
         return world, sim, play
 
 
-def made_scene(index, split, catalog, skies, home):
+def made_scene(index, split, catalog, skies, home, fov):
     kind = KINDS[index % len(KINDS)]
     rng = np.random.default_rng([index, 7])
     reasons = {}
     for attempt in range(SCENE_TRIES):
-        scene = Scene(rng, kind, split, catalog, skies, home)
+        scene = Scene(rng, kind, split, catalog, skies, home, fov)
         try:
             made = scene.movi() if kind == "movi" else scene.hit()
         except NoPlace:
@@ -963,9 +963,9 @@ def body_record(world, i, name, category, role, on, mass_draw, launch_record):
                 start_speed=b.centre_speed.tolist(), start_spin=b.spin.tolist())
 
 
-def write_clip(index, split, catalog, skies, home, out, rendered):
+def write_clip(index, split, catalog, skies, home, out, rendered, fov):
     started = time.time()
-    scene, attempt, (world, sim, play) = made_scene(index, split, catalog, skies, home)
+    scene, attempt, (world, sim, play) = made_scene(index, split, catalog, skies, home, fov)
     stage = scene.stage
     name = f"mj{index:06d}"
     folder = out / name
@@ -1015,11 +1015,13 @@ def main():
     p.add_argument("--fetch-all", action="store_true")
     p.add_argument("--home", default=str(Path.home() / "data/gso"))
     p.add_argument("--skies-in")
+    p.add_argument("--fov", type=float, nargs=2, default=FOV, help="the narrowest and widest lens, degrees")
+    p.add_argument("--longest", type=float, nargs=2, default=LONGEST, help="the shortest and longest objects used, metres")
     p.add_argument("--rendered", type=int, default=RENDER, help="how many frames to render")
     args = p.parse_args()
     home, out = Path(args.home), Path(args.out)
     home.mkdir(parents=True, exist_ok=True)
-    catalog, skies = catalog_of(home, args.split), skies_of(home, args.split)
+    catalog, skies = catalog_of(home, args.split, args.longest), skies_of(home, args.split)
     if args.skies_in:
         skies = [sky for sky in skies if (Path(args.skies_in) / f"{sky[0]}.tar.gz").exists()]
         if not skies:
@@ -1031,7 +1033,7 @@ def main():
         print(f"{len(catalog)} {args.split} objects in {home}", flush=True)
     for index in args.clips:
         try:
-            write_clip(index, args.split, catalog, skies, home, out, args.rendered)
+            write_clip(index, args.split, catalog, skies, home, out, args.rendered, args.fov)
         except NoScene as failed:
             kind, reasons = failed.args
             skipped = out / "skipped"
