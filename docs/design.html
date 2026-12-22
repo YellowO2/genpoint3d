@@ -390,24 +390,26 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="846" y="532" text-anchor="middle" class="tagt">7 and 8 tried, not yet with our part</text>
 <rect class="h" x="1070" y="400" width="260" height="160" rx="10"/>
 <text x="1200" y="426" text-anchor="middle" class="t ht">1. which object</text>
-<text x="1200" y="452" text-anchor="middle" class="ht" style="font-size:13px">16 slots, 4 layers. Each slot says:</text>
-<text x="1200" y="470" text-anchor="middle" class="ht" style="font-size:13px">is it an object, its mask in every</text>
-<text x="1200" y="488" text-anchor="middle" class="ht" style="font-size:13px">frame, and its move since frame 1</text>
+<text x="1200" y="452" text-anchor="middle" class="ht" style="font-size:13px">16 slots, 4 layers: slots look at each</text>
+<text x="1200" y="470" text-anchor="middle" class="ht" style="font-size:13px">other and at all frames. Each says: an</text>
+<text x="1200" y="488" text-anchor="middle" class="ht" style="font-size:13px">object or not, its mask, its move</text>
 <rect class="built" x="1107.0" y="528" width="186" height="20" rx="10"/>
 <text x="1200" y="542" text-anchor="middle" class="tagt">works: mask overlap 0.66</text>
 <rect class="b" x="1070" y="215" width="260" height="70" rx="10" stroke-dasharray="6 4"/>
 <text x="1200" y="240" text-anchor="middle" class="t" style="font-size:14px">sharper look at the frames</text>
-<text x="1200" y="260" text-anchor="middle" class="s" style="font-size:12px">a frozen image network (ResNet-50)</text>
+<text x="1200" y="260" text-anchor="middle" class="s" style="font-size:12px">frozen ResNet-50, for the masks only</text>
 <path class="a d" d="M1130 285 V398" marker-end="url(#ar)"/>
 <rect class="truth" x="1149.0" y="293" width="102" height="20" rx="10"/>
 <text x="1200" y="307" text-anchor="middle" class="tagt">being tested</text>
 <path class="a" d="M1330 480 H1398" marker-end="url(#ar)"/>
+<text x="1365" y="455" text-anchor="middle" class="s" style="font-size:12px">masks</text>
+<text x="1365" y="471" text-anchor="middle" class="s" style="font-size:12px">+ slots</text>
 <rect class="h" x="1400" y="400" width="320" height="160" rx="10"/>
 <text x="1560" y="426" text-anchor="middle" class="t ht">2. its shape and place</text>
-<text x="1560" y="449" text-anchor="middle" class="ht" style="font-size:13px">for each object found, 4 more layers:</text>
-<text x="1560" y="467" text-anchor="middle" class="ht" style="font-size:13px">one shape (a 64×64×64 grid) and one size;</text>
-<text x="1560" y="485" text-anchor="middle" class="ht" style="font-size:13px">its turn and position in every frame.</text>
-<text x="1560" y="503" text-anchor="middle" class="ht" style="font-size:13px">All still things (ground, walls): one shape</text>
+<text x="1560" y="449" text-anchor="middle" class="ht" style="font-size:12.5px">4 other layers, one object in one frame at a</text>
+<text x="1560" y="467" text-anchor="middle" class="ht" style="font-size:12.5px">time: its turn and position there. Averaged over</text>
+<text x="1560" y="485" text-anchor="middle" class="ht" style="font-size:12.5px">frames: one shape (64×64×64 grid), one size.</text>
+<text x="1560" y="503" text-anchor="middle" class="ht" style="font-size:12.5px">Ground and walls: one shape, asked for separately</text>
 <rect class="truth" x="1481.0" y="530" width="158" height="20" rx="10"/>
 <text x="1560" y="544" text-anchor="middle" class="tagt">written, not trained</text>
 <path class="a" d="M1040 507 V576 H1440 V562" marker-end="url(#ar)"/>
@@ -419,7 +421,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="1895" y="426" text-anchor="middle" class="t ht">3. place and draw</text>
 <text x="1895" y="452" text-anchor="middle" class="ht" style="font-size:13px">puts every shape at its</text>
 <text x="1895" y="470" text-anchor="middle" class="ht" style="font-size:13px">place; at each pixel the</text>
-<text x="1895" y="488" text-anchor="middle" class="ht" style="font-size:13px">nearest surface is seen</text>
+<text x="1895" y="488" text-anchor="middle" class="ht" style="font-size:13px">nearest surface is seen (96 px)</text>
 <rect class="truth" x="1816.0" y="530" width="158" height="20" rx="10"/>
 <text x="1895" y="544" text-anchor="middle" class="tagt">written, not trained</text>
 <path class="a" d="M2000 480 H2058" marker-end="url(#ar)"/>
@@ -441,8 +443,10 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="2030" y="164" class="s">the true masks, moves,</text>
 <text x="2030" y="182" class="s">shapes, sizes, places,</text>
 <text x="2030" y="200" class="s">and the drawn depth</text>
-<text x="2030" y="218" class="s">(one scale per clip).</text>
-<text x="2030" y="236" class="s">Teaches only the yellow.</text>
+<text x="2030" y="218" class="s">(scale from Pi4's depth).</text>
+<text x="2030" y="236" class="s">Teaches only the yellow;</text>
+<text x="2030" y="254" class="s">the drawn depth does not</text>
+<text x="2030" y="272" class="s">correct the masks yet.</text>
 <path d="M20 650 H2240" stroke="var(--line)" stroke-width="1.2"/>
 <text x="24" y="684" class="t">planned: memory</text>
 <text x="24" y="704" class="s" style="font-size:12px">for videos longer than 24 frames;</text>
