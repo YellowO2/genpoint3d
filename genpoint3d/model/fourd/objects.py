@@ -1,5 +1,6 @@
 # box: Pi4 extended, the object decoder (which object every pixel is, and each object's move per frame)
 import argparse
+import time
 from pathlib import Path
 import numpy as np
 import torch
@@ -13,6 +14,8 @@ WIDTH = 256
 FRAMES = 24
 GRID = 24
 MASK = 96
+WORKERS = 6
+VAL = [f"f{i:06d}" for i in range(980, 1000)]
 
 
 def sincos(n, width):
@@ -44,42 +47,47 @@ class Objects(nn.Module):
             self.move[-1].bias.copy_(torch.tensor([1.0, 0, 0, 0, 1, 0, 0, 0, 0]))
 
     def forward(self, tokens):
-        T = tokens.shape[0]
-        memory = self.read(tokens.reshape(T, GRID * GRID, 1024).float()) + self.position[None] + self.frame.weight[:T, None]
-        queries = self.decoder(self.queries.weight[None], memory.reshape(1, T * GRID * GRID, WIDTH))[0]
-        pixels = self.pixels(memory.reshape(T, GRID, GRID, WIDTH).permute(0, 3, 1, 2))
-        masks = torch.einsum("qc,tchw->qthw", self.mask_key(queries), pixels) / WIDTH ** 0.5
-        small = F.adaptive_avg_pool2d(masks, GRID).sigmoid().reshape(QUERIES, T, GRID * GRID)
-        looked = torch.einsum("qtn,tnc->qtc", small, memory) / small.sum(-1, keepdim=True).clamp_min(1e-3)
-        six_shift = self.move(torch.cat([queries[:, None].expand(-1, T, -1), looked, looked - looked[:, :1]], -1))
-        return self.is_object(queries)[:, 0], masks, rotation_from_6d(six_shift[..., :6]), six_shift[..., 6:]
+        B, T = tokens.shape[:2]
+        memory = self.read(tokens.reshape(B, T, GRID * GRID, 1024).float()) + self.position + self.frame.weight[:T, None]
+        with torch.autocast("cuda", torch.bfloat16):
+            queries = self.decoder(self.queries.weight.expand(B, -1, -1), memory.reshape(B, T * GRID * GRID, WIDTH)).float()
+            pixels = self.pixels(memory.reshape(B * T, GRID, GRID, WIDTH).permute(0, 3, 1, 2)).reshape(B, T, WIDTH, MASK, MASK).float()
+        masks = torch.einsum("bqc,btchw->bqthw", self.mask_key(queries), pixels) / WIDTH ** 0.5
+        small = F.adaptive_avg_pool2d(masks.flatten(0, 1), GRID).sigmoid().reshape(B, QUERIES, T, GRID * GRID)
+        looked = torch.einsum("bqtn,btnc->bqtc", small, memory) / small.sum(-1, keepdim=True).clamp_min(1e-3)
+        six_shift = self.move(torch.cat([queries[:, :, None].expand(-1, -1, T, -1), looked, looked - looked[:, :, :1]], -1))
+        return self.is_object(queries)[..., 0], masks, rotation_from_6d(six_shift[..., :6]), six_shift[..., 6:]
 
 
-class Clip:
-    def __init__(self, name):
-        self.name = name
-        labels = torch.from_numpy(np.load(MOVI / f"{name}.labels.npy").astype(np.int64))
+class Clips(torch.utils.data.Dataset):
+    def __init__(self, names):
+        self.names = names
+
+    def __len__(self):
+        return len(self.names)
+
+    def __getitem__(self, i):
+        name = self.names[i]
+        labels = np.load(MOVI / f"{name}.labels.npy")
         extrinsics = np.load(MOVI / f"{name}.camera.npz")["extrinsics"].astype(np.float64)
         poses = np.load(MOVI / f"{name}.poses.npy").astype(np.float64)
         surface = np.load(MOVI / f"{name}.surface.npy").astype(np.float64)
         bodies = [k for k in range(len(poses)) if (labels == k + 1).any()]
-        self.masks = torch.stack([labels == k + 1 for k in bodies])
         first = extrinsics[0] @ poses[bodies, :1]
         moves = extrinsics[0] @ poses[bodies] @ np.linalg.inv(poses[bodies, :1]) @ np.linalg.inv(extrinsics[0])
-        self.points = torch.from_numpy(np.einsum("kij,knj->kni", first[:, 0, :3, :3], surface[bodies]) + first[:, 0, None, :3, 3]).float()
-        self.rotations, self.shifts = torch.from_numpy(moves[..., :3, :3]).float(), torch.from_numpy(moves[..., :3, 3]).float()
-        self.size = (self.points.amax(1) - self.points.amin(1)).norm(dim=-1)
+        points = torch.from_numpy(np.einsum("kij,knj->kni", first[:, 0, :3, :3], surface[bodies]) + first[:, 0, None, :3, 3]).float()
+        truth = dict(labels=torch.from_numpy(labels), bodies=torch.tensor(bodies), points=points,
+                     rotations=torch.from_numpy(moves[..., :3, :3]).float(), shifts=torch.from_numpy(moves[..., :3, 3]).float(),
+                     size=(points.amax(1) - points.amin(1)).norm(dim=-1))
+        return torch.from_numpy(np.load(MOVI / f"{name}.pi4motion384.npy")), truth
 
-    def tokens(self):
-        return torch.from_numpy(np.load(MOVI / f"{self.name}.pi4motion384.npy")).cuda(non_blocking=True)
 
-    def on_gpu(self):
-        moved = object.__new__(Clip)
-        moved.name, moved.tokens = self.name, self.tokens
-        for k in ["points", "rotations", "shifts", "size"]:
-            setattr(moved, k, getattr(self, k).cuda())
-        moved.masks = self.masks.cuda().float()
-        return moved
+def stacked(items):
+    return torch.stack([tokens for tokens, _ in items]), [truth for _, truth in items]
+
+
+def loader(names, batch, **options):
+    return torch.utils.data.DataLoader(Clips(names), batch, collate_fn=stacked, num_workers=WORKERS, pin_memory=True, persistent_workers=True, **options)
 
 
 def moved(points, rotations, shifts):
@@ -95,66 +103,74 @@ def mask_costs(masks, wanted):
     return (positive + negative) / logits.shape[1] + dice
 
 
-def matched(is_object, masks, clip):
+def matched(is_object, masks, wanted):
     with torch.no_grad():
-        cost = mask_costs(masks, clip.masks) - is_object.sigmoid()[:, None]
+        cost = mask_costs(masks, wanted) - is_object.sigmoid()[:, None]
         rows, columns = linear_sum_assignment(cost.cpu().numpy())
     return torch.as_tensor(rows, device=masks.device), torch.as_tensor(columns, device=masks.device)
 
 
-def losses(model, clip):
-    clip = clip.on_gpu()
-    is_object, masks, rotations, shifts = model(clip.tokens())
-    rows, columns = matched(is_object, masks, clip)
+def errors(is_object, masks, rotations, shifts, truth):
+    truth = {k: v.cuda(non_blocking=True) for k, v in truth.items()}
+    true_masks = (truth["labels"][None] == truth["bodies"][:, None, None, None] + 1).float()
+    rows, columns = matched(is_object, masks, true_masks)
     wanted = torch.zeros_like(is_object); wanted[rows] = 1
     class_error = F.binary_cross_entropy_with_logits(is_object, wanted)
-    mask_error = mask_costs(masks[rows], clip.masks[columns]).diagonal().mean()
-    target = moved(clip.points[columns], clip.rotations[columns], clip.shifts[columns])
-    made = moved(clip.points[columns], rotations[rows], shifts[rows])
-    move_error = ((made - target).norm(dim=-1).mean((1, 2)) / clip.size[columns]).mean()
-    return class_error, mask_error, move_error, (masks[rows] > 0, clip.masks[columns] > 0)
+    mask_error = mask_costs(masks[rows], true_masks[columns]).diagonal().mean()
+    target = moved(truth["points"][columns], truth["rotations"][columns], truth["shifts"][columns])
+    made = moved(truth["points"][columns], rotations[rows], shifts[rows])
+    move_errors = (made - target).norm(dim=-1).mean((1, 2)) / truth["size"][columns]
+    return class_error, mask_error, move_errors, (masks[rows] > 0, true_masks[columns] > 0)
 
 
 def measured(model, clips):
     model.eval()
     ious, moves = [], []
     with torch.no_grad():
-        for clip in clips:
-            _, _, move_error, (made, wanted) = losses(model, clip)
-            ious.append(((made & wanted).sum((1, 2, 3)) / (made | wanted).sum((1, 2, 3)).clamp_min(1)).mean().item())
-            moves.append(move_error.item())
+        for tokens, truths in clips:
+            for *made, truth in zip(*model(tokens.cuda(non_blocking=True)), truths):
+                _, _, move_errors, (seen, wanted) = errors(*made, truth)
+                ious.append(((seen & wanted).sum((1, 2, 3)) / (seen | wanted).sum((1, 2, 3)).clamp_min(1)).mean().item())
+                moves.append(move_errors.mean().item())
     model.train()
     return float(np.mean(ious)), float(np.mean(moves))
 
 
 def train(args):
-    names = args.clips or movi_clips()[:-args.held_out]
-    clips = [Clip(n) for n in names]
-    val = [Clip(n) for n in (args.clips or movi_clips()[-args.held_out:])]
-    print(len(clips), "train clips,", len(val), "val clips", flush=True)
+    names = args.clips or [n for n in movi_clips() if (MOVI / f"{n}.pi4motion384.npy").exists() and n not in VAL]
+    val_names = args.clips or VAL
+    print(len(names), "train clips,", len(val_names), "val clips", flush=True)
     args.out.mkdir(parents=True, exist_ok=True)
     model = Objects().cuda()
     optimiser = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimiser, args.lr, total_steps=args.steps, pct_start=0.05)
-    rng, recent = np.random.default_rng(0), []
+    draws = torch.utils.data.RandomSampler(names, replacement=True, num_samples=args.steps * args.batch, generator=torch.Generator().manual_seed(0))
+    clips = loader(names, args.batch, sampler=draws)
+    val, same = loader(val_names, args.batch), loader(names[:len(val_names)], args.batch)
     iou, move = measured(model, val)
     print(f"step 0 val mask IoU {iou:.3f}, move error {move:.3f} object sizes", flush=True)
-    for step in range(1, args.steps + 1):
-        class_error, mask_error, move_error, _ = losses(model, clips[rng.integers(len(clips))])
+    recent, best, started = [], 0, time.time()
+    for step, (tokens, truths) in enumerate(clips, 1):
+        made = model(tokens.cuda(non_blocking=True))
+        class_error, mask_error, move_error = torch.stack([torch.stack([c, m, v.mean()]) for c, m, v, _ in (errors(*one, truth) for *one, truth in zip(*made, truths))]).mean(0)
         optimiser.zero_grad(); (class_error + mask_error + move_error).backward(); optimiser.step(); schedule.step()
-        recent.append((class_error.item(), mask_error.item(), move_error.item()))
+        recent.append(torch.stack([class_error, mask_error, move_error]).detach())
         if step % args.every == 0:
-            c, m, v = np.mean(recent, 0); recent = []
+            c, m, v = torch.stack(recent).mean(0).tolist(); recent = []
+            seconds = (time.time() - started) / args.every
             iou, move = measured(model, val)
-            train_iou, train_move = measured(model, clips[:len(val)])
-            print(f"step {step} loss class {c:.3f} mask {m:.3f} move {v:.3f}; mask IoU train {train_iou:.3f} val {iou:.3f}, move error train {train_move:.3f} val {move:.3f} object sizes ({torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
-            torch.save(model.state_dict(), args.out / "objects.pt")
+            train_iou, train_move = measured(model, same)
+            print(f"step {step} loss class {c:.3f} mask {m:.3f} move {v:.3f}; mask IoU train {train_iou:.3f} val {iou:.3f}, move error train {train_move:.3f} val {move:.3f} object sizes ({seconds:.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
+            if iou > best:
+                best = iou
+                torch.save(model.state_dict(), args.out / "objects.pt")
+            started = time.time()
 
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--clips", nargs="*")
-    p.add_argument("--held-out", type=int, default=20)
+    p.add_argument("--batch", type=int, default=8)
     p.add_argument("--steps", type=int, default=2000)
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--every", type=int, default=100)
