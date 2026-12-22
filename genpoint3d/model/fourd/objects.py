@@ -119,7 +119,7 @@ class Slots(Pi4Ends):
         self.pixels = nn.Sequential(nn.ConvTranspose2d(WIDTH, WIDTH, 2, 2), nn.GELU(), nn.ConvTranspose2d(WIDTH, WIDTH, 2, 2))
         self.mask_key = nn.Linear(WIDTH, WIDTH)
 
-    def forward(self, mid, late, rays):
+    def forward(self, mid, late):
         motion, geometry = self.understood(mid, late)
         first, added = self.read(motion), self.read_geometry(geometry[:, :, 5:])
         memory = first + added + self.position + self.frame.weight[:, None]
@@ -179,7 +179,7 @@ class Clips(torch.utils.data.Dataset):
                      rotations=torch.from_numpy(moved[..., :3, :3]).float(), shifts=torch.from_numpy(moved[..., :3, 3]).float(),
                      camera=torch.from_numpy(extrinsics @ np.linalg.inv(extrinsics[0])).float(), size=(points.amax(1) - points.amin(1)).norm(dim=-1))
         truth |= true_places(name, bodies, surface[bodies], extrinsics[None] @ poses[bodies], truth["labels"][None] == truth["bodies"][:, None, None, None] + 1, self.every_scan)
-        return [tokens_past_page_cache(MOVI / f"{name}.{kind}.npy") for kind in TOKENS] + [truth["rays"]], truth
+        return [tokens_past_page_cache(MOVI / f"{name}.{kind}.npy") for kind in TOKENS], truth
 
 
 def true_places(name, bodies, surface, in_camera, masks, every_scan):
@@ -196,8 +196,9 @@ def true_places(name, bodies, surface, in_camera, masks, every_scan):
     box = (pixels.amax(2) - pixels.amin(2)).clamp_min(1).prod(-1)
     whole = ((pixels > 0) & (pixels < MASK)).all(-1).all(-1)
     extent = lambda line: (MASK - line.argmax(-1) - line.flip(-1).argmax(-1)) * line.any(-1)
-    line = torch.from_numpy(copied_from(4 * MASK, width)[2::4]).float()
-    return dict(rays=torch.stack([((line - K[0, 0, 2]) / K[0, 0, 0]).expand(MASK, MASK), ((line - K[0, 1, 2]) / K[0, 1, 1])[:, None].expand(MASK, MASK)], -1),
+    line = torch.from_numpy(copied_from(4 * MASK, width)).float()
+    every_ray = torch.stack([((line - K[0, 0, 2]) / K[0, 0, 0]).expand(4 * MASK, 4 * MASK), ((line - K[0, 1, 2]) / K[0, 1, 1])[:, None].expand(4 * MASK, 4 * MASK)], -1)
+    return dict(every_ray=every_ray, rays=every_ray[2::4, 2::4].clone(),
                 depth=depth.clone(), pi4_depth=pi4_depth,
                 shapes=torch.from_numpy(np.stack([shape["field"] for shape in shapes])).float(),
                 held_out=torch.tensor([held_out(str(meshes["asset"][b])) and not every_scan for b in bodies]),
@@ -351,7 +352,8 @@ def train(args, model, clips_of, errors, names, marks, brain):
 
 
 @torch.no_grad()
-def scene(model, made, rays):
+def scene(model, made, truth):
+    rays = truth["rays"]
     found, frames = torch.where(made["is_object"] > 0)[0], torch.arange(FRAMES, device=rays.device)
     said = model.say(made, found)
     maps, owner = depth_map(said, rays.flatten(0, 1), frames)

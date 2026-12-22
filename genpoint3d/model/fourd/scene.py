@@ -33,7 +33,7 @@ def saved_scenes(args, model, clips_of, scene):
     for name in names:
         tokens, truth = stacked([clips_of([name])[0]])
         with torch.no_grad():
-            made = scene(model, model(*[t.cuda() for t in tokens])[0], truth[0]["rays"].cuda())
+            made = scene(model, model(*[t.cuda() for t in tokens])[0], {k: v.cuda() for k, v in truth[0].items()})
         with open(args.scenes / f"{name}.pkl", "wb") as f:
             pickle.dump({k: v.cpu().numpy() if torch.is_tensor(v) else v for k, v in made.items()}, f)
         print(name, flush=True)
