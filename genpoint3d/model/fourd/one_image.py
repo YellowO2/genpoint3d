@@ -39,7 +39,7 @@ class OneImage(MoGeModel):
         self.neck.register_forward_hook(lambda *passed: setattr(self, "notes", passed[-1]))
         if "objects" in self.taught:
             self.objects_head = deepcopy(self.points_head)
-            self.objects_head.output_blocks[-1] = nn.Conv2d(self.points_head.output_blocks[-1].in_channels, 5, 1)
+            self.objects_head.output_blocks[-1] = nn.Conv2d(self.points_head.output_blocks[-1].in_channels, 6, 1)
             nn.init.zeros_(self.objects_head.output_blocks[-1].weight); nn.init.zeros_(self.objects_head.output_blocks[-1].bias)
         self.enable_gradient_checkpointing(); self.enable_mixed_precision()
         return self
@@ -51,8 +51,8 @@ class OneImage(MoGeModel):
         made = dict(points=points, log_depth=depth.log())
         if "objects" in self.taught:
             said = F.interpolate(self.objects_head(self.notes)[-1].float(), (SIZE, SIZE), mode="bilinear")
-            made |= dict(on_object=said[:, 0], where=said[:, 1:4].permute(0, 2, 3, 1), own_size=said[:, 4])
-            redrawn, owner = zip(*[checkpoint(gathered, *one, rays, use_reentrant=False) for one in zip(*[made[k] for k in ("log_depth", "on_object", "where", "own_size")])])
+            made |= dict(on_object=said[:, 0], where=said[:, 1:4].permute(0, 2, 3, 1), own_size=said[:, 4], trust=said[:, 5])
+            redrawn, owner = zip(*[checkpoint(gathered, *one, rays, use_reentrant=False) for one in zip(*[made[k] for k in ("log_depth", "on_object", "where", "own_size", "trust")])])
             made |= dict(redrawn=torch.stack(redrawn), owner=torch.stack(owner))
         return made
 
@@ -76,7 +76,7 @@ def object_seeds(middles, sizes, on):
     return middles[chosen], sizes[chosen]
 
 
-def gathered(log_depth, on, where, own_size, rays):
+def gathered(log_depth, on, where, own_size, trust, rays):
     depth = log_depth.exp()
     sizes = depth * own_size.exp()
     directions = F.pad(rays, (0, 1), value=1.0)
@@ -90,7 +90,7 @@ def gathered(log_depth, on, where, own_size, rays):
     distance, size = votes.T @ middles[..., 2].flatten() / total, votes.T @ sizes.flatten() / total
     placed = distance + size * where[..., 2].flatten()[:, None]
     redrawn = (votes * placed.clamp_min(1e-2).log()).sum(1) / share.clamp_min(1e-6)
-    kept = share.clamp(max=1)
+    kept = share.clamp(max=1) * trust.sigmoid().flatten()
     return (kept * redrawn + (1 - kept) * log_depth.flatten()).reshape(on.shape), torch.where((on.flatten() > 0) & (share > 0.1), votes.argmax(1), -1).reshape(on.shape)
 
 
@@ -186,7 +186,7 @@ def measured(model, images, batch):
                 if "objects" in model.taught:
                     owner = made["owner"][k]
                     best = owner[mine][owner[mine] >= 0].mode().values if (owner[mine] >= 0).any() else -2
-                    row += [(made["where"][k][mine] - truth["where"][k][mine]).norm(dim=-1).mean().item(), (made["own_size"][k][mine] - truth["own_size"][k][mine]).abs().mean().item(), ((owner == best) & mine).sum().item() / ((owner == best) | mine).sum().item()]
+                    row += [(made["where"][k][mine] - truth["where"][k][mine]).norm(dim=-1).mean().item(), (made["own_size"][k][mine] - truth["own_size"][k][mine]).abs().mean().item(), made["trust"][k][mine].sigmoid().mean().item(), ((owner == best) & mine).sum().item() / ((owner == best) | mine).sum().item()]
                 objects.append(row)
     return dict(objects=np.array(objects), still=np.array(still))
 
@@ -195,7 +195,7 @@ def shown(scores):
     objects = scores["objects"]
     lines = ["still " + " / ".join(f"{v:.2f}%" for v in scores["still"][:, 1:].mean(0))]
     for name, chosen in {"known": objects[:, 1] == 0, "new": objects[:, 1] == 1}.items():
-        names = [f"{k} %" for k in KINDS] + [f"redrawn {k} %" for k in KINDS] + ["where off", "size off", "outline"]
+        names = [f"{k} %" for k in KINDS] + [f"redrawn {k} %" for k in KINDS] + ["where off", "size off", "trust", "outline"]
         lines.append(f"{name} ({chosen.sum()}): " + ", ".join(f"{k} {v:.3f}" for k, v in zip(names, objects[chosen, 3:].mean(0))))
     return " | ".join(lines)
 
