@@ -104,7 +104,7 @@ Timed jobs. They live only in a session, so the orchestrator sets them again (Cr
 
 - Every night: clean the repo, the workflow files and the machines of anything redundant or outdated by the current design. Also look for any simplification opportunities (result in net less code): avoid overly defensive validations that are already asserted ahead of time or result in acceptable errors downstream, overly generalized functions or small one-time-use helpers, and tests that are redundant or not valuable enough. There may be none; if so, just say so. Think of simplifying any design or code if possible. You may commit without asking the user. 
 - Every 3 days: a search agent adds new close projects to references/README.md.
-- Every 30 minutes: wake the speed agent (kept, continued with SendMessage) to look at everything running and planned, so it is always on, not only when messaged.
+- Every 30 minutes: wake the speed agent (kept, continued with SendMessage) to look at everything running and planned, so it is always on, not only when messaged. Besides that, whenever something significant starts (a test, a run, a build, a change of plan), the orchestrator or the agent starting it tells the speed agent at that moment what it is, why and how long, without waiting for the reply, and a run it shows to be a waste is stopped.
 
 ## How to talk to the user (for the main agent)
 
