@@ -191,7 +191,7 @@ def true_places(name, bodies, surface, in_camera, masks, every_scan):
     box = (pixels.amax(2) - pixels.amin(2)).clamp_min(1).prod(-1)
     whole = ((pixels > 0) & (pixels < MASK)).all(-1).all(-1)
     extent = lambda line: (MASK - line.argmax(-1) - line.flip(-1).argmax(-1)) * line.any(-1)
-    line = (torch.arange(MASK) + 0.625) * width / MASK
+    line = (4 * torch.arange(MASK) + 2) * width // (4 * MASK) + 0.5
     return dict(rays=torch.stack([((line - K[0, 0, 2]) / K[0, 0, 0]).expand(MASK, MASK), ((line - K[0, 1, 2]) / K[0, 1, 1])[:, None].expand(MASK, MASK)], -1),
                 depth=depth.clone(), pi4_depth=pi4_depth,
                 shapes=torch.from_numpy(np.stack([shape["field"] for shape in shapes])).float() - THICKER,

@@ -11,7 +11,7 @@ For anything that has to be run to find something out. Each step is a gate: answ
 2. The question: the hypothesis, what we expect, and what we do if it is right and if it is wrong. If both lead to the same next step, do not run it. A cause not yet tested is a guess: say so, and make it the question instead of stating it.
 3. The cheapest test. Go down the ladder and take the first rung that can answer it:
    1. No training: give a part the true value (true poses, true owners, true inputs), or read a trained model's outputs, and see how the score moves. It finds which part is the gap.
-   2. Overfit one clip: a bug check. Trained until its loss flattens near zero, it passes at 0.99 of the ceiling (the score with true poses) and stays there.
+   2. Overfit one clip: a bug check. Trained until its loss flattens near zero, it passes at 0.98 or more, with the maximum checked to be close to 1 first (below), and stays there.
    3. Overfit about 32 train clips: can it read the inputs instead of memorising one motion. Same pass; below week 14's 0.912 val is a design cause.
    4. A short run at small scale (fewer frames, lower resolution, a smaller model), against a reference at the same steps, stopped once the gap is clear.
    5. The full run, only for the winner, and only once rung 2 passes.
@@ -22,6 +22,12 @@ For anything that has to be run to find something out. Each step is a gate: answ
    While it runs, read its train and val scores at every val and compare them with an earlier run at the same point. If it is clearly behind, start looking for the cause then, not when it ends, and tell the user.
 6. Judge it on val, never the test. A gap within its +- is not a result; the order has settled once the gap is past its +- and has not shrunk over the last three vals. A loss from a warm start does not settle it when the change cannot start as a no-op, changes how it learns (loss, data, learning rate), or its new weights barely moved; re-test that from scratch at small size. Never give "more training steps" as the cause of a gap; look for the design cause. A kept design gets the standard test once.
 7. One row in results.tsv, marked keep or discard (a check that trains nothing: test "check"). Each short: why (what the run is for, and which model), result (the numbers that answer it, plus a training run's peak GPU memory and seconds a step, with the GPU and frames), implies (what it means, and what we did because of it).
+
+## Check the maximum first
+
+Before any overfit, put every true value in (true shape, size, turn, place, ground, camera) and score it with the same code. The answer is perfect, so the score must be very close to 1, at least 0.98. If it is lower, something in our code is wrong: find it and fix it before training anything. Never explain it away (small objects, few pixels, coarse cells) without a test that proves it, never lower the pass mark to a measured maximum, and never call a design correct because an overfit reached one.
+
+On 22 Dec 2026 the maximum came out as 0.90 and was explained by small and thin objects. The cause was a bug: labels shrunk from 512 to 384 by nearest copying sit up to a pixel off the rays we draw along. With the right rays the true meshes score 1.000 on all five clips.
 
 ## Lessons from earlier runs
 
