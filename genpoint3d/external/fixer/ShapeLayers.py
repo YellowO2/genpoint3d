@@ -32,18 +32,6 @@ def widened(layer):
     return wide
 
 
-class _PlusLatent(nn.Module):
-    def __init__(self, layer):
-        super().__init__()
-        self.points = layer
-        self.look = nn.Linear(layer.in_features, layer.out_features, bias=False).to(layer.weight.device)
-        nn.init.zeros_(self.look.weight)
-
-    def forward(self, h):
-        points, latent = h.chunk(2, -1)
-        return self.points(points) + self.look(latent)
-
-
 class _Stage(nn.Module):
     def __init__(self, control):
         super().__init__()
@@ -54,17 +42,11 @@ class _Stage(nn.Module):
         self.feature = nn.Linear(FEATURE_SIZE, 3 * CHANNELS)
         nn.init.zeros_(self.feature.weight)
         nn.init.zeros_(self.feature.bias)
-        self.sees_latent = False
-
-    def see_latent(self):
-        self.control.input_layer_vox_partial = _PlusLatent(self.control.input_layer_vox_partial)
-        self.sees_latent = True
 
     def forward(self, x_t, t, cond, forzen_denoiser, est_depth_ratio):
         added = self.feature(cond["feature"]).view(-1, 3, CHANNELS)
         tokens = [cond[name] + added[:, i: i + 1] if name in cond else added[:, i: i + 1] for i, name in enumerate(IMAGE_TOKENS)]
-        points = torch.cat([cond["points"], x_t], 1) if self.sees_latent else cond["points"]
-        fixer_cond = {"cond_partial_vox": points, "cond_partial_vox_mask": cond["mask"], "cond_instance_masked": tokens[0],
+        fixer_cond = {"cond_partial_vox": cond["points"], "cond_partial_vox_mask": cond["mask"], "cond_instance_masked": tokens[0],
                       "cond_instance": tokens[1], "cond_scene": tokens[2]}
         return self.control(x_t, t, fixer_cond, forzen_denoiser=forzen_denoiser, est_depth_ratio=est_depth_ratio)
 

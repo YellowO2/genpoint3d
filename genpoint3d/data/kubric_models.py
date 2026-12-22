@@ -7,7 +7,6 @@ import urllib.request
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
 
 STORE = "https://storage.googleapis.com/kubric-public/assets/GSO/{}.tar.gz"
 WHOLE = ".whole"                  # written once every file of a model is there
