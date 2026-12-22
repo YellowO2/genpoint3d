@@ -283,8 +283,8 @@ BRAIN = ("last_passes.", "geometry.")
 MARKS = {"outline IoU": 1, "move": -1, "turn deg over 30": -1, "drawn distance % clear": -1, "drawn distance % part hidden": -1}
 
 
-def ready(count):
-    return [n for n in movi_clips() if all((MOVI / f"{n}.{kind}.npy").exists() for kind in [*TOKENS, "pi4rough384"]) and n not in VAL][:count]
+def ready(args):
+    return [n for n in movi_clips() if all((MOVI / f"{n}.{kind}.npy").exists() for kind in [*TOKENS, "pi4rough384"]) and n not in VAL + args.leave_out][:args.train_clips]
 
 
 def train(args, model, clips_of, errors, names, marks, brain):
@@ -367,6 +367,7 @@ def options():
     p.add_argument("--scenes", type=Path, help="no training: write what the weights in --out/objects.pt answer for each clip here, for scene.py to score")
     p.add_argument("--clips", nargs="*")
     p.add_argument("--train-clips", type=int, help="only the first so many")
+    p.add_argument("--leave-out", nargs="*", default=[], help="train clips with too many objects for the GPU")
     p.add_argument("--pi4-lr", type=float, default=1e-4)
     p.add_argument("--init", type=Path)
     p.add_argument("--batch", type=int, default=8)
@@ -387,7 +388,7 @@ def main():
         model.when.load_state_dict(model.frame.state_dict())
     if args.scenes:
         return saved_scenes(args, model, Clips, scene)
-    train(args, model, lambda names, learning=False: Clips(names, bool(args.clips)), errors, ready(args.train_clips), MARKS, BRAIN)
+    train(args, model, lambda names, learning=False: Clips(names, bool(args.clips)), errors, ready(args), MARKS, BRAIN)
 
 
 if __name__ == "__main__":
