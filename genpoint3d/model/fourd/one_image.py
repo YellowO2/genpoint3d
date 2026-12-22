@@ -70,7 +70,8 @@ def apart(middles, sizes, seeds, seed_sizes):
 def object_seeds(middles, sizes, on):
     middles, sizes, on = [one[COARSE // 2::COARSE, COARSE // 2::COARSE].flatten(0, 1) for one in (middles, sizes, on)]
     middles, sizes = middles[on > 0], sizes[on > 0]
-    near = apart(middles, sizes, middles, sizes) < 2 * NEAR
+    flat = middles * middles.new_tensor([1, 1, ALONG])
+    near = torch.hypot(torch.cdist(flat, flat) / sizes, ALONG * (sizes[:, None] / sizes).log()) < 2 * NEAR
     seeds, left = [], torch.ones(len(middles), dtype=torch.bool, device=on.device)
     while left.any() and len(seeds) < MOST_OBJECTS:
         seeds.append((near[:, left].sum(1) * left).argmax())
