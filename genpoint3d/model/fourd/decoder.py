@@ -76,8 +76,8 @@ class Decoder(Pi4Ends):
         self.starts = nn.Parameter(torch.rand(QUERIES, 2) * 1.6 - 0.8)
         self.rounds = nn.ModuleList(Round() for _ in range(ROUNDS))
         self.told_place, self.told_size = nn.Linear(9, WIDTH), nn.Linear(3, WIDTH)
-        self.place, self.size = says(2, 9), says(2, 3)
-        for last in (say[-1] for say in [*self.place, *self.size]):
+        self.place, self.size = [nn.ModuleList(says(2, numbers) for _ in range(ROUNDS)) for numbers in (9, 3)]
+        for last in (say[-1] for both in [*self.place, *self.size] for say in both):
             nn.init.normal_(last.weight, std=0.01); nn.init.zeros_(last.bias)
         self.is_object, self.after = nn.Linear(WIDTH, 1), nn.LayerNorm(WIDTH)
         cells = cell_centres()
@@ -95,11 +95,12 @@ class Decoder(Pi4Ends):
         spot = torch.cat([F.pad(self.starts, (0, 1)), notes.new_tensor([[0, 0.4, 0]])])[:, None].expand(-1, FRAMES, -1)
         place, size = torch.cat([turn, spot], -1), notes.new_zeros(QUERIES + 1, 3)
         frames, said = self.frames.expand(-1, GRID * GRID, -1).flatten(0, 1), []
-        for one in self.rounds:
+        for one, say_place, say_size in zip(self.rounds, self.place, self.size):
             place, size = place.detach(), size.detach()
             told = torch.cat([objects[:, :CELLS], objects[:, CELLS:-1] + self.told_place(place), objects[:, -1:] + self.told_size(size)[:, None]], 1)
             objects = checkpoint(one, told, notes.flatten(0, 1), frames, self.seen_from(place), use_reentrant=False)
-            place, size = place + self.said(self.place, objects[:, CELLS:-1]), size + self.said(self.size, objects[:, -1])
+            place, grown = place + self.said(say_place, objects[:, CELLS:-1]), self.said(say_size, objects[:, -1])
+            size = size + (grown if one is self.rounds[-1] else torch.cat([grown[:-1], torch.zeros_like(grown[-1:])]))
             said.append(placed(place[..., :6], place[..., 6:], size) | dict(is_object=self.is_object(objects[:-1, -1])[:, 0]))
         return dict(said=said, cells=self.after(objects[:, :CELLS]), is_object=said[-1]["is_object"])
 
