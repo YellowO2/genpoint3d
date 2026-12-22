@@ -35,3 +35,10 @@ Code and weights: github.com/wzzheng/SM4RT, with train.py, inference.py, DATA_PR
 How much was read
 
 TeX: method (architecture and losses), TAPVid-3D table, appendix limitations, training setup (13 Dec 2026). Repo file list, README and LICENSE. Other tables through a Sonnet search agent.
+
+Training code (22 Dec 2026: train.py, config/train.yaml, dust3r/datasets/kubric_motion.py)
+
+- Stage 1 trains only the motion encoder and heads (4 layers, four DA3 token levels fed in); the DA3 backbone, heads and camera decoder are frozen.
+- Kubric MOVi-F, up to 6,000 clips, 24 frames in order, 518x518, colour jitter 0.5/0.5/0.5/0.1; 8,000 samples x 100 epochs, batch 1 per GPU, lr 1e-4, weight decay 0.05; scenes scaled to unit mean distance.
+- Motion is regressed directly: 10 motion tokens, each a twist per frame, mixed per pixel by sparsemax; losses on moved points and a separate translation loss, background weighted down.
+- So frozen backbone and direct regression do work, with about 20 times our 280 clips.

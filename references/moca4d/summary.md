@@ -17,3 +17,9 @@ For our design
 - Needs a box per object per frame, which we do not give; our slots would have to make their own region (from their previous pose).
 
 Read: method (dynamic branch), MOVi-F and tracking tables. Not read: supplement.
+
+Training and motion output (22 Dec 2026, experiments and supplement)
+
+- Frozen DA3-Large; the dynamic branch (35.2M) trains on 5,737 MOVi-F scenes, 4,500 updates of 32 scenes, lr 5e-5, weight decay 0.01, gradient clip 1.0, EMA. No augmentation mentioned.
+- Motion is regressed frame to frame as 6D rotation and displacement of the object's previous centre, t = d + (I - R)c, from region tokens of both frames and soft matches between them; losses on rotation, displacement, box corners (0.1) and flow.
+- Camera and object motion apart 1.197 m centre error, together 1.267. No ablation of centre against origin.

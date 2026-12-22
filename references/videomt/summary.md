@@ -8,3 +8,5 @@ YouTube-VIS 2022 AP long: VidEoMT 42.6 / 161 fps; DAQ 42.0 / 10; CAVIS 39.5 / 15
 Cost with many queries: no per-query image read cost beyond the joint attention; the tracker is gone.
 
 How much was read: tables and method in TeX. Not read: the repo code in depth (no attn_mask code seen).
+
+Training config, code (22 Dec 2026): COCO images made into pseudo videos, mixed 1:1 with OVIS; sizes 320 to 640, random crops, flip; 5 frames; 160k iterations, batch 8; backbone trained with layer decay 0.6; weights class 2, mask 5, dice 5.

@@ -25,3 +25,10 @@ Code: github.com/mose3-tracker/MoSE3, BSD-3, inference code and weights (Hugging
 How much was read
 
 TeX: method, tab:main_se3, training appendix (13 Dec 2026). README and LICENSE.
+
+Regressed or fitted motion (22 Dec 2026, tab:abl_combined, tab:full_ablation)
+
+- iTACO per pixel: SE(3) regressed directly 24.57 deg, 19.05 cm ADD; Horn fit on predicted tracks 17.27 deg, 14.09 cm.
+- Per object, rotation: iTACO 22.49 against 14.66 deg; HO3D 36.18 against 24.57 deg.
+- The fit without the SE(3) loss through it 23.90 deg; tracks only, then fit 24.30 to 31.11 deg. The gain needs the loss through the fit.
+- Code: the fit is mose3/utils/per_point_se3.py and se3_fit.py (weighted centroids and covariance, Horn quaternion).

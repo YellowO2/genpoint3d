@@ -28,3 +28,5 @@ Ablations, R50 COCO (AP / PQ / mIoU / FLOPs):
 Small objects (COCO val, AP / AP_S / AP_M / AP_L): R50 100 queries 43.7 / 23.4 / 47.2 / 64.8 (226G, 9.7 fps); Mask R-CNN R50 400ep 42.5 / 23.8 / 45.0 / 60.0 (358G); MaskFormer R50 34.0 / 16.4; Swin-L 200 queries 50.1 / 29.9 / 53.9 / 72.1 (868G, 4.0 fps); QueryInst 300 queries 48.9 / 30.8; Swin-HTC++ 49.5 / 31.0. The text says +7.0 AP_S over MaskFormer but "APS still lags"; limitations say it struggles with small objects. So the RoI methods keep a small edge on AP_S at equal AP; this is the only RoI-vs-query numbers found (no dedicated paper found).
 
 How much was read: sections approach, expts, appendix TeX; the decoder file. Not read: video version (Mask2Former-VIS).
+
+Video version, config code only (22 Dec 2026): Mask2Former-VIS starts from the COCO instance model, samples 2 frames within 20, flips, sizes 360 and 480, 100 queries, 10 supervised layers, weights class 2, mask 5, dice 5, no object 0.1, lr 1e-4 (backbone x0.1), gradient clip 0.01, batch 16, 6,000 iterations.
