@@ -361,6 +361,7 @@ def train(args, model, clips_of, errors, names, marks, brain):
         torch.manual_seed(batch)
         made = model(*[t.cuda(non_blocking=True) for t in tokens])
         losses = [errors(model, truth, one) for one, truth in zip(made, truths)]
+        assert set(losses[0]) <= set(sum(PARTS.values(), [])), "a loss that belongs to no part"
         (sum(one[k] for one in losses for k in one if k in taught) / len(truths) / args.batches_a_step).backward()
         recent += [{k: v.detach() for k, v in one.items()} for one in losses]
         if batch % args.batches_a_step:
