@@ -7,6 +7,7 @@ from genpoint3d.model.fourd.build import Clip, Targets, objects, made_keys, pref
 from genpoint3d.model.fourd.pi4_layers import LAYERS, frame_pixels, rays
 
 STEPS_ALONG = 24
+MARGIN = 0.02
 CELLS = 64
 CENTRES = (np.stack(np.meshgrid(*[np.arange(CELLS)] * 3, indexing="ij"), -1).reshape(-1, 3) + 0.5) / CELLS - 0.5
 
@@ -53,9 +54,10 @@ def fused_clip(job):
             cam = (np.c_[local_cells, np.ones(len(local_cells))] @ c.in_cam[b, f].T)[:, :3]
             pu, pv = (K[0, 0] * cam[:, 0] / cam[:, 2] + K[0, 2]).astype(int), (K[1, 1] * cam[:, 1] / cam[:, 2] + K[1, 2]).astype(int)
             on = (cam[:, 2] > 0) & (pu >= 0) & (pu < W) & (pv >= 0) & (pv < H)
-            projected = np.zeros(CELLS ** 3, bool)
+            projected, seen_past = np.zeros(CELLS ** 3, bool), np.zeros(CELLS ** 3, bool)
             projected[on] = mine[pv[on] * mine.shape[0] // H, pu[on] * mine.shape[1] // W]
-            inside += hit; covered += projected | hit
+            seen_past[on] = np.asarray(c.depth[f], np.float64)[pv[on], pu[on]] > cam[on, 2] * (1 + MARGIN)
+            inside += hit; covered += projected | hit | seen_past
         filled = np.where(covered > 0, inside / np.maximum(covered, 1), 1.0).reshape((CELLS,) * 3).astype(np.float32)
         np.savez(out / "decoded" / f"{n}.npz", **skinned(filled, *depth_field(c, b, prefix(c, b, 24), box, FINE), box))
         print(n, "inside cells", int((filled > 0.5).sum()), flush=True)
