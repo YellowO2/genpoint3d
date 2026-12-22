@@ -17,6 +17,7 @@ LEAST = 20
 EDGE = 3
 MOST_OBJECTS, NEAR, COARSE, ALONG = 32, 0.15, 8, 0.5
 DEPTH, ON_OBJECT, MIDDLE, OWN_SIZE = 10, 0.25, 1, 0.25
+SLOPES, JUMP = (1, 2, 4, 8), 0.1
 KINDS = ("pixels", "distance", "shape", "edge")
 WAYS = {"depth": ("depth",), "beside": ("depth", "objects"), "made": ("depth", "objects", "redrawn")}
 
@@ -113,12 +114,23 @@ def average(values, chosen):
     return (values * chosen).sum() / chosen.sum().clamp_min(1)
 
 
+def slope_errors(off, true_log_depth):
+    total = 0
+    for stride in SLOPES:
+        for along in (1, 2):
+            step = lambda values: values[:, ::stride, ::stride].diff(dim=along)
+            total = total + average(step(off).abs(), step(true_log_depth).abs() < JUMP)
+    return total
+
+
 def losses(made, truth, taught):
     valid = (truth["depth"] > 0) & ~truth["new"]
-    on, off = (truth["labels"] > 0) & valid, lambda depth: DEPTH * average(aligned(depth, truth).nan_to_num(0).abs(), valid)
-    parts = {"depth": off(made["log_depth"])}
-    if "redrawn" in taught:
-        parts = {"depth": parts["depth"] / 2, "redrawn": off(made["redrawn"]) / 2}
+    on, parts = (truth["labels"] > 0) & valid, {}
+    true_log_depth = torch.where(valid, truth["depth"].clamp_min(1e-3).log(), torch.nan)
+    ways = {"depth": "log_depth"} | ({"redrawn": "redrawn"} if "redrawn" in taught else {})
+    for name, key in ways.items():
+        off = aligned(made[key], truth).nan_to_num(0)
+        parts |= {name: DEPTH * average(off.abs(), valid) / len(ways), f"{name} slopes": DEPTH * slope_errors(off, true_log_depth) / len(ways)}
     if "objects" in taught:
         parts |= {"on object": ON_OBJECT * average(F.binary_cross_entropy_with_logits(made["on_object"], on.float(), reduction="none"), valid),
                   "where": MIDDLE * average((made["where"] - truth["where"]).norm(dim=-1), on),
@@ -217,7 +229,7 @@ def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="command", required=True)
     t = sub.add_parser("train"); t.add_argument("--way", choices=WAYS, required=True); t.add_argument("--seed", type=int, default=0); t.add_argument("--clips", nargs="+", help="learn these by heart: trained and scored on the same images"); t.add_argument("--steps", type=int, default=4000)
-    t.add_argument("--batch", type=int, default=16); t.add_argument("--lr", type=float, default=2e-4); t.add_argument("--pi4-lr", type=float, default=2e-5); t.add_argument("--every", type=int, default=500); t.add_argument("--out", type=Path, required=True)
+    t.add_argument("--batch", type=int, default=16); t.add_argument("--lr", type=float, default=2e-4); t.add_argument("--pi4-lr", type=float, default=1.5e-5); t.add_argument("--every", type=int, default=500); t.add_argument("--out", type=Path, required=True)
     c = sub.add_parser("compare"); c.add_argument("scores", nargs=2, type=Path); c.add_argument("--redrawn", action="store_true", help="the second one's redrawn depth")
     args = p.parse_args()
     {"train": train, "compare": compared}[args.command](args)
