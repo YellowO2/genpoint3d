@@ -27,6 +27,7 @@ LEAST = 20
 EDGE = 3
 MOST_OBJECTS, NEAR, COARSE, ALONG = 32, 0.15, 8, 0.5
 ASIDE = 0.1
+TOGETHER = 4
 KINDS = ("pixels", "distance", "shape", "edge")
 WAYS = {"depth": ("depth",), "beside": ("depth", "objects"), "made": ("depth", "objects", "redrawn")}
 
@@ -134,18 +135,18 @@ def moge_rule():
 
 def point_losses(points, truth, rule):
     total = 0
-    for made, true, mask, focal in zip(points, truth["points"], (truth["depth"] > 0) & ~truth["new"], truth["focal"]):
+    for made, true, mask, focal in zip(*[one.split(TOGETHER) for one in (points, truth["points"], (truth["depth"] > 0) & ~truth["new"], truth["focal"] / 2)]):
         for part in rule.values():
             if part["function"] == "affine_invariant_global_loss":
                 loss, _, scale, _ = affine_invariant_global_loss(made, true, mask, **part["params"])
             elif part["function"] == "affine_invariant_local_loss":
-                loss, _ = affine_invariant_local_loss(made, true, mask, focal / 2, scale.detach(), **part["params"])
+                loss, _ = affine_invariant_local_loss(made, true, mask, focal, scale.detach(), **part["params"])
             elif part["function"] == "edge_loss":
                 loss, _ = edge_loss(made, true, mask)
             else:
                 raise ValueError(part["function"])
-            total = total + part["weight"] * loss
-    return total / len(points)
+            total = total + part["weight"] * loss.sum() / len(points)
+    return total
 
 
 def losses(made, truth, taught, rule):
@@ -211,8 +212,8 @@ def train(args):
     torch.manual_seed(args.seed)
     model = OneImage.from_pretrained("microsoft/moge-2-vits-normal").knowing(args.way).cuda()
     rule = moge_rule()
-    backbone = lambda name: ".backbone." in name
-    groups = [dict(params=[p for n, p in model.named_parameters() if backbone(n) == inner], lr=rate) for inner, rate in ((False, args.lr), (True, args.lr / 10))]
+    kind = lambda name: "new" if name.startswith("objects_head.") else "encoder" if ".backbone." in name else "heads"
+    groups = [dict(params=[p for n, p in model.named_parameters() if kind(n) == which], lr=rate) for which, rate in {"heads": args.lr, "encoder": args.lr / 10, "new": args.new_lr}.items()]
     optimiser = torch.optim.AdamW(groups)
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimiser, [g["lr"] for g in groups], total_steps=args.steps, pct_start=0.05)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -253,7 +254,7 @@ def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="command", required=True)
     t = sub.add_parser("train"); t.add_argument("--way", choices=WAYS, required=True); t.add_argument("--seed", type=int, default=0); t.add_argument("--clips", nargs="+", help="learn these by heart: trained and scored on the same images"); t.add_argument("--steps", type=int, default=4000)
-    t.add_argument("--batch", type=int, default=16); t.add_argument("--lr", type=float, default=1e-4, help="MoGe's rate for the heads; its encoder learns at a tenth"); t.add_argument("--every", type=int, default=500); t.add_argument("--out", type=Path, required=True)
+    t.add_argument("--batch", type=int, default=16); t.add_argument("--lr", type=float, default=1e-4, help="MoGe's rate for the heads; its encoder learns at a tenth"); t.add_argument("--new-lr", type=float, default=5e-4, help="the object head, which starts from nothing"); t.add_argument("--every", type=int, default=500); t.add_argument("--out", type=Path, required=True)
     c = sub.add_parser("compare"); c.add_argument("scores", nargs=2, type=Path); c.add_argument("--redrawn", action="store_true", help="the second one's redrawn depth")
     args = p.parse_args()
     {"train": train, "compare": compared}[args.command](args)
