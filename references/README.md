@@ -1024,6 +1024,7 @@ Training guides (how to run design-stage runs against the final run):
 | Smol Training Playbook | HF 2025 | ablations change one thing; WSD keeps the LR constant so runs can be compared mid-run, decay only at the end | smol_playbook/ |
 | Deep Learning Tuning Playbook | Google 2023 | constant LR in the starting configuration, decay in the final run; clip at about the 90th percentile of logged gradient norms | tuning_playbook/ |
 | A Recipe for Training Neural Networks | Karpathy 2019 | overfit one fixed batch with augmentation off; check the loss at init; constant LR, decay tuned at the very end | karpathy_recipe/ |
+| Full Stack Deep Learning, lecture 7, troubleshooting | FSDL 2021 | overfit a single batch: error swings, lower the rate; error stays flat, raise it and drop regularisation; normalise inputs | fullstackdeeplearning.com/spring2021/lecture-7 |
 
 Which training settings of the models above belong to which runs (per the three guides):
 

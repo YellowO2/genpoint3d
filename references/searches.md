@@ -1187,3 +1187,11 @@ How: references/ only, no new web search: TeX of DA3, Pi4, SAM 3, OCH3R; code or
 Found: missing in ours and common in theirs: loss on every decoder layer with weights 2 / 5 / 5 and no-object 0.1 (Mask2Former, VidEoMT, EoMT); masked attention; depth confidence (DA3 eq. loss, D_c |error| - lambda log D_c) and a depth gradient loss; visible or present per frame (SAM 2, CoTracker3); camera loss over all pairs (Pi4 method and design_lessons); per-pixel object coordinates in 64 bins, which also deals with symmetric objects (OCH3R 4_method); loss weights learned by uncertainty (OCH3R supplement).
 Not found: an ablation of loss on every layer alone; any of these tested on a few thousand clips with our kind of slots.
 Not checked: training code of DA3 and Pi4 (not released in our clones); how pose leaders of 2026 output a certainty for the turn.
+
+## 23 Dec 2026: is our training recipe weird, for quick tests and for the real training
+
+Question: against how people normally do it, what is odd in genpoint3d/model/fourd/objects.py train() (batch, rate and its decay, warmup, gradient cutting, weight decay, normalising, sizes), first for overfits, then for the real training?
+How: Karpathy's recipe, Google's playbook, Full Stack Deep Learning lecture 7; configs or supplements in references/ of Mask2Former, EoMT, VidEoMT, SAM 2, SAM 3, D-FINE, Pi4, DA3, OCH3R, Entity3R, SegVGGT, SM4RT, IGGT4D, PanSt3R; our results.tsv.
+Found: quick tests: one fixed batch, constant rate, one part at a time, cut gradients only just above their usual size (over half the steps cut is extremely aggressive, Google); ours draws clips at random, decays to 0, teaches all at once and cuts every step. Real training: warmup then decay, weight decay about 0.05, several clips a step, pretrained part at a third to a twentieth of the new part's rate, bf16, notes normalised before the head (Pi4 motion.py:185, DA3 dpt.py), finer or several levels for masks (EoMT is the exception).
+Not found: a guide or paper that says which of these holds our five-clip overfit at 0.697.
+Not checked: whether a LayerNorm on Pi4's notes, a fixed batch or a looser cut helps in our code.
