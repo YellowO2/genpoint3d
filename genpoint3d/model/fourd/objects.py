@@ -1,6 +1,5 @@
 # box: one decoder (a slot per object, one more for the ground and walls; each says its shape and its place in every frame, in one pass), and the ends of Pi4's two decoders learning with it
 import argparse
-import importlib
 import mmap
 import os
 import time
@@ -11,14 +10,10 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 from scipy.optimize import linear_sum_assignment
-from huggingface_hub import hf_hub_download
-from safetensors.torch import load_file
+from genpoint3d.model.fourd.brain import REGISTERS, Brain
 from genpoint3d.model.fourd.data import MOVI, held_out, movi_clips
 from genpoint3d.model.fourd.drawn import HALF, SEEN_CELLS, SHAPES, THICKER, Said, as_first_seen, degrees, depth_map, depth_scores, moves, own_unit, shape_losses, shape_scores
-from genpoint3d.model.fourd.pi4_layers import BLOCKS, part, time_gates
 from genpoint3d.model.fourd.scene import saved_scenes, surface_of
-
-MOTION = importlib.import_module("pi4_parts.decoder")
 
 QUERIES = 20
 WIDTH = 256
@@ -27,8 +22,7 @@ GRID = 24
 MASK = 96
 HEADER = 128
 DRAWN_FRAMES = [0, 4, 8, 12, 16, 20]
-FROZEN, LEARNING = (12, 13), (14, 15)
-TOKENS = ["pi4mid384", "pi4late384"]
+TOKENS = ["pi4enc384"]
 WORKERS = 6
 VAL = [f"f{i:06d}" for i in range(980, 1000)]
 
@@ -42,61 +36,10 @@ def share(added, first):
     return (added - added.mean((-3, -2), keepdim=True)).norm() / (first - first.mean((-3, -2), keepdim=True)).norm()
 
 
-class GeometryEnd(nn.Module):
-    def __init__(self, weights):
-        super().__init__()
-        block = lambda name: self.loaded(weights, name)
-        self.before = nn.ModuleList([block("frame_block"), block("global_block")]).requires_grad_(False)
-        self.frame_block, self.global_block, self.readout = block("frame_block"), block("global_block"), block("readout")
-        for name in ["frame_gates", "global_gates"]:
-            self.register_buffer(name, torch.stack([time_gates(weights, f"geometry_decoder.{name}", step) for step in range(16)]))
-
-    @staticmethod
-    def loaded(weights, name):
-        block = BLOCKS.Block(1024, 16, normalize=True, scaled=True)
-        block.load_state_dict(part(weights, f"geometry_decoder.{name}."))
-        return block
-
-    def forward(self, features, positions):
-        T, N, C = features.shape
-        passed = lambda f, step, in_frame, in_clip: in_clip(in_frame(f.reshape(T, N, C), positions, gates=self.frame_gates[step]).reshape(1, T * N, C), gates=self.global_gates[step])
-        features = features.float()
-        with torch.autocast("cuda", torch.bfloat16):
-            with torch.no_grad():
-                for step in FROZEN:
-                    features = passed(features, step, *self.before)
-            for step in LEARNING:
-                features = checkpoint(passed, features, step, self.frame_block, self.global_block, use_reentrant=False)
-            return self.readout(features.reshape(T, N, C), positions).float()
-
-
-class LastPasses(nn.Module):
-    def __init__(self, passes=2):
-        super().__init__()
-        self.passes = passes
-        self.motion = MOTION.MotionDecoder()
-        self.motion.load_state_dict(part(load_file(hf_hub_download("yyfz233/Pi4", "model.safetensors")), "motion_decoder."))
-        for steered in [self.motion.frame_condition, self.motion.global_condition, self.motion.frame_gates, self.motion.global_gates]:
-            steered.requires_grad_(False)
-
-    def forward(self, late, registers, geometry):
-        B, T, N, C = late.shape
-        geometry = torch.cat([registers, geometry.reshape(B, T, N - 5, C)], 2).float()
-        positions = BLOCKS.patch_positions(B * T, GRID, GRID, late.device)
-        by_frame, by_clip = geometry.reshape(B * T, N, C), geometry.reshape(B, T * N, C)
-        features, motion = late.float(), self.motion
-        with torch.autocast("cuda", torch.bfloat16):
-            for index in range(8 - self.passes, 8):
-                in_frames = lambda f, index=index: motion.frame_block(f.reshape(B * T, N, C), positions, gates=motion.frame_gates(index, B * T), modulation=motion.frame_condition(by_frame, index))
-                in_clip = lambda f, index=index: motion.global_block(f.reshape(B, T * N, C), gates=motion.global_gates(index, B), modulation=motion.global_condition(by_clip, index))
-                features = checkpoint(in_clip, checkpoint(in_frames, features, use_reentrant=False), use_reentrant=False)
-            return motion.readout(features.reshape(B * T, N, C), positions).float()[:, 5:].reshape(B, T, GRID * GRID, C)
-
-
 class Slots(nn.Module):
-    def __init__(self, layers=4, heads=8):
+    def __init__(self, layers=4, heads=8, **loops):
         super().__init__()
-        self.last_passes, self.geometry = LastPasses(), GeometryEnd(load_file(hf_hub_download("yyfz233/Pi4", "model.safetensors")))
+        self.brain = Brain(**loops)
         self.read, self.read_geometry = nn.Linear(1024, WIDTH), nn.Linear(1024, WIDTH, bias=False)
         self.frame, self.when = nn.Embedding(FRAMES, WIDTH), nn.Embedding(FRAMES, WIDTH)
         position = torch.cat([sincos(GRID, WIDTH // 2)[:, None].expand(GRID, GRID, -1), sincos(GRID, WIDTH // 2)[None].expand(GRID, GRID, -1)], -1)
@@ -109,18 +52,14 @@ class Slots(nn.Module):
         self.pixels = nn.Sequential(nn.ConvTranspose2d(WIDTH, WIDTH, 2, 2), nn.GELU(), nn.ConvTranspose2d(WIDTH, WIDTH, 2, 2))
         self.mask_key = nn.Linear(WIDTH, WIDTH)
 
-    def forward(self, mid, late, rays):
-        motion, geometry = self.understood(mid, late)
+    def forward(self, encoded, rays):
+        geometry, motion = [torch.stack(half) for half in zip(*map(self.brain, encoded))]
+        geometry = geometry[:, :, REGISTERS:]
         first, added = self.read(motion), self.read_geometry(geometry)
         memory = first + added + self.position + self.frame.weight[:, None]
-        slots = (torch.cat([self.queries.weight, self.still.weight])[:, None] + self.when.weight).expand(len(mid), -1, -1, -1)
+        slots = (torch.cat([self.queries.weight, self.still.weight])[:, None] + self.when.weight).expand(len(encoded), -1, -1, -1)
         slots, masks = checkpoint(self.guess, slots, memory, use_reentrant=False)
         return [dict(slots=slot, masks=mask, geometry_share=share(added.detach(), first.detach()), memory=looked.flatten(0, 1), is_object=self.is_object(slot[:-1].mean(1))[:, 0]) for slot, mask, looked in zip(slots, masks, memory)]
-
-    def understood(self, mid, late):
-        positions = BLOCKS.patch_positions(FRAMES, GRID, GRID, mid.device)
-        geometry = torch.stack([self.geometry(one, positions) for one in mid])
-        return self.last_passes(late, geometry[:, :, :5], geometry[:, :, 5:]), geometry[:, :, 5:]
 
     def guess(self, slots, memory):
         B, S, T = slots.shape[:3]
@@ -279,7 +218,7 @@ def shown(scores):
     return ", ".join(f"{k} {v:.3f}" if v < 1 else f"{k} {v:.1f}" for k, v in scores.items())
 
 
-BRAIN = ("last_passes.", "geometry.")
+BRAIN = ("brain.",)
 MARKS = {"outline IoU": 1, "move": -1, "turn deg over 30": -1, "drawn distance % clear": -1, "drawn distance % part hidden": -1}
 
 
@@ -362,12 +301,18 @@ def from_sixteen(path, model):
     return weights | {"queries.weight": torch.cat([weights["queries.weight"], model.queries.weight.detach()[len(weights["queries.weight"]):]])}
 
 
+def loops(args):
+    return dict(geometry_loops=args.geometry_loops, motion_loops=args.motion_loops)
+
+
 def options():
     p = argparse.ArgumentParser()
     p.add_argument("--scenes", type=Path, help="no training: write what the weights in --out/objects.pt answer for each clip here, for scene.py to score")
     p.add_argument("--clips", nargs="*")
     p.add_argument("--train-clips", type=int, help="only the first so many")
     p.add_argument("--leave-out", nargs="*", default=[], help="train clips with too many objects for the GPU")
+    p.add_argument("--geometry-loops", type=int, default=16, help="of 16, the last so many learn")
+    p.add_argument("--motion-loops", type=int, default=8, help="of 8, the last so many learn")
     p.add_argument("--pi4-lr", type=float, default=1e-4)
     p.add_argument("--init", type=Path)
     p.add_argument("--batch", type=int, default=8)
@@ -381,7 +326,7 @@ def options():
 
 def main():
     args = options().parse_args()
-    model = Slots().cuda()
+    model = Slots(**loops(args)).cuda()
     if args.init:
         lacking = model.load_state_dict({k: v for k, v in from_sixteen(args.init, model).items() if not k.startswith("move.")}, strict=False)
         assert not lacking.unexpected_keys and all(k.startswith((*BRAIN, "read_geometry.", "still.", "when.", "says.")) for k in lacking.missing_keys), lacking

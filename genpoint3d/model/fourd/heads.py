@@ -7,9 +7,10 @@ from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file
 from torch.utils.checkpoint import checkpoint
 
+from genpoint3d.model.fourd.brain import REGISTERS, Brain
 from genpoint3d.model.fourd.data import MOVI
 from genpoint3d.model.fourd.drawn import HIDDEN, degrees, depth_scores, rotation_from_6d
-from genpoint3d.model.fourd.objects import BRAIN, DRAWN_FRAMES, FRAMES, GRID, MARKS, MASK, QUERIES, SEEN_CELLS, WIDTH, Clips, GeometryEnd, LastPasses, from_sixteen, mask_costs, matched, moved, options, overlap, ready, share, sincos, train, turn_scores
+from genpoint3d.model.fourd.objects import BRAIN, DRAWN_FRAMES, FRAMES, GRID, MARKS, MASK, QUERIES, SEEN_CELLS, WIDTH, Clips, from_sixteen, loops, mask_costs, matched, moved, options, overlap, ready, share, sincos, train, turn_scores
 from genpoint3d.model.fourd.scene import saved_scenes, surface_of
 from genpoint3d.model.fourd.pi4_layers import BEHIND, BLOCKS, CAMERA, LAYERS, SIZE, STEP, part
 
@@ -45,10 +46,10 @@ class ObjectsHead(nn.Module):
 
 
 class Heads(nn.Module):
-    def __init__(self):
+    def __init__(self, **loops):
         super().__init__()
         weights = load_file(hf_hub_download("yyfz233/Pi4", "model.safetensors"))
-        self.geometry, self.last_passes, self.objects = GeometryEnd(weights), LastPasses(), ObjectsHead()
+        self.brain, self.objects = Brain(**loops), ObjectsHead()
         self.read_motion = nn.Linear(1024, 1024, bias=False)
         nn.init.zeros_(self.read_motion.weight)
         self.camera = CAMERA.CameraHead()
@@ -59,18 +60,18 @@ class Heads(nn.Module):
         self.layers.output = nn.Conv2d(32, 2 * BEHIND, 1)
         nn.init.zeros_(self.layers.output.weight); nn.init.zeros_(self.layers.output.bias)
 
-    def forward(self, mid, late, rays):
-        return [self.answers(m, l) for m, l in zip(mid, late)]
+    def forward(self, encoded, rays):
+        return [self.answers(*self.brain(one)) for one in encoded]
 
-    def answers(self, mid, late):
-        positions = BLOCKS.patch_positions(FRAMES, GRID, GRID, mid.device)
-        geometry = self.geometry(mid, positions)
-        motion = self.last_passes(late[None], geometry[None, :, :5], geometry[None, :, 5:])[0]
-        whole = torch.cat([geometry[:, :5], geometry[:, 5:] + (added := self.read_motion(motion))], 1)
-        return self.objects(motion, geometry[:, 5:]) | dict(whole=whole, motion_share=share(added.detach(), geometry[:, 5:].detach()), poses=self.camera(whole, positions))
+    def answers(self, geometry, motion):
+        patches = geometry[:, REGISTERS:]
+        added = self.read_motion(motion)
+        whole = torch.cat([geometry[:, :REGISTERS], patches + added], 1)
+        positions = BLOCKS.patch_positions(FRAMES, GRID, GRID, whole.device)
+        return self.objects(motion, patches) | dict(whole=whole, motion_share=share(added.detach(), patches.detach()), poses=self.camera(whole, positions))
 
     def surfaces(self, made, frames):
-        by_frame = [BLOCKS.feature_pyramid(one[None, 5:], SIZE, SIZE, 5) for one in made["whole"][frames]]
+        by_frame = [BLOCKS.feature_pyramid(one[None, REGISTERS:], SIZE, SIZE, 5) for one in made["whole"][frames]]
         log_depth, behind = [torch.cat([checkpoint(lambda *p, head=head: head(p)[0], *one, use_reentrant=False) for one in by_frame]) for head in (self.depth, self.layers)]
         log_depth, behind = log_depth[:, 2], behind.permute(0, 2, 3, 1)
         return log_depth, 1 + STEP * behind[..., :BEHIND].clamp(max=5).exp().cumsum(-1), behind[..., BEHIND:]
@@ -195,7 +196,7 @@ def main():
     p = options()
     p.add_argument("--frames", type=int, default=4, help="frames a clip whose depth and backs are taught each step")
     args = p.parse_args()
-    model = Heads().cuda()
+    model = Heads(**loops(args)).cuda()
     if args.init:
         lacking = model.objects.load_state_dict(from_sixteen(args.init, model.objects), strict=False)
         assert not lacking.unexpected_keys and lacking.missing_keys == ["read_geometry.weight"], lacking
