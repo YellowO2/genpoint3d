@@ -1,5 +1,7 @@
 # box: Pi4 extended, the object decoder (which object every pixel is, and each object's move per frame)
 import argparse
+import mmap
+import os
 import time
 from pathlib import Path
 import numpy as np
@@ -59,6 +61,16 @@ class Objects(nn.Module):
         return self.is_object(queries)[..., 0], masks, rotation_from_6d(six_shift[..., :6]), six_shift[..., 6:]
 
 
+def tokens_past_page_cache(path):
+    size = os.path.getsize(path)
+    buffer = mmap.mmap(-1, -(-size // mmap.PAGESIZE) * mmap.PAGESIZE)
+    file = os.open(path, os.O_RDONLY | os.O_DIRECT)
+    assert os.readv(file, [buffer]) == size, path
+    os.close(file)
+    count = FRAMES * GRID * GRID * 1024
+    return torch.frombuffer(buffer, dtype=torch.float16, count=count, offset=size - 2 * count).reshape(FRAMES, GRID * GRID, 1024)
+
+
 class Clips(torch.utils.data.Dataset):
     def __init__(self, names):
         self.names = names
@@ -79,7 +91,7 @@ class Clips(torch.utils.data.Dataset):
         truth = dict(labels=torch.from_numpy(labels), bodies=torch.tensor(bodies), points=points,
                      rotations=torch.from_numpy(moves[..., :3, :3]).float(), shifts=torch.from_numpy(moves[..., :3, 3]).float(),
                      size=(points.amax(1) - points.amin(1)).norm(dim=-1))
-        return torch.from_numpy(np.load(MOVI / f"{name}.pi4motion384.npy")), truth
+        return tokens_past_page_cache(MOVI / f"{name}.pi4motion384.npy"), truth
 
 
 def stacked(items):
