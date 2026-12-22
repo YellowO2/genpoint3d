@@ -9,12 +9,11 @@ from torch.utils.checkpoint import checkpoint
 
 from genpoint3d.model.fourd.data import MOVI
 from genpoint3d.model.fourd.drawn import HIDDEN, degrees, depth_scores, rotation_from_6d
-from genpoint3d.model.fourd.objects import BRAIN, DRAWN_FRAMES, FRAMES, GRID, MARKS, MASK, QUERIES, SEEN_CELLS, WIDTH, Clips, GeometryEnd, LastPasses, from_sixteen, mask_costs, matched, moved, options, overlap, ready, share, sincos, train, turn_scores
+from genpoint3d.model.fourd.objects import BRAIN, DRAWN_FRAMES, FRAMES, GRID, MARKS, MASK, QUERIES, SEEN_CELLS, WIDTH, Clips, Pi4Ends, from_sixteen, mask_costs, matched, moved, options, overlap, ready, share, sincos, train, turn_scores
 from genpoint3d.model.fourd.scene import saved_scenes, surface_of
 from genpoint3d.model.fourd.pi4_layers import BEHIND, BLOCKS, CAMERA, LAYERS, SIZE, STEP, part
 
 TRUE_OVER_PI4 = 6.3
-VOTES = 24
 PRETRAINED = (*BRAIN, "depth.", "camera.")
 
 
@@ -44,11 +43,11 @@ class ObjectsHead(nn.Module):
         return dict(geometry_share=share(added.detach(), first.detach()), is_object=self.is_object(queries)[:, 0], masks=masks, rotations=rotation_from_6d(move[..., :6]), shifts=move[..., 6:])
 
 
-class Heads(nn.Module):
+class Heads(Pi4Ends):
     def __init__(self):
         super().__init__()
         weights = load_file(hf_hub_download("yyfz233/Pi4", "model.safetensors"))
-        self.geometry, self.last_passes, self.objects = GeometryEnd(weights), LastPasses(), ObjectsHead()
+        self.objects = ObjectsHead()
         self.read_motion = nn.Linear(1024, 1024, bias=False)
         nn.init.zeros_(self.read_motion.weight)
         self.camera = CAMERA.CameraHead()
@@ -60,12 +59,10 @@ class Heads(nn.Module):
         nn.init.zeros_(self.layers.output.weight); nn.init.zeros_(self.layers.output.bias)
 
     def forward(self, mid, late, rays):
-        return [self.answers(m, l) for m, l in zip(mid, late)]
+        return [self.answers(motion, geometry) for motion, geometry in zip(*self.understood(mid, late))]
 
-    def answers(self, mid, late):
-        positions = BLOCKS.patch_positions(FRAMES, GRID, GRID, mid.device)
-        geometry = self.geometry(mid, positions)
-        motion = self.last_passes(late[None], geometry[None, :, :5], geometry[None, :, 5:])[0]
+    def answers(self, motion, geometry):
+        positions = BLOCKS.patch_positions(FRAMES, GRID, GRID, geometry.device)
         whole = torch.cat([geometry[:, :5], geometry[:, 5:] + (added := self.read_motion(motion))], 1)
         return self.objects(motion, geometry[:, 5:]) | dict(whole=whole, motion_share=share(added.detach(), geometry[:, 5:].detach()), poses=self.camera(whole, positions))
 
@@ -163,20 +160,13 @@ def voted(mine, crossings, solid, directions, to_start, way):
     if mine.sum() < SEEN_CELLS:
         return None
     pairs = [(crossings[..., 2 * k], torch.where(solid[..., 2 * k + 1], crossings[..., 2 * k + 1], crossings[..., 2 * k] * 1.01), mine & solid[..., 2 * k]) for k in range(LAYERS // 2)]
-    along = torch.linspace(0, 1, VOTES, device=mine.device)
-    points, frames = [], []
+    points = []
     for near, far, on in pairs:
         t, v, u = on.nonzero().unbind(1)
-        z = near[on][:, None] + (far - near)[on][:, None] * along
-        here = directions[v, u][:, None] * z[..., None]
-        points.append((torch.einsum("nij,nkj->nki", to_start[t, :3, :3], here) + to_start[t, None, :3, 3]).flatten(0, 1)); frames.append(t.repeat_interleave(VOTES))
-    points, frames = torch.cat(points), torch.cat(frames)
-    low, high = [torch.stack([line.float().kthvalue(max(1, int(len(line) * share))).values for line in points.T]) for share in (0.02, 0.98)]
+        here = directions[v, u][:, None] * torch.stack([near[on], far[on]], 1)[..., None]
+        points.append((torch.einsum("nij,nkj->nki", to_start[t, :3, :3], here) + to_start[t, None, :3, 3]).flatten(0, 1))
+    low, high = [torch.stack([line.float().kthvalue(max(1, int(len(line) * share))).values for line in torch.cat(points).T]) for share in (0.01, 0.99)]
     side = (high - low).max() * 1.2; corner = (low + high) / 2 - side / 2
-    cells = ((points - corner) / side * 48).floor().long()
-    inside = ((cells >= 0) & (cells < 48)).all(1)
-    index = cells[inside, 0] * 48 ** 2 + cells[inside, 1] * 48 + cells[inside, 2]
-    hits = torch.zeros(FRAMES, 48 ** 3, dtype=torch.bool, device=mine.device); hits[frames[inside], index] = True
     line = (torch.arange(48, device=mine.device) + 0.5) / 48
     centres = torch.stack(torch.meshgrid(line, line, line, indexing="ij"), -1).reshape(-1, 3) * side + corner
     votes, covered = torch.zeros(48 ** 3, device=mine.device), torch.zeros(48 ** 3, device=mine.device)
@@ -187,8 +177,10 @@ def voted(mine, crossings, solid, directions, to_start, way):
             to_camera = torch.linalg.inv(to_start[t]); here = centres @ to_camera[:3, :3].T + to_camera[:3, 3]
             u, v = [torch.bucketize((here[:, k] / here[:, 2].clamp_min(1e-6)).contiguous(), line) - 1 for k, line in enumerate(edges)]
             on = (here[:, 2] > 0) & (u >= 0) & (u < MASK) & (v >= 0) & (v < MASK)
-            projected = on & mine[t][v.clamp(0, MASK - 1), u.clamp(0, MASK - 1)]
-            votes += hits[t]; covered += projected | hits[t]
+            v, u = v.clamp(0, MASK - 1), u.clamp(0, MASK - 1)
+            behind = on & mine[t, v, u]
+            votes += behind & torch.stack([solid_here[t, v, u] & (near[t, v, u] <= here[:, 2]) & (here[:, 2] <= far[t, v, u]) for near, far, solid_here in pairs]).any(0)
+            covered += behind
     return surface_of((votes / covered.clamp_min(1)).reshape(48, 48, 48).cpu().numpy() - 0.5, corner.cpu().numpy(), float(side))
 
 

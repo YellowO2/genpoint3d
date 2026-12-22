@@ -93,10 +93,20 @@ class LastPasses(nn.Module):
             return motion.readout(features.reshape(B * T, N, C), positions).float()[:, 5:].reshape(B, T, GRID * GRID, C)
 
 
-class Slots(nn.Module):
-    def __init__(self, layers=4, heads=8):
+class Pi4Ends(nn.Module):
+    def __init__(self):
         super().__init__()
         self.last_passes, self.geometry = LastPasses(), GeometryEnd(load_file(hf_hub_download("yyfz233/Pi4", "model.safetensors")))
+
+    def understood(self, mid, late):
+        positions = BLOCKS.patch_positions(FRAMES, GRID, GRID, mid.device)
+        geometry = torch.stack([self.geometry(one, positions) for one in mid])
+        return self.last_passes(late, geometry[:, :, :5], geometry[:, :, 5:]), geometry
+
+
+class Slots(Pi4Ends):
+    def __init__(self, layers=4, heads=8):
+        super().__init__()
         self.read, self.read_geometry = nn.Linear(1024, WIDTH), nn.Linear(1024, WIDTH, bias=False)
         self.frame, self.when = nn.Embedding(FRAMES, WIDTH), nn.Embedding(FRAMES, WIDTH)
         position = torch.cat([sincos(GRID, WIDTH // 2)[:, None].expand(GRID, GRID, -1), sincos(GRID, WIDTH // 2)[None].expand(GRID, GRID, -1)], -1)
@@ -111,16 +121,11 @@ class Slots(nn.Module):
 
     def forward(self, mid, late, rays):
         motion, geometry = self.understood(mid, late)
-        first, added = self.read(motion), self.read_geometry(geometry)
+        first, added = self.read(motion), self.read_geometry(geometry[:, :, 5:])
         memory = first + added + self.position + self.frame.weight[:, None]
         slots = (torch.cat([self.queries.weight, self.still.weight])[:, None] + self.when.weight).expand(len(mid), -1, -1, -1)
         slots, masks = checkpoint(self.guess, slots, memory, use_reentrant=False)
         return [dict(slots=slot, masks=mask, geometry_share=share(added.detach(), first.detach()), memory=looked.flatten(0, 1), is_object=self.is_object(slot[:-1].mean(1))[:, 0]) for slot, mask, looked in zip(slots, masks, memory)]
-
-    def understood(self, mid, late):
-        positions = BLOCKS.patch_positions(FRAMES, GRID, GRID, mid.device)
-        geometry = torch.stack([self.geometry(one, positions) for one in mid])
-        return self.last_passes(late, geometry[:, :, :5], geometry[:, :, 5:]), geometry[:, :, 5:]
 
     def guess(self, slots, memory):
         B, S, T = slots.shape[:3]
