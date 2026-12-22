@@ -852,6 +852,17 @@ Numbers in aux_depth/summary.md.
 | Depth Anything v1 | 2024-01 | section 3.3: class names beside depth gave nothing | no number given | the source of the known negative, on names, not shapes | 2401.10891, depth_anything_v1/ |
 | Instance convolution | 2021-12 | no mixing across superpixel edges: sharper edges, whole depth slightly worse | arXiv; old | edges only | 2112.01521, inst_conv/ |
 
+### Pixels voting for their object, and small ones (23 Dec 2026)
+
+| Name | Date | What it is | Trust | Verdict | Link |
+|---|---|---|---|---|---|
+| SpatialEmbeddings | 2019-06 | pixels point to a middle and give their object's grouping radius; each object counts once in the loss | code read | closest code for our voting and grouping; no depth or real size; non-commercial | 1906.11109, spatial_emb/ |
+| EmbedSeg | 2021-01 | the same in 3D, for microscopy volumes | code read | the 3D form of that loss | 2101.10033, spatial_emb/ |
+| Dille et al. | 2024-09 | class-agnostic bottom-up segments by mean-shift on features | TeX read; no code found | per-object averaged losses | 2409.13687, spatial_emb/ |
+| Panoptic-DeepLab | 2019-11 | middle heatmap plus offsets | code read | small objects weighted in the class loss only | github bowenc0221/panoptic-deeplab, spatial_emb/ |
+| WildDet3D | 2026-04 | prompt to a 3D box, log depth and log size | TeX read; training code out | per box, not voting | 2604.08626, spatial_emb/ |
+| Boxer | 2026-04 | 2D box to a 3D box | TeX and code read; inference only | per box, not voting | 2604.05212, spatial_emb/ |
+
 ### Depth through a plane or an object, losses for local shape (23 Dec 2026)
 
 Numbers in p3depth/summary.md and moge1/summary.md.

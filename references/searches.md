@@ -1211,3 +1211,11 @@ How: TeX in references/ and new (MoGe-1, P3Depth, PlaneRCNN, PlaneTR, DID-M3D, R
 Found: trunks at 5e-6 to 5e-5 or frozen, new parts about 1e-4; the gradient loss is the stronger one for surfaces and the spheres for position, the leaders use both; P3Depth's gain is from sharing. Answers in moge1/summary.md and p3depth/summary.md.
 Not found: a paper blaming the loop for instability; freezing only norms or gates; gradient alone against spheres alone; middle plus offset times size scored against plain depth.
 Not checked: Fin3R 2511.22429, FlashVGGT 2512.01540 and VG3T 2512.05988 beyond search results; ZeroPlane 2506.02493, PlaneRAS.
+
+## 23 Dec 2026: pixels voting for their object, and small objects
+
+Question: how do per-pixel voting, object-coordinate and bottom-up instance methods with code weight small objects, predict size, at what resolution, with what grouping; does one do our whole object head better?
+How: code of SpatialEmbeddings, EmbedSeg, Panoptic-DeepLab, Boxer's model file; TeX of those by Neven and Dille, OCH3R, WildDet3D, Boxer; web searches for 2025 and 2026 ones.
+Found: each object counts once (mean per object) in SpatialEmbeddings, EmbedSeg, Dille, and per box in WildDet3D and Boxer; the grouping radius is learned per object. Answer in spatial_emb/summary.md.
+Not found: code that does middle, place on the object, size and depth together by voting; code of OCH3R or Dille; an ablation of the per-object weighting alone; 1 / sqrt(pixels) in any of them.
+Not checked: CuTR and MoCA3D beyond search results; WildDet3D's code; nothing was run.
