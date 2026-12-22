@@ -1171,3 +1171,11 @@ Question: is there a network that recognises the objects first, places their sha
 How: references/, about eight web searches, TeX of six papers.
 Found: none does it whole for a scene. UniPR goes image to object shape codes, never making a depth map, stereo tabletop. OCH3R predicts both side by side; its object heads help depth. World Tracing predicts seen and hidden together; level with depth models on real photos. Scenes as Objects and RaySt3R start from depth. Thin things: MoGe-3 and SurGe credit the decoder, Depth Pro 2 data, resolution and loss; none credits object knowledge.
 Not checked: older render-and-compare work, driving models with shape codes, code of OCH3R and Scenes as Objects.
+
+## 22 Dec 2026: feeding a decoder its own output, does it beat one pass
+
+Question: does giving a network its own (rendered) output back beat one pass, also against the same compute; decoder only or the backbone too; do 2025 and 2026 object or scene models do it?
+How: references/ first; five web searches; tables from the TeX of ReSplat, LoopT3, LoopMap, PyMAF, Mask2Former, Deformable DETR, Cascade R-CNN, IEF; text of MUSt3R, IGGLoop, OCH3R, FIRE3D, LSRM, SAM 3D Objects by grep.
+Found: it helps when the feedback brings something new (the difference to the input image, or a new place to look); re-showing the same thing gives little or nothing. LoopMap: looping the heads alone gains nothing, looping the backbone does. The object models checked use no render feedback.
+Not found: any test of our exact case, a slot decoder given its own rendered depth and object ids.
+Not checked: iLRM (2507.23277) beyond its tables, which hold no feedback control; code of any of these.
