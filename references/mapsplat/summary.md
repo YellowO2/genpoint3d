@@ -14,6 +14,13 @@ Key numbers
 - Feed-forward Gaussian models on a geometry backbone (AnySplat, YoNoSplat, ZipSplat) are worse than their own backbones even on visible pixels.
 - 10K iterations, 4 A6000, batch 8; head lr 5e-5, old heads 1e-6.
 
+Loss and recipe (sec 3 Loss, Implementation details; supplement Training Details)
+
+- Depth rendered by alpha compositing (gsplat) at all N + K = 8 views, true cameras. Loss per view: f(x) = x/|x| log(1+|x|) on depth, robust loss (shape 0.5, scale 0.25) on depth normalised by its mean, as MapAnything; plus multi-scale gradient matching, weight 0.04. No per-Gaussian depth loss; no distance or edge weighting beyond the log and the gradient term.
+- Surfaces no view sees: never supervised; held-out views picked at least 80% covisible with the inputs, so the target is "just beyond the visible surface". Gaussian scale = 1e-3 softplus(s) d, clamped at 0.3; opacity from a density by AnySplat's CDF mapping.
+- 10K iterations, 32 sets per iteration (4 A6000, 8 per GPU); 10% linear warmup then half cosine; Gaussian branch 5e-5 to 2e-5, old heads 1e-6 to 1e-7; ScanNet++ v2 only.
+- No ablation of a per-pixel loss against the rendered loss, nor of K; the only evidence is the backbone (per-pixel trained) against MapSplat.
+
 Quotes
 
 - "the 2.5D limitation of prior work is a property of the training objective" (conclusion)
@@ -25,4 +32,4 @@ For our design
 - Its ablation says keep the trunk frozen and train the heads: tuning the trunk made it worse. A direct prior for whether pi4_layers should tune Pi4.
 - Limit: it stays in the 80% covisible regime on purpose; fully unseen backs it leaves to generative models. Our fused back surfaces are the hard case it skips.
 
-Read: method, experiments, main table, ablation, discussion. Not read: supplement, code.
+Read: method, experiments, main table, ablation, discussion; supplement (22 Dec). Not read: code.
