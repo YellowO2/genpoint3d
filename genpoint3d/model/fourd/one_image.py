@@ -289,18 +289,22 @@ def train(args):
     args.out.mkdir(parents=True, exist_ok=True)
     print(len(images), "images,", len(val), "val images; taught:", *model.taught, flush=True)
     print("step 0 val:", shown(measured(model, val, args.batch)), flush=True)
-    draws = torch.randint(len(images), (args.steps * args.batch,), generator=torch.Generator().manual_seed(args.seed)).tolist()
+    draws = torch.randint(len(images), (args.steps * args.times * args.batch,), generator=torch.Generator().manual_seed(args.seed)).tolist()
     recent, started = [], time.time()
-    for step, (start, truth) in enumerate(loader(images, args.batch, sampler=draws), 1):
+    for turn, (start, truth) in enumerate(loader(images, args.batch, sampler=draws), 1):
         truth = {k: v.cuda(non_blocking=True) for k, v in truth.items()}
         parts = losses(model(start.cuda(non_blocking=True), truth["rays"], truth["focal"]), truth, model.taught, rule)
-        sum(parts.values()).backward()
+        (sum(parts.values()) / args.times).backward()
+        recent.append({k: v.detach() for k, v in parts.items()})
+        if turn % args.times:
+            continue
+        step = turn // args.times
         pull = nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         optimiser.step(); optimiser.zero_grad(); schedule.step()
-        recent.append({k: v.detach() for k, v in parts.items()} | {"pull": pull})
+        recent[-1]["pull"] = pull
         if step % args.every:
             continue
-        means = {k: torch.stack([one[k] for one in recent]).mean().item() for k in recent[0]}; recent = []
+        means = {k: torch.stack([one[k] for one in recent if k in one]).mean().item() for k in recent[-1]}; recent = []
         assert np.isfinite(list(means.values())).all(), means
         seconds, scores = (time.time() - started) / args.every, measured(model, val, args.batch)
         print(f"step {step} loss: " + ", ".join(f"{k} {v:.3f}" for k, v in means.items()) + f" ({seconds:.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)\n  val: {shown(scores)}", flush=True)
@@ -324,7 +328,7 @@ def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="command", required=True)
     t = sub.add_parser("train"); t.add_argument("--way", choices=WAYS, required=True); t.add_argument("--seed", type=int, default=0); t.add_argument("--data", choices=GROUPS, default="rooms"); t.add_argument("--heart", type=int, help="learn this many images by heart: trained and scored on the same ones"); t.add_argument("--steps", type=int, default=4000)
-    t.add_argument("--batch", type=int, default=16); t.add_argument("--lr", type=float, default=1e-4, help="MoGe's rate for the heads; its encoder learns at a tenth"); t.add_argument("--new-lr", type=float, default=5e-4, help="the object head, which starts from nothing"); t.add_argument("--frozen", action="store_true", help="MoGe stays as it is, only the object head learns"); t.add_argument("--every", type=int, default=500); t.add_argument("--out", type=Path, required=True)
+    t.add_argument("--batch", type=int, default=8, help="images at once"); t.add_argument("--times", type=int, default=4, help="batches added up for one step: MoGe asks for at least 32 images a step"); t.add_argument("--lr", type=float, default=1e-5, help="the most MoGe allows its heads when fine-tuned; its encoder learns at a tenth"); t.add_argument("--new-lr", type=float, default=5e-4, help="the object head, which starts from nothing"); t.add_argument("--frozen", action="store_true", help="MoGe stays as it is, only the object head learns"); t.add_argument("--every", type=int, default=500); t.add_argument("--out", type=Path, required=True)
     c = sub.add_parser("compare"); c.add_argument("scores", nargs=2, type=Path); c.add_argument("--redrawn", action="store_true", help="the second one's redrawn depth")
     args = p.parse_args()
     {"train": train, "compare": compared}[args.command](args)
