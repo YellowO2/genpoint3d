@@ -337,13 +337,13 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="520" y="334" text-anchor="middle" style="font-size:23px">compares all the frames,</text>
 <text x="520" y="368" text-anchor="middle" style="font-size:23px">and understands what is</text>
 <text x="520" y="402" text-anchor="middle" style="font-size:23px">there and how it moves</text>
-<text x="520" y="505" text-anchor="middle" class="s" style="font-size:19px">out: tokens (its understanding)</text>
+<text x="520" y="505" text-anchor="middle" class="s" style="font-size:19px">out: its motion tokens (what we read)</text>
 <path class="a" style="stroke-width:2.4" d="M720 345 H808" marker-end="url(#ar)"/>
 <rect class="h" x="810" y="130" width="640" height="430" rx="18"/>
 <text x="1130" y="175" text-anchor="middle" class="ht" style="font-size:30px;font-weight:700">one decoder</text>
-<text x="1130" y="205" text-anchor="middle" class="ht" style="font-size:19px">one slot per object, each says its shape and its place at once</text>
-<text x="1130" y="240" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">shape</text>
-<text x="1300" y="240" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">place in every frame</text>
+<text x="1130" y="205" text-anchor="middle" class="ht" style="font-size:19px">16 slots for objects, 1 for the ground; 4 layers; each says all at once</text>
+<text x="1105" y="240" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">shape (64³ grid), size</text>
+<text x="1315" y="240" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">place, turn: each frame</text>
 <rect x="835" y="254" width="590" height="64" rx="8" fill="none" stroke="#101418" stroke-width="1.4"/>
 <text x="850" y="283" class="ht" style="font-size:19px;font-weight:700">slot 1</text>
 <text x="850" y="304" class="ht" style="font-size:17px">a ball</text>
@@ -388,6 +388,17 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <path class="a d" style="stroke-width:2.4" d="M1280 715 H1448" marker-end="url(#ar)"/>
 <text x="1465" y="710" style="font-size:24px;font-weight:700">the world in an engine</text>
 <text x="1465" y="738" class="s" style="font-size:19px">shapes, places, and where they go next</text>
+<text x="40" y="640" class="" style="font-size:21px;font-weight:700">how it learns (the truth is used in training only)</text>
+<text x="40" y="670" class="s" style="font-size:18px">1. each slot is paired with the true object its rough mask fits best</text>
+<text x="40" y="696" class="s" style="font-size:18px">2. then told the true shape, size, place and turn of that object</text>
+<text x="40" y="722" class="s" style="font-size:18px">3. the drawn depth is compared with the true depth</text>
+<text x="40" y="748" class="s" style="font-size:18px">4. the camera's motion is read off the ground slot, and compared</text>
+<text x="40" y="774" class="s" style="font-size:18px">errors go back through the decoder into the brain's last 2 passes</text>
+<text x="1960" y="640" class="" style="font-size:21px;font-weight:700">known weak spots</text>
+<text x="1960" y="670" class="s" style="font-size:18px">“turn” needs a front for each</text>
+<text x="1960" y="696" class="s" style="font-size:18px">object, even a ball or a bowl</text>
+<text x="1960" y="722" class="s" style="font-size:18px">16 slots are too few for a street</text>
+<text x="1960" y="748" class="s" style="font-size:18px">one coarse shape for all the ground</text>
 </g>
 </svg>
 </figure>
