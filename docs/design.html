@@ -42,7 +42,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <main>
 <h1>The design</h1>
 <figure id="proposed">
-<svg viewBox="0 0 2300 1760" role="img" aria-label="The design: Pi4 sees the video; the finder gives object masks; every frame each object is matched, corrected and predicted; out: object poses and point tracks">
+<svg viewBox="0 0 2300 1930" role="img" aria-label="The design: Pi4 sees the video; the finder gives object masks; every frame each object is matched, corrected and predicted; out: object poses and point tracks">
 <defs>
 <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
 <linearGradient id="ray" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f06fa8"/><stop offset=".5" stop-color="#c9b6e8"/><stop offset="1" stop-color="#3f7fd0"/></linearGradient>
@@ -324,61 +324,158 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="36" y="1028">a random step, then played on its own outputs; the poses shaken a little (as correct's errors)</text>
 </g>
 <g transform="translate(20 1100)">
-<rect x="0" y="0" width="2260" height="640" rx="14" fill="none" stroke="#e6194b" stroke-width="1.8" stroke-dasharray="8 5"/>
+<rect x="0" y="0" width="2260" height="810" rx="14" fill="none" stroke="#e6194b" stroke-width="1.8" stroke-dasharray="8 5"/>
 <text x="24" y="40" class="t" style="font-size:20px">proposed: depth comes from the objects</text>
-<text x="450" y="40" class="s">yellow: new · white: Pi4's, kept frozen · below the line: outside Pi4</text>
-<text x="100" y="98" text-anchor="middle" class="t">a window</text>
+<text x="450" y="34" class="s">yellow: ours or learning · white: Pi4's, frozen · dashed: being tested or only planned, as its tag says</text>
+<text x="450" y="54" class="s">tags: green works (with all of Pi4 frozen) · purple written, not trained yet, or a true value stands in · grey not in this network yet</text>
+<text x="100" y="98" text-anchor="middle" class="t">a video</text>
 <g><rect x="50" y="110" width="110" height="70" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><rect x="42" y="118" width="110" height="70" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><rect x="34" y="126" width="110" height="70" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><ellipse cx="70" cy="165" rx="16" ry="11" fill="#e0954a"/><rect x="100" y="148" width="26" height="30" fill="#5b8fd6"/></g>
-<text x="95" y="222" text-anchor="middle" class="s">8-24 frames, 384 px</text>
-<path class="a" d="M165 160 H218" marker-end="url(#ar)"/>
-<rect x="220" y="66" width="1250" height="400" rx="14" class="dm"/>
-<text x="240" y="92" class="t">Pi4, extended</text>
-<rect class="b" x="240" y="110" width="70" height="250" rx="10"/><text transform="translate(272 235) rotate(-90)" text-anchor="middle" class="t">DINOv3 encoder</text><text transform="translate(292 235) rotate(-90)" text-anchor="middle" class="s">each frame</text>
-<path class="a" d="M310 235 H348" marker-end="url(#ar)"/>
-<rect class="b" x="350" y="110" width="230" height="180" rx="12"/><text x="465" y="136" text-anchor="middle" class="t">frames talk ×16</text>
-<rect class="b" x="375" y="148" width="180" height="34" rx="5"/><text x="465" y="170" text-anchor="middle">frame attention</text>
-<rect class="x" x="375" y="192" width="180" height="34" rx="5"/><text x="465" y="214" text-anchor="middle">cross-view attention</text>
-<text x="465" y="252" text-anchor="middle" class="s">where every patch is in the</text><text x="465" y="268" text-anchor="middle" class="s">other frames: the flow, inside</text>
-<path class="a" d="M465 290 V313" marker-end="url(#ar)"/>
-<rect class="b" x="350" y="315" width="230" height="110" rx="12"/><text x="465" y="339" text-anchor="middle" class="t">motion passes ×8</text>
-<rect class="b" x="362" y="352" width="96" height="60" rx="5"/><text x="410" y="378" text-anchor="middle" class="t" style="font-size:14px">first 6</text><text x="410" y="397" text-anchor="middle" class="s">frozen</text>
-<rect class="h" x="468" y="352" width="100" height="60" rx="5"/><text x="518" y="378" text-anchor="middle" class="t ht" style="font-size:14px">last 2</text><text x="518" y="397" text-anchor="middle" class="ht" style="font-size:13px">learn too</text>
-<path class="a" d="M580 200 H610 V405 M580 370 H595 V175 H638" marker-end="url(#ar)"/>
-<path class="a" d="M610 325 H638" marker-end="url(#ar)"/>
-<path class="a" d="M610 405 H638" marker-end="url(#ar)"/>
-<path class="a d" d="M1225 115 V94 H740 V113" marker-end="url(#ar)"/><text x="982" y="87" text-anchor="middle" class="s">looks again at the drawn depth and fixes them, a few rounds</text>
-<rect class="h" x="640" y="115" width="440" height="120" rx="8"/><text x="860" y="140" text-anchor="middle" class="t ht">object decoder: guesses all three together</text><rect x="652" y="152" width="132" height="72" rx="6" fill="none" stroke="#101418" stroke-width="1.2"/><text x="718.0" y="176" text-anchor="middle" class="t ht" style="font-size:14px">which object</text><text x="718.0" y="194" text-anchor="middle" class="ht" style="font-size:12px">its mask; ground</text><text x="718.0" y="210" text-anchor="middle" class="ht" style="font-size:12px">and walls too</text><rect x="794" y="152" width="132" height="72" rx="6" fill="none" stroke="#101418" stroke-width="1.2"/><text x="860.0" y="176" text-anchor="middle" class="t ht" style="font-size:14px">its shape</text><text x="860.0" y="194" text-anchor="middle" class="ht" style="font-size:12px">recalled, bent to</text><text x="860.0" y="210" text-anchor="middle" class="ht" style="font-size:12px">fit this video</text><rect x="936" y="152" width="132" height="72" rx="6" fill="none" stroke="#101418" stroke-width="1.2"/><text x="1002.0" y="176" text-anchor="middle" class="t ht" style="font-size:14px">its place</text><text x="1002.0" y="194" text-anchor="middle" class="ht" style="font-size:12px">its pose in</text><text x="1002.0" y="210" text-anchor="middle" class="ht" style="font-size:12px">every frame</text>
-<path class="a" d="M1080 175 H1138" marker-end="url(#ar)"/>
-<rect class="h" x="1140" y="115" width="170" height="120" rx="8"/><text x="1225" y="145" text-anchor="middle" class="t ht">place and draw</text><text x="1225" y="167" text-anchor="middle" class="ht" style="font-size:13px">each shape at its pose;</text><text x="1225" y="184" text-anchor="middle" class="ht" style="font-size:13px">the nearest is seen</text>
-<path class="a" d="M1310 175 H1348" marker-end="url(#ar)"/>
-<rect x="1350" y="145" width="96" height="62" fill="url(#depth)" stroke="var(--bg)"/><text x="1398" y="226" text-anchor="middle" class="t" style="font-size:14px">depth map</text>
-<rect class="b" x="640" y="295" width="200" height="60" rx="8"/><text x="740" y="330" text-anchor="middle" class="t">camera, scale</text>
-<rect class="b" stroke-dasharray="6 4" x="640" y="375" width="200" height="60" rx="8"/><text x="740" y="405" text-anchor="middle" class="t">depth head</text><text x="740" y="427" text-anchor="middle" class="s" style="font-size:13px">a first glance only</text>
-<path class="a" d="M840 325 H1190"/><path class="a" d="M1190 325 V239" marker-end="url(#ar)"/>
-<path class="a d" d="M840 405 H920"/>
-<rect class="truth" x="652" y="243" width="137" height="20" rx="10"/><text x="720" y="257" text-anchor="middle" class="tagt">weak</text>
-<rect class="truth" x="816" y="243" width="87" height="20" rx="10"/><text x="860" y="257" text-anchor="middle" class="tagt">being built</text>
-<rect class="truth" x="938" y="243" width="137" height="20" rx="10"/><text x="1006" y="257" text-anchor="middle" class="tagt">weak</text>
-<path class="a d" d="M920 405 V239" marker-end="url(#ar)"/><text x="935" y="392" class="s">a rough depth, tried with and without:</text><text x="935" y="409" class="s">if without is as good, the depth head goes</text>
-<rect class="truth" x="1325" y="243" width="87" height="20" rx="10"/><text x="1368" y="257" text-anchor="middle" class="tagt">being built</text>
-<rect class="built" x="850" y="297" width="58" height="20" rx="10"/><text x="879" y="311" text-anchor="middle" class="tagt">built</text>
-<rect class="built" x="850" y="377" width="58" height="20" rx="10"/><text x="879" y="391" text-anchor="middle" class="tagt">built</text>
-<text x="1290" y="300" class="t" style="font-size:14px">how it learns</text><text x="1290" y="320" class="s">drawn depth, masks, shapes</text><text x="1290" y="337" class="s">against the true ones,</text><text x="1290" y="354" class="s">in training only; this also</text><text x="1290" y="371" class="s">teaches the last 2 passes</text>
-<text x="450" y="60" class="s">now: green built · purple not built or weak, what the tag names stands in · grey not connected yet</text>
-<rect class="truth" x="420" y="504" width="159" height="20" rx="10"/><text x="500" y="518" text-anchor="middle" class="tagt">not built: true IDs</text>
-<rect class="idle" x="1480" y="504" width="144" height="20" rx="10"/><text x="1552" y="518" text-anchor="middle" class="tagt">not connected yet</text>
-<path d="M20 490 H2240" stroke="var(--line)" stroke-width="1.2"/>
-<text x="240" y="520" class="t">outside: the memory</text>
-<path class="a" d="M405 466 V538" marker-end="url(#ar)"/>
-<rect class="b" x="240" y="540" width="330" height="80" rx="10"/><text x="405" y="568" text-anchor="middle" class="t">link IDs to memory</text><text x="405" y="590" text-anchor="middle" class="s">same object if its surfaces land in the</text><text x="405" y="606" text-anchor="middle" class="s">same place on the frames windows share</text>
-<path class="a" d="M570 580 H648" marker-end="url(#ar)"/>
-<rect class="b" x="650" y="540" width="300" height="80" rx="10"/><text x="800" y="568" text-anchor="middle" class="t">objects</text><text x="800" y="590" text-anchor="middle" class="s">each one's shape and poses,</text><text x="800" y="606" text-anchor="middle" class="s">kept while hidden</text>
-<path class="a" d="M950 580 H1478" marker-end="url(#ar)"/>
-<rect class="b" x="1480" y="540" width="300" height="80" rx="10"/><text x="1630" y="568" text-anchor="middle" class="t">predict</text><text x="1630" y="590" text-anchor="middle" class="s">physics moves each object on:</text><text x="1630" y="606" text-anchor="middle" class="s">hidden frames and the future</text>
-<path class="a d" d="M1630 540 V330 H1472" marker-end="url(#ar)"/><text x="1645" y="420" class="s">its guess; the decoder</text><text x="1645" y="436" class="s">corrects it when seen</text>
-<path class="a" d="M1780 580 H1848" marker-end="url(#ar)"/>
-<text x="1860" y="566" class="t" style="font-size:14px">out: the world in an engine</text><text x="1860" y="586" class="s">point tracks: a query ray hits a body,</text><text x="1860" y="602" class="s">the body's poses carry the point</text>
-<path class="a d" d="M900 540 V500 H100 V365" marker-end="url(#ar)"/><text x="915" y="525" class="s">next window: starts from the shapes it already has</text>
+<text x="95" y="222" text-anchor="middle" class="s">24 frames, 384 px</text>
+<rect class="b" x="1010" y="66" width="1230" height="524" rx="14"/>
+<text x="1030" y="92" class="t">our part</text>
+<rect class="dm" x="220" y="66" width="770" height="524" rx="14"/>
+<path class="a" d="M165 160 H238" marker-end="url(#ar)"/>
+<text x="240" y="92" class="t">Pi4</text>
+<rect class="b" x="240" y="110" width="70" height="450" rx="10"/>
+<text transform="translate(272 335) rotate(-90)" text-anchor="middle" class="t">encoder ×18 blocks</text><text transform="translate(292 335) rotate(-90)" text-anchor="middle" class="s">each frame alone</text>
+<path class="a" d="M310 200 H378" marker-end="url(#ar)"/>
+<path class="a" d="M310 450 H378" marker-end="url(#ar)"/>
+<rect class="b" x="380" y="110" width="320" height="146" rx="12"/>
+<text x="540" y="136" text-anchor="middle" class="t">geometry decoder</text>
+<text x="540" y="156" text-anchor="middle" class="s">one pair of blocks, used 16 times over</text>
+<rect class="b" x="400" y="170" width="135" height="44" rx="5"/>
+<text x="467" y="189" text-anchor="middle">frame block</text>
+<text x="467" y="206" text-anchor="middle" class="s" style="font-size:12px">inside a frame</text>
+<rect class="x" x="545" y="170" width="135" height="44" rx="5"/>
+<text x="612" y="189" text-anchor="middle">global block</text>
+<text x="612" y="206" text-anchor="middle" class="s" style="font-size:12px">across all frames</text>
+<text x="540" y="236" text-anchor="middle" class="s">reads: the encoder's tokens</text>
+<rect class="b" x="380" y="330" width="320" height="230" rx="12"/>
+<text x="540" y="356" text-anchor="middle" class="t">motion decoder</text>
+<text x="540" y="376" text-anchor="middle" class="s">another pair, its own weights, used 8 times over</text>
+<rect class="b" x="400" y="390" width="135" height="44" rx="5"/>
+<text x="467" y="409" text-anchor="middle">frame block</text>
+<text x="467" y="426" text-anchor="middle" class="s" style="font-size:12px">inside a frame</text>
+<rect class="x" x="545" y="390" width="135" height="44" rx="5"/>
+<text x="612" y="409" text-anchor="middle">global block</text>
+<text x="612" y="426" text-anchor="middle" class="s" style="font-size:12px">across all frames</text>
+<text x="540" y="456" text-anchor="middle" class="s">starts again from the encoder's tokens</text>
+<rect class="b" x="400" y="470" width="135" height="74" rx="5"/>
+<text x="467" y="496" text-anchor="middle" class="t" style="font-size:14px">passes 1 to 6</text>
+<text x="467" y="515" text-anchor="middle" class="s">frozen</text>
+<rect class="h" x="545" y="470" width="135" height="74" rx="5"/>
+<text x="612" y="490" text-anchor="middle" class="t ht" style="font-size:14px">passes 7 and 8</text>
+<text x="612" y="508" text-anchor="middle" class="ht" style="font-size:12px">a copy of the</text>
+<text x="612" y="523" text-anchor="middle" class="ht" style="font-size:12px">pair, learning</text>
+<text x="612" y="538" text-anchor="middle" class="ht" style="font-size:12px">(+ its last block)</text>
+<path class="a" d="M540 256 V328" marker-end="url(#ar)"/>
+<text x="552" y="297" class="s">its result steers every motion pass</text>
+<path class="a" d="M700 180 H728"/>
+<path class="a" d="M728 135 V255"/>
+<path class="a" d="M728 135 H758" marker-end="url(#ar)"/>
+<rect class="b" x="760" y="110" width="210" height="50" rx="8"/>
+<text x="865" y="132" text-anchor="middle" class="t">depth head</text>
+<text x="865" y="150" text-anchor="middle" class="s" style="font-size:12px">a rough depth, 96 px</text>
+<path class="a" d="M728 195 H758" marker-end="url(#ar)"/>
+<rect class="b" x="760" y="170" width="210" height="50" rx="8"/>
+<text x="865" y="192" text-anchor="middle" class="t">camera head</text>
+<text x="865" y="210" text-anchor="middle" class="s" style="font-size:12px">not used by ours yet</text>
+<path class="a" d="M728 255 H758" marker-end="url(#ar)"/>
+<rect class="b" x="760" y="230" width="210" height="50" rx="8"/>
+<text x="865" y="252" text-anchor="middle" class="t">scale head</text>
+<text x="865" y="270" text-anchor="middle" class="s" style="font-size:12px">not used by ours yet</text>
+<path class="a" d="M700 507 H1068" marker-end="url(#ar)"/>
+<text x="846" y="494" text-anchor="middle" class="s">motion tokens: what our part reads</text>
+<rect class="truth" x="711.0" y="518" width="270" height="20" rx="10"/>
+<text x="846" y="532" text-anchor="middle" class="tagt">7 and 8 tried, not yet with our part</text>
+<rect class="h" x="1070" y="400" width="260" height="160" rx="10"/>
+<text x="1200" y="426" text-anchor="middle" class="t ht">1. which object</text>
+<text x="1200" y="452" text-anchor="middle" class="ht" style="font-size:13px">16 slots, 4 layers. Each slot says:</text>
+<text x="1200" y="470" text-anchor="middle" class="ht" style="font-size:13px">is it an object, its mask in every</text>
+<text x="1200" y="488" text-anchor="middle" class="ht" style="font-size:13px">frame, and its move since frame 1</text>
+<rect class="built" x="1107.0" y="528" width="186" height="20" rx="10"/>
+<text x="1200" y="542" text-anchor="middle" class="tagt">works: mask overlap 0.66</text>
+<rect class="b" x="1070" y="215" width="260" height="70" rx="10" stroke-dasharray="6 4"/>
+<text x="1200" y="240" text-anchor="middle" class="t" style="font-size:14px">sharper look at the frames</text>
+<text x="1200" y="260" text-anchor="middle" class="s" style="font-size:12px">a frozen image network (ResNet-50)</text>
+<path class="a d" d="M1130 285 V398" marker-end="url(#ar)"/>
+<rect class="truth" x="1149.0" y="293" width="102" height="20" rx="10"/>
+<text x="1200" y="307" text-anchor="middle" class="tagt">being tested</text>
+<path class="a" d="M1330 480 H1398" marker-end="url(#ar)"/>
+<rect class="h" x="1400" y="400" width="320" height="160" rx="10"/>
+<text x="1560" y="426" text-anchor="middle" class="t ht">2. its shape and place</text>
+<text x="1560" y="449" text-anchor="middle" class="ht" style="font-size:13px">for each object found, 4 more layers:</text>
+<text x="1560" y="467" text-anchor="middle" class="ht" style="font-size:13px">one shape (a 64×64×64 grid) and one size;</text>
+<text x="1560" y="485" text-anchor="middle" class="ht" style="font-size:13px">its turn and position in every frame.</text>
+<text x="1560" y="503" text-anchor="middle" class="ht" style="font-size:13px">All still things (ground, walls): one shape</text>
+<rect class="truth" x="1481.0" y="530" width="158" height="20" rx="10"/>
+<text x="1560" y="544" text-anchor="middle" class="tagt">written, not trained</text>
+<path class="a" d="M1040 507 V576 H1440 V562" marker-end="url(#ar)"/>
+<text x="1240" y="572" text-anchor="middle" class="s" style="font-size:12px">the motion tokens under each mask</text>
+<path class="a d" d="M970 135 H1580 V398" marker-end="url(#ar)"/>
+<text x="1040" y="127" class="s">rough depth: trained with it and without it; if without is as good, the depth head goes</text>
+<path class="a" d="M1720 480 H1788" marker-end="url(#ar)"/>
+<rect class="h" x="1790" y="400" width="210" height="160" rx="10"/>
+<text x="1895" y="426" text-anchor="middle" class="t ht">3. place and draw</text>
+<text x="1895" y="452" text-anchor="middle" class="ht" style="font-size:13px">puts every shape at its</text>
+<text x="1895" y="470" text-anchor="middle" class="ht" style="font-size:13px">place; at each pixel the</text>
+<text x="1895" y="488" text-anchor="middle" class="ht" style="font-size:13px">nearest surface is seen</text>
+<rect class="truth" x="1816.0" y="530" width="158" height="20" rx="10"/>
+<text x="1895" y="544" text-anchor="middle" class="tagt">written, not trained</text>
+<path class="a" d="M2000 480 H2058" marker-end="url(#ar)"/>
+<rect x="2060" y="446" width="110" height="70" fill="url(#depth)" stroke="var(--bg)"/>
+<text x="2115" y="536" text-anchor="middle" class="t" style="font-size:14px">depth map</text>
+<path class="a d" d="M1895 400 V352 H1290 V398" marker-end="url(#ar)"/>
+<text x="1740" y="343" text-anchor="middle" class="s">look again and fix</text>
+<rect class="idle" x="1821.5" y="326" width="67" height="20" rx="10"/>
+<text x="1855" y="340" text-anchor="middle" class="tagt">planned</text>
+<rect class="b" x="1790" y="185" width="210" height="70" rx="10" stroke-dasharray="6 4"/>
+<text x="1895" y="210" text-anchor="middle" class="t" style="font-size:14px">the lens (focal length)</text>
+<text x="1895" y="230" text-anchor="middle" class="s" style="font-size:12px">used in 2 and 3</text>
+<rect class="truth" x="1836.0" y="262" width="88" height="20" rx="10"/>
+<text x="1880" y="276" text-anchor="middle" class="tagt">true value</text>
+<path class="a" d="M1970 255 V398" marker-end="url(#ar)"/>
+<path class="a" d="M1790 220 H1660 V398" marker-end="url(#ar)"/>
+<text x="2030" y="125" class="t" style="font-size:14px">how it learns</text>
+<text x="2030" y="146" class="s">in training only, against</text>
+<text x="2030" y="164" class="s">the true masks, moves,</text>
+<text x="2030" y="182" class="s">shapes, sizes, places,</text>
+<text x="2030" y="200" class="s">and the drawn depth</text>
+<text x="2030" y="218" class="s">(one scale per clip).</text>
+<text x="2030" y="236" class="s">Teaches only the yellow.</text>
+<path d="M20 650 H2240" stroke="var(--line)" stroke-width="1.2"/>
+<text x="24" y="684" class="t">planned: memory</text>
+<text x="24" y="704" class="s" style="font-size:12px">for videos longer than 24 frames;</text>
+<text x="24" y="720" class="s" style="font-size:12px">none of it is joined to this network yet</text>
+<rect class="b" x="300" y="700" width="330" height="80" rx="10" stroke-dasharray="6 4"/>
+<text x="465.0" y="728" text-anchor="middle" class="t">link IDs to memory</text>
+<text x="465.0" y="750" text-anchor="middle" class="s">same object if its surfaces land in the</text>
+<text x="465.0" y="766" text-anchor="middle" class="s">same place on the frames windows share</text>
+<rect class="idle" x="481.5" y="676" width="67" height="20" rx="10"/>
+<text x="515.0" y="690" text-anchor="middle" class="tagt">planned</text>
+<rect class="b" x="710" y="700" width="300" height="80" rx="10" stroke-dasharray="6 4"/>
+<text x="860.0" y="728" text-anchor="middle" class="t">objects</text>
+<text x="860.0" y="750" text-anchor="middle" class="s">each one's shape and poses,</text>
+<text x="860.0" y="766" text-anchor="middle" class="s">kept while hidden</text>
+<rect class="idle" x="876.5" y="676" width="67" height="20" rx="10"/>
+<text x="910.0" y="690" text-anchor="middle" class="tagt">planned</text>
+<rect class="b" x="1480" y="700" width="300" height="80" rx="10" stroke-dasharray="6 4"/>
+<text x="1630.0" y="728" text-anchor="middle" class="t">predict</text>
+<text x="1630.0" y="750" text-anchor="middle" class="s">physics moves each object on:</text>
+<text x="1630.0" y="766" text-anchor="middle" class="s">hidden frames and the future</text>
+<rect class="idle" x="1587.0" y="676" width="186" height="20" rx="10"/>
+<text x="1680.0" y="690" text-anchor="middle" class="tagt">only in the old pipeline</text>
+<path class="a d" d="M1450 560 V618 H400 V698" marker-end="url(#ar)"/>
+<path class="a d" d="M630 740 H708" marker-end="url(#ar)"/>
+<path class="a d" d="M1010 740 H1478" marker-end="url(#ar)"/>
+<path class="a d" d="M1780 740 H1848" marker-end="url(#ar)"/>
+<path class="a d" d="M1580 700 V562" marker-end="url(#ar)"/>
+<text x="1592" y="612" class="s">its guess, corrected when seen</text>
+<path class="a d" d="M760 700 V634 H100 V232" marker-end="url(#ar)"/>
+<text x="112" y="628" class="s" style="font-size:12px">next frames: starts from the shapes it has</text>
+<text x="1860" y="726" class="t" style="font-size:14px">out: the world in an engine</text>
+<text x="1860" y="746" class="s">point tracks: a query ray hits a body,</text>
+<text x="1860" y="762" class="s">the body's poses carry the point</text>
 </g>
 </svg>
 </figure>
