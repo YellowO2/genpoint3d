@@ -29,7 +29,7 @@ MOST_OBJECTS, NEAR, COARSE, ALONG = 32, 0.15, 8, 0.5
 ASIDE = 0.1
 TOGETHER = 4
 KINDS = ("pixels", "distance", "shape", "edge")
-WAYS = {"depth": ("depth",), "beside": ("depth", "objects"), "made": ("depth", "objects", "redrawn")}
+WAYS = {"depth": ("depth",), "beside": ("depth", "objects"), "made": ("depth", "objects", "redrawn", "trust"), "forced": ("depth", "objects", "redrawn")}
 
 
 class OneImage(MoGeModel):
@@ -51,7 +51,7 @@ class OneImage(MoGeModel):
         made = dict(points=points, log_depth=depth.log())
         if "objects" in self.taught:
             said = F.interpolate(self.objects_head(self.notes)[-1].float(), (SIZE, SIZE), mode="bilinear")
-            made |= dict(on_object=said[:, 0], where=said[:, 1:4].permute(0, 2, 3, 1), own_size=said[:, 4], trust=said[:, 5])
+            made |= dict(on_object=said[:, 0], where=said[:, 1:4].permute(0, 2, 3, 1), own_size=said[:, 4], trust=said[:, 5] if "trust" in self.taught else torch.full_like(said[:, 5], 20))
             redrawn, owner = zip(*[checkpoint(gathered, *one, rays, use_reentrant=False) for one in zip(*[made[k] for k in ("log_depth", "on_object", "where", "own_size", "trust")])])
             made |= dict(redrawn=torch.stack(redrawn), owner=torch.stack(owner))
         return made
