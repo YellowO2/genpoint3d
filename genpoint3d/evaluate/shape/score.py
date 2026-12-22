@@ -6,8 +6,8 @@ from scipy.ndimage import binary_dilation, binary_erosion, binary_fill_holes
 from scipy.spatial import cKDTree
 
 from genpoint3d.evaluate.shape.MeshScore import MeshScore
-from genpoint3d.model.shape.tools.cubes import GRID
 
+GRID = 64
 SAMPLES, CHAMFER_SAMPLES, MARGIN = 400000, 100000, 1.05
 UNSEEN_SHARE, COVERED_SHARE, SEEN_SHARE = 0.05, 0.02, 0.01
 

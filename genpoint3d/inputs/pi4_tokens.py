@@ -4,14 +4,46 @@ import time
 
 import numpy as np
 import torch
+from PIL import Image
 from pi4 import Pi4
+from pi4.models.layers import patch_positions
 
-from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI, movi_clips
-from genpoint3d.model.fourd.flows import motion_saved, pi4_input, pi4_motion, written
+from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI, movi_clips, pi4_size
 
 MAX_SIZE = 384
 LAST_STEPS = 4
 KINDS = ("pi4geometry", "pi4motion", "pi4mid")
+
+
+@torch.inference_mode()
+def pi4_motion(model, images):
+    B, T, _, H, W = images.shape
+    mean = images.new_tensor((0.485, 0.456, 0.406)).reshape(1, 1, 3, 1, 1)
+    deviation = images.new_tensor((0.229, 0.224, 0.225)).reshape(1, 1, 3, 1, 1)
+    normalized = (images - mean) / deviation
+    positions = patch_positions(B * T, H // 16, W // 16, images.device)
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        tokens, initial = model.geometry_decoder(model.encoder(normalized.flatten(0, 1)), positions, B, T)
+        return model.motion_decoder(initial, tokens, positions, B, T)[:, 5:]
+
+
+def pi4_input(frames, max_size):
+    T, H0, W0 = frames.shape[:3]
+    W, H = pi4_size(H0, W0, max_size)
+    video = np.stack([np.asarray(Image.fromarray(f).resize((W, H), Image.Resampling.LANCZOS)) for f in frames])
+    return torch.from_numpy(video).permute(0, 3, 1, 2).float().div(255).unsqueeze(0).cuda()
+
+
+def motion_saved(motion, images):
+    T, _, H, W = images.shape[1:]
+    return motion.float().reshape(T, H // 16, W // 16, -1).half().cpu().numpy()
+
+
+def written(path, write):
+    unfinished = path.with_name(f".{path.name}")
+    with open(unfinished, "wb") as f:
+        write(f)
+    unfinished.rename(path)
 
 
 def pi4_encoded(model, images):

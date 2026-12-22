@@ -13,8 +13,8 @@ import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file
-from genpoint3d.model.fourd.build import Clip, COLOURED, placed
-from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI
+from genpoint3d.model.fourd.data import COLOURED, KUBRIC_VAL, MOVI
+from genpoint3d.model.fourd.shapes import Clip, placed
 
 LAYERS = 5
 SIZE = 384

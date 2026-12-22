@@ -4,7 +4,7 @@ import multiprocessing
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 import numpy as np
-from genpoint3d.model.fourd.build import Clip, Targets, objects, made_keys, prefix, depth_field, skinned, FINE
+from genpoint3d.model.fourd.shapes import FINE, Clip, depth_field, prefix, skinned, true_box
 from genpoint3d.model.fourd.pi4_layers import LAYERS, frame_pixels, rays
 
 STEPS_ALONG = 24
@@ -30,7 +30,7 @@ def fused_clip(job):
     c = Clip(clip_name, data)
     for b in bodies:
         n = f"{clip_name}_{b}"
-        box = Targets("true", objects([c], made_keys("true"), "true")).box(c, b)
+        box = true_box(c, b)
         centre, rotation, scale = box
         local_cells = (CENTRES / scale @ rotation.T + centre) * c.scales[b] @ c.turns[b].T
         inside, covered = np.zeros(CELLS ** 3), np.zeros(CELLS ** 3)

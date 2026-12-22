@@ -9,10 +9,10 @@ import trimesh
 from scipy.spatial import cKDTree
 
 from genpoint3d.data.clips import SPLITS
-from genpoint3d.model.shape.load_example import load_example
-from genpoint3d.model.shape.make.main import make, with_view
-from genpoint3d.model.shape.make.save_examples import save_examples
-from genpoint3d.model.shape.tools.true_mesh import true_mesh
+from genpoint3d.external.fixer.load_example import load_example
+from genpoint3d.external.fixer.make.main import make, with_view
+from genpoint3d.external.fixer.make.save_examples import save_examples
+from genpoint3d.external.fixer.tools.true_mesh import true_mesh
 
 SURFACE_SAMPLES = 400000
 
