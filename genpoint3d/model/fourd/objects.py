@@ -1,5 +1,6 @@
 # box: Pi4 extended, the object decoder (which object every pixel is, and each object's move per frame)
 import argparse
+import importlib
 import mmap
 import os
 import time
@@ -9,13 +10,20 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from scipy.optimize import linear_sum_assignment
+from huggingface_hub import hf_hub_download
+from safetensors.torch import load_file
 from genpoint3d.model.fourd.data import MOVI, movi_clips
+from genpoint3d.model.fourd.pi4_layers import BLOCKS, part
+
+MOTION = importlib.import_module("pi4_parts.decoder")
 
 QUERIES = 16
 WIDTH = 256
 FRAMES = 24
 GRID = 24
 MASK = 96
+HEADER = 128
+TOKENS = {False: ["pi4motion384"], True: ["pi4late384", "pi4registers384", "pi4geometry384"]}
 WORKERS = 6
 VAL = [f"f{i:06d}" for i in range(980, 1000)]
 
@@ -31,9 +39,32 @@ def rotation_from_6d(six):
     return torch.stack([a, b, torch.cross(a, b, dim=-1)], -1)
 
 
-class Objects(nn.Module):
-    def __init__(self, layers=4, heads=8, look_in_mask=False, turn_about_centre=False):
+class LastPasses(nn.Module):
+    def __init__(self, passes=2):
         super().__init__()
+        self.passes = passes
+        self.motion = MOTION.MotionDecoder()
+        self.motion.load_state_dict(part(load_file(hf_hub_download("yyfz233/Pi4", "model.safetensors")), "motion_decoder."))
+        for steered in [self.motion.frame_condition, self.motion.global_condition, self.motion.frame_gates, self.motion.global_gates]:
+            steered.requires_grad_(False)
+
+    def forward(self, late, registers, geometry):
+        B, T, N, C = late.shape
+        geometry = torch.cat([registers, geometry.reshape(B, T, N - 5, C)], 2).float()
+        positions = BLOCKS.patch_positions(B * T, GRID, GRID, late.device)
+        by_frame, by_clip = geometry.reshape(B * T, N, C), geometry.reshape(B, T * N, C)
+        features, motion = late.float(), self.motion
+        with torch.autocast("cuda", torch.bfloat16):
+            for index in range(8 - self.passes, 8):
+                features = motion.frame_block(features.reshape(B * T, N, C), positions, gates=motion.frame_gates(index, B * T), modulation=motion.frame_condition(by_frame, index))
+                features = motion.global_block(features.reshape(B, T * N, C), gates=motion.global_gates(index, B), modulation=motion.global_condition(by_clip, index))
+            return motion.readout(features.reshape(B * T, N, C), positions).float()[:, 5:].reshape(B, T, GRID * GRID, C)
+
+
+class Objects(nn.Module):
+    def __init__(self, layers=4, heads=8, look_in_mask=False, last_passes=False):
+        super().__init__()
+        self.last_passes = LastPasses() if last_passes else None
         self.heads, self.look_in_mask = heads, look_in_mask
         self.norm = nn.LayerNorm(WIDTH) if look_in_mask else nn.Identity()
         self.read = nn.Linear(1024, WIDTH)
@@ -49,9 +80,9 @@ class Objects(nn.Module):
         nn.init.zeros_(self.move[-1].weight)
         with torch.no_grad():
             self.move[-1].bias.copy_(torch.tensor([1.0, 0, 0, 0, 1, 0, 0, 0, 0]))
-        self.centre = nn.Linear(2 * WIDTH, 3) if turn_about_centre else None
 
-    def forward(self, tokens):
+    def forward(self, *tokens):
+        tokens = self.last_passes(*tokens) if self.last_passes else tokens[0]
         B, T = tokens.shape[:2]
         memory = self.read(tokens.reshape(B, T, GRID * GRID, 1024).float()) + self.position + self.frame.weight[:T, None]
         with torch.autocast("cuda", torch.bfloat16):
@@ -78,12 +109,7 @@ class Objects(nn.Module):
         small = F.adaptive_avg_pool2d(masks.flatten(0, 1), GRID).sigmoid().reshape(len(queries), QUERIES, T, GRID * GRID)
         looked = torch.einsum("bqtn,btnc->bqtc", small, memory) / small.sum(-1, keepdim=True).clamp_min(1e-3)
         six_shift = self.move(torch.cat([queries[:, :, None].expand(-1, -1, T, -1), looked, looked - looked[:, :, :1]], -1))
-        rotations, shifts = rotation_from_6d(six_shift[..., :6]), six_shift[..., 6:]
-        centres = torch.zeros_like(shifts[:, :, 0])
-        if self.centre is not None:
-            centres = self.centre(torch.cat([queries, looked[:, :, 0]], -1))
-            shifts = shifts + centres[:, :, None] - torch.einsum("bqtij,bqj->bqti", rotations, centres)
-        return self.is_object(queries)[..., 0], masks, rotations, shifts, centres
+        return self.is_object(queries)[..., 0], masks, rotation_from_6d(six_shift[..., :6]), six_shift[..., 6:]
 
 
 def tokens_past_page_cache(path):
@@ -92,13 +118,12 @@ def tokens_past_page_cache(path):
     file = os.open(path, os.O_RDONLY | os.O_DIRECT)
     assert os.readv(file, [buffer]) == size, path
     os.close(file)
-    count = FRAMES * GRID * GRID * 1024
-    return torch.frombuffer(buffer, dtype=torch.float16, count=count, offset=size - 2 * count).reshape(FRAMES, GRID * GRID, 1024)
+    return torch.frombuffer(buffer, dtype=torch.float16, count=(size - HEADER) // 2, offset=HEADER).reshape(FRAMES, -1, 1024)
 
 
 class Clips(torch.utils.data.Dataset):
-    def __init__(self, names):
-        self.names = names
+    def __init__(self, names, last_passes=False):
+        self.names, self.kinds = names, TOKENS[last_passes]
 
     def __len__(self):
         return len(self.names)
@@ -116,15 +141,15 @@ class Clips(torch.utils.data.Dataset):
         truth = dict(labels=torch.from_numpy(labels), bodies=torch.tensor(bodies), points=points,
                      rotations=torch.from_numpy(moves[..., :3, :3]).float(), shifts=torch.from_numpy(moves[..., :3, 3]).float(),
                      size=(points.amax(1) - points.amin(1)).norm(dim=-1))
-        return tokens_past_page_cache(MOVI / f"{name}.pi4motion384.npy"), truth
+        return [tokens_past_page_cache(MOVI / f"{name}.{kind}.npy") for kind in self.kinds], truth
 
 
 def stacked(items):
-    return torch.stack([tokens for tokens, _ in items]), [truth for _, truth in items]
+    return [torch.stack(kind) for kind in zip(*(tokens for tokens, _ in items))], [truth for _, truth in items]
 
 
-def loader(names, batch, **options):
-    return torch.utils.data.DataLoader(Clips(names), batch, collate_fn=stacked, num_workers=WORKERS, pin_memory=True, persistent_workers=True, **options)
+def loader(names, batch, last_passes=False, **options):
+    return torch.utils.data.DataLoader(Clips(names, last_passes), batch, collate_fn=stacked, num_workers=WORKERS, pin_memory=True, persistent_workers=True, **options)
 
 
 def moved(points, rotations, shifts):
@@ -152,7 +177,7 @@ def matched(is_object, masks, wanted):
     return torch.as_tensor(rows, device=masks.device), torch.as_tensor(columns, device=masks.device)
 
 
-def errors(is_object, masks, rotations, shifts, centres, truth):
+def errors(is_object, masks, rotations, shifts, truth):
     truth = {k: v.cuda(non_blocking=True) for k, v in truth.items()}
     true_masks = (truth["labels"][None] == truth["bodies"][:, None, None, None] + 1).float()
     rows, columns = matched(is_object, masks, true_masks)
@@ -162,8 +187,7 @@ def errors(is_object, masks, rotations, shifts, centres, truth):
     target = moved(truth["points"][columns], truth["rotations"][columns], truth["shifts"][columns])
     made = moved(truth["points"][columns], rotations[rows], shifts[rows])
     move_errors = (made - target).norm(dim=-1).mean((1, 2)) / truth["size"][columns]
-    centre_errors = (centres[rows] - truth["points"][columns].mean(1)).norm(dim=-1) / truth["size"][columns]
-    return class_error, mask_error, move_errors, centre_errors, turn_degrees(rotations[rows].detach(), truth["rotations"][columns]), (masks[rows] > 0, true_masks[columns] > 0)
+    return class_error, mask_error, move_errors, turn_degrees(rotations[rows].detach(), truth["rotations"][columns]), (masks[rows] > 0, true_masks[columns] > 0)
 
 
 def measured(model, clips):
@@ -171,8 +195,8 @@ def measured(model, clips):
     ious, moves, turns = [], [], []
     with torch.no_grad():
         for tokens, truths in clips:
-            for *made, truth in zip(*model(tokens.cuda(non_blocking=True))[-1], truths):
-                _, _, move_errors, _, turn_errors, (seen, wanted) = errors(*made, truth)
+            for *made, truth in zip(*model(*[t.cuda(non_blocking=True) for t in tokens])[-1], truths):
+                _, _, move_errors, turn_errors, (seen, wanted) = errors(*made, truth)
                 ious.append(((seen & wanted).sum((1, 2, 3)) / (seen | wanted).sum((1, 2, 3)).clamp_min(1)).mean().item())
                 moves.append(move_errors.mean().item())
                 turns.append(turn_errors.mean().item())
@@ -181,25 +205,36 @@ def measured(model, clips):
 
 
 def train(args):
-    names = args.clips or [n for n in movi_clips() if (MOVI / f"{n}.pi4motion384.npy").exists() and n not in VAL][:args.train_clips]
+    names = args.clips or [n for n in movi_clips() if all((MOVI / f"{n}.{kind}.npy").exists() for kind in TOKENS[args.last_passes]) and n not in VAL][:args.train_clips]
     val_names = args.clips or VAL
     print(len(names), "train clips,", len(val_names), "val clips", flush=True)
     args.out.mkdir(parents=True, exist_ok=True)
-    model = Objects(look_in_mask=args.look_in_mask, turn_about_centre=args.turn_about_centre).cuda()
-    optimiser = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
-    schedule = torch.optim.lr_scheduler.OneCycleLR(optimiser, args.lr, total_steps=args.steps, pct_start=0.05)
-    draws = torch.utils.data.RandomSampler(names, replacement=True, num_samples=args.steps * args.batch, generator=torch.Generator().manual_seed(0))
-    clips = loader(names, args.batch, sampler=draws)
-    val, same = loader(val_names, args.batch), loader(names[:len(val_names)], args.batch)
+    model = Objects(look_in_mask=args.look_in_mask, last_passes=args.last_passes).cuda()
+    if args.init:
+        lacking = model.load_state_dict(torch.load(args.init), strict=False)
+        assert not lacking.unexpected_keys and all(k.startswith("last_passes.") for k in lacking.missing_keys), lacking
+    ours = [p for n, p in model.named_parameters() if not n.startswith("last_passes.")]
+    pi4 = [p for n, p in model.named_parameters() if n.startswith("last_passes.") and p.requires_grad]
+    groups, rates = [{"params": ours}], [args.lr]
+    if pi4:
+        groups.append({"params": pi4}); rates.append(args.lr / 10)
+    optimiser = torch.optim.AdamW(groups, lr=args.lr, weight_decay=0.01)
+    schedule = torch.optim.lr_scheduler.OneCycleLR(optimiser, rates, total_steps=args.steps, pct_start=0.05)
+    draws = torch.utils.data.RandomSampler(names, replacement=True, num_samples=args.steps * args.batch * args.batches_a_step, generator=torch.Generator().manual_seed(0))
+    clips = loader(names, args.batch, args.last_passes, sampler=draws)
+    val, same = loader(val_names, args.batch, args.last_passes), loader(names[:len(val_names)], args.batch, args.last_passes)
     iou, move, turn = measured(model, val)
     print(f"step 0 val mask IoU {iou:.3f}, move error {move:.3f} object sizes, turn error {turn:.1f} deg", flush=True)
     recent, best, started = [], 0, time.time()
-    for step, (tokens, truths) in enumerate(clips, 1):
-        made = model(tokens.cuda(non_blocking=True))
-        by_layer = torch.stack([torch.stack([torch.stack([c, m, v.mean(), a.mean()]) for c, m, v, a, _, _ in (errors(*one, truth) for *one, truth in zip(*layer, truths))]).mean(0) for layer in made])
-        counted = by_layer if args.turn_about_centre else by_layer[:, :3]
-        optimiser.zero_grad(); counted.sum(1).mean().backward(); optimiser.step(); schedule.step()
-        recent.append(by_layer[-1, :3].detach())
+    for batch, (tokens, truths) in enumerate(clips, 1):
+        made = model(*[t.cuda(non_blocking=True) for t in tokens])
+        by_layer = torch.stack([torch.stack([torch.stack([c, m, v.mean()]) for c, m, v, _, _ in (errors(*one, truth) for *one, truth in zip(*layer, truths))]).mean(0) for layer in made])
+        (by_layer.sum(1).mean() / args.batches_a_step).backward()
+        recent.append(by_layer[-1].detach())
+        if batch % args.batches_a_step:
+            continue
+        optimiser.step(); optimiser.zero_grad(); schedule.step()
+        step = batch // args.batches_a_step
         if step % args.every == 0:
             c, m, v = torch.stack(recent).mean(0).tolist(); recent = []
             seconds = (time.time() - started) / args.every
@@ -217,8 +252,10 @@ def main():
     p.add_argument("--clips", nargs="*")
     p.add_argument("--train-clips", type=int, help="only the first so many")
     p.add_argument("--look-in-mask", action="store_true", help="each layer's queries look only inside their last mask, a loss on every layer")
-    p.add_argument("--turn-about-centre", action="store_true", help="each object turns about its own predicted centre, not the camera")
+    p.add_argument("--last-passes", action="store_true", help="Pi4's last two motion passes and its readout learn too, at a tenth of the rate")
+    p.add_argument("--init", type=Path)
     p.add_argument("--batch", type=int, default=8)
+    p.add_argument("--batches-a-step", type=int, default=1)
     p.add_argument("--steps", type=int, default=2000)
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--every", type=int, default=100)

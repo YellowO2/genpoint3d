@@ -1,4 +1,4 @@
-# Pi4's tokens for each cached clip: the geometry tokens its point head reads, the motion tokens its track head reads, and the tokens going into the geometry decoder's first and last steps
+# Pi4's tokens for each cached clip: the geometry tokens its point head reads, the motion tokens its track head reads, the tokens going into the geometry decoder's first and last steps, the tokens going into the motion decoder's last passes, and the geometry registers
 import argparse
 import time
 
@@ -12,6 +12,7 @@ from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI, movi_clips, pi4_size
 
 MAX_SIZE = 384
 LAST_STEPS = 4
+LAST_MOTION_PASSES = 2
 KINDS = ("pi4geometry", "pi4motion", "pi4mid")
 
 
@@ -67,8 +68,15 @@ def pi4_tokens(model, images, kinds):
         if len(steps) == 16 - LAST_STEPS:
             saved["pi4mid"] = output.reshape(T, -1, output.shape[-1])
 
-    hooks = [decoder.global_block.register_forward_hook(after_step),
-             decoder.register_forward_hook(lambda module, inputs, output: saved.update(pi4geometry=output[0][:, 5:], pi4enc=output[1]))]
+    passes = []
+
+    def after_pass(module, inputs, output):
+        passes.append(None)
+        if len(passes) == 8 - LAST_MOTION_PASSES:
+            saved["pi4late"] = output.reshape(T, -1, output.shape[-1])
+
+    hooks = [model.motion_decoder.global_block.register_forward_hook(after_pass), decoder.global_block.register_forward_hook(after_step),
+             decoder.register_forward_hook(lambda module, inputs, output: saved.update(pi4geometry=output[0][:, 5:], pi4registers=output[0][:, :5], pi4enc=output[1]))]
     with torch.inference_mode():
         saved["pi4motion"] = pi4_motion(model, images)
     for hook in hooks:
@@ -77,7 +85,7 @@ def pi4_tokens(model, images, kinds):
 
 
 def tokens_saved(kind, tokens, images):
-    if kind in ("pi4mid", "pi4enc"):
+    if kind in ("pi4mid", "pi4enc", "pi4late", "pi4registers"):
         return tokens.half().cpu().numpy()
     return motion_saved(tokens, images)
 
@@ -98,7 +106,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--val", type=int, default=0)
     p.add_argument("--movi", type=int)
-    p.add_argument("--kinds", nargs="+", default=list(KINDS), choices=KINDS + ("pi4enc",))
+    p.add_argument("--kinds", nargs="+", default=list(KINDS), choices=KINDS + ("pi4enc", "pi4late", "pi4registers"))
     args = p.parse_args()
     model = Pi4.from_pretrained("yyfz233/Pi4").cuda()
     clips = movi_clips()[:args.movi]
