@@ -1,46 +1,56 @@
-# box: one image (Pi4's geometry half on a single frame, its depth head, a head where every pixel says where on its object it is, the pixels gathered into objects, and the depth redrawn from the objects)
+# box: one image (MoGe-2's model, losses and rates; beside its point head, a head where every pixel says where on its object it is, the pixels gathered into objects, and the depth redrawn from the objects)
 import argparse
+import json
+import sys
 import time
+from copy import deepcopy
 from pathlib import Path
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch.utils.checkpoint import checkpoint
 from genpoint3d.model.fourd.data import MOVI, copied_from, held_out
-from genpoint3d.model.fourd.pi4_layers import BLOCKS, GRID, SIZE, Pi4Extended
 
+MOGE = Path.home() / "src/MoGe"
+sys.path.insert(0, str(MOGE))
+from moge.model.v2 import MoGeModel
+from moge.train.losses import affine_invariant_global_loss, affine_invariant_local_loss, edge_loss
+from moge.utils.geometry_torch import recover_focal_shift
+
+SIZE = 384
+TOKENS = 729
 FRAMES = 24
 VAL = [f"f{i:06d}" for i in range(900, 1000)]
 VAL_FRAMES = (4, 16)
 LEAST = 20
 EDGE = 3
 MOST_OBJECTS, NEAR, COARSE, ALONG = 32, 0.15, 8, 0.5
-DEPTH, ON_OBJECT, MIDDLE, OWN_SIZE = 10, 0.25, 1, 0.25
-SLOPES, JUMP = (1, 2, 4, 8), 0.1
+ASIDE = 0.1
 KINDS = ("pixels", "distance", "shape", "edge")
 WAYS = {"depth": ("depth",), "beside": ("depth", "objects"), "made": ("depth", "objects", "redrawn")}
 
 
-class OneImage(Pi4Extended):
-    def __init__(self, way):
-        super().__init__()
+class OneImage(MoGeModel):
+    def knowing(self, way):
         self.taught = WAYS[way]
-        self.objects = self.layers if "objects" in self.taught else None
-        del self.camera, self.layers
-        if self.objects:
-            self.objects.output = nn.Conv2d(32, 5, 1)
-            nn.init.zeros_(self.objects.output.weight); nn.init.zeros_(self.objects.output.bias)
+        del self.normal_head, self.mask_head, self.scale_head
+        self.neck.register_forward_hook(lambda *passed: setattr(self, "notes", passed[-1]))
+        if "objects" in self.taught:
+            self.objects_head = deepcopy(self.points_head)
+            self.objects_head.output_blocks[-1] = nn.Conv2d(self.points_head.output_blocks[-1].in_channels, 5, 1)
+            nn.init.zeros_(self.objects_head.output_blocks[-1].weight); nn.init.zeros_(self.objects_head.output_blocks[-1].bias)
+        self.enable_gradient_checkpointing(); self.enable_mixed_precision()
+        return self
 
-    def forward(self, start, rays):
-        geometry = self.geometry(start, BLOCKS.patch_positions(len(start), GRID, GRID, start.device), together=False)
-        pyramid = BLOCKS.feature_pyramid(geometry[:, 5:], SIZE, SIZE, 5)
-        read = lambda head: checkpoint(lambda *p: head(p)[0], *pyramid, use_reentrant=False)
-        made = dict(log_depth=read(self.depth)[:, 2])
-        if self.objects:
-            on_object, middle, own_size = read(self.objects).split([1, 3, 1], 1)
-            made |= dict(on_object=on_object[:, 0], where=middle.permute(0, 2, 3, 1), own_size=own_size[:, 0])
-            redrawn, owner = zip(*[checkpoint(gathered, *one, rays, use_reentrant=False) for one in zip(*[made[k] for k in ("log_depth", "on_object", "where", "own_size")])])
+    def forward(self, image, rays, focal):
+        points = super().forward(image, TOKENS)["points"].float()
+        _, shift = recover_focal_shift(points, focal=focal)
+        depth = (points[..., 2] + shift[:, None, None]).clamp_min(1e-3)
+        made = dict(points=points, log_depth=depth.log())
+        if "objects" in self.taught:
+            said = F.interpolate(self.objects_head(self.notes)[-1].float(), (SIZE, SIZE), mode="bilinear")
+            made |= dict(on_object=said[:, 0], where=said[:, 1:4].permute(0, 2, 3, 1), own_size=said[:, 4])
+            redrawn, owner = zip(*[gathered(*one, rays) for one in zip(*[made[k] for k in ("log_depth", "on_object", "where", "own_size")])])
             made |= dict(redrawn=torch.stack(redrawn), owner=torch.stack(owner))
         return made
 
@@ -101,8 +111,8 @@ class Images(torch.utils.data.Dataset):
         points = np.stack([x, y, np.ones_like(x)], -1) * depth[..., None]
         whose = np.maximum(labels.astype(int) - 1, 0)
         new = np.array([held_out(str(asset)) for asset in meshes["asset"]])
-        truth = dict(rays=np.stack([x, y], -1), labels=labels.astype(np.int64), depth=depth, where=(points - middles[whose]) / sizes[whose][..., None], own_size=np.log(sizes[whose] / np.maximum(depth, 1e-3)), new=new[whose] & (labels > 0))
-        return torch.from_numpy(np.load(MOVI / f"{name}.pi4enc384.npy", mmap_mode="r")[t].copy()), {k: torch.from_numpy(np.asarray(v, np.float32) if np.asarray(v).dtype.kind == "f" else v) for k, v in truth.items()}
+        truth = dict(rays=np.stack([x, y], -1), focal=np.float32(np.hypot(K[0, 0] * 2 / width, K[1, 1] * 2 / height) / 2), points=points, labels=labels.astype(np.int64), depth=depth, where=(points - middles[whose]) / sizes[whose][..., None], own_size=np.log(sizes[whose] / np.maximum(depth, 1e-3)), new=new[whose] & (labels > 0))
+        return torch.from_numpy(np.load(MOVI / f"{name}.npy", mmap_mode="r")[t].copy()).permute(2, 0, 1).float() / 255, {k: torch.from_numpy(np.asarray(v, np.float32) if np.asarray(v).dtype.kind == "f" else v) for k, v in truth.items()}
 
 
 def aligned(log_depth, truth):
@@ -114,27 +124,40 @@ def average(values, chosen):
     return (values * chosen).sum() / chosen.sum().clamp_min(1)
 
 
-def slope_errors(off, true_log_depth):
+def moge_rule():
+    rule, lighter = [json.loads((MOGE / f"configs/train/{version}.json").read_text())["loss"][label]["points"] for version, label in (("v2", "A"), ("v1", "synthetic"))]
+    for name in rule.keys() & lighter.keys():
+        rule[name]["params"] = lighter[name].get("params", {})
+    return {k: v | {"params": v.get("params", {})} for k, v in rule.items()}
+
+
+def point_losses(points, truth, rule):
     total = 0
-    for stride in SLOPES:
-        for along in (1, 2):
-            step = lambda values: values[:, ::stride, ::stride].diff(dim=along)
-            total = total + average(step(off).abs(), step(true_log_depth).abs() < JUMP)
-    return total
+    for made, true, mask, focal in zip(points, truth["points"], (truth["depth"] > 0) & ~truth["new"], truth["focal"]):
+        for part in rule.values():
+            if part["function"] == "affine_invariant_global_loss":
+                loss, _, scale, _ = affine_invariant_global_loss(made, true, mask, **part["params"])
+            elif part["function"] == "affine_invariant_local_loss":
+                loss, _ = affine_invariant_local_loss(made, true, mask, focal / 2, scale.detach(), **part["params"])
+            elif part["function"] == "edge_loss":
+                loss, _ = edge_loss(made, true, mask)
+            else:
+                raise ValueError(part["function"])
+            total = total + part["weight"] * loss
+    return total / len(points)
 
 
-def losses(made, truth, taught):
-    valid = (truth["depth"] > 0) & ~truth["new"]
-    on, parts = (truth["labels"] > 0) & valid, {}
-    true_log_depth = torch.where(valid, truth["depth"].clamp_min(1e-3).log(), torch.nan)
-    ways = {"depth": "log_depth"} | ({"redrawn": "redrawn"} if "redrawn" in taught else {})
-    for name, key in ways.items():
-        off = aligned(made[key], truth).nan_to_num(0)
-        parts |= {name: DEPTH * average(off.abs(), valid) / len(ways), f"{name} slopes": DEPTH * slope_errors(off, true_log_depth) / len(ways)}
+def losses(made, truth, taught, rule):
+    parts = {"depth": point_losses(made["points"], truth, rule)}
+    if "redrawn" in taught:
+        redrawn = F.pad(truth["rays"], (0, 1), value=1.0) * made["redrawn"].exp()[..., None]
+        parts = {"depth": parts["depth"] / 2, "redrawn": point_losses(redrawn, truth, rule) / 2}
     if "objects" in taught:
-        parts |= {"on object": ON_OBJECT * average(F.binary_cross_entropy_with_logits(made["on_object"], on.float(), reduction="none"), valid),
-                  "where": MIDDLE * average((made["where"] - truth["where"]).norm(dim=-1), on),
-                  "own size": OWN_SIZE * average((made["own_size"] - truth["own_size"]).abs(), on)}
+        valid = (truth["depth"] > 0) & ~truth["new"]
+        on = (truth["labels"] > 0) & valid
+        parts |= {"on object": ASIDE * average(F.binary_cross_entropy_with_logits(made["on_object"], on.float(), reduction="none"), valid),
+                  "where": ASIDE * average((made["where"] - truth["where"]).norm(dim=-1), on),
+                  "own size": ASIDE * average((made["own_size"] - truth["own_size"]).abs(), on)}
     return parts
 
 
@@ -143,7 +166,7 @@ def measured(model, images, batch):
     objects, still = [], []
     for at, (start, truth) in enumerate(loader(images, batch)):
         truth = {k: v.cuda() for k, v in truth.items()}
-        made = model(start.cuda(), truth["rays"][0])
+        made = model(start.cuda(), truth["rays"][0], truth["focal"])
         offs = [aligned(made[k], truth) for k in ("log_depth", "redrawn") if k in made]
         for k, labels in enumerate(truth["labels"]):
             clip = int(images[at * batch + k][0][1:])
@@ -158,7 +181,7 @@ def measured(model, images, batch):
                 for off in offs:
                     own = off[k][mine]
                     row += [100 * v.item() for v in (own.abs().mean(), own.median().abs(), (own - own.median()).abs().mean(), (own - own.median()).abs()[edge[mine]].mean())]
-                if model.objects:
+                if "objects" in model.taught:
                     owner = made["owner"][k]
                     best = owner[mine][owner[mine] >= 0].mode().values if (owner[mine] >= 0).any() else -2
                     row += [(made["where"][k][mine] - truth["where"][k][mine]).norm(dim=-1).mean().item(), (made["own_size"][k][mine] - truth["own_size"][k][mine]).abs().mean().item(), ((owner == best) & mine).sum().item() / ((owner == best) | mine).sum().item()]
@@ -180,16 +203,16 @@ def loader(images, batch, **options):
 
 
 def train(args):
-    names = args.clips or [n for n in sorted(p.name.split(".")[0] for p in MOVI.glob("*.pi4enc384.npy")) if n not in VAL]
+    names = args.clips or [n for n in sorted(p.name.split(".")[0] for p in MOVI.glob("*.labels384.npy")) if n not in VAL]
     images, val = [(n, t) for n in names for t in range(FRAMES)], [(n, t) for n in args.clips or VAL for t in VAL_FRAMES]
     if args.clips:
         images = val
     torch.manual_seed(args.seed)
-    model = OneImage(args.way).cuda()
-    new = [p for n, p in model.named_parameters() if n.startswith("objects.")]
-    brain = [p for n, p in model.named_parameters() if not n.startswith("objects.")]
-    groups = [dict(params=brain, lr=args.pi4_lr)] + [dict(params=new, lr=args.lr)] * bool(new)
-    optimiser = torch.optim.AdamW(groups, weight_decay=0.01)
+    model = OneImage.from_pretrained("microsoft/moge-2-vits-normal").knowing(args.way).cuda()
+    rule = moge_rule()
+    backbone = lambda name: ".backbone." in name
+    groups = [dict(params=[p for n, p in model.named_parameters() if backbone(n) == inner], lr=rate) for inner, rate in ((False, args.lr), (True, args.lr / 10))]
+    optimiser = torch.optim.AdamW(groups)
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimiser, [g["lr"] for g in groups], total_steps=args.steps, pct_start=0.05)
     args.out.mkdir(parents=True, exist_ok=True)
     print(len(images), "images,", len(val), "val images; taught:", *model.taught, flush=True)
@@ -198,11 +221,11 @@ def train(args):
     recent, started = [], time.time()
     for step, (start, truth) in enumerate(loader(images, args.batch, sampler=draws), 1):
         truth = {k: v.cuda(non_blocking=True) for k, v in truth.items()}
-        parts = losses(model(start.cuda(non_blocking=True), truth["rays"][0]), truth, model.taught)
+        parts = losses(model(start.cuda(non_blocking=True), truth["rays"][0], truth["focal"]), truth, model.taught, rule)
         sum(parts.values()).backward()
-        pulls = [nn.utils.clip_grad_norm_(group["params"], 1.0) for group in groups]
+        pull = nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         optimiser.step(); optimiser.zero_grad(); schedule.step()
-        recent.append({k: v.detach() for k, v in parts.items()} | {"brain's pull": pulls[0]})
+        recent.append({k: v.detach() for k, v in parts.items()} | {"pull": pull})
         if step % args.every:
             continue
         means = {k: torch.stack([one[k] for one in recent]).mean().item() for k in recent[0]}; recent = []
@@ -229,7 +252,7 @@ def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="command", required=True)
     t = sub.add_parser("train"); t.add_argument("--way", choices=WAYS, required=True); t.add_argument("--seed", type=int, default=0); t.add_argument("--clips", nargs="+", help="learn these by heart: trained and scored on the same images"); t.add_argument("--steps", type=int, default=4000)
-    t.add_argument("--batch", type=int, default=16); t.add_argument("--lr", type=float, default=2e-4); t.add_argument("--pi4-lr", type=float, default=1.5e-5); t.add_argument("--every", type=int, default=500); t.add_argument("--out", type=Path, required=True)
+    t.add_argument("--batch", type=int, default=16); t.add_argument("--lr", type=float, default=1e-4, help="MoGe's rate for the heads; its encoder learns at a tenth"); t.add_argument("--every", type=int, default=500); t.add_argument("--out", type=Path, required=True)
     c = sub.add_parser("compare"); c.add_argument("scores", nargs=2, type=Path); c.add_argument("--redrawn", action="store_true", help="the second one's redrawn depth")
     args = p.parse_args()
     {"train": train, "compare": compared}[args.command](args)
