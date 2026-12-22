@@ -131,6 +131,11 @@ def moved(points, rotations, shifts):
     return torch.einsum("ktij,knj->ktni", rotations, points) + shifts[:, :, None]
 
 
+def turn_degrees(made, true):
+    cosine = ((made.transpose(-1, -2) @ true).diagonal(dim1=-2, dim2=-1).sum(-1) - 1) / 2
+    return torch.rad2deg(cosine.clamp(-1, 1).acos()).mean(1)
+
+
 def mask_costs(masks, wanted):
     logits, wanted = masks.flatten(1), wanted.flatten(1)
     positive = F.softplus(-logits) @ wanted.T
@@ -158,20 +163,21 @@ def errors(is_object, masks, rotations, shifts, centres, truth):
     made = moved(truth["points"][columns], rotations[rows], shifts[rows])
     move_errors = (made - target).norm(dim=-1).mean((1, 2)) / truth["size"][columns]
     centre_errors = (centres[rows] - truth["points"][columns].mean(1)).norm(dim=-1) / truth["size"][columns]
-    return class_error, mask_error, move_errors, centre_errors, (masks[rows] > 0, true_masks[columns] > 0)
+    return class_error, mask_error, move_errors, centre_errors, turn_degrees(rotations[rows].detach(), truth["rotations"][columns]), (masks[rows] > 0, true_masks[columns] > 0)
 
 
 def measured(model, clips):
     model.eval()
-    ious, moves = [], []
+    ious, moves, turns = [], [], []
     with torch.no_grad():
         for tokens, truths in clips:
             for *made, truth in zip(*model(tokens.cuda(non_blocking=True))[-1], truths):
-                _, _, move_errors, _, (seen, wanted) = errors(*made, truth)
+                _, _, move_errors, _, turn_errors, (seen, wanted) = errors(*made, truth)
                 ious.append(((seen & wanted).sum((1, 2, 3)) / (seen | wanted).sum((1, 2, 3)).clamp_min(1)).mean().item())
                 moves.append(move_errors.mean().item())
+                turns.append(turn_errors.mean().item())
     model.train()
-    return float(np.mean(ious)), float(np.mean(moves))
+    return float(np.mean(ious)), float(np.mean(moves)), float(np.mean(turns))
 
 
 def train(args):
@@ -185,21 +191,21 @@ def train(args):
     draws = torch.utils.data.RandomSampler(names, replacement=True, num_samples=args.steps * args.batch, generator=torch.Generator().manual_seed(0))
     clips = loader(names, args.batch, sampler=draws)
     val, same = loader(val_names, args.batch), loader(names[:len(val_names)], args.batch)
-    iou, move = measured(model, val)
-    print(f"step 0 val mask IoU {iou:.3f}, move error {move:.3f} object sizes", flush=True)
+    iou, move, turn = measured(model, val)
+    print(f"step 0 val mask IoU {iou:.3f}, move error {move:.3f} object sizes, turn error {turn:.1f} deg", flush=True)
     recent, best, started = [], 0, time.time()
     for step, (tokens, truths) in enumerate(clips, 1):
         made = model(tokens.cuda(non_blocking=True))
-        by_layer = torch.stack([torch.stack([torch.stack([c, m, v.mean(), a.mean()]) for c, m, v, a, _ in (errors(*one, truth) for *one, truth in zip(*layer, truths))]).mean(0) for layer in made])
+        by_layer = torch.stack([torch.stack([torch.stack([c, m, v.mean(), a.mean()]) for c, m, v, a, _, _ in (errors(*one, truth) for *one, truth in zip(*layer, truths))]).mean(0) for layer in made])
         counted = by_layer if args.turn_about_centre else by_layer[:, :3]
         optimiser.zero_grad(); counted.sum(1).mean().backward(); optimiser.step(); schedule.step()
         recent.append(by_layer[-1, :3].detach())
         if step % args.every == 0:
             c, m, v = torch.stack(recent).mean(0).tolist(); recent = []
             seconds = (time.time() - started) / args.every
-            iou, move = measured(model, val)
-            train_iou, train_move = measured(model, same)
-            print(f"step {step} loss class {c:.3f} mask {m:.3f} move {v:.3f}; mask IoU train {train_iou:.3f} val {iou:.3f}, move error train {train_move:.3f} val {move:.3f} object sizes ({seconds:.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
+            iou, move, turn = measured(model, val)
+            train_iou, train_move, train_turn = measured(model, same)
+            print(f"step {step} loss class {c:.3f} mask {m:.3f} move {v:.3f}; mask IoU train {train_iou:.3f} val {iou:.3f}, move error train {train_move:.3f} val {move:.3f} object sizes, turn error train {train_turn:.1f} val {turn:.1f} deg ({seconds:.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
             if iou > best:
                 best = iou
                 torch.save(model.state_dict(), args.out / "objects.pt")
