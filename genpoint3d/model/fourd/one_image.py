@@ -29,7 +29,7 @@ EDGE = 3
 MOST_OBJECTS, NEAR, COARSE, ALONG = 128, 0.1, 4, 0.5
 ASIDE = 0.1
 TOGETHER = 4
-APART = 2
+APART, AT_ONCE = 2, 32
 THIN = 0.9
 GROUPS = {"toys": ("known", "new"), "rooms": ("thick", "thin")}
 KINDS = ("pixels", "distance", "shape", "edge")
@@ -174,6 +174,7 @@ def grouping(log_depth, on, where, own_size, rays, labels, valid):
     middles, sizes, on, labels = middles[valid], sizes[valid], on[valid].sigmoid(), labels[valid]
     bodies, counts = labels[labels > 0].unique(return_counts=True)
     bodies = bodies[counts >= LEAST // APART ** 2]
+    bodies = bodies[torch.randperm(len(bodies), device=bodies.device)[:AT_ONCE]]
     if not len(bodies):
         return log_depth.sum() * 0
     mine = (labels == bodies[:, None]).float()
