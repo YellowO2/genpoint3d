@@ -3,7 +3,7 @@
 ROOMS = {
     "classroom": dict(blend="classroom_raw/classroom/classroom.blend", split="train", floor=("sol",), bounds=((-2.45, -4.6), (3.55, 3.2)), sun="sun", fill="exterior_fillLight",
                       licence="CC0, Christophe Seux, Blender demo files"),
-    "italian_flat": dict(blend="italian_flat/flat-archiviz.blend", split="train", floor=("Floor Basement Floor",), bounds=((0.0, 0.0), (6.98, 9.9)), sun="Sun", fill=None,
+    "italian_flat": dict(blend="italian_flat/italian_flat_ready.blend", source="italian_flat/flat-archiviz.blend", split="train", floor=("Floor Basement Floor",), bounds=((0.0, 0.0), (6.98, 9.9)), sun="Sun", fill=None,
                          licence="CC-BY, Flavio Della Tommasa, Blender demo files"),
     "archiviz": dict(blend="archiviz/archiviz_ready.blend", source="archiviz/archiviz.blend", show_hidden=True, keep_hidden=("Floor-Hidden", "Carpet"), drop_images=(), split="val",
                      floor=("FloorBoard", "FloorBoard.001"), bounds=((-0.03, -7.24), (6.38, 0.01)), sun="Sun", fill=None,
