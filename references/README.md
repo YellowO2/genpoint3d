@@ -117,6 +117,12 @@ The projects above are not repeated below.
 
 | name | date | what it is | trust | verdict | link |
 | --- | --- | --- | --- | --- | --- |
+| MoGe-3 | 2026-07 | point map plus a sparse 3D refiner; thin things straighter; local delta0.01 55.9 vs MoGe-2 46.6 | TeX read; weights out, non-commercial | best seen side on poles, no objects | 2607.17967, moge3/ |
+| Scenes as Objects | 2026-06 | 2 to 8 images to object token groups that render the scene; anchors placed from VGGT points | NeurIPS 2026; TeX read in parts; repo up | objects as units, but placed from depth | 2606.29513, scenes_as_objects/ |
+| SurGe | 2026-05 | blames bent poles on convolutional decoders; neighbourhood attention and a point gradient loss | TeX read in parts | decoder choice for thin things | 2605.31577, surge/ |
+| OCH3R | 2026-05 | one image to depth, category, object coordinates and whole objects in one pass; object heads raise depth delta1 88.2 to 95.6 | TeX read; no code found | depth beside objects, not from them | 2605.13018, och3r/ |
+| NOVA3R | 2026-03 | 1 or 2 images to the complete scene as points; beats LaRI on the whole, not MoGe on the seen side | ICLR 2026; TeX read; weights and training code out | nothing beyond the view | 2603.04179, nova3r/ |
+| RaySt3R | 2025-06 | RGB-D and a foreground mask to complete tabletop shapes by new-view depth | TeX read; weights non-commercial | needs depth first | 2506.05285, rayst3r/ |
 | Depth Any Seen | 2026-09 | one image to a set of layered depths per ray, each with a presence, by an exact multi-Bernoulli loss; says overprediction 88% lower on LD-Real than stacking depths | snippet only; code promised | another loss for our per-layer real-or-not | 2609.32027 |
 | JoVox | 2026-11 | latent-free discrete flow matching on a 64³ occupancy hierarchy, 1.54B transformer, 80 steps, 1.6-2 s A100; ShapeNet FID_V 2.06 vs OctFusion 46.2 | arXiv; TeX read; repo owner unconfirmed | generation only, not small | 2611.10690, jovox/ |
 | DVD | 2026-05 | discrete diffusion on sparse voxel occupancy, about 550M; inpainting by training with block masks | arXiv; numbers not read | not small | 2605.07971, dvd/ |

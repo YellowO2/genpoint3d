@@ -1164,3 +1164,10 @@ How: references/ first; three web searches (feed-forward 4D with instance querie
 Found: the nearest works on Kubric with a frozen backbone use about 5,700 to 6,000 clips; Entity3R loses 7 VEQ at a quarter of its data and 8 frozen; MoSE3 and PhyVGGT find a fit on points better than direct regression, though SM4RT and MoCA4D regress; masked attention or attention alignment guides queries.
 Not found: any test near 280 clips; an ablation of augmentation; an ablation of motion about the object's centre against the camera's origin. SegVGGT (inside the backbone) and Entity3R (after it) disagree on where queries belong.
 Not checked: code of Entity3R, Flow4RT, MoCA4D; IGGLoop beyond a skim; IGGT 2510.22706; 2605.31595.
+
+## 22 Dec 2026: depth that comes from knowing the objects
+
+Question: is there a network that recognises the objects first, places their shapes, and gets the scene's depth map from them (depth from object, not object from depth)?
+How: references/, about eight web searches, TeX of six papers.
+Found: none does it whole for a scene. UniPR goes image to object shape codes, never making a depth map, stereo tabletop. OCH3R predicts both side by side; its object heads help depth. World Tracing predicts seen and hidden together; level with depth models on real photos. Scenes as Objects and RaySt3R start from depth. Thin things: MoGe-3 and SurGe credit the decoder, Depth Pro 2 data, resolution and loss; none credits object knowledge.
+Not checked: older render-and-compare work, driving models with shape codes, code of OCH3R and Scenes as Objects.

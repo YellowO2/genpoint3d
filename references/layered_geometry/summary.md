@@ -26,6 +26,10 @@ For our design
 
 Confirms layered rays as the form for whole scenes with no cut-outs, and that it extends to video by adding temporal attention. Not a backbone we can start from: inference only, no-derivatives licence, 1.7B, and its video model still needs a mask per object. Usable at most as a teacher at training time, licence permitting. Its warning for a regressed head: where the back is ambiguous, regression averages.
 
+Seen side
+
+World Tracing's first layer against depth models, AbsRel. 3D-FRONT held out: 0.0114, Pi3X 0.0260, MoGe-2 0.0269, LaRI 0.0359 (tab:scene_geometry; it trained on 3D-FRONT). Real photos (tab:real_scene_depth, best of 8 seeds): NYU 0.0382, Pi3X 0.0341, MoGe-2 0.0388; ETH3D outdoor 0.0495, Pi3X 0.0434, MoGe-2 0.0501. So level with depth models on real scenes, not ahead. The real-photo rows also trained on real depth.
+
 How much was read
 
 TeX: abstract, intro, representation, architecture and implementation paragraphs, data, related work, parts of the appendix by search; the repo README. Not read: result tables in full, applications.
