@@ -7,6 +7,8 @@ import cv2
 import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
+BLUR_STEPS = 24
+
 
 def pose_at(poses, t):
     low = int(np.clip(np.floor(t), 0, len(poses) - 2))
@@ -38,22 +40,77 @@ def flows(scene, depth, seg, t):
     return out
 
 
+def spread(values, known):
+    label = cv2.distanceTransformWithLabels((~known).astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)[1]
+    source = np.zeros(label.max() + 1, int)
+    source[label[known]] = np.flatnonzero(known)
+    return values.reshape(known.size, -1)[source[label]].reshape(values.shape)
+
+
+def beside_moving(knots, background):
+    travel = knots[-1] - knots[0]
+    moving = np.linalg.norm(travel - spread(travel, background), axis=-1) > 1
+    return cv2.dilate(moving.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+
+
+def inside(mask):
+    inner = cv2.erode(mask.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    return inner if inner.any() else mask
+
+
+def layers_of(image, depth, seg, knots):
+    moving = beside_moving(knots, inside(seg == 0))
+    layers = []
+    for s in np.unique(seg):
+        mask = seg == s
+        known = inside(mask)
+        kept = mask & (known | ~moving)
+        colour = np.where(kept[..., None], image, cv2.GaussianBlur(spread(image, known), (0, 0), 1.5))
+        flow = [np.where(mask[..., None], f, cv2.GaussianBlur(spread(f, known), (0, 0), 5)) for f in knots]
+        cover = mask.astype(np.float32)
+        cover = np.where(moving, cv2.GaussianBlur(cover, (0, 0), 0.8), cover)
+        layers.append((s, np.median(depth[mask]), cover, colour, spread(depth, known), flow))
+    return sorted(layers, key=lambda layer: (layer[0] != 0, -layer[1]))
+
+
+def motion_blurred(image, depth, seg, knots, offsets):
+    H, W = depth.shape
+    v, u = np.mgrid[:H, :W].astype(np.float32)
+    layers = layers_of(image, depth, seg, knots)
+    total = np.zeros_like(image)
+    for offset in np.linspace(offsets[0], offsets[-1], BLUR_STEPS):
+        k = int(np.clip(np.searchsorted(offsets, offset) - 1, 0, len(offsets) - 2))
+        share = np.float32((offset - offsets[k]) / (offsets[k + 1] - offsets[k]))
+        shown, front = image, np.full((H, W), np.inf)
+        for s, _, mask, colour, far, flow in layers:
+            step = (1 - share) * flow[k] + share * flow[k + 1]
+            x, y = u - step[..., 0], v - step[..., 1]
+            tint = cv2.remap(colour, x, y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+            cover = cv2.remap(mask, x, y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+            distance = cv2.remap(far, x, y, cv2.INTER_NEAREST, borderMode=cv2.BORDER_REPLICATE)
+            if s == 0:
+                shown, front = tint, np.where(cover > 0.5, distance, np.inf)
+                continue
+            cover = cover * (distance < front)
+            shown = shown + cover[..., None] * (tint - shown)
+            front = np.where(cover > 0.5, distance, front)
+        total += shown
+    return total / BLUR_STEPS
+
+
 def filmed(folder):
     started = time.time()
-    scene = np.load(folder / "scene.npz")
+    scene = dict(np.load(folder / "scene.npz"))
     render = np.load(folder / "render.npz")
     clean = folder / "frames_clean"
-    T, H, W = render["depth"].shape
-    v, u = np.mgrid[:H, :W].astype(np.float32)
-    for t in range(T):
-        image = (cv2.imread(str(clean / f"{t:03d}.png"))[..., ::-1].astype(np.float32) / 255) ** 2.2
-        blurred = np.mean([cv2.remap(image, u - flow[..., 0].astype(np.float32), v - flow[..., 1].astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
-                           for flow in flows(scene, render["depth"][t], render["seg"][t], t)], 0)
-        shown = np.round(np.clip(blurred, 0, 1) ** (1 / 2.2) * 255).astype(np.uint8)[..., ::-1]
-        cv2.imwrite(str(folder / "frames" / f"{t:03d}.png"), shown)
+    for t, (depth, seg) in enumerate(zip(render["depth"].astype(np.float32), render["seg"])):
+        image = (cv2.imread(str(clean / f"{t:03d}.png")).astype(np.float32) / 255) ** 2.2
+        knots = [flow.astype(np.float32) for flow in flows(scene, depth, seg, t)]
+        blurred = motion_blurred(image, depth, seg, knots, scene["sub_offsets"])
+        cv2.imwrite(str(folder / "frames" / f"{t:03d}.png"), np.round(np.clip(blurred, 0, 1) ** (1 / 2.2) * 255).astype(np.uint8))
     manifest_path = folder / "manifest.json"
     manifest = json.loads(manifest_path.read_text())
-    manifest["film"] = dict(motion_blur_shutter_frames=float(scene["shutter"]), seconds=time.time() - started)
+    manifest["film"] = dict(motion_blur_shutter_frames=float(scene["shutter"]), motion_blur_steps=BLUR_STEPS, seconds=time.time() - started)
     manifest_path.write_text(json.dumps(manifest, indent=1))
     (folder / "film.done").touch()
     print(f"{folder.name}: motion blur, shutter {float(scene['shutter']):.2f} frame, in {time.time() - started:.1f} s", flush=True)
