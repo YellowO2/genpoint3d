@@ -148,7 +148,12 @@ def aligned(log_depth, truth):
 
 
 def average(values, chosen):
-    return (values * chosen).sum() / chosen.sum().clamp_min(1)
+    return (values * chosen).sum() / chosen.sum().clamp_min(1e-3)
+
+
+def by_object(labels, valid):
+    counts = [torch.bincount(one[here], minlength=1) for one, here in zip(labels, valid)]
+    return torch.stack([count.clamp_min(1).float().rsqrt()[one.clamp(0, len(count) - 1)] * here for one, here, count in zip(labels, valid, counts)])
 
 
 def moge_rule():
@@ -182,8 +187,9 @@ def losses(made, truth, taught, rule):
         parts["redrawn"] = each * point_losses(redrawn, truth, rule)
     if "objects" in taught:
         valid = (truth["depth"] > 0) & ~truth["new"] & (truth["labels"] >= 0)
-        on = (truth["labels"] > 0) & valid
-        parts |= {"on object": ASIDE * average(F.binary_cross_entropy_with_logits(made["on_object"], on.float(), reduction="none"), valid),
+        weight = by_object(truth["labels"], valid)
+        on = weight * (truth["labels"] > 0)
+        parts |= {"on object": ASIDE * average(F.binary_cross_entropy_with_logits(made["on_object"], (truth["labels"] > 0).float(), reduction="none"), weight),
                   "where": ASIDE * average((made["where"] - truth["where"]).norm(dim=-1), on),
                   "own size": ASIDE * average((made["own_size"] - truth["own_size"]).abs(), on)}
     return parts
