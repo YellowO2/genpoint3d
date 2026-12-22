@@ -12,6 +12,8 @@ from genpoint3d.model.fourd.data import COLOURED, MOVI
 
 SHAPES = MOVI.parent / "gso_shapes64"
 CELLS = 64
+SEEN_CELLS = 8
+HIDDEN = 0.1
 HALF = 0.55
 STEPS = 96
 THICKER = 0.005
@@ -124,6 +126,13 @@ def depth_map(made, rays, frames):
     return [torch.cat(part).reshape(len(frames), -1) for part in zip(*nearest)]
 
 
+def as_first_seen(truth):
+    first = ((truth["labels"][None] == truth["bodies"][:, None, None, None] + 1).sum((-1, -2)) >= SEEN_CELLS).float().argmax(1)
+    turn = truth["turns"][torch.arange(len(first), device=first.device), first]
+    where = cell_centres().to(turn.device).reshape(1, -1, 3) @ turn
+    return truth | dict(shapes=gap(truth["shapes"], where).reshape_as(truth["shapes"]), turns=truth["turns"] @ turn[:, None].transpose(-1, -2))
+
+
 def own_unit(made, truth, objects):
     true = truth["centres"][objects][..., 2]
     seen = truth["seen"][objects] & (true > 0.5)
@@ -182,7 +191,7 @@ def shape_losses(made, truth, objects, unit):
     near = (true.abs() < 0.1).float() + 0.1
     centres, diameters = truth["centres"][objects], truth["diameters"][objects]
     ahead, far = centres[..., 2] > 0.5, centres[..., 2].clamp_min(0.5)
-    counts = ahead * torch.where(truth["seen"][objects], 1.0, 0.1)
+    counts = ahead * torch.where(truth["seen"][objects], 1.0, HIDDEN)
     each = lambda error: (error * counts).sum() / counts.sum()
     placed = made["centres"][:-1]
     return {"surface": averaged(at(depth).abs().clamp_max(1), mine),

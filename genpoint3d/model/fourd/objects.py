@@ -14,20 +14,21 @@ from scipy.optimize import linear_sum_assignment
 from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file
 from genpoint3d.model.fourd.data import MOVI, movi_clips
-from genpoint3d.model.fourd.drawn import SHAPES, THICKER, Said, degrees, depth_map, depth_scores, moves, own_unit, shape_losses, shape_scores
-from genpoint3d.model.fourd.pi4_layers import BLOCKS, part
+from genpoint3d.model.fourd.drawn import HALF, SEEN_CELLS, SHAPES, THICKER, Said, as_first_seen, degrees, depth_map, depth_scores, moves, own_unit, shape_losses, shape_scores
+from genpoint3d.model.fourd.pi4_layers import BLOCKS, part, time_gates
+from genpoint3d.model.fourd.scene import saved_scenes, surface_of
 
 MOTION = importlib.import_module("pi4_parts.decoder")
 
-QUERIES = 16
+QUERIES = 20
 WIDTH = 256
 FRAMES = 24
 GRID = 24
 MASK = 96
 HEADER = 128
 DRAWN_FRAMES = [0, 4, 8, 12, 16, 20]
-SEEN_CELLS = 8
-TOKENS = {False: ["pi4motion384"], True: ["pi4late384", "pi4registers384", "pi4geometry384"]}
+FROZEN, LEARNING = (12, 13), (14, 15)
+TOKENS = {False: ["pi4motion384", "pi4geometry384"], True: ["pi4mid384", "pi4late384"]}
 WORKERS = 6
 VAL = [f"f{i:06d}" for i in range(980, 1000)]
 
@@ -35,6 +36,34 @@ VAL = [f"f{i:06d}" for i in range(980, 1000)]
 def sincos(n, width):
     angles = torch.arange(n)[:, None] / 10000 ** (torch.arange(width // 2)[None] * 2 / width)
     return torch.cat([angles.sin(), angles.cos()], 1)
+
+
+class GeometryEnd(nn.Module):
+    def __init__(self, weights):
+        super().__init__()
+        block = lambda name: self.loaded(weights, name)
+        self.before = nn.ModuleList([block("frame_block"), block("global_block")]).requires_grad_(False)
+        self.frame_block, self.global_block, self.readout = block("frame_block"), block("global_block"), block("readout")
+        for name in ["frame_gates", "global_gates"]:
+            self.register_buffer(name, torch.stack([time_gates(weights, f"geometry_decoder.{name}", step) for step in range(16)]))
+
+    @staticmethod
+    def loaded(weights, name):
+        block = BLOCKS.Block(1024, 16, normalize=True, scaled=True)
+        block.load_state_dict(part(weights, f"geometry_decoder.{name}."))
+        return block
+
+    def forward(self, features, positions):
+        T, N, C = features.shape
+        passed = lambda f, step, in_frame, in_clip: in_clip(in_frame(f.reshape(T, N, C), positions, gates=self.frame_gates[step]).reshape(1, T * N, C), gates=self.global_gates[step])
+        features = features.float()
+        with torch.autocast("cuda", torch.bfloat16):
+            with torch.no_grad():
+                for step in FROZEN:
+                    features = passed(features, step, *self.before)
+            for step in LEARNING:
+                features = checkpoint(passed, features, step, self.frame_block, self.global_block, use_reentrant=False)
+            return self.readout(features.reshape(T, N, C), positions).float()
 
 
 class LastPasses(nn.Module):
@@ -63,9 +92,9 @@ class LastPasses(nn.Module):
 class Slots(nn.Module):
     def __init__(self, layers=4, heads=8, last_passes=False, rounds=1):
         super().__init__()
-        self.last_passes = LastPasses() if last_passes else None
+        self.last_passes, self.geometry = (LastPasses(), GeometryEnd(load_file(hf_hub_download("yyfz233/Pi4", "model.safetensors")))) if last_passes else (None, None)
         self.rounds = rounds
-        self.read = nn.Linear(1024, WIDTH)
+        self.read, self.read_geometry = nn.Linear(1024, WIDTH), nn.Linear(1024, WIDTH, bias=False)
         self.frame, self.when = nn.Embedding(FRAMES, WIDTH), nn.Embedding(FRAMES, WIDTH)
         position = torch.cat([sincos(GRID, WIDTH // 2)[:, None].expand(GRID, GRID, -1), sincos(GRID, WIDTH // 2)[None].expand(GRID, GRID, -1)], -1)
         self.register_buffer("position", position.reshape(GRID * GRID, WIDTH))
@@ -74,16 +103,16 @@ class Slots(nn.Module):
         self.is_object = nn.Linear(WIDTH, 1)
         self.says = Said(WIDTH)
         self.again, self.told = nn.Linear(WIDTH, WIDTH, bias=False), nn.Linear(WIDTH + 2, WIDTH, bias=False)
-        for new in [self.again, self.told]:
+        for new in [self.again, self.told, self.read_geometry]:
             nn.init.zeros_(new.weight)
         self.pixels = nn.Sequential(nn.ConvTranspose2d(WIDTH, WIDTH, 2, 2), nn.GELU(), nn.ConvTranspose2d(WIDTH, WIDTH, 2, 2))
         self.mask_key = nn.Linear(WIDTH, WIDTH)
 
     def forward(self, *tokens):
         *tokens, rays = tokens
-        tokens = self.last_passes(*tokens) if self.last_passes else tokens[0]
-        B, T = tokens.shape[:2]
-        memory = self.read(tokens.reshape(B, T, GRID * GRID, 1024).float()) + self.position + self.frame.weight[:, None]
+        motion, geometry = self.understood(*tokens) if self.last_passes else tokens
+        B, T = motion.shape[:2]
+        memory = self.read(motion.reshape(B, T, GRID * GRID, 1024).float()) + self.read_geometry(geometry.reshape(B, T, GRID * GRID, 1024).float()) + self.position + self.frame.weight[:, None]
         first = (torch.cat([self.queries.weight, self.still.weight])[:, None] + self.when.weight).expand(B, -1, -1, -1)
         slots, made = first, []
         for turn in range(self.rounds):
@@ -93,6 +122,11 @@ class Slots(nn.Module):
             slots, masks = checkpoint(self.guess, slots, memory, use_reentrant=False)
             made.append([dict(slots=slot, masks=mask, is_object=self.is_object(slot[:-1].mean(1))[:, 0]) for slot, mask in zip(slots, masks)])
         return made
+
+    def understood(self, mid, late):
+        positions = BLOCKS.patch_positions(FRAMES, GRID, GRID, mid.device)
+        geometry = torch.stack([self.geometry(one, positions) for one in mid])
+        return self.last_passes(late, geometry[:, :, :5], geometry[:, :, 5:]), geometry[:, :, 5:]
 
     def guess(self, slots, memory):
         B, S, T = slots.shape[:3]
@@ -187,8 +221,8 @@ def stacked(items):
     return [torch.stack(kind) for kind in zip(*(tokens for tokens, _ in items))], [truth for _, truth in items]
 
 
-def loader(names, batch, last_passes=False, workers=1, **options):
-    return torch.utils.data.DataLoader(Clips(names, last_passes), batch, collate_fn=stacked, num_workers=workers, pin_memory=True, persistent_workers=True, **options)
+def loader(clips, batch, workers=1, **options):
+    return torch.utils.data.DataLoader(clips, batch, collate_fn=stacked, num_workers=workers, pin_memory=True, persistent_workers=True, **options)
 
 
 def moved(points, rotations, shifts):
@@ -216,7 +250,7 @@ def overlap(made, true):
 
 
 def errors(model, truth, made):
-    truth = {k: v.cuda(non_blocking=True) for k, v in truth.items()}
+    truth = as_first_seen({k: v.cuda(non_blocking=True) for k, v in truth.items()})
     masks, is_object = made["masks"], made["is_object"]
     true_masks = truth["labels"][None] == truth["bodies"][:, None, None, None] + 1
     rows, columns = matched(is_object, masks, true_masks.float())
@@ -245,7 +279,7 @@ def turn_scores(made, true, cells):
     return {"turn deg over 30": error[large].mean(), "never turning over 30": angle[large].mean()} if large.any() else {}
 
 
-def measured(model, clips):
+def measured(model, clips, errors):
     model.eval()
     rows = []
     with torch.no_grad():
@@ -259,26 +293,28 @@ def shown(scores):
     return ", ".join(f"{k} {v:.3f}" if v < 1 else f"{k} {v:.1f}" for k, v in scores.items())
 
 
-def train(args):
-    names = args.clips or [n for n in movi_clips() if all((MOVI / f"{n}.{kind}.npy").exists() for kind in TOKENS[args.last_passes] + ["pi4rough384"]) and n not in VAL][:args.train_clips]
+BRAIN = ("last_passes.", "geometry.")
+MARKS = {"outline IoU": 1, "move": -1, "turn deg over 30": -1, "drawn distance % clear": -1, "drawn distance % part hidden": -1}
+
+
+def ready(kinds, count):
+    return [n for n in movi_clips() if all((MOVI / f"{n}.{kind}.npy").exists() for kind in kinds) and n not in VAL][:count]
+
+
+def train(args, model, clips_of, errors, names, marks, brain):
+    names = args.clips or names
     val_names = args.clips or VAL
     print(len(names), "train clips,", len(val_names), "val clips", flush=True)
     args.out.mkdir(parents=True, exist_ok=True)
-    model = Slots(last_passes=args.last_passes, rounds=args.rounds).cuda()
-    if args.init:
-        lacking = model.load_state_dict({k: v for k, v in torch.load(args.init).items() if not k.startswith("move.")}, strict=False)
-        assert not lacking.unexpected_keys and all(k.startswith(("last_passes.", "still.", "when.", "says.", "again.", "told.")) for k in lacking.missing_keys), lacking
-        if "when.weight" in lacking.missing_keys:
-            model.when.load_state_dict(model.frame.state_dict())
-    ours = [p for n, p in model.named_parameters() if not n.startswith("last_passes.") and p.requires_grad]
-    pi4 = [p for n, p in model.named_parameters() if n.startswith("last_passes.") and p.requires_grad]
+    ours = [p for n, p in model.named_parameters() if not n.startswith(brain) and p.requires_grad]
+    pi4 = [p for n, p in model.named_parameters() if n.startswith(brain) and p.requires_grad]
     groups, rates = [{"params": ours}], [args.lr]
     if pi4:
         groups.append({"params": pi4}); rates.append(args.pi4_lr)
     optimiser = torch.optim.AdamW(groups, lr=args.lr, weight_decay=0.01)
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimiser, rates, total_steps=args.steps, pct_start=0.05)
     draws = list(torch.utils.data.RandomSampler(names, replacement=True, num_samples=args.steps * args.batch * args.batches_a_step, generator=torch.Generator().manual_seed(0)))
-    val, same = [loader(some, args.batch, args.last_passes) for some in (val_names, names[:len(val_names)])]
+    val, same = [loader(clips_of(some), args.batch) for some in (val_names, names[:len(val_names)])]
     recent, best, stale, done, kept = [], {}, 0, 0, args.out / "last.pt"
     if kept.exists():
         saved = torch.load(kept)
@@ -286,8 +322,8 @@ def train(args):
         best, stale, done = saved["best"], saved["stale"], saved["done"]
         print("going on from step", done // args.batches_a_step, flush=True)
     else:
-        print(f"step 0 val: {shown(measured(model, val))}", flush=True)
-    clips = loader(names, args.batch, args.last_passes, WORKERS, sampler=draws[done * args.batch:])
+        print(f"step 0 val: {shown(measured(model, val, errors))}", flush=True)
+    clips = loader(clips_of(names, True), args.batch, WORKERS, sampler=draws[done * args.batch:])
     started = time.time()
     for batch, (tokens, truths) in enumerate(clips, done + 1):
         torch.manual_seed(batch)
@@ -298,6 +334,8 @@ def train(args):
         recent += [{k: v.detach() for k, v in one.items()} for one in by_round[-1]]
         if batch % args.batches_a_step:
             continue
+        for group in groups:
+            nn.utils.clip_grad_norm_(group["params"], 1.0)
         optimiser.step(); optimiser.zero_grad(); schedule.step()
         step = batch // args.batches_a_step
         if step % args.every:
@@ -305,9 +343,9 @@ def train(args):
         losses = {k: torch.stack([one[k] for one in recent]).mean().item() for k in recent[0]}; recent = []
         assert np.isfinite(list(losses.values())).all(), losses
         seconds = (time.time() - started) / args.every
-        scores = measured(model, val)
-        print(f"step {step} loss: {shown(losses)} ({seconds:.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)\n  val: {shown(scores)}\n  train: {shown(measured(model, same))}", flush=True)
-        better = [k for k, sign in {"outline IoU": 1, "move": -1, "turn deg over 30": -1, "drawn distance % clear": -1, "drawn distance % part hidden": -1}.items() if k in scores and sign * scores[k] > sign * best.get(k, -sign * np.inf)]
+        scores = measured(model, val, errors)
+        print(f"step {step} loss: {shown(losses)} ({seconds:.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)\n  val: {shown(scores)}\n  train: {shown(measured(model, same, errors))}", flush=True)
+        better = [k for k, sign in marks.items() if k in scores and sign * scores[k] > sign * best.get(k, -sign * np.inf)]
         best |= {k: scores[k] for k in better}
         stale = 0 if better else stale + 1
         torch.save(dict(model=model.state_dict(), optimiser=optimiser.state_dict(), schedule=schedule.state_dict(), best=best, stale=stale, done=batch), kept.with_suffix(".new"))
@@ -320,12 +358,30 @@ def train(args):
         started = time.time()
 
 
-def main():
+@torch.no_grad()
+def scene(model, made, rays):
+    found, frames = torch.where(made["is_object"] > 0)[0], torch.arange(FRAMES, device=rays.device)
+    said = model.say(made, found)
+    maps, owner = depth_map(said, rays.flatten(0, 1), frames)
+    owner = owner.masked_fill(maps.isinf() | (owner == len(found)), -1)
+    places = torch.zeros(len(found) + 1, FRAMES, 4, 4, device=rays.device); places[..., 3, 3] = 1
+    places[..., :3, :3], places[..., :3, 3] = said["turns"], said["centres"]
+    camera = places[-1] @ torch.linalg.inv(places[-1, 0])
+    places[..., :3, :3] *= said["log_size"].exp()[:, None, None, None]
+    meshes = [surface_of(-field.cpu().numpy(), np.full(3, -HALF), 2 * HALF) for field in said["fields"][:-1]]
+    return dict(depth=maps.reshape(FRAMES, MASK, MASK), owner=owner.reshape(FRAMES, MASK, MASK), camera=camera, to_camera=places[:-1], meshes={"drawn": meshes})
+
+
+def from_sixteen(path, model):
+    weights = torch.load(path)
+    return weights | {"queries.weight": torch.cat([weights["queries.weight"], model.queries.weight.detach()[len(weights["queries.weight"]):]])}
+
+
+def options():
     p = argparse.ArgumentParser()
+    p.add_argument("--scenes", type=Path, help="no training: write what the weights in --out/objects.pt answer for each clip here, for scene.py to score")
     p.add_argument("--clips", nargs="*")
     p.add_argument("--train-clips", type=int, help="only the first so many")
-    p.add_argument("--rounds", type=int, default=1, help="the slots look at their own drawing beside the tokens and guess again, same weights")
-    p.add_argument("--last-passes", action="store_true", help="Pi4's last two motion passes and its readout learn too")
     p.add_argument("--pi4-lr", type=float, default=1e-4)
     p.add_argument("--init", type=Path)
     p.add_argument("--batch", type=int, default=8)
@@ -334,7 +390,23 @@ def main():
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--every", type=int, default=100)
     p.add_argument("--out", type=Path, required=True)
-    train(p.parse_args())
+    return p
+
+
+def main():
+    p = options()
+    p.add_argument("--last-passes", action="store_true", help="the last two passes and the readout of both of Pi4's decoders learn too")
+    p.add_argument("--rounds", type=int, default=1, help="the slots look at their own drawing beside the tokens and guess again, same weights")
+    args = p.parse_args()
+    model = Slots(last_passes=args.last_passes, rounds=args.rounds).cuda()
+    if args.init:
+        lacking = model.load_state_dict({k: v for k, v in from_sixteen(args.init, model).items() if not k.startswith("move.")}, strict=False)
+        assert not lacking.unexpected_keys and all(k.startswith((*BRAIN, "read_geometry.", "still.", "when.", "says.", "again.", "told.")) for k in lacking.missing_keys), lacking
+        if "when.weight" in lacking.missing_keys:
+            model.when.load_state_dict(model.frame.state_dict())
+    if args.scenes:
+        return saved_scenes(args, model, lambda names: Clips(names, args.last_passes), scene)
+    train(args, model, lambda names, learning=False: Clips(names, args.last_passes), errors, ready(TOKENS[args.last_passes] + ["pi4rough384"], args.train_clips), MARKS, BRAIN)
 
 
 if __name__ == "__main__":
