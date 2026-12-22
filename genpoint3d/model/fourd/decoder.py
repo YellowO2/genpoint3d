@@ -26,7 +26,7 @@ def looked(ask, keys, values, allowed=None):
 
 
 class Look(nn.Module):
-    # box: look at the notes
+    # box: look at the notes (a path dot at its own frame's, a shape cell and the size dot at every frame's)
     def __init__(self):
         super().__init__()
         self.before, self.ask, self.out = nn.LayerNorm(WIDTH), nn.Linear(WIDTH, WIDTH), nn.Linear(WIDTH, WIDTH)
@@ -34,7 +34,10 @@ class Look(nn.Module):
 
     def forward(self, objects, notes, frames, where):
         keys, values = (self.read(notes) + frames + self.where(where)).chunk(2, -1)
-        return objects + self.out(looked(self.ask(self.before(objects)), keys, values))
+        cells, path, size = self.ask(self.before(objects)).split([CELLS, FRAMES, 1], 1)
+        every = looked(torch.cat([cells, size], 1), keys, values)
+        own = looked(path.flatten(0, 1)[:, None], *[k.unflatten(1, (FRAMES, -1)).flatten(0, 1) for k in (keys, values)]).reshape_as(path)
+        return objects + self.out(torch.cat([every[:, :CELLS], own, every[:, CELLS:]], 1))
 
 
 class Talk(nn.Module):
