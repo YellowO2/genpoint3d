@@ -9,7 +9,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from scipy.spatial.transform import Rotation
 
-from genpoint3d.week14.train.tools.kabsch import kabsch
+from genpoint3d.model.fourd.kabsch import kabsch
 
 POINTS = 128
 WIDTH = 256

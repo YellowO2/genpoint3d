@@ -8,10 +8,43 @@ import torch
 import torch.nn.functional as F
 from PIL import Image
 from pi4 import Pi4
+from pi4.models.layers import feature_pyramid, patch_positions
 
-from genpoint3d.external.pi4.score_on_harness import pi4_flows, pi4_motion, tracker_features
 from genpoint3d.model.fourd.finder import OUT
 from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI, movi_clips, pi4_size
+
+
+@torch.inference_mode()
+def pi4_motion(model, images):
+    B, T, _, H, W = images.shape
+    mean = images.new_tensor((0.485, 0.456, 0.406)).reshape(1, 1, 3, 1, 1)
+    deviation = images.new_tensor((0.229, 0.224, 0.225)).reshape(1, 1, 3, 1, 1)
+    normalized = (images - mean) / deviation
+    positions = patch_positions(B * T, H // 16, W // 16, images.device)
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        tokens, initial = model.geometry_decoder(model.encoder(normalized.flatten(0, 1)), positions, B, T)
+        return model.motion_decoder(initial, tokens, positions, B, T)[:, 5:]
+
+
+@torch.inference_mode()
+def pi4_flows(model, images, query_frames, motion=None):
+    T = images.shape[1]
+    motion = pi4_motion(model, images) if motion is None else motion
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        features = tracker_features(model.tracker, motion, images[0])
+    for t in query_frames:
+        order = (torch.arange(T) + t) % T
+        restore = order.argsort()
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            tracks, visibility, _ = model.tracker.head(features[None, order])
+        yield t, tracks[:, restore], visibility[:, restore].sigmoid()
+
+
+def tracker_features(tracker, motion, frames):
+    H, W = frames.shape[-2:]
+    pyramid = torch.cat([tracker.motion_features(feature_pyramid(tracker.proj(m.float()), H, W, 4))[0] for m in motion.split(1)])
+    rgb = tracker.rgb_encoder(frames)
+    return torch.cat([tracker.head.fmap_conv(x) for x in torch.cat((pyramid.to(rgb.dtype), rgb), dim=1).split(1)])
 
 
 def pi4_input(frames, max_size):

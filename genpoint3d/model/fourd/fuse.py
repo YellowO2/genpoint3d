@@ -1,6 +1,7 @@
 # box: fuse (each object's surfaces behind each pixel, placed by its poses, voted into its own cells)
 import argparse
 import multiprocessing
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 import numpy as np
 from genpoint3d.model.fourd.build import Clip, Targets, objects, made_keys, prefix, depth_field, skinned, FINE
@@ -68,8 +69,8 @@ def fused_shapes(args):
     for n in sorted({p.stem.rsplit("_", 1)[0] for p in args.layers.glob("*.npz")}):
         clip_name, b = n.rsplit("_", 1)
         bodies.setdefault(clip_name, []).append(int(b))
-    with multiprocessing.get_context("spawn").Pool(args.workers) as pool:
-        list(pool.imap_unordered(fused_clip, [(name, bs, args.data, args.layers, args.out) for name, bs in bodies.items()]))
+    with ProcessPoolExecutor(args.workers, multiprocessing.get_context("spawn")) as pool:
+        list(pool.map(fused_clip, [(name, bs, args.data, args.layers, args.out) for name, bs in bodies.items()]))
 
 def main():
     p = argparse.ArgumentParser()

@@ -20,10 +20,6 @@ print(p.key_averages().table(sort_by="cuda_time_total", row_limit=15))
 - [x] Overfit one clip first: it catches bugs in minutes (Karpathy's recipe). Ours: the 0.99 of ceiling rule.
 - [ ] Short proxy runs to compare designs before a full run, at the same budget and the same point in the schedule. "If something hurts at small scale, you can confidently rule it out"; a gain needs a longer run to confirm it (smol playbook).
 
-```bash
-python -m genpoint3d.model.tracker.train --run proxy_a --train-for 2000 --post-for 0 --eval-every 500 ...
-```
-
 - [x] Warm start a changed model from trained weights, so only the new part starts from scratch. Ours: `--init`.
 - [ ] Small, not too frequent val day to day; the full set only for the standard test.
 

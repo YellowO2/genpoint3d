@@ -1,7 +1,7 @@
 # stage 3's build box: each object's whole shape, a 64³ distance field in its box, from the frames seen so far: depth and colour fused into the cells, completed by a small network that learned what objects look like (a regression, or a denoiser), skinned with the depth's own 256³ seen side
 import argparse
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from functools import cached_property, lru_cache
 from multiprocessing import get_context
 from pathlib import Path
@@ -596,8 +596,8 @@ def scored(args):
             frames = prefix(c, b, args.frames)
             nearest = taught[int(np.argmax(library @ look_of(c, b, frames)))] if args.baselines else None
             jobs.append((c.name, b, frames, decoded, nearest and nearest[0].assets[nearest[1]]))
-    with get_context("spawn").Pool(args.workers, initializer=scoring_clips, initargs=(args.data,)) as pool:
-        rows = pool.map(scored_one, jobs)
+    with ProcessPoolExecutor(args.workers, get_context("spawn"), scoring_clips, (args.data,)) as pool:
+        rows = list(pool.map(scored_one, jobs))
     print(sum(r is None for r in rows), "bodies left out: under", MIN_SEEN, "seen points once the masks shrink by one label cell", flush=True)
     jobs, rows = zip(*[(job, row) for job, row in zip(jobs, rows) if row is not None])
     names = ("made", "hull", "nearest train object by Pi4 look")[:len(rows[0])]

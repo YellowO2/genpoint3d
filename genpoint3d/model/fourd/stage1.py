@@ -12,14 +12,14 @@ from scipy.spatial.transform import Rotation, Slerp
 import torch
 import trimesh
 
-from genpoint3d.data.clips import keep_settings, load, split, stream
+from genpoint3d.data.clips import keep_settings, load, split
 from genpoint3d.evaluate.score import score, transform
 from genpoint3d.model.fourd.finder import OUT, OVERLAP, Find, saved_flow
 from genpoint3d.model.fourd.data import COLOURED, SavedFlows, padded, pi4_size
 from genpoint3d.model.fourd.correct import Correct
 from genpoint3d.model.fourd.predict import MEMORY, POINTS, WIDTH, Predict
 from genpoint3d.model.fourd.static import ground, static_scene
-from genpoint3d.week14.train.tools.kabsch import kabsch
+from genpoint3d.model.fourd.kabsch import kabsch
 
 MIN_POINTS = 16
 STRIDE = 2

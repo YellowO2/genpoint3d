@@ -25,9 +25,9 @@ import tensorflow_datasets as tfds  # noqa: E402
 from genpoint3d.data.KubricSequenceDataset import _distance_to_depth  # noqa: E402
 from genpoint3d.data.kubric_models import FLIP, poses, turns  # noqa: E402
 from genpoint3d.inputs.surface import surface_points  # noqa: E402
-from genpoint3d.week14.tools.cell_depth import cell_depth  # noqa: E402
 
 RES = 384
+STRIDE = 4
 FIRST_TRAIN = 700
 OUT = Path.home() / "scratch" / "cache" / "movi_f384"
 KUBRIC_VAL = Path.home() / "scratch" / "cache" / "kubric_frames384"
@@ -36,6 +36,14 @@ GSO = Path.home() / "data" / "gso"
 FPS = 12
 SHARDS = "https://storage.googleapis.com/kubric-public/tfds/movi_f/{}/1.0.0/{}"
 UNUSED = ["object_coordinates", "normal", "forward_flow", "backward_flow"]
+
+
+def cell_depth(depth, res):
+    H, W = depth.shape[1:3]
+    j = np.arange(res // STRIDE)
+    rows = ((2 * STRIDE * j + 1) * H) // (2 * res)
+    cols = ((2 * STRIDE * j + 1) * W) // (2 * res)
+    return depth[:, rows][:, :, cols].astype(np.float32)
 
 
 def name(record, split="train"):

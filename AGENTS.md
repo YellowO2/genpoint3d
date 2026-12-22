@@ -61,9 +61,8 @@ Use the verifier before something important and on a change that matters, giving
 
 ```
 genpoint3d/data/      — the train/val/test splits and loading the clips (shared, fixed)
-genpoint3d/evaluate/  — the metric, the standard test, the dumb baselines (shared, fixed)
-genpoint3d/model/     — the model we build now (model/fourd: find, correct, stage 1), the older tracker (model/tracker), and FoundationPose with imagined shapes as a reference
-genpoint3d/week14/    — the old tracker, kept to score against (model/ still borrows a few of its helpers)
+genpoint3d/evaluate/  — the metric, the standard test (shared, fixed)
+genpoint3d/model/     — the model we build now (model/fourd: pi4_layers, objects and fuse of the one network; find, correct, build, predict and stage1 of the pipeline it replaces), and our fine-tuned 3D-Fixer (model/shape), the shape reference
 genpoint3d/external/  — installing and running other people's models (FoundationPose, TAPIP3D)
 genpoint3d/inputs/    — making the inputs and the training data
 scripts/              — job scripts and downloads still in use

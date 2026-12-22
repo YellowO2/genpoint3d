@@ -6,9 +6,8 @@ import numpy as np
 import torch
 from pi4 import Pi4
 
-from genpoint3d.external.pi4.score_on_harness import pi4_motion
 from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI, movi_clips
-from genpoint3d.model.fourd.flows import motion_saved, pi4_input, written
+from genpoint3d.model.fourd.flows import motion_saved, pi4_input, pi4_motion, written
 
 MAX_SIZE = 384
 LAST_STEPS = 4

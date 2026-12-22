@@ -9,10 +9,9 @@ import numpy as np
 from PIL import Image
 
 from genpoint3d.evaluate.score import INPUTS, to_first_camera, transform
-from genpoint3d.data.KubricSequenceDataset import KubricSequenceDataset
+from genpoint3d.data.KubricSequenceDataset import MOVI_FPS, KubricSequenceDataset
 from genpoint3d.inputs.Priors import Priors
 from genpoint3d.data.kubric_models import FLIP
-from genpoint3d.data.traj_scale import MOVI_FPS
 
 SPLITS = Path(__file__).parent / "splits"
 PREFETCH = 4

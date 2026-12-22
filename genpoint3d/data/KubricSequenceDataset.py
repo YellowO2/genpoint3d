@@ -29,7 +29,8 @@ import numpy as np
 
 from genpoint3d.data.KubricSample import KubricSample
 from genpoint3d.data.kubric_models import FLIP
-from genpoint3d.data.traj_scale import MOVI_FPS
+
+MOVI_FPS = 12
 
 
 # A clip is 48 small files, and on a network filesystem (NSCC's Lustre) each
@@ -126,8 +127,7 @@ class KubricSequenceDataset:
         """(T, H, W) float32 z-depth in metres for one clip, without decoding RGB.
 
         The same numbers `KubricSequenceDataset.__getitem__` puts in `.depths`,
-        through the same functions, for callers that need geometry only
-        (`scripts/cache_frames.py`).
+        through the same functions, for callers that need geometry only.
         """
         seq_dir = os.path.join(root_dir, seq_id)
         data = np.load(os.path.join(seq_dir, f"{seq_id}.npy"), allow_pickle=True).item()
@@ -138,21 +138,6 @@ class KubricSequenceDataset:
                 lambda t: _read_distance(frames_dir, t, data["depth_range"]), range(num_frames))))
         H, W = distances.shape[1:3]
         return _distance_to_depth(distances, _pixel_intrinsics(data, H, W)[:num_frames])
-
-    @staticmethod
-    def load_frames(root_dir: str, seq_id: str) -> np.ndarray:
-        """(T, H, W, 3) uint8 RGB for one clip, without decoding depth.
-
-        The same pixels `KubricSequenceDataset.__getitem__` puts in `.frames`, for
-        callers that need the images only (`scripts/cache_frames.py`).
-        """
-        frames_dir = os.path.join(root_dir, seq_id, "frames")
-        data = np.load(os.path.join(root_dir, seq_id, f"{seq_id}.npy"), allow_pickle=True).item()
-        num_frames = data["intrinsics"].shape[0]
-        with ThreadPoolExecutor(min(_READ_WORKERS, num_frames)) as ex:
-            return np.stack(list(ex.map(
-                lambda t: cv2.cvtColor(_imread(os.path.join(frames_dir, f"{t:03d}.png")),
-                                       cv2.COLOR_BGR2RGB), range(num_frames))))
 
     def __len__(self):
         return len(self.seq_ids)

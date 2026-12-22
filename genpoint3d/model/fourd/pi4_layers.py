@@ -126,8 +126,6 @@ class Pi4Extended(nn.Module):
         self.layers.load_state_dict(part(weights, "point_head.points."))
         self.layers.output = nn.Conv2d(32, 2 * BEHIND, 1)
         nn.init.zeros_(self.layers.output.weight); nn.init.zeros_(self.layers.output.bias)
-        self.owned = nn.Linear(1024, 1024)
-        nn.init.zeros_(self.owned.weight); nn.init.zeros_(self.owned.bias)
 
     def geometry(self, start, positions):
         T, N, C = start.shape
@@ -145,13 +143,6 @@ class Pi4Extended(nn.Module):
         pyramid = BLOCKS.feature_pyramid(geometry[ts, 5:], SIZE, SIZE, 5)
         return self.depth(pyramid)[0][:, 2], poses, *self.backs(pyramid, seen)
 
-    def with_owner(self, tokens, owners, window_tokens, window_owners):
-        ids = torch.arange(int(window_owners.max()) + 1, device=tokens.device)
-        member = (window_owners.reshape(-1)[:, None] == ids).float()
-        queries = (member.T @ window_tokens.reshape(-1, tokens.shape[-1])) / member.sum(0).clamp(min=1)[:, None]
-        queries[0] = 0
-        return tokens + self.owned(queries[owners])
-
     def backs(self, pyramid, seen):
         made = self.layers(pyramid)[0].permute(0, 2, 3, 1)
         return seen[..., None] * (1 + STEP * made[..., :BEHIND].clamp(max=5).exp().cumsum(-1)), made[..., BEHIND:]
@@ -168,10 +159,7 @@ class Frames:
         unit = np.r_[np.nan, saved["sizes"]][np.load(self.folder / f"{self.name}.labels384.npy", mmap_mode="r")[ts]].astype(np.float32)
         start = np.load(self.folder / f"{self.name}.pi4geometry384.npy", mmap_mode="r")[ts].reshape(len(ts), GRID * GRID, -1) if self.saved else np.load(self.folder / f"{self.name}.pi4enc384.npy", mmap_mode="r")[window]
         z, count = np.stack([saved[f"z{t}"] for t in ts]), np.stack([saved[f"count{t}"] for t in ts])
-        owners = np.load(self.folder / f"{self.name}.labels384.npy", mmap_mode="r")[:, SIZE // GRID // 2::SIZE // GRID, SIZE // GRID // 2::SIZE // GRID]
-        b = {"start": start, "z": z.astype(np.float32), "count": count.astype(np.int64), "unit": unit, "owners": owners[ts].reshape(len(ts), -1).astype(np.int64), "window_owners": owners[window].reshape(len(window), -1).astype(np.int64)}
-        if self.saved:
-            b["window_tokens"] = np.load(self.folder / f"{self.name}.pi4geometry384.npy", mmap_mode="r")[window].reshape(len(window), GRID * GRID, -1)
+        b = {"start": start, "z": z.astype(np.float32), "count": count.astype(np.int64), "unit": unit}
         if self.movi and not self.saved:
             b["depth"] = np.load(self.folder / f"{self.name}.depth384.npy", mmap_mode="r")[ts].astype(np.float32)
             b["world_to_camera"] = np.load(self.folder / f"{self.name}.camera.npz")["extrinsics"][window].astype(np.float32)
@@ -199,8 +187,7 @@ def depth_and_camera_errors(log_depth, poses, b):
 def compared(model, frames, window, ts, b=None):
     b = frames.batch(window, ts) if b is None else b
     if frames.saved:
-        tokens = model.with_owner(b["start"].float(), b["owners"], b["window_tokens"].float(), b["window_owners"])
-        behind, logits = model.backs(BLOCKS.feature_pyramid(tokens, SIZE, SIZE, 5), b["z"][..., 0])
+        behind, logits = model.backs(BLOCKS.feature_pyramid(b["start"].float(), SIZE, SIZE, 5), b["z"][..., 0])
     else:
         log_depth, poses, behind, logits = model(b["start"], torch.as_tensor(np.searchsorted(window, ts), device=b["z"].device), b["z"][..., 0])
     on = (b["count"] >= 1) & b["unit"].isfinite()
@@ -251,18 +238,16 @@ def train(args):
     kept = [] if args.saved else [Frames(n) for n in args.kept]
     model = Pi4Extended().cuda()
     if args.init:
-        missing = model.load_state_dict(torch.load(args.init, map_location="cuda"), strict=False)
-        assert not missing.unexpected_keys and all(k.startswith("owned.") for k in missing.missing_keys), missing
-    new = [model.layers, model.owned]
-    pretrained = [p for n, p in model.named_parameters() if not n.startswith(("layers.", "owned."))]
+        model.load_state_dict(torch.load(args.init, map_location="cuda"))
+    pretrained = [p for n, p in model.named_parameters() if not n.startswith("layers.")]
     for p in pretrained:
         p.requires_grad_(args.pretrained_share > 0 and not args.saved)
-    optimiser = torch.optim.AdamW([{"params": pretrained, "lr": args.lr * args.pretrained_share}, {"params": [p for m in new for p in m.parameters()], "lr": args.lr}], weight_decay=0.05)
+    optimiser = torch.optim.AdamW([{"params": pretrained, "lr": args.lr * args.pretrained_share}, {"params": model.layers.parameters(), "lr": args.lr}], weight_decay=0.05)
     warmup = max(1, args.steps // 20)
     def rate(start):
         return lambda step: 0.0 if step < start else min(1.0, (step - start + 1) / warmup) * 0.5 * (1 + np.cos(np.pi * (step - start) / (args.steps - start)))
     schedule = torch.optim.lr_scheduler.LambdaLR(optimiser, [rate(args.head_first), rate(0)])
-    modules = [[model.frame_block, model.global_block, model.readout], [model.camera], [model.depth], new]
+    modules = [[model.frame_block, model.global_block, model.readout], [model.camera], [model.depth], [model.layers]]
     args.out.mkdir(parents=True, exist_ok=True)
     rng, recent = np.random.default_rng(0), []
     loader = ThreadPoolExecutor(8)
