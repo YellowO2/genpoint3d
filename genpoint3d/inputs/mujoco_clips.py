@@ -963,7 +963,7 @@ def body_record(world, i, name, category, role, on, mass_draw, launch_record):
                 start_speed=b.centre_speed.tolist(), start_spin=b.spin.tolist())
 
 
-def write_clip(index, split, catalog, skies, home, out):
+def write_clip(index, split, catalog, skies, home, out, rendered):
     started = time.time()
     scene, attempt, (world, sim, play) = made_scene(index, split, catalog, skies, home)
     stage = scene.stage
@@ -973,7 +973,7 @@ def write_clip(index, split, catalog, skies, home, out):
     props = scene.props
     scanned = [i for i in range(len(world.bodies)) if i not in props]
     pitch = pitch_down_deg(scene.rot)
-    exposure = exposure_frame(world, play, scene.eye, scene.rot, stage.fov, scanned)
+    exposure = min(exposure_frame(world, play, scene.eye, scene.rot, stage.fov, scanned), rendered - 1)
     moved = np.linalg.norm(play.poses[:, :, :3, 3] - play.poses[:1, :, :3, 3], axis=-1).max(0)
     np.savez(folder / "bodies.npz", kind=scene.kind, names=np.array(scene.names), categories=np.array(scene.categories),
              render_segment=np.array([scanned.index(i) + 1 if i in scanned else 0 for i in range(len(world.bodies))]),
@@ -981,13 +981,13 @@ def write_clip(index, split, catalog, skies, home, out):
              centre_of_mass=np.stack([b.centre_of_mass for b in world.bodies]), friction=[b.friction for b in world.bodies], bounce=[b.bounce for b in world.bodies],
              rolling=[b.rolling for b in world.bodies], spinning=[b.spinning for b in world.bodies],
              floor_friction=world.floor_friction, floor_bounce=world.floor_bounce, floor_rolling=world.floor_rolling, floor_spinning=world.floor_spinning,
-             gravity=world.gravity, fps=world.fps, rendered_frames=RENDER, pose=play.poses, centre_speed=play.centre_speeds, spin=play.spins,
+             gravity=world.gravity, fps=world.fps, rendered_frames=rendered, pose=play.poses, centre_speed=play.centre_speeds, spin=play.spins,
              acceleration=play.accelerations, spin_acceleration=play.spin_accelerations, touching=play.touching, target=scene.plan["target"],
              hit_frame=scene.plan["hit"], wall=scene.plan["wall"], props=np.array(props, int), kicker=scene.kicker,
              kicks=np.array([[f, i, *speed, *spin] for f, i, speed, spin in scene.kicks]))
     next_mm, end_mm = restart_gap_mm(sim, world, play, scene.kicks)
-    manifest = dict(clip=name, seed=index, split=split, kind=scene.kind, scene_tries=attempt + 1, fps=FPS, played_s=PLAY_S, rendered_s=RENDER_S,
-                    played_frames=PLAY, rendered_frames=RENDER, engine_step_hz=FPS * sim.substeps, stage=stage.record(), camera=scene.camera,
+    manifest = dict(clip=name, seed=index, split=split, kind=scene.kind, scene_tries=attempt + 1, fps=FPS, played_s=PLAY_S, rendered_s=rendered / FPS,
+                    played_frames=PLAY, rendered_frames=rendered, engine_step_hz=FPS * sim.substeps, stage=stage.record(), camera=scene.camera,
                     camera_after_render="continues its planned path (walk, gaze drift, hand shake) to the end of the play",
                     camera_pitch_down_deg=[float(pitch.min()), float(np.median(pitch)), float(pitch.max())], exposure_frame=exposure,
                     floor=dict(friction=world.floor_friction, bounce=world.floor_bounce, rolling_m=world.floor_rolling, spinning_m=world.floor_spinning),
@@ -998,7 +998,7 @@ def write_clip(index, split, catalog, skies, home, out):
                     events=scene.events, checks=dict(**scene.checks, restart_gap_next_frame_mm=next_mm, restart_gap_end_mm=end_mm))
     (folder / "manifest.json").write_text(json.dumps(manifest, indent=1))
     np.savez(folder / "scene.npz", names=np.array([scene.names[i] for i in scanned]), poses=play.poses[:, scanned], eye=scene.eye, rot=scene.rot, fov=stage.fov, seed=index,
-             fps=FPS, rendered_frames=RENDER, props=np.array([scene.names[i] for i in props]), prop_poses=play.poses[:, props], room=stage.name,
+             fps=FPS, rendered_frames=rendered, props=np.array([scene.names[i] for i in props]), prop_poses=play.poses[:, props], room=stage.name,
              room_blend=stage.room["blend"], sun=str(stage.room["sun"]), fill=str(stage.room["fill"]), room_centre=stage.centre, floor_z=stage.floor_z,
              light=np.array([stage.light[k] for k in ("sun_turn_deg", "sun_tilt_deg", "sun_scale", "fill_scale")]), sky=stage.sky, sky_turn_deg=stage.light["sky_turn_deg"],
              exposure_frame=exposure, **scene.sub)
@@ -1015,6 +1015,7 @@ def main():
     p.add_argument("--fetch-all", action="store_true")
     p.add_argument("--home", default=str(Path.home() / "data/gso"))
     p.add_argument("--skies-in")
+    p.add_argument("--rendered", type=int, default=RENDER, help="how many frames to render")
     args = p.parse_args()
     home, out = Path(args.home), Path(args.out)
     home.mkdir(parents=True, exist_ok=True)
@@ -1030,7 +1031,7 @@ def main():
         print(f"{len(catalog)} {args.split} objects in {home}", flush=True)
     for index in args.clips:
         try:
-            write_clip(index, args.split, catalog, skies, home, out)
+            write_clip(index, args.split, catalog, skies, home, out, args.rendered)
         except NoScene as failed:
             kind, reasons = failed.args
             skipped = out / "skipped"

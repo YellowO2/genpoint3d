@@ -148,13 +148,17 @@ class Objects(nn.Module):
         return made + self.place(queries, looked, masks, rough) if self.place else made
 
 
-def tokens_past_page_cache(path):
+def past_page_cache(path, kind):
     size = os.path.getsize(path)
     buffer = mmap.mmap(-1, -(-size // mmap.PAGESIZE) * mmap.PAGESIZE)
     file = os.open(path, os.O_RDONLY | os.O_DIRECT)
     assert os.readv(file, [buffer]) == size, path
     os.close(file)
-    return torch.frombuffer(buffer, dtype=torch.float16, count=(size - HEADER) // 2, offset=HEADER).reshape(FRAMES, -1, 1024)
+    return torch.frombuffer(buffer, dtype=kind, count=(size - HEADER) // kind.itemsize, offset=HEADER)
+
+
+def tokens_past_page_cache(path):
+    return past_page_cache(path, torch.float16).reshape(FRAMES, -1, 1024)
 
 
 class Clips(torch.utils.data.Dataset):
@@ -184,7 +188,7 @@ class Clips(torch.utils.data.Dataset):
 
 
 def true_places(name, surface, in_camera, masks, rough):
-    depth = torch.from_numpy(np.load(MOVI / f"{name}.depth.npy")).float().reshape(FRAMES, MASK, MASK)
+    depth = past_page_cache(MOVI / f"{name}.depth384.npy", torch.float32).reshape(FRAMES, 4 * MASK, 4 * MASK)[:, 2::4, 2::4]
     rough_depth = rough.reshape(FRAMES, MASK, MASK, 3)[..., 2].float().exp()
     scale = (depth / rough_depth)[depth > 0].median()
     camera = np.load(MOVI / f"{name}.camera.npz")

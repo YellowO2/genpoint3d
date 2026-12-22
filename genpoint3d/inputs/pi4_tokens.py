@@ -118,7 +118,8 @@ def main():
     p.add_argument("--movi", type=int)
     p.add_argument("--kinds", nargs="+", default=list(KINDS), choices=KINDS + ("pi4enc", "pi4late", "pi4registers", "pi4rough"))
     args = p.parse_args()
-    model = Pi4.from_pretrained("yyfz233/Pi4").cuda()
+    model = Pi4.from_pretrained("yyfz233/Pi4")
+    (model.point_head if args.kinds == ["pi4rough"] else model).cuda()
     clips = movi_clips()[:args.movi]
     clips = sorted(clips, key=lambda n: (MOVI / f"{n}.{args.kinds[0]}{MAX_SIZE}.npy").exists())
     jobs = [(KUBRIC_VAL, f"{i:06d}") for i in range(args.val)] + [(MOVI, n) for n in clips]
