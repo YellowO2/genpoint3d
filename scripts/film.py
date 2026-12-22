@@ -58,42 +58,49 @@ def inside(mask):
     return inner if inner.any() else mask
 
 
+def around(mask, knots):
+    rows, columns = np.flatnonzero(mask.any(1)), np.flatnonzero(mask.any(0))
+    reach = int(np.ceil(max(np.abs(f[mask]).max() for f in knots))) + 8
+    return np.s_[max(rows[0] - reach, 0):rows[-1] + reach + 1, max(columns[0] - reach, 0):columns[-1] + reach + 1]
+
+
 def layers_of(image, depth, seg, knots):
     moving = beside_moving(knots, inside(seg == 0))
     layers = []
     for s in np.unique(seg):
-        mask = seg == s
+        box = around(seg == s, knots) if s else np.s_[:, :]
+        mask, beside, picture = (seg == s)[box], moving[box], image[box]
         known = inside(mask)
-        kept = mask & (known | ~moving)
-        colour = np.where(kept[..., None], image, cv2.GaussianBlur(spread(image, known), (0, 0), 1.5))
-        flow = [np.where(mask[..., None], f, cv2.GaussianBlur(spread(f, known), (0, 0), 5)) for f in knots]
+        kept = mask & (known | ~beside)
+        colour = np.where(kept[..., None], picture, cv2.GaussianBlur(spread(picture, known), (0, 0), 1.5))
+        flow = [np.where(mask[..., None], f[box], cv2.GaussianBlur(spread(f[box], known), (0, 0), 5)) for f in knots]
         cover = mask.astype(np.float32)
-        cover = np.where(moving, cv2.GaussianBlur(cover, (0, 0), 0.8), cover)
-        layers.append((s, np.median(depth[mask]), cover, colour, spread(depth, known), flow))
+        cover = np.where(beside, cv2.GaussianBlur(cover, (0, 0), 0.8), cover)
+        layers.append((s, np.median(depth[box][mask]), box, cover, colour, spread(depth[box], known), flow))
     return sorted(layers, key=lambda layer: (layer[0] != 0, -layer[1]))
 
 
 def motion_blurred(image, depth, seg, knots, offsets):
     H, W = depth.shape
-    v, u = np.mgrid[:H, :W].astype(np.float32)
     layers = layers_of(image, depth, seg, knots)
     total = np.zeros_like(image)
     for offset in np.linspace(offsets[0], offsets[-1], BLUR_STEPS):
         k = int(np.clip(np.searchsorted(offsets, offset) - 1, 0, len(offsets) - 2))
         share = np.float32((offset - offsets[k]) / (offsets[k + 1] - offsets[k]))
-        shown, front = image, np.full((H, W), np.inf)
-        for s, _, mask, colour, far, flow in layers:
+        shown, front = image.copy(), np.full((H, W), np.inf, np.float32)
+        for s, _, box, mask, colour, far, flow in layers:
             step = (1 - share) * flow[k] + share * flow[k + 1]
+            v, u = np.mgrid[:mask.shape[0], :mask.shape[1]].astype(np.float32)
             x, y = u - step[..., 0], v - step[..., 1]
             tint = cv2.remap(colour, x, y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
             cover = cv2.remap(mask, x, y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
             distance = cv2.remap(far, x, y, cv2.INTER_NEAREST, borderMode=cv2.BORDER_REPLICATE)
             if s == 0:
-                shown, front = tint, np.where(cover > 0.5, distance, np.inf)
+                shown, front = tint, np.where(cover > 0.5, distance, np.float32(np.inf))
                 continue
-            cover = cover * (distance < front)
-            shown = shown + cover[..., None] * (tint - shown)
-            front = np.where(cover > 0.5, distance, front)
+            seen = cover * (distance < front[box])
+            shown[box] += seen[..., None] * (tint - shown[box])
+            front[box] = np.where(seen > 0.5, distance, front[box])
         total += shown
     return total / BLUR_STEPS
 
