@@ -242,7 +242,7 @@ def outline_losses(made, true_masks, rows, columns):
 
 
 def overlap(made, true):
-    return ((made & true).sum((1, 2, 3)) / (made | true).sum((1, 2, 3)).clamp_min(1)).mean()
+    return ((made & true).sum((1, 2, 3)) / (made | true).sum((1, 2, 3))).nanmean()
 
 
 def errors(model, truth, made):
