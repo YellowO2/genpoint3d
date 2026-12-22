@@ -326,7 +326,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <g transform="translate(20 1100)">
 <rect x="0" y="0" width="2260" height="640" rx="14" fill="none" stroke="#e6194b" stroke-width="1.8" stroke-dasharray="8 5"/>
 <text x="24" y="40" class="t" style="font-size:20px">proposed: depth comes from the objects</text>
-<text x="450" y="40" class="s">yellow: new · white: Pi4's, kept (frozen at first) · below the line: outside Pi4</text>
+<text x="450" y="40" class="s">yellow: new · white: Pi4's, kept frozen · below the line: outside Pi4</text>
 <text x="100" y="98" text-anchor="middle" class="t">a window</text>
 <g><rect x="50" y="110" width="110" height="70" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><rect x="42" y="118" width="110" height="70" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><rect x="34" y="126" width="110" height="70" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><ellipse cx="70" cy="165" rx="16" ry="11" fill="#e0954a"/><rect x="100" y="148" width="26" height="30" fill="#5b8fd6"/></g>
 <text x="95" y="222" text-anchor="middle" class="s">8-24 frames, 384 px</text>
@@ -335,32 +335,35 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="240" y="92" class="t">Pi4, extended</text>
 <rect class="b" x="240" y="110" width="70" height="250" rx="10"/><text transform="translate(272 235) rotate(-90)" text-anchor="middle" class="t">DINOv3 encoder</text><text transform="translate(292 235) rotate(-90)" text-anchor="middle" class="s">each frame</text>
 <path class="a" d="M310 235 H348" marker-end="url(#ar)"/>
-<rect class="b" x="350" y="140" width="230" height="190" rx="12"/><text x="465" y="168" text-anchor="middle" class="t">frames talk ×16</text>
-<rect class="b" x="375" y="185" width="180" height="34" rx="5"/><text x="465" y="207" text-anchor="middle">frame attention</text>
-<rect class="x" x="375" y="232" width="180" height="34" rx="5"/><text x="465" y="254" text-anchor="middle">cross-view attention</text>
-<text x="465" y="300" text-anchor="middle" class="s">where every patch is in the</text><text x="465" y="316" text-anchor="middle" class="s">other frames: the flow, inside</text>
-<path class="a" d="M580 235 H610 V175 M610 235 V405"/>
-<path class="a" d="M610 175 H638" marker-end="url(#ar)"/>
+<rect class="b" x="350" y="110" width="230" height="180" rx="12"/><text x="465" y="136" text-anchor="middle" class="t">frames talk ×16</text>
+<rect class="b" x="375" y="148" width="180" height="34" rx="5"/><text x="465" y="170" text-anchor="middle">frame attention</text>
+<rect class="x" x="375" y="192" width="180" height="34" rx="5"/><text x="465" y="214" text-anchor="middle">cross-view attention</text>
+<text x="465" y="252" text-anchor="middle" class="s">where every patch is in the</text><text x="465" y="268" text-anchor="middle" class="s">other frames: the flow, inside</text>
+<path class="a" d="M465 290 V313" marker-end="url(#ar)"/>
+<rect class="b" x="350" y="315" width="230" height="110" rx="12"/><text x="465" y="339" text-anchor="middle" class="t">motion passes ×8</text>
+<rect class="b" x="362" y="352" width="96" height="60" rx="5"/><text x="410" y="378" text-anchor="middle" class="t" style="font-size:14px">first 6</text><text x="410" y="397" text-anchor="middle" class="s">frozen</text>
+<rect class="h" x="468" y="352" width="100" height="60" rx="5"/><text x="518" y="378" text-anchor="middle" class="t ht" style="font-size:14px">last 2</text><text x="518" y="397" text-anchor="middle" class="ht" style="font-size:13px">learn too</text>
+<path class="a" d="M580 200 H610 V405 M580 370 H595 V175 H638" marker-end="url(#ar)"/>
 <path class="a" d="M610 325 H638" marker-end="url(#ar)"/>
 <path class="a" d="M610 405 H638" marker-end="url(#ar)"/>
 <path class="a d" d="M1225 115 V94 H740 V113" marker-end="url(#ar)"/><text x="982" y="87" text-anchor="middle" class="s">looks again at the drawn depth and fixes them, a few rounds</text>
-<rect class="h" x="640" y="115" width="440" height="120" rx="8"/><text x="860" y="140" text-anchor="middle" class="t ht">object decoder: guesses all three together</text><rect x="652" y="152" width="132" height="72" rx="6" fill="none" stroke="#101418" stroke-width="1.2"/><text x="718.0" y="176" text-anchor="middle" class="t ht" style="font-size:14px">which object</text><text x="718.0" y="194" text-anchor="middle" class="ht" style="font-size:12px">its mask, still</text><text x="718.0" y="210" text-anchor="middle" class="ht" style="font-size:12px">things too</text><rect x="794" y="152" width="132" height="72" rx="6" fill="none" stroke="#101418" stroke-width="1.2"/><text x="860.0" y="176" text-anchor="middle" class="t ht" style="font-size:14px">its shape</text><text x="860.0" y="194" text-anchor="middle" class="ht" style="font-size:12px">recalled, bent to</text><text x="860.0" y="210" text-anchor="middle" class="ht" style="font-size:12px">fit this video</text><rect x="936" y="152" width="132" height="72" rx="6" fill="none" stroke="#101418" stroke-width="1.2"/><text x="1002.0" y="176" text-anchor="middle" class="t ht" style="font-size:14px">its place</text><text x="1002.0" y="194" text-anchor="middle" class="ht" style="font-size:12px">its pose in</text><text x="1002.0" y="210" text-anchor="middle" class="ht" style="font-size:12px">every frame</text>
+<rect class="h" x="640" y="115" width="440" height="120" rx="8"/><text x="860" y="140" text-anchor="middle" class="t ht">object decoder: guesses all three together</text><rect x="652" y="152" width="132" height="72" rx="6" fill="none" stroke="#101418" stroke-width="1.2"/><text x="718.0" y="176" text-anchor="middle" class="t ht" style="font-size:14px">which object</text><text x="718.0" y="194" text-anchor="middle" class="ht" style="font-size:12px">its mask; ground</text><text x="718.0" y="210" text-anchor="middle" class="ht" style="font-size:12px">and walls too</text><rect x="794" y="152" width="132" height="72" rx="6" fill="none" stroke="#101418" stroke-width="1.2"/><text x="860.0" y="176" text-anchor="middle" class="t ht" style="font-size:14px">its shape</text><text x="860.0" y="194" text-anchor="middle" class="ht" style="font-size:12px">recalled, bent to</text><text x="860.0" y="210" text-anchor="middle" class="ht" style="font-size:12px">fit this video</text><rect x="936" y="152" width="132" height="72" rx="6" fill="none" stroke="#101418" stroke-width="1.2"/><text x="1002.0" y="176" text-anchor="middle" class="t ht" style="font-size:14px">its place</text><text x="1002.0" y="194" text-anchor="middle" class="ht" style="font-size:12px">its pose in</text><text x="1002.0" y="210" text-anchor="middle" class="ht" style="font-size:12px">every frame</text>
 <path class="a" d="M1080 175 H1138" marker-end="url(#ar)"/>
-<rect class="h" x="1140" y="115" width="170" height="120" rx="8"/><text x="1225" y="145" text-anchor="middle" class="t ht">place and draw</text><text x="1225" y="167" text-anchor="middle" class="ht" style="font-size:13px">each shape at its pose,</text><text x="1225" y="184" text-anchor="middle" class="ht" style="font-size:13px">over the depth head</text>
+<rect class="h" x="1140" y="115" width="170" height="120" rx="8"/><text x="1225" y="145" text-anchor="middle" class="t ht">place and draw</text><text x="1225" y="167" text-anchor="middle" class="ht" style="font-size:13px">each shape at its pose;</text><text x="1225" y="184" text-anchor="middle" class="ht" style="font-size:13px">the nearest is seen</text>
 <path class="a" d="M1310 175 H1348" marker-end="url(#ar)"/>
 <rect x="1350" y="145" width="96" height="62" fill="url(#depth)" stroke="var(--bg)"/><text x="1398" y="226" text-anchor="middle" class="t" style="font-size:14px">depth map</text>
 <rect class="b" x="640" y="295" width="200" height="60" rx="8"/><text x="740" y="330" text-anchor="middle" class="t">camera, scale</text>
-<rect class="b" x="640" y="375" width="200" height="60" rx="8"/><text x="740" y="405" text-anchor="middle" class="t">depth head</text><text x="740" y="427" text-anchor="middle" class="s" style="font-size:13px">every pixel, as a start</text>
+<rect class="b" stroke-dasharray="6 4" x="640" y="375" width="200" height="60" rx="8"/><text x="740" y="405" text-anchor="middle" class="t">depth head</text><text x="740" y="427" text-anchor="middle" class="s" style="font-size:13px">a first glance only</text>
 <path class="a" d="M840 325 H1190"/><path class="a" d="M1190 325 V239" marker-end="url(#ar)"/>
-<path class="a" d="M840 405 H1260"/><path class="a" d="M1260 405 V239" marker-end="url(#ar)"/>
-<rect class="truth" x="652" y="243" width="137" height="20" rx="10"/><text x="720" y="257" text-anchor="middle" class="tagt">weak: true masks</text>
-<rect class="truth" x="816" y="243" width="87" height="20" rx="10"/><text x="860" y="257" text-anchor="middle" class="tagt">not built</text>
-<rect class="truth" x="938" y="243" width="137" height="20" rx="10"/><text x="1006" y="257" text-anchor="middle" class="tagt">weak: true poses</text>
-<path class="a" d="M920 405 V239" marker-end="url(#ar)"/><text x="930" y="397" class="s">a rough depth from the start</text>
-<rect class="truth" x="1325" y="243" width="87" height="20" rx="10"/><text x="1368" y="257" text-anchor="middle" class="tagt">not built</text>
+<path class="a d" d="M840 405 H920"/>
+<rect class="truth" x="652" y="243" width="137" height="20" rx="10"/><text x="720" y="257" text-anchor="middle" class="tagt">weak</text>
+<rect class="truth" x="816" y="243" width="87" height="20" rx="10"/><text x="860" y="257" text-anchor="middle" class="tagt">being built</text>
+<rect class="truth" x="938" y="243" width="137" height="20" rx="10"/><text x="1006" y="257" text-anchor="middle" class="tagt">weak</text>
+<path class="a d" d="M920 405 V239" marker-end="url(#ar)"/><text x="935" y="392" class="s">a rough depth, tried with and without:</text><text x="935" y="409" class="s">if without is as good, the depth head goes</text>
+<rect class="truth" x="1325" y="243" width="87" height="20" rx="10"/><text x="1368" y="257" text-anchor="middle" class="tagt">being built</text>
 <rect class="built" x="850" y="297" width="58" height="20" rx="10"/><text x="879" y="311" text-anchor="middle" class="tagt">built</text>
 <rect class="built" x="850" y="377" width="58" height="20" rx="10"/><text x="879" y="391" text-anchor="middle" class="tagt">built</text>
-<text x="1290" y="300" class="t" style="font-size:14px">how it learns</text><text x="1290" y="320" class="s">drawn depth, masks, shapes</text><text x="1290" y="337" class="s">against the true ones,</text><text x="1290" y="354" class="s">in training only</text>
+<text x="1290" y="300" class="t" style="font-size:14px">how it learns</text><text x="1290" y="320" class="s">drawn depth, masks, shapes</text><text x="1290" y="337" class="s">against the true ones,</text><text x="1290" y="354" class="s">in training only; this also</text><text x="1290" y="371" class="s">teaches the last 2 passes</text>
 <text x="450" y="60" class="s">now: green built · purple not built or weak, what the tag names stands in · grey not connected yet</text>
 <rect class="truth" x="420" y="504" width="159" height="20" rx="10"/><text x="500" y="518" text-anchor="middle" class="tagt">not built: true IDs</text>
 <rect class="idle" x="1480" y="504" width="144" height="20" rx="10"/><text x="1552" y="518" text-anchor="middle" class="tagt">not connected yet</text>
