@@ -179,83 +179,191 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="1140" y="691" text-anchor="middle" class="s">×2, full size</text>
 </svg>
 </figure>
-<h2>2. LaRI, a depth model that also gives the hidden surfaces <small>(arXiv 2504.18424; one image of one object; the base of our build)</small></h2>
+<h2>2. LaRI, a depth model that also gives the hidden surfaces <small>(arXiv 2504.18424; one image; drawn the way design.html is)</small></h2>
 <figure>
-<svg viewBox="0 0 1500 640" role="img" aria-label="LaRI: one image of one object on black, 512 by 512, goes through a DINOv2 ViT-L encoder started from MoGe; the tokens of its last 4 blocks go into a point head like MoGe's: each projected and summed, upsampled three times with image coordinates added, resized to 512, then 5 small output blocks, one per layer; each gives 3 numbers per pixel per layer: every surface the pixel's ray crosses. A second network, a DINOv2 ViT-L with a DPT head, says per pixel how many layers are real. Trained on 16K Objaverse objects, 12 views each, with a loss that ignores one scale and a depth shift. Compared to Pi4: the same encoder then per-pixel head; no frames talking, no camera or scale head; the head writes 5 surfaces instead of 1.">
+<svg viewBox="0 0 2300 950" role="img" aria-label="LaRI: one image goes through a DINOv2 encoder; a CNN head writes, for every pixel, five surfaces its ray crosses; a second network says how many of them are real">
 <defs>
-<marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
-<linearGradient id="depth2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#440154"/><stop offset=".35" stop-color="#3b528b"/><stop offset=".6" stop-color="#21918c"/><stop offset=".8" stop-color="#5ec962"/><stop offset="1" stop-color="#fde725"/></linearGradient>
+<marker id="al" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+<marker id="alr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#e6194b"/></marker>
 </defs>
-<path class="dm" d="M205 28 H1232 V300 H205 Z"/>
-<text x="215" y="50" class="t" style="font-size:15px">point model: a depth model whose head writes 5 surfaces per pixel, not 1</text>
-<rect class="tag" x="1110" y="36" width="110" height="20" rx="10"/><text x="1165" y="50" text-anchor="middle" class="tagt">our build: kept</text>
-
-<text x="95" y="100" text-anchor="middle" class="t">one image</text>
-<rect x="30" y="115" width="130" height="130" fill="#000" stroke="currentColor"/>
-<path d="M60 205 Q70 150 100 148 Q132 150 135 200 Q120 214 60 205Z" fill="#e0954a"/>
-<text x="95" y="268" text-anchor="middle" class="s">512×512, one object,</text>
-<text x="95" y="284" text-anchor="middle" class="s">black background</text>
-<line class="a" x1="164" y1="180" x2="213" y2="180" marker-end="url(#ar2)"/>
-
-<rect class="b" x="215" y="70" width="70" height="220" rx="10"/>
-<text transform="translate(248 180) rotate(-90)" text-anchor="middle" class="t">DINOv2 ViT-L/14</text>
-<text transform="translate(268 180) rotate(-90)" text-anchor="middle" class="s">24 blocks, from MoGe</text>
-<line class="a" x1="285" y1="180" x2="308" y2="180" marker-end="url(#ar2)"/>
-<rect class="tok" x="312" y="110" width="22" height="30" rx="3"/><rect class="tok" x="312" y="150" width="22" height="30" rx="3"/><rect class="tok" x="312" y="190" width="22" height="30" rx="3"/><rect class="tok" x="312" y="230" width="22" height="30" rx="3"/>
-<text x="323" y="280" text-anchor="middle" class="s">last 4 blocks</text>
-<text x="323" y="296" text-anchor="middle" class="s">36×36 tokens</text>
-<rect class="h" x="205" y="2" width="300" height="22" rx="6"/><text x="355" y="18" text-anchor="middle" class="ht" style="font-size:13px;font-weight:700">the eye and the experience: "a shoe, from the side"</text>
-<line class="a" x1="334" y1="180" x2="368" y2="180" marker-end="url(#ar2)"/>
-
-<rect class="b" x="370" y="66" width="560" height="224" rx="12"/>
-<text x="650" y="90" text-anchor="middle" class="t">point head (MoGe's, 5 outputs)</text>
-<rect class="h" x="520" y="2" width="420" height="22" rx="6"/><text x="730" y="18" text-anchor="middle" class="ht" style="font-size:13px;font-weight:700">the hand: writes it down, pixel by pixel: "front here, back 8 cm behind"</text>
-<rect class="b" x="385" y="120" width="95" height="60" rx="5"/><text x="432" y="145" text-anchor="middle" style="font-size:13px">1×1 conv each,</text><text x="432" y="163" text-anchor="middle" style="font-size:13px">summed</text>
-<line class="a" x1="480" y1="150" x2="498" y2="150" marker-end="url(#ar2)"/>
-<rect class="b" x="500" y="128" width="55" height="44" rx="5"/><text x="527" y="155" text-anchor="middle" style="font-size:13px">×2</text>
-<rect class="b" x="565" y="122" width="55" height="56" rx="5"/><text x="592" y="155" text-anchor="middle" style="font-size:13px">×2</text>
-<rect class="b" x="630" y="114" width="55" height="72" rx="5"/><text x="657" y="155" text-anchor="middle" style="font-size:13px">×2</text>
-<line class="a" x1="555" y1="150" x2="563" y2="150"/><line class="a" x1="620" y1="150" x2="628" y2="150"/>
-<text x="592" y="206" text-anchor="middle" class="s">each: upsample, add pixel x y,</text><text x="592" y="222" text-anchor="middle" class="s">2 residual conv blocks</text>
-<line class="a" x1="685" y1="150" x2="713" y2="150" marker-end="url(#ar2)"/>
-<rect class="b" x="715" y="128" width="70" height="44" rx="5"/><text x="750" y="148" text-anchor="middle" style="font-size:13px">resize</text><text x="750" y="164" text-anchor="middle" style="font-size:13px">to 512²</text>
-<line class="a" x1="785" y1="150" x2="808" y2="150" marker-end="url(#ar2)"/>
-<g class="b"><rect x="842" y="104" width="62" height="34" rx="4"/><rect x="836" y="114" width="62" height="34" rx="4"/><rect x="830" y="124" width="62" height="34" rx="4"/><rect x="824" y="134" width="62" height="34" rx="4"/><rect x="818" y="144" width="62" height="34" rx="4"/></g>
-<text x="849" y="166" text-anchor="middle" style="font-size:13px">×5</text>
-<text x="860" y="206" text-anchor="middle" class="s">one output block</text><text x="860" y="222" text-anchor="middle" class="s">per layer: conv,</text><text x="860" y="238" text-anchor="middle" class="s">ReLU, conv</text>
-<line class="a" x1="930" y1="150" x2="958" y2="150" marker-end="url(#ar2)"/>
-
-<rect class="in" x="960" y="66" width="260" height="224" rx="10"/>
-<g><rect x="1010" y="86" width="70" height="52" fill="url(#depth2)" stroke="var(--bg)"/><rect x="1002" y="94" width="70" height="52" fill="url(#depth2)" stroke="var(--bg)" opacity=".9"/><rect x="994" y="102" width="70" height="52" fill="url(#depth2)" stroke="var(--bg)" opacity=".8"/><rect x="986" y="110" width="70" height="52" fill="url(#depth2)" stroke="var(--bg)" opacity=".7"/><rect x="978" y="118" width="70" height="52" fill="url(#depth2)" stroke="var(--bg)" opacity=".6"/></g>
-<text x="1095" y="120" class="t">5 layers</text>
-<text x="1095" y="138" class="s">5×512×512×3</text>
-<text x="975" y="200" class="s">per pixel, per layer: x/z, y/z, log z</text>
-<text x="975" y="218" class="s">of each surface its ray crosses:</text>
-<text x="975" y="236" class="s">layer 1 is the ordinary depth map,</text>
-<text x="975" y="254" class="s">layers 2-5 the hidden ones behind</text>
-
-<path class="dm" d="M205 330 H1232 V500 H205 Z" style="opacity:.55"/>
-<text x="215" y="352" class="t" style="font-size:15px">ray-stop model: how many of the 5 layers are real, per pixel</text>
-<rect x="1095" y="338" width="130" height="20" rx="10" fill="var(--soft)"/><text x="1160" y="352" text-anchor="middle" class="tagt">our build: dropped</text>
-<line class="a" x1="95" y1="290" x2="95" y2="420" /><line class="a" x1="95" y1="420" x2="213" y2="420" marker-end="url(#ar2)"/>
-<text x="102" y="380" class="s">same image</text>
-<rect class="b" x="215" y="370" width="70" height="110" rx="10"/>
-<text transform="translate(248 425) rotate(-90)" text-anchor="middle" class="t" style="font-size:13px">ViT-L/14</text>
-<text transform="translate(268 425) rotate(-90)" text-anchor="middle" class="s" style="font-size:11px">from DINOv2</text>
-<line class="a" x1="285" y1="420" x2="368" y2="420" marker-end="url(#ar2)"/>
-<rect class="b" x="370" y="390" width="250" height="60" rx="8"/><text x="495" y="415" text-anchor="middle" class="t" style="font-size:14px">DPT head</text><text x="495" y="434" text-anchor="middle" class="s">as Depth Anything: 4 scales, fused</text>
-<line class="a" x1="620" y1="420" x2="958" y2="420" marker-end="url(#ar2)"/>
-<g><rect x="975" y="385" width="70" height="70" fill="#000" stroke="currentColor"/><path d="M990 440 Q995 400 1010 398 Q1030 400 1034 438Z" fill="#5b8fd6"/><path d="M1000 430 Q1006 410 1012 409 Q1022 410 1024 428Z" fill="#e0954a"/></g>
-<text x="1060" y="415" class="t" style="font-size:14px">stop index</text>
-<text x="1060" y="433" class="s">per pixel: 1, 2, 3 or 4 layers</text>
-<text x="1060" y="451" class="s">(on our crops: 1 everywhere)</text>
-<rect class="h" x="640" y="462" width="300" height="22" rx="6"/><text x="790" y="478" text-anchor="middle" class="ht" style="font-size:13px;font-weight:700">a second person: "only the first 2 are real"</text>
-
-<rect class="in" x="205" y="530" width="1027" height="100" rx="10"/>
-<text x="220" y="555" class="t" style="font-size:14px">trained</text>
-<text x="220" y="577" class="s">16K Objaverse objects, 12 views each, the true layers ray cast from the meshes. Loss: per image, one scale and one depth shift fitted first,</text>
-<text x="220" y="595" class="s">then the error on the points; so it never learns metres, and it guesses its own lens (about 49° field of view).</text>
-<text x="220" y="617" class="s">Same as Pi4: encoder, then a head that writes a value per pixel. Not in LaRI: frames talking to each other, camera and scale heads. Not in Pi4: layers 2-5.</text>
+<rect x="10" y="10" width="2280" height="930" rx="14" fill="none" stroke="#e6194b" stroke-width="1.8" stroke-dasharray="8 5"/>
+<text x="34" y="56" text-anchor="start" style="font-size:28px;font-weight:700;fill:currentColor">LaRI</text>
+<text x="300" y="56" text-anchor="start" style="font-size:19px;font-weight:400;fill:var(--soft)">green: an attention block · yellow: learns · grey: a fixed rule · no objects anywhere: every answer is per pixel</text>
+<text x="125" y="190" text-anchor="middle" style="font-size:25px;font-weight:700;fill:currentColor">one image</text>
+<g transform="translate(35 210)"><rect width="180" height="180" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><path d="M42 125 Q50 60 92 55 Q140 52 146 122 Q92 138 42 125 Z" fill="#e0954a"/></g>
+<text x="125" y="415" text-anchor="middle" style="font-size:17px;font-weight:400;fill:var(--soft)">512 × 512, no video</text>
+<rect x="260" y="150" width="440" height="222" rx="14" fill="#ffd84a" stroke="#c9a400"/>
+<text x="480.0" y="182" text-anchor="middle" style="font-size:23px;font-weight:700;fill:#101418">DINOv2 encoder</text>
+<rect x="276" y="212" width="112" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="332.0" y="238.0" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">linear</text>
+<text x="332.0" y="257.0" text-anchor="middle" style="font-size:14.0px;font-weight:400;fill:#101418">one per patch</text>
+<g color="#101418"><path d="M388 241 H408" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="410" y="198" width="278" height="118" rx="10" fill="none" stroke="#101418" stroke-width="1.6"/>
+<text x="549.0" y="304" text-anchor="middle" style="font-size:16px;font-weight:700;fill:#101418">24 blocks like this</text>
+<rect x="424" y="212" width="140" height="58" rx="8" fill="#2f9e6e" stroke="#101418" stroke-width="1.4"/>
+<text x="494.0" y="238.0" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#fff">self-attention</text>
+<text x="494.0" y="257.0" text-anchor="middle" style="font-size:14.0px;font-weight:400;fill:#fff">in the image</text>
+<g color="#101418"><path d="M564 241 H584" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="586" y="212" width="86" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="629.0" y="246.5" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">MLP</text>
+<text x="480" y="348" text-anchor="middle" style="font-size:16px;font-weight:400;fill:#101418">starts from MoGe, a depth model</text>
+<rect x="738" y="166" width="150" height="186" rx="14" fill="var(--box)" stroke="var(--line)"/>
+<text x="813.0" y="198" text-anchor="middle" style="font-size:19px;font-weight:700;fill:currentColor">the notes</text>
+<text x="813" y="226" text-anchor="middle" style="font-size:16px;font-weight:400;fill:var(--soft)">36 × 36 patches</text>
+<text x="813" y="250" text-anchor="middle" style="font-size:16px;font-weight:400;fill:var(--soft)">× 1024 numbers</text>
+<text x="813" y="292" text-anchor="middle" style="font-size:16px;font-weight:400;fill:var(--soft)">from each of</text>
+<text x="813" y="314" text-anchor="middle" style="font-size:16px;font-weight:400;fill:var(--soft)">the last 4 blocks</text>
+<path d="M215 261 H258" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<path d="M700 261 H736" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<rect x="925" y="90" width="890" height="342" rx="14" fill="#ffd84a" stroke="#c9a400"/>
+<text x="1370.0" y="122" text-anchor="middle" style="font-size:23px;font-weight:700;fill:#101418">point head, all CNN</text>
+<rect x="942" y="134" width="104" height="46" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="994.0" y="154.0" text-anchor="middle" style="font-size:14.5px;font-weight:700;fill:#101418">1×1 conv</text>
+<text x="994.0" y="173.0" text-anchor="middle" style="font-size:13.0px;font-weight:400;fill:#101418">1024 → 512</text>
+<g color="#101418"><path d="M1046 157 L1072 250" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="942" y="200" width="104" height="46" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="994.0" y="220.0" text-anchor="middle" style="font-size:14.5px;font-weight:700;fill:#101418">1×1 conv</text>
+<text x="994.0" y="239.0" text-anchor="middle" style="font-size:13.0px;font-weight:400;fill:#101418">1024 → 512</text>
+<g color="#101418"><path d="M1046 223 L1072 256" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="942" y="266" width="104" height="46" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="994.0" y="286.0" text-anchor="middle" style="font-size:14.5px;font-weight:700;fill:#101418">1×1 conv</text>
+<text x="994.0" y="305.0" text-anchor="middle" style="font-size:13.0px;font-weight:400;fill:#101418">1024 → 512</text>
+<g color="#101418"><path d="M1046 289 L1072 266" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="942" y="332" width="104" height="46" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="994.0" y="352.0" text-anchor="middle" style="font-size:14.5px;font-weight:700;fill:#101418">1×1 conv</text>
+<text x="994.0" y="371.0" text-anchor="middle" style="font-size:13.0px;font-weight:400;fill:#101418">1024 → 512</text>
+<g color="#101418"><path d="M1046 355 L1072 272" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<path d="M888 261 H908 M908 157 V355" fill="none" stroke="currentColor" stroke-width="2.5"/>
+<path d="M908 157 H940" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<path d="M908 223 H940" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<path d="M908 289 H940" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<path d="M908 355 H940" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<circle cx="1086" cy="261" r="13" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="1086" y="267" text-anchor="middle" style="font-size:19px;font-weight:700;fill:#101418">+</text>
+<g color="#101418"><path d="M1099 261 H1118" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="1120" y="206" width="372" height="124" rx="10" fill="none" stroke="#101418" stroke-width="1.6"/>
+<text x="1306.0" y="318" text-anchor="middle" style="font-size:16px;font-weight:700;fill:#101418">3 times: 72², 144², 288² spots</text>
+<rect x="1130" y="232" width="96" height="58" rx="8" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
+<text x="1178.0" y="258.0" text-anchor="middle" style="font-size:13.5px;font-weight:700;fill:currentColor">tell it</text>
+<text x="1178.0" y="277.0" text-anchor="middle" style="font-size:12.0px;font-weight:400;fill:currentColor">the pixel’s x, y</text>
+<g color="#101418"><path d="M1226 261 H1238" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="1240" y="232" width="100" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="1290.0" y="258.0" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">CNN</text>
+<text x="1290.0" y="277.0" text-anchor="middle" style="font-size:14.0px;font-weight:400;fill:#101418">twice as fine</text>
+<g color="#101418"><path d="M1340 261 H1352" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="1354" y="232" width="128" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="1418.0" y="258.0" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">CNN ×2</text>
+<text x="1418.0" y="277.0" text-anchor="middle" style="font-size:14.0px;font-weight:400;fill:#101418">residual blocks</text>
+<g color="#101418"><path d="M1492 261 H1510" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="1512" y="232" width="112" height="58" rx="8" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
+<text x="1568.0" y="258.0" text-anchor="middle" style="font-size:13.5px;font-weight:700;fill:currentColor">stretch</text>
+<text x="1568.0" y="277.0" text-anchor="middle" style="font-size:12.0px;font-weight:400;fill:currentColor">to 512², tell x, y</text>
+<g color="#101418"><path d="M1624 261 H1640" fill="none" stroke="#101418" stroke-width="2.4"/></g>
+<g color="#101418"><path d="M1640 147 V387" fill="none" stroke="#101418" stroke-width="2.4"/></g>
+<g color="#101418"><path d="M1640 147 H1662" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="1664" y="124" width="132" height="46" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="1730.0" y="144.0" text-anchor="middle" style="font-size:14.5px;font-weight:700;fill:#101418">CNN</text>
+<text x="1730.0" y="163.0" text-anchor="middle" style="font-size:13.0px;font-weight:400;fill:#101418">surface 1: seen</text>
+<g color="#101418"><path d="M1640 207 H1662" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="1664" y="184" width="132" height="46" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="1730.0" y="204.0" text-anchor="middle" style="font-size:14.5px;font-weight:700;fill:#101418">CNN</text>
+<text x="1730.0" y="223.0" text-anchor="middle" style="font-size:13.0px;font-weight:400;fill:#101418">surface 2: behind</text>
+<g color="#101418"><path d="M1640 267 H1662" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="1664" y="244" width="132" height="46" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="1730.0" y="264.0" text-anchor="middle" style="font-size:14.5px;font-weight:700;fill:#101418">CNN</text>
+<text x="1730.0" y="283.0" text-anchor="middle" style="font-size:13.0px;font-weight:400;fill:#101418">surface 3</text>
+<g color="#101418"><path d="M1640 327 H1662" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="1664" y="304" width="132" height="46" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="1730.0" y="324.0" text-anchor="middle" style="font-size:14.5px;font-weight:700;fill:#101418">CNN</text>
+<text x="1730.0" y="343.0" text-anchor="middle" style="font-size:13.0px;font-weight:400;fill:#101418">surface 4</text>
+<g color="#101418"><path d="M1640 387 H1662" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="1664" y="364" width="132" height="46" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="1730.0" y="384.0" text-anchor="middle" style="font-size:14.5px;font-weight:700;fill:#101418">CNN</text>
+<text x="1730.0" y="403.0" text-anchor="middle" style="font-size:13.0px;font-weight:400;fill:#101418">surface 5</text>
+<rect x="1848" y="226" width="130" height="70" rx="8" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
+<text x="1913.0" y="258.0" text-anchor="middle" style="font-size:13.5px;font-weight:700;fill:currentColor">to a 3D point</text>
+<text x="1913.0" y="277.0" text-anchor="middle" style="font-size:12.0px;font-weight:400;fill:currentColor">from x/z, y/z, log z</text>
+<path d="M1815 261 H1846" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<path d="M1978 261 H2008" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<text x="2140" y="120" text-anchor="middle" style="font-size:25px;font-weight:700;fill:currentColor">OUT: 5 surfaces</text>
+<text x="2140" y="150" text-anchor="middle" style="font-size:25px;font-weight:700;fill:currentColor">for every pixel</text>
+<g transform="translate(2010 172)"><rect width="260" height="200" rx="12" fill="light-dark(#eef3f7,#1c252d)" stroke="currentColor" stroke-width="2"/><path d="M95 62 H205 V160 Q150 176 95 160 Z M112 72 H188 V148 Q150 160 112 148 Z" fill="#e0954a" fill-rule="evenodd"/><path d="M18 100 H246" stroke="currentColor" stroke-width="2" stroke-dasharray="6 5"/><circle cx="95" cy="100" r="8" fill="#e6194b"/><text x="95" y="52" text-anchor="middle" style="font-size:17px;font-weight:700">1</text><circle cx="112" cy="100" r="8" fill="#e6194b"/><text x="125" y="130" text-anchor="middle" style="font-size:17px;font-weight:700">2</text><circle cx="188" cy="100" r="8" fill="#e6194b"/><text x="175" y="130" text-anchor="middle" style="font-size:17px;font-weight:700">3</text><circle cx="205" cy="100" r="8" fill="#e6194b"/><text x="205" y="52" text-anchor="middle" style="font-size:17px;font-weight:700">4</text><text x="22" y="90" style="font-size:15px">ray</text></g>
+<rect x="260" y="480" width="440" height="222" rx="14" fill="#ffd84a" stroke="#c9a400"/>
+<text x="480.0" y="512" text-anchor="middle" style="font-size:23px;font-weight:700;fill:#101418">a second DINOv2 encoder</text>
+<rect x="276" y="542" width="112" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="332.0" y="568.0" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">linear</text>
+<text x="332.0" y="587.0" text-anchor="middle" style="font-size:14.0px;font-weight:400;fill:#101418">one per patch</text>
+<g color="#101418"><path d="M388 571 H408" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="410" y="528" width="278" height="118" rx="10" fill="none" stroke="#101418" stroke-width="1.6"/>
+<text x="549.0" y="634" text-anchor="middle" style="font-size:16px;font-weight:700;fill:#101418">24 blocks like this</text>
+<rect x="424" y="542" width="140" height="58" rx="8" fill="#2f9e6e" stroke="#101418" stroke-width="1.4"/>
+<text x="494.0" y="568.0" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#fff">self-attention</text>
+<text x="494.0" y="587.0" text-anchor="middle" style="font-size:14.0px;font-weight:400;fill:#fff">in the image</text>
+<g color="#101418"><path d="M564 571 H584" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="586" y="542" width="86" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="629.0" y="576.5" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">MLP</text>
+<text x="480" y="678" text-anchor="middle" style="font-size:16px;font-weight:400;fill:#101418">its own copy, not shared</text>
+<rect x="738" y="496" width="150" height="186" rx="14" fill="var(--box)" stroke="var(--line)"/>
+<text x="813.0" y="528" text-anchor="middle" style="font-size:19px;font-weight:700;fill:currentColor">the notes</text>
+<text x="813" y="556" text-anchor="middle" style="font-size:16px;font-weight:400;fill:var(--soft)">36 × 36 patches</text>
+<text x="813" y="580" text-anchor="middle" style="font-size:16px;font-weight:400;fill:var(--soft)">× 1024 numbers</text>
+<text x="813" y="622" text-anchor="middle" style="font-size:16px;font-weight:400;fill:var(--soft)">from each of</text>
+<text x="813" y="644" text-anchor="middle" style="font-size:16px;font-weight:400;fill:var(--soft)">the last 4 blocks</text>
+<path d="M125 428 V591 H240" fill="none" stroke="currentColor" stroke-width="2.5"/>
+<path d="M238 591 H258" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<path d="M700 591 H736" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<path d="M888 591 H923" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<rect x="925" y="480" width="890" height="222" rx="14" fill="#ffd84a" stroke="#c9a400"/>
+<text x="1370.0" y="512" text-anchor="middle" style="font-size:23px;font-weight:700;fill:#101418">counting head, all CNN</text>
+<rect x="942" y="562" width="140" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="1012.0" y="588.0" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">1×1 conv ×4</text>
+<text x="1012.0" y="607.0" text-anchor="middle" style="font-size:14.0px;font-weight:400;fill:#101418">one a block</text>
+<rect x="1104" y="562" width="150" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="1179.0" y="588.0" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">CNN ×4</text>
+<text x="1179.0" y="607.0" text-anchor="middle" style="font-size:14.0px;font-weight:400;fill:#101418">to 4 sizes</text>
+<g color="#101418"><path d="M1084 591 H1102" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="1276" y="562" width="150" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="1351.0" y="588.0" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">CNN ×4</text>
+<text x="1351.0" y="607.0" text-anchor="middle" style="font-size:14.0px;font-weight:400;fill:#101418">to one width</text>
+<g color="#101418"><path d="M1256 591 H1274" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="1448" y="562" width="190" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="1543.0" y="588.0" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">join ×4: CNN</text>
+<text x="1543.0" y="607.0" text-anchor="middle" style="font-size:14.0px;font-weight:400;fill:#101418">coarse to fine, ×2 each</text>
+<g color="#101418"><path d="M1428 591 H1446" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="1660" y="562" width="110" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="1715.0" y="588.0" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">CNN ×2</text>
+<text x="1715.0" y="607.0" text-anchor="middle" style="font-size:14.0px;font-weight:400;fill:#101418">5 scores</text>
+<g color="#101418"><path d="M1640 591 H1658" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<path d="M1815 591 H1846" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<rect x="1848" y="556" width="130" height="70" rx="8" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
+<text x="1913.0" y="588.0" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:currentColor">highest score</text>
+<text x="1913.0" y="607.0" text-anchor="middle" style="font-size:14.0px;font-weight:400;fill:currentColor">wins</text>
+<path d="M1978 591 H2008" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<text x="2140" y="585" text-anchor="middle" style="font-size:22px;font-weight:700;fill:currentColor">OUT: how many</text>
+<text x="2140" y="613" text-anchor="middle" style="font-size:22px;font-weight:700;fill:currentColor">are real: 0 to 4</text>
+<path d="M34 732 H2266" stroke="var(--line)" stroke-width="1.2"/>
+<text x="34" y="768" text-anchor="start" style="font-size:24px;font-weight:700;fill:currentColor">only while training</text>
+<text x="34" y="796" text-anchor="start" style="font-size:18px;font-weight:400;fill:var(--soft)">this is how it is corrected</text>
+<rect x="1000" y="770" width="400" height="130" rx="14" fill="var(--box)" stroke="var(--line)"/>
+<text x="1200.0" y="802" text-anchor="middle" style="font-size:20px;font-weight:700;fill:currentColor">error 1: the points</text>
+<text x="1200" y="832" text-anchor="middle" style="font-size:17px;font-weight:400;fill:var(--soft)">distance to the true crossings,</text>
+<text x="1200" y="856" text-anchor="middle" style="font-size:17px;font-weight:400;fill:var(--soft)">found by shooting rays at the scan</text>
+<rect x="1500" y="770" width="300" height="130" rx="14" fill="var(--box)" stroke="var(--line)"/>
+<text x="1650.0" y="802" text-anchor="middle" style="font-size:20px;font-weight:700;fill:currentColor">make them line up</text>
+<text x="1650" y="832" text-anchor="middle" style="font-size:17px;font-weight:400;fill:var(--soft)">one scale and one depth</text>
+<text x="1650" y="856" text-anchor="middle" style="font-size:17px;font-weight:400;fill:var(--soft)">shift for the whole image</text>
+<rect x="560" y="770" width="300" height="130" rx="14" fill="var(--box)" stroke="var(--line)"/>
+<text x="710.0" y="802" text-anchor="middle" style="font-size:20px;font-weight:700;fill:currentColor">error 2: the count</text>
+<text x="710" y="832" text-anchor="middle" style="font-size:17px;font-weight:400;fill:var(--soft)">is the true number of</text>
+<text x="710" y="856" text-anchor="middle" style="font-size:17px;font-weight:400;fill:var(--soft)">surfaces the likeliest?</text>
+<path d="M2248 372 V835 H1802" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<path d="M1498 835 H1402" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<g color="#e6194b"><path d="M1330 770 V738 H1831 V450 H1790 V434" fill="none" stroke="#e6194b" stroke-width="3" marker-end="url(#alr)"/></g>
+<path d="M2140 626 V716 H905 V835" fill="none" stroke="currentColor" stroke-width="2.5"/>
+<path d="M905 835 H862" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<g color="#e6194b"><path d="M710 770 V716 H480 V704" fill="none" stroke="#e6194b" stroke-width="3" marker-end="url(#alr)"/></g>
+<text x="1345" y="760" text-anchor="start" style="font-size:17px;font-weight:700;fill:#e6194b">red: corrects the whole first network</text>
+<text x="490" y="745" text-anchor="start" style="font-size:17px;font-weight:700;fill:#e6194b">red: the whole second one</text>
 </svg>
 </figure>
 
@@ -857,6 +965,97 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="1132" y="871" class="s">heavy: many steps</text>
 <rect class="lt" x="1270" y="858" width="44" height="16" rx="8"/>
 <text x="1322" y="871" class="s">light: one pass</text>
+</svg>
+</figure>
+<h2>9. DETR, the object finder our decoder comes from <small>(arXiv 2005.12872; drawn the way design.html is)</small></h2>
+<figure>
+<svg viewBox="0 0 2300 800" role="img" aria-label="DETR: a CNN and a transformer encoder write notes about one image; 100 blank objects read the notes in six rounds; each says a class and a box">
+<defs>
+<marker id="ad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+<marker id="adr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#e6194b"/></marker>
+</defs>
+<rect x="10" y="10" width="2280" height="780" rx="14" fill="none" stroke="#e6194b" stroke-width="1.8" stroke-dasharray="8 5"/>
+<text x="34" y="56" text-anchor="start" style="font-size:28px;font-weight:700;fill:currentColor">DETR</text>
+<text x="300" y="56" text-anchor="start" style="font-size:19px;font-weight:400;fill:var(--soft)">green: an attention block · yellow: learns · grey: a fixed rule</text>
+<text x="125" y="190" text-anchor="middle" style="font-size:25px;font-weight:700;fill:currentColor">one image</text>
+<g transform="translate(35 210)"><rect width="180" height="180" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><path d="M0 140 H180" stroke="#7fa35a" stroke-width="4"/><circle cx="55" cy="112" r="26" fill="#e0954a"/><rect x="110" y="84" width="48" height="54" fill="#5b8fd6"/></g>
+<text x="125" y="415" text-anchor="middle" style="font-size:17px;font-weight:400;fill:var(--soft)">about 800 × 1066</text>
+<path d="M215 300 H258" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#ad)"/>
+<rect x="260" y="130" width="620" height="340" rx="14" fill="#ffd84a" stroke="#c9a400"/>
+<text x="570.0" y="162" text-anchor="middle" style="font-size:23px;font-weight:700;fill:#101418">brain</text>
+<rect x="276" y="271" width="130" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="341.0" y="297.0" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">CNN</text>
+<text x="341.0" y="316.0" text-anchor="middle" style="font-size:14.0px;font-weight:400;fill:#101418">ResNet-50</text>
+<g color="#101418"><path d="M406 300 H424" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#ad)"/></g>
+<rect x="426" y="271" width="120" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="486.0" y="297.0" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">1×1 conv</text>
+<text x="486.0" y="316.0" text-anchor="middle" style="font-size:14.0px;font-weight:400;fill:#101418">2048 → 256</text>
+<g color="#101418"><path d="M546 300 H564" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#ad)"/></g>
+<rect x="566" y="240" width="298" height="122" rx="10" fill="none" stroke="#101418" stroke-width="1.6"/>
+<text x="715.0" y="350" text-anchor="middle" style="font-size:16px;font-weight:700;fill:#101418">6 layers like this</text>
+<rect x="580" y="254" width="150" height="58" rx="8" fill="#2f9e6e" stroke="#101418" stroke-width="1.4"/>
+<text x="655.0" y="280.0" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#fff">self-attention</text>
+<text x="655.0" y="299.0" text-anchor="middle" style="font-size:14.0px;font-weight:400;fill:#fff">patch ↔ patch</text>
+<g color="#101418"><path d="M730 283 H748" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#ad)"/></g>
+<rect x="750" y="254" width="98" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="799.0" y="288.5" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">MLP</text>
+<rect x="918" y="210" width="150" height="180" rx="14" fill="var(--box)" stroke="var(--line)"/>
+<text x="993.0" y="242" text-anchor="middle" style="font-size:19px;font-weight:700;fill:currentColor">the notes</text>
+<text x="993" y="274" text-anchor="middle" style="font-size:16px;font-weight:400;fill:var(--soft)">about 25 × 34</text>
+<text x="993" y="298" text-anchor="middle" style="font-size:16px;font-weight:400;fill:var(--soft)">patches</text>
+<text x="993" y="322" text-anchor="middle" style="font-size:16px;font-weight:400;fill:var(--soft)">× 256 numbers</text>
+<path d="M880 300 H916" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#ad)"/>
+<rect x="1110" y="90" width="790" height="380" rx="14" fill="#ffd84a" stroke="#c9a400"/>
+<text x="1505.0" y="122" text-anchor="middle" style="font-size:23px;font-weight:700;fill:#101418">object decoder</text>
+<rect x="1128" y="136" width="300" height="50" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="1278.0" y="158.0" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">100 blank objects</text>
+<text x="1278.0" y="177.0" text-anchor="middle" style="font-size:14.0px;font-weight:400;fill:#101418">one slot each, no parts</text>
+<g color="#101418"><path d="M1190 186 V252" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#ad)"/></g>
+<rect x="1124" y="230" width="478" height="150" rx="10" fill="none" stroke="#101418" stroke-width="1.6"/>
+<rect x="1134" y="254" width="150" height="58" rx="8" fill="#2f9e6e" stroke="#101418" stroke-width="1.4"/>
+<text x="1209.0" y="280.0" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#fff">self-attention</text>
+<text x="1209.0" y="299.0" text-anchor="middle" style="font-size:14.0px;font-weight:400;fill:#fff">object ↔ object</text>
+<g color="#101418"><path d="M1284 283 H1322" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#ad)"/></g>
+<path d="M1068 340 H1400 V314" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#ad)"/>
+<rect x="1324" y="254" width="160" height="58" rx="8" fill="#2f9e6e" stroke="#101418" stroke-width="1.4"/>
+<text x="1404.0" y="280.0" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#fff">cross-attention</text>
+<text x="1404.0" y="299.0" text-anchor="middle" style="font-size:14.0px;font-weight:400;fill:#fff">read the notes</text>
+<g color="#101418"><path d="M1484 283 H1502" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#ad)"/></g>
+<rect x="1504" y="254" width="86" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="1547.0" y="288.5" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">MLP</text>
+<text x="1363" y="367" text-anchor="middle" style="font-size:16px;font-weight:700;fill:#101418">6 rounds, each checked, no place passed on</text>
+<g color="#101418"><path d="M1602 283 H1630" fill="none" stroke="#101418" stroke-width="2.4"/></g>
+<g color="#101418"><path d="M1630 230 V336" fill="none" stroke="#101418" stroke-width="2.4"/></g>
+<g color="#101418"><path d="M1630 230 H1652" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#ad)"/></g>
+<g color="#101418"><path d="M1630 336 H1652" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#ad)"/></g>
+<rect x="1654" y="204" width="90" height="52" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="1699.0" y="235.5" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">linear</text>
+<text x="1754" y="226" text-anchor="start" style="font-size:16px;font-weight:400;fill:#101418">what it is,</text>
+<text x="1754" y="247" text-anchor="start" style="font-size:16px;font-weight:400;fill:#101418">or “nothing”</text>
+<rect x="1654" y="310" width="90" height="52" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="1699.0" y="341.5" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">MLP</text>
+<text x="1754" y="342" text-anchor="start" style="font-size:16px;font-weight:400;fill:#101418">its box</text>
+<path d="M1900 300 H1948" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#ad)"/>
+<text x="2100" y="160" text-anchor="middle" style="font-size:25px;font-weight:700;fill:currentColor">OUT: the objects</text>
+<text x="2100" y="188" text-anchor="middle" style="font-size:18px;font-weight:400;fill:var(--soft)">flat boxes, no 3D</text>
+<g transform="translate(1950 205)"><rect width="300" height="200" rx="12" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor" stroke-width="2"/><path d="M0 155 H300" stroke="#7fa35a" stroke-width="4"/><circle cx="92" cy="122" r="30" fill="#e0954a"/><rect x="185" y="92" width="58" height="62" fill="#5b8fd6"/><rect x="56" y="86" width="72" height="72" fill="none" stroke="#e6194b" stroke-width="3"/><rect x="179" y="86" width="70" height="74" fill="none" stroke="#e6194b" stroke-width="3"/><text x="92" y="76" text-anchor="middle" style="font-size:16px;font-weight:700">ball</text><text x="214" y="76" text-anchor="middle" style="font-size:16px;font-weight:700">box</text></g>
+<path d="M34 585 H2266" stroke="var(--line)" stroke-width="1.2"/>
+<text x="34" y="622" text-anchor="start" style="font-size:24px;font-weight:700;fill:currentColor">only while training</text>
+<text x="34" y="650" text-anchor="start" style="font-size:18px;font-weight:400;fill:var(--soft)">this is how it is corrected</text>
+<rect x="1610" y="625" width="290" height="120" rx="14" fill="var(--box)" stroke="var(--line)"/>
+<text x="1755.0" y="657" text-anchor="middle" style="font-size:20px;font-weight:700;fill:currentColor">pair them up</text>
+<text x="1755" y="686" text-anchor="middle" style="font-size:17px;font-weight:400;fill:var(--soft)">each true object with the</text>
+<text x="1755" y="710" text-anchor="middle" style="font-size:17px;font-weight:400;fill:var(--soft)">blank closest in box and class</text>
+<rect x="1130" y="625" width="400" height="120" rx="14" fill="var(--box)" stroke="var(--line)"/>
+<text x="1330.0" y="657" text-anchor="middle" style="font-size:20px;font-weight:700;fill:currentColor">compare with the truth</text>
+<text x="1330" y="686" text-anchor="middle" style="font-size:17px;font-weight:400;fill:var(--soft)">its class and its box, after every</text>
+<text x="1330" y="710" text-anchor="middle" style="font-size:17px;font-weight:400;fill:var(--soft)">round; unpaired blanks: “nothing”</text>
+<path d="M1755 472 V623" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#ad)"/>
+<path d="M1610 685 H1532" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#ad)"/>
+<g color="#e6194b"><path d="M1330 625 V474" fill="none" stroke="#e6194b" stroke-width="3" marker-end="url(#adr)"/></g>
+<g color="#e6194b"><path d="M1130 685 H570 V474" fill="none" stroke="#e6194b" stroke-width="3" marker-end="url(#adr)"/></g>
+<text x="555" y="650" text-anchor="end" style="font-size:18px;font-weight:700;fill:#e6194b">red: the error corrects</text>
+<text x="555" y="676" text-anchor="end" style="font-size:18px;font-weight:700;fill:#e6194b">everything</text>
 </svg>
 </figure>
 </main>

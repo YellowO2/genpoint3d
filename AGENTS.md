@@ -71,7 +71,7 @@ docs/design.md        — the design
 docs/design.html      — the design as one page, five drawings: 1 the old pipeline, 2 version 5, 3 version 7 and 4 version 8, tested on the laptop (checked against the code), 5 what it becomes on NSCC (not built); the only design drawing, redrawn with every design change
 docs/versions.html    — every version of the design we tried, how it did and why we left it; add one when the design changes
 docs/viewer.html      — the standard way to look at our output: plays a scene .glb in the browser (scripts/show_scene.py makes one from stage 1's output: each object's mesh moving by its poses, the true motion see-through, the static scene)
-docs/models.html      — the other models we build on or compare to, drawn the same way (Pi4, DA3, Depth Pro 2)
+docs/models.html      — the other models we build on or compare to, drawn the same way (Pi4, LaRI, DA3, Depth Pro 2, 3D-Fixer, MIDI-3D, 4DAnything, TRELLIS.2, DETR)
 docs/todo.md          — the user's to-do (agents do not care or edit this)
 references/README.md  — papers read
 results.tsv           — every run and check
