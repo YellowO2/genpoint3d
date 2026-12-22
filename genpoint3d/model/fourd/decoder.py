@@ -112,7 +112,7 @@ class Decoder(Pi4Ends):
 
     def say(self, made, which):
         rows = torch.cat([which, which.new_tensor([QUERIES])])
-        fields = [self.shape(made["cells"][which])] * (len(which) > 0) + [self.still_shape(made["cells"][-1:])]
+        fields = ([self.shape(made["cells"][which])] if len(which) else []) + [self.still_shape(made["cells"][-1:])]
         return chosen(made["said"][-1], rows) | dict(fields=torch.cat(fields))
 
 

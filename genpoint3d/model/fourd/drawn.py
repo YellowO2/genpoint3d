@@ -106,7 +106,7 @@ class Said(nn.Module):
         trust = pose[..., 6].softmax(-1)
         codes, log_box = (trust[..., None] * slots).sum(1), (trust[..., None] * pose[..., 7:10]).sum(1)
         tokens = self.tokens(codes, memory)
-        fields = [self.shape(tokens[:-1])] * (len(objects) > 0) + [self.still_shape(tokens[-1:])]
+        fields = ([self.shape(tokens[:-1])] if len(objects) else []) + [self.still_shape(tokens[-1:])]
         return dict(fields=torch.cat(fields), **placed(pose[..., :6], pose[..., 10:], log_box))
 
 
