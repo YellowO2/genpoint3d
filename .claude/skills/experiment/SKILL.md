@@ -29,6 +29,22 @@ Before any overfit, put every true value in (true shape, size, turn, place, grou
 
 On 22 Dec 2026 the maximum came out as 0.90 and was explained by small and thin objects. The cause was a bug: labels shrunk from 512 to 384 by nearest copying sit up to a pixel off the rays we draw along. With the right rays the true meshes score 1.000 on all five clips.
 
+## How to overfit, and how to train for real
+
+They are set up differently (Karpathy's recipe, Google's tuning playbook, FSDL lecture 7; the table is in references/README.md, training guides).
+
+| | Overfit | Real training |
+|---|---|---|
+| Clips a step | the same few, all of them in every step | about 8 or more |
+| Learning rate | constant, lowered if the loss swings | warmup, then falling to 0 |
+| Weight decay, dropout, augmentation | off | on (weight decay about 0.05, none on norms and embeddings) |
+| What is taught | one part first (the outline), the next added once it is near perfect | everything |
+| Pi4 | frozen, then its ends learning | about 1.5e-5 to 3e-5 (Pi4's own is 1.5e-5), joining after the new part has started |
+
+One part at a time is for finding what is broken, not a rule for the real training. The closest model to our data size (SM4RT, about 6,000 clips) saw each clip 100 times, so 7 hours on the laptop (about 7 times) compares versions and is not a finished model.
+
+On 23 Dec 2026 version 7 was stuck at 0.70 on five clips, taught everything at once, one random clip a step, with the rate falling to 0. The outline alone, in runs of 2.5 minutes, showed that squeezing the brain's 2048 numbers a patch to 256 before reading them cost it 0.82 against 0.90.
+
 ## Lessons from earlier runs
 
 Each is in results.tsv with its evidence.
