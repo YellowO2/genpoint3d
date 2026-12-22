@@ -29,6 +29,7 @@ EDGE = 3
 MOST_OBJECTS, NEAR, COARSE, ALONG = 64, 0.1, 6, 0.5
 ASIDE = 0.1
 TOGETHER = 4
+APART = 2
 THIN = 0.9
 GROUPS = {"toys": ("known", "new"), "rooms": ("thick", "thin")}
 KINDS = ("pixels", "distance", "shape", "edge")
@@ -79,11 +80,14 @@ def object_seeds(middles, sizes, on):
     return middles[chosen], sizes[chosen]
 
 
-def gathered(log_depth, on, where, own_size, trust, rays):
+def said_middles(log_depth, where, own_size, rays):
     depth = log_depth.exp()
     sizes = depth * own_size.exp()
-    directions = F.pad(rays, (0, 1), value=1.0)
-    middles = directions * depth[..., None] - sizes[..., None] * where
+    return F.pad(rays, (0, 1), value=1.0) * depth[..., None] - sizes[..., None] * where, sizes
+
+
+def gathered(log_depth, on, where, own_size, trust, rays):
+    middles, sizes = said_middles(log_depth, where, own_size, rays)
     seeds, seed_sizes = object_seeds(middles, sizes, on)
     if not len(seeds):
         return log_depth, torch.full(on.shape, -1, device=on.device)
@@ -153,7 +157,29 @@ def average(values, chosen):
 
 def by_object(labels, valid):
     counts = [torch.bincount(one[here], minlength=1) for one, here in zip(labels, valid)]
-    return torch.stack([count.clamp_min(1).float().rsqrt()[one.clamp(0, len(count) - 1)] * here for one, here, count in zip(labels, valid, counts)])
+    return torch.stack([count.clamp_min(LEAST).float().reciprocal()[one.clamp(0, len(count) - 1)] * here for one, here, count in zip(labels, valid, counts)])
+
+
+def lovasz(joined, mine):
+    wrong, order = (1 - (2 * joined - 1) * (2 * mine - 1)).sort(1, descending=True)
+    mine = mine.gather(1, order)
+    both, either = mine.sum(1, keepdim=True) - mine.cumsum(1), mine.sum(1, keepdim=True) + (1 - mine).cumsum(1)
+    rise = torch.diff(1 - both / either, dim=1, prepend=torch.zeros_like(mine[:, :1]))
+    return (wrong.relu() * rise).sum(1)
+
+
+def grouping(log_depth, on, where, own_size, rays, labels, valid):
+    log_depth, on, where, own_size, rays, labels, valid = [one[::APART, ::APART].flatten(0, 1) for one in (log_depth, on, where, own_size, rays, labels, valid)]
+    middles, sizes = said_middles(log_depth, where, own_size, rays)
+    middles, sizes, on, labels = middles[valid], sizes[valid], on[valid].sigmoid(), labels[valid]
+    bodies, counts = labels[labels > 0].unique(return_counts=True)
+    bodies = bodies[counts >= LEAST // APART ** 2]
+    if not len(bodies):
+        return log_depth.sum() * 0
+    mine = (labels == bodies[:, None]).float()
+    share = mine / mine.sum(1, keepdim=True)
+    joined = on * torch.exp(-0.5 * (apart(middles, sizes, share @ middles, share @ sizes) / NEAR).square()).T
+    return lovasz(joined, mine).mean()
 
 
 def moge_rule():
@@ -187,11 +213,12 @@ def losses(made, truth, taught, rule):
         parts["redrawn"] = each * point_losses(redrawn, truth, rule)
     if "objects" in taught:
         valid = (truth["depth"] > 0) & ~truth["new"] & (truth["labels"] >= 0)
-        weight = by_object(truth["labels"], valid)
-        on = weight * (truth["labels"] > 0)
-        parts |= {"on object": ASIDE * average(F.binary_cross_entropy_with_logits(made["on_object"], (truth["labels"] > 0).float(), reduction="none"), weight),
+        body = truth["labels"] > 0
+        on = by_object(truth["labels"], valid) * body
+        parts |= {"on object": ASIDE * average(F.binary_cross_entropy_with_logits(made["on_object"], body.float(), reduction="none"), valid),
                   "where": ASIDE * average((made["where"] - truth["where"]).norm(dim=-1), on),
-                  "own size": ASIDE * average((made["own_size"] - truth["own_size"]).abs(), on)}
+                  "own size": ASIDE * average((made["own_size"] - truth["own_size"]).abs(), on),
+                  "grouping": ASIDE * torch.stack([checkpoint(grouping, *one, use_reentrant=False) for one in zip(*[made[k] for k in ("log_depth", "on_object", "where", "own_size")], truth["rays"], truth["labels"], valid)]).mean()}
     return parts
 
 
@@ -244,7 +271,7 @@ def train(args):
         names = [n for n in sorted(p.name.split(".")[0] for p in MOVI.glob("*.labels384.npy")) if n not in VAL]
         images, val = Toys([(n, t) for n in names for t in range(FRAMES)]), Toys([(n, t) for n in VAL for t in VAL_FRAMES])
     if args.heart:
-        images = val = type(images)(images.images[::len(images) // args.heart][:args.heart])
+        images = val = type(val)(val.images[::len(val) // args.heart][:args.heart])
     torch.manual_seed(args.seed)
     model = OneImage.from_pretrained("microsoft/moge-2-vits-normal").knowing(args.way).cuda()
     rule = moge_rule()
