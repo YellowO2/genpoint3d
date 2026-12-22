@@ -14,7 +14,7 @@ from scipy.optimize import linear_sum_assignment
 from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file
 from genpoint3d.model.fourd.data import MOVI, copied_from, held_out, movi_clips
-from genpoint3d.model.fourd.drawn import SEEN_CELLS, SHAPES, Said, as_first_seen, degrees, depth_map, depth_scores, moves, own_unit, shape_losses, shape_scores, observed, with_likely
+from genpoint3d.model.fourd.drawn import SEEN_CELLS, SHAPES, Said, as_first_seen, degrees, depth_map, depth_scores, moves, own_unit, place_losses, shape_losses, shape_scores, observed, with_likely
 from genpoint3d.model.fourd.pi4_layers import BLOCKS, part, time_gates
 from genpoint3d.model.fourd.scene import saved_scenes, surface_of
 
@@ -272,17 +272,22 @@ def errors(model, truth, made):
         return outline_losses(made, true_masks, rows, columns) if model.training else outline_scores(masks[rows], true_masks[columns])
     said = model.say(made, rows)
     unit = own_unit(said, truth, columns)
-    losses = outline_losses(made, true_masks, rows, columns) | shape_losses(said, truth, columns, unit)
     if model.training:
-        return losses
+        return outline_losses(made, true_masks, rows, columns) | shape_losses(said, truth, columns, unit) | place_losses(said, truth, columns, unit)
+    found = torch.where(is_object > 0)[0]
+    return scores(said, model.say(made, found), found, truth, rows, columns, unit) | outline_scores(masks[rows], true_masks[columns]) | {"geometry share": made["geometry_share"]}
+
+
+def scores(said, everything, found, truth, rows, columns, unit):
+    true_masks = (truth["labels"][None] == truth["bodies"][:, None, None, None] + 1)[columns]
     turns, shifts = moves(said)
     off = moved(truth["points"][columns] / unit, turns, shifts) * unit - moved(truth["points"][columns], truth["rotations"][columns], truth["shifts"][columns])
-    some, found = torch.tensor(DRAWN_FRAMES, device=masks.device), torch.where(is_object > 0)[0]
-    maps, owner = depth_map(model.say(made, found), truth["rays"].flatten(0, 1), some)
+    some = torch.tensor(DRAWN_FRAMES, device=rows.device)
+    maps, owner = depth_map(everything, truth["rays"].flatten(0, 1), some)
     owner = torch.cat([found, found.new_tensor([-1])])[owner].masked_fill(maps.isinf(), -1).reshape(len(some), MASK, MASK)
-    return {"outline IoU": overlap(owner[None] == rows[:, None, None, None], true_masks[columns][:, some]), **outline_scores(masks[rows], true_masks[columns]),
-            "move": (off.norm(dim=-1).mean((1, 2)) / truth["size"][columns]).mean(), **turn_scores(turns, truth["rotations"][columns], true_masks[columns].sum((-1, -2))),
-            "geometry share": made["geometry_share"], "camera": losses["camera"] / 3, **shape_scores(said, truth, columns, unit), **depth_scores(maps, truth, some)}
+    return {"outline IoU": overlap(owner[None] == rows[:, None, None, None], true_masks[:, some]),
+            "move": (off.norm(dim=-1).mean((1, 2)) / truth["size"][columns]).mean(), **turn_scores(turns, truth["rotations"][columns], true_masks.sum((-1, -2))),
+            "camera": place_losses(said, truth, columns, unit)["camera"] / 3, **shape_scores(said, truth, columns, unit), **depth_scores(maps, truth, some)}
 
 
 def turn_scores(made, true, cells):
@@ -301,7 +306,7 @@ def measured(model, clips, errors, features_of_another=False):
             rows += [errors(model, truth, made) for made, truth in zip(model(*[t.cuda(non_blocking=True) for t in tokens]), truths)]
     model.train()
     if len(rows) <= 5:
-        print("mask and outline by clip:", *[f"{r['mask IoU'].item():.3f}" + (f"/{r['outline IoU'].item():.3f}" if "outline IoU" in r else "") for r in rows], flush=True)
+        print("mask and outline by clip:", *["/".join(f"{r[k].item():.3f}" for k in ("mask IoU", "outline IoU") if k in r) for r in rows], flush=True)
     return {k: float(np.nanmean([r[k].item() for r in rows if k in r])) for k in {k: 0 for r in rows for k in r}}
 
 

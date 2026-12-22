@@ -105,14 +105,17 @@ class Said(nn.Module):
         slots, pose = torch.cat([objects, still[None]]), torch.cat([self.pose(objects), self.still_pose(still)[None]])
         trust = pose[..., 6].softmax(-1)
         codes, log_box = (trust[..., None] * slots).sum(1), (trust[..., None] * pose[..., 7:10]).sum(1)
-        boxes = torch.cat([log_box[:-1] + TYPICAL_LOG_BOX, log_box[-1:] + STILL_LOG_BOX]).exp()
-        sizes = 2 * boxes.norm(dim=-1)
-        distance = (sizes[:-1, None].log() + TYPICAL_LOG_RATIO + pose[:-1, :, 12]).exp()
-        centres = torch.cat([0.5 * pose[:-1, :, 10:12], torch.ones_like(distance)[..., None]], -1) * distance[..., None]
-        centres = torch.cat([centres, 0.05 * sizes[-1] * pose[-1:, :, 10:13]])
         tokens = self.tokens(codes, memory)
         fields = [self.shape(tokens[:-1])] * (len(objects) > 0) + [self.still_shape(tokens[-1:])]
-        return dict(fields=torch.cat(fields), boxes=boxes, sizes=sizes, turns=rotation_from_6d(pose[..., :6]), centres=centres)
+        return dict(fields=torch.cat(fields), **placed(pose[..., :6], pose[..., 10:], log_box))
+
+
+def placed(turn, place, log_box):
+    boxes = torch.cat([log_box[:-1] + TYPICAL_LOG_BOX, log_box[-1:] + STILL_LOG_BOX]).exp()
+    sizes = 2 * boxes.norm(dim=-1)
+    distance = (sizes[:-1, None].log() + TYPICAL_LOG_RATIO + place[:-1, :, 2]).exp()
+    centres = torch.cat([0.5 * place[:-1, :, :2], torch.ones_like(distance)[..., None]], -1) * distance[..., None]
+    return dict(boxes=boxes, sizes=sizes, turns=rotation_from_6d(turn), centres=torch.cat([centres, 0.05 * sizes[-1] * place[-1:]]))
 
 
 def read_at(fields, where):
@@ -292,20 +295,23 @@ def shape_losses(made, truth, objects, unit):
     leaning = truth["slant"][which, row, column]
     around = (at(depth * (1 + aside))[-1] + aside * leaning).abs()[leaning >= 0]
     seen_shape, never_seen = shape_loss(made["fields"][:-1], truth["shapes"][objects], truth["surface"][objects], truth["through"][objects])
-    centres, sizes = truth["centres"][objects], truth["sizes"][objects]
-    ahead, far = centres[..., 2] > 0.5, centres[..., 2].clamp_min(0.5)
-    counts = ahead * torch.where(truth["seen"][objects], 1.0, HIDDEN)
-    each = lambda error: (error * counts).sum() / counts.sum()
-    placed = made["centres"][:-1]
     return {"surface": averaged(at(depth).abs().clamp_max(1), mine),
             "front": averaged(F.relu(-deepest_before(made, directions, which, depth) * behind).clamp_max(1), known & torch.cat([taught, taught.new_ones(1)])[:, None]),
             "still": 5 * around.clamp_max(1).sum() / max(len(around), 1),
             "drawn": 3 * off.sum() / hit.sum().clamp_min(1),
-            "shape": (seen_shape * taught).sum() / taught.sum().clamp_min(1), "never seen": NEVER_SEEN_COUNTS * (never_seen * taught).sum() / taught.sum().clamp_min(1),
-            "object turn": PLACE_COUNTS * each((made["turns"][:-1] - truth["turns"][objects]).square().sum((-1, -2))),
+            "shape": (seen_shape * taught).sum() / taught.sum().clamp_min(1), "never seen": NEVER_SEEN_COUNTS * (never_seen * taught).sum() / taught.sum().clamp_min(1)}
+
+
+def place_losses(made, truth, objects, unit):
+    centres, sizes = truth["centres"][objects], truth["sizes"][objects]
+    ahead, far = centres[..., 2] > 0.5, centres[..., 2].clamp_min(0.5)
+    counts = ahead * torch.where(truth["seen"][objects], 1.0, HIDDEN)
+    each = lambda error: (error * counts).sum() / counts.sum()
+    said = made["centres"][:-1]
+    return {"object turn": PLACE_COUNTS * each((made["turns"][:-1] - truth["turns"][objects]).square().sum((-1, -2))),
             "size": PLACE_COUNTS * (made["boxes"][:-1].log() - (truth["boxes"][objects] / unit).log()).abs().mean(),
-            "distance": 3 * each((placed[..., 2].log() - (far / unit).log()).abs()),
-            "centre": PLACE_COUNTS * each(((placed[..., :2] / placed[..., 2:] - centres[..., :2] / far[..., None]).norm(dim=-1) * far / sizes[:, None]).clamp(max=5)),
+            "distance": 3 * each((said[..., 2].log() - (far / unit).log()).abs()),
+            "centre": PLACE_COUNTS * each(((said[..., :2] / said[..., 2:] - centres[..., :2] / far[..., None]).norm(dim=-1) * far / sizes[:, None]).clamp(max=5)),
             "camera": 3 * camera_loss(made, truth, unit)}
 
 

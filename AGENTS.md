@@ -62,7 +62,7 @@ Use the verifier before something important and on a change that matters, giving
 ```
 genpoint3d/data/      — the train/val/test splits and loading the clips (shared, fixed)
 genpoint3d/evaluate/  — the metric, the standard test (shared, fixed)
-genpoint3d/model/fourd/ — the one network we build now: pi4_layers (Pi4 extended), objects (the object decoder), fuse, and shapes (true boxes, the shape score)
+genpoint3d/model/fourd/ — the one network we build now: pi4_layers (Pi4 extended), decoder (drawing 4's object decoder), objects (version 7, and the training both share), heads (version 5), drawn (drawing the shapes, the losses, the scores)
 genpoint3d/old_pipeline/ — the pipeline the one network replaces (find, correct, build, predict, stage 1), kept only to compare with; new code never imports from it
 genpoint3d/external/  — other people's models we compare with: TAPIP3D, and 3D-Fixer fine-tuned by us (external/fixer)
 genpoint3d/inputs/    — making the inputs and the training data
