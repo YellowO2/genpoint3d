@@ -314,8 +314,8 @@ def train(args):
         os.replace(kept.with_suffix(".new"), kept)
         if "outline IoU" in better:
             torch.save(model.state_dict(), args.out / "objects.pt")
-        if stale == 3:
-            print("stopped: nothing on val better for three vals", flush=True)
+        if stale == 8:
+            print("stopped: nothing on val better for eight vals", flush=True)
             break
         started = time.time()
 
