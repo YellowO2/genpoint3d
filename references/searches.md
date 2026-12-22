@@ -1179,3 +1179,11 @@ How: references/ first; five web searches; tables from the TeX of ReSplat, LoopT
 Found: it helps when the feedback brings something new (the difference to the input image, or a new place to look); re-showing the same thing gives little or nothing. LoopMap: looping the heads alone gains nothing, looping the backbone does. The object models checked use no render feedback.
 Not found: any test of our exact case, a slot decoder given its own rendered depth and object ids.
 Not checked: iLRM (2507.23277) beyond its tables, which hold no feedback control; code of any of these.
+
+## 23 Dec 2026: standard outputs, losses and training tricks ours lacks
+
+Question: part by part (depth, camera, outlines, matching, shape, place, turn, size, path, real or empty), what the 2025 and 2026 leaders output and how they train it, against versions 5 and 7 in genpoint3d/model/fourd.
+How: references/ only, no new web search: TeX of DA3, Pi4, SAM 3, OCH3R; code or configs of Mask2Former, EoMT, VidEoMT, SAM 2, SAM 3, D-FINE, CoTracker3, Pi4, DA3; all our model files.
+Found: missing in ours and common in theirs: loss on every decoder layer with weights 2 / 5 / 5 and no-object 0.1 (Mask2Former, VidEoMT, EoMT); masked attention; depth confidence (DA3 eq. loss, D_c |error| - lambda log D_c) and a depth gradient loss; visible or present per frame (SAM 2, CoTracker3); camera loss over all pairs (Pi4 method and design_lessons); per-pixel object coordinates in 64 bins, which also deals with symmetric objects (OCH3R 4_method); loss weights learned by uncertainty (OCH3R supplement).
+Not found: an ablation of loss on every layer alone; any of these tested on a few thousand clips with our kind of slots.
+Not checked: training code of DA3 and Pi4 (not released in our clones); how pose leaders of 2026 output a certainty for the turn.
