@@ -154,8 +154,8 @@ def tokens_past_page_cache(path):
 
 
 class Clips(torch.utils.data.Dataset):
-    def __init__(self, names):
-        self.names = names
+    def __init__(self, names, every_scan=False):
+        self.names, self.every_scan = names, every_scan
 
     def __len__(self):
         return len(self.names)
@@ -173,11 +173,11 @@ class Clips(torch.utils.data.Dataset):
         truth = dict(labels=labels, bodies=torch.tensor(bodies), points=points,
                      rotations=torch.from_numpy(moved[..., :3, :3]).float(), shifts=torch.from_numpy(moved[..., :3, 3]).float(),
                      camera=torch.from_numpy(extrinsics @ np.linalg.inv(extrinsics[0])).float(), size=(points.amax(1) - points.amin(1)).norm(dim=-1))
-        truth |= true_places(name, bodies, surface[bodies], extrinsics[None] @ poses[bodies], truth["labels"][None] == truth["bodies"][:, None, None, None] + 1)
+        truth |= true_places(name, bodies, surface[bodies], extrinsics[None] @ poses[bodies], truth["labels"][None] == truth["bodies"][:, None, None, None] + 1, self.every_scan)
         return [tokens_past_page_cache(MOVI / f"{name}.{kind}.npy") for kind in TOKENS] + [truth["rays"]], truth
 
 
-def true_places(name, bodies, surface, in_camera, masks):
+def true_places(name, bodies, surface, in_camera, masks, every_scan):
     depth = past_page_cache(MOVI / f"{name}.depth384.npy", torch.float32).reshape(FRAMES, 4 * MASK, 4 * MASK)[:, 2::4, 2::4]
     pi4_depth = past_page_cache(MOVI / f"{name}.pi4rough384.npy", torch.float16).reshape(FRAMES, MASK, MASK, 3)[..., 2].float().exp()
     camera, meshes = np.load(MOVI / f"{name}.camera.npz"), np.load(MOVI / f"{name}.meshes.npz")
@@ -195,7 +195,7 @@ def true_places(name, bodies, surface, in_camera, masks):
     return dict(rays=torch.stack([((line - K[0, 0, 2]) / K[0, 0, 0]).expand(MASK, MASK), ((line - K[0, 1, 2]) / K[0, 1, 1])[:, None].expand(MASK, MASK)], -1),
                 depth=depth.clone(), pi4_depth=pi4_depth,
                 shapes=torch.from_numpy(np.stack([shape["field"] for shape in shapes])).float() - THICKER,
-                held_out=torch.tensor([held_out(str(meshes["asset"][b])) for b in bodies]),
+                held_out=torch.tensor([held_out(str(meshes["asset"][b])) and not every_scan for b in bodies]),
                 turns=torch.from_numpy(in_camera[..., :3, :3] @ turn[:, None]).float(),
                 centres=torch.from_numpy(np.einsum("ktij,kj->kti", in_camera[..., :3, :3], middle) + in_camera[..., :3, 3]).float(),
                 diameters=torch.tensor([float(shape["diameter"]) * k for shape, k in zip(shapes, scale)]).float(),
@@ -264,11 +264,12 @@ def turn_scores(made, true, cells):
     return {"turn deg over 30": error[large].mean(), "never turning over 30": angle[large].mean()} if large.any() else {}
 
 
-def measured(model, clips, errors):
+def measured(model, clips, errors, features_of_another=False):
     model.eval()
-    rows = []
+    rows, clips = [], list(clips) if features_of_another else clips
     with torch.no_grad():
-        for tokens, truths in clips:
+        for i, (tokens, truths) in enumerate(clips):
+            tokens = clips[i - 1][0] if features_of_another else tokens
             rows += [errors(model, truth, made) for made, truth in zip(model(*[t.cuda(non_blocking=True) for t in tokens]), truths)]
     model.train()
     return {k: float(np.nanmean([r[k].item() for r in rows if k in r])) for k in {k: 0 for r in rows for k in r}}
@@ -328,7 +329,7 @@ def train(args, model, clips_of, errors, names, marks, brain):
         assert np.isfinite(list(losses.values())).all(), losses
         seconds = (time.time() - started) / args.every
         scores = measured(model, val, errors)
-        print(f"step {step} loss: {shown(losses)} ({seconds:.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)\n  val: {shown(scores)}\n  train: {shown(measured(model, same, errors))}", flush=True)
+        print(f"step {step} loss: {shown(losses)} ({seconds:.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)\n  val: {shown(scores)}\n  " + (f"another clip's features: {shown(measured(model, val, errors, True))}" if args.clips else f"train: {shown(measured(model, same, errors))}"), flush=True)
         better = [k for k, sign in marks.items() if k in scores and sign * scores[k] > sign * best.get(k, -sign * np.inf)]
         best |= {k: scores[k] for k in better}
         stale = 0 if better else stale + 1
@@ -386,7 +387,7 @@ def main():
         model.when.load_state_dict(model.frame.state_dict())
     if args.scenes:
         return saved_scenes(args, model, Clips, scene)
-    train(args, model, lambda names, learning=False: Clips(names), errors, ready(args.train_clips), MARKS, BRAIN)
+    train(args, model, lambda names, learning=False: Clips(names, bool(args.clips)), errors, ready(args.train_clips), MARKS, BRAIN)
 
 
 if __name__ == "__main__":

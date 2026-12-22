@@ -253,9 +253,12 @@ def depth_scores(maps, truth, frames):
 
 def shape_scores(made, truth, objects, unit):
     true, fields, seen = truth["shapes"][objects] < 0, made["fields"][:-1] < 0, truth["seen"][objects]
+    apart = (made["fields"][:-1] - truth["shapes"][objects]).abs()
+    either = [f.abs() < HALF / CELLS for f in (made["fields"][:-1], truth["shapes"][objects])]
+    surface = sum((apart * near).sum((1, 2, 3)) / near.sum((1, 2, 3)).clamp_min(1) for near in either) / 2
     both, new = (fields & true).sum((1, 2, 3)), truth["held_out"][objects]
     alike, covered = both / (fields | true).sum((1, 2, 3)).clamp_min(1), both / true.sum((1, 2, 3)).clamp_min(1)
-    return {"shape IoU": alike[~new].mean(), "shape covered": covered[~new].mean(), "new scans IoU": alike[new].mean(), "new scans covered": covered[new].mean(),
+    return {"surface off %": 100 * surface[~new].mean(), "shape IoU": alike[~new].mean(), "shape covered": covered[~new].mean(), "new scans IoU": alike[new].mean(), "new scans covered": covered[new].mean(),
             "object turn deg": degrees(made["turns"][:-1], truth["turns"][objects])[seen].mean(),
             "object never turning deg": degrees(torch.eye(3, device=seen.device).expand_as(truth["turns"][objects]), truth["turns"][objects])[seen].mean(),
             "size %": 100 * (made["log_size"][:-1] - (truth["diameters"][objects] / unit).log()).abs().mean()}

@@ -77,8 +77,9 @@ class Heads(nn.Module):
 
 
 class HeadClips(Clips):
-    def __init__(self, names, some):
-        self.names, self.some = names, some
+    def __init__(self, names, some, every_scan=False):
+        super().__init__(names, every_scan)
+        self.some = some
 
     def __getitem__(self, i):
         tokens, truth = super().__getitem__(i)
@@ -203,7 +204,7 @@ def main():
                 kept[6:] /= TRUE_OVER_PI4
     if args.scenes:
         return saved_scenes(args, model, lambda names: HeadClips(names, None), scene)
-    train(args, model, lambda some, learning=False: HeadClips(some, args.frames if learning else None), errors, ready(args.train_clips), MARKS, PRETRAINED)
+    train(args, model, lambda some, learning=False: HeadClips(some, args.frames if learning else None, bool(args.clips)), errors, ready(args.train_clips), MARKS, PRETRAINED)
 
 
 if __name__ == "__main__":
