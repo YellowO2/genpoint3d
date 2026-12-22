@@ -158,7 +158,7 @@ def moved(points, rotations, shifts):
 
 def turn_degrees(made, true):
     cosine = ((made.transpose(-1, -2) @ true).diagonal(dim1=-2, dim2=-1).sum(-1) - 1) / 2
-    return torch.rad2deg(cosine.clamp(-1, 1).acos()).mean(1)
+    return torch.rad2deg(cosine.detach().clamp(-1, 1).acos()).mean(1)
 
 
 def mask_costs(masks, wanted):
@@ -187,7 +187,9 @@ def errors(is_object, masks, rotations, shifts, truth):
     target = moved(truth["points"][columns], truth["rotations"][columns], truth["shifts"][columns])
     made = moved(truth["points"][columns], rotations[rows], shifts[rows])
     move_errors = (made - target).norm(dim=-1).mean((1, 2)) / truth["size"][columns]
-    return class_error, mask_error, move_errors, turn_degrees(rotations[rows].detach(), truth["rotations"][columns]), (masks[rows] > 0, true_masks[columns] > 0)
+    turns = rotations[rows], truth["rotations"][columns]
+    turn_error = (turns[0] - turns[1]).square().sum((-1, -2)).mean()
+    return class_error, mask_error, move_errors, turn_error, turn_degrees(*turns), (masks[rows] > 0, true_masks[columns] > 0)
 
 
 def measured(model, clips):
@@ -196,7 +198,7 @@ def measured(model, clips):
     with torch.no_grad():
         for tokens, truths in clips:
             for *made, truth in zip(*model(*[t.cuda(non_blocking=True) for t in tokens])[-1], truths):
-                _, _, move_errors, turn_errors, (seen, wanted) = errors(*made, truth)
+                _, _, move_errors, _, turn_errors, (seen, wanted) = errors(*made, truth)
                 ious.append(((seen & wanted).sum((1, 2, 3)) / (seen | wanted).sum((1, 2, 3)).clamp_min(1)).mean().item())
                 moves.append(move_errors.mean().item())
                 turns.append(turn_errors.mean().item())
@@ -228,7 +230,7 @@ def train(args):
     recent, best, started = [], 0, time.time()
     for batch, (tokens, truths) in enumerate(clips, 1):
         made = model(*[t.cuda(non_blocking=True) for t in tokens])
-        by_layer = torch.stack([torch.stack([torch.stack([c, m, v.mean()]) for c, m, v, _, _ in (errors(*one, truth) for *one, truth in zip(*layer, truths))]).mean(0) for layer in made])
+        by_layer = torch.stack([torch.stack([torch.stack([c, m, v.mean(), args.turn_weight * r]) for c, m, v, r, _, _ in (errors(*one, truth) for *one, truth in zip(*layer, truths))]).mean(0) for layer in made])
         (by_layer.sum(1).mean() / args.batches_a_step).backward()
         recent.append(by_layer[-1].detach())
         if batch % args.batches_a_step:
@@ -236,11 +238,11 @@ def train(args):
         optimiser.step(); optimiser.zero_grad(); schedule.step()
         step = batch // args.batches_a_step
         if step % args.every == 0:
-            c, m, v = torch.stack(recent).mean(0).tolist(); recent = []
+            c, m, v, r = torch.stack(recent).mean(0).tolist(); recent = []
             seconds = (time.time() - started) / args.every
             iou, move, turn = measured(model, val)
             train_iou, train_move, train_turn = measured(model, same)
-            print(f"step {step} loss class {c:.3f} mask {m:.3f} move {v:.3f}; mask IoU train {train_iou:.3f} val {iou:.3f}, move error train {train_move:.3f} val {move:.3f} object sizes, turn error train {train_turn:.1f} val {turn:.1f} deg ({seconds:.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
+            print(f"step {step} loss class {c:.3f} mask {m:.3f} move {v:.3f} turn {r:.3f}; mask IoU train {train_iou:.3f} val {iou:.3f}, move error train {train_move:.3f} val {move:.3f} object sizes, turn error train {train_turn:.1f} val {turn:.1f} deg ({seconds:.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
             if iou > best:
                 best = iou
                 torch.save(model.state_dict(), args.out / "objects.pt")
@@ -254,6 +256,7 @@ def main():
     p.add_argument("--look-in-mask", action="store_true", help="each layer's queries look only inside their last mask, a loss on every layer")
     p.add_argument("--last-passes", action="store_true", help="Pi4's last two motion passes and its readout learn too, at a tenth of the rate")
     p.add_argument("--init", type=Path)
+    p.add_argument("--turn-weight", type=float, default=0, help="a squared loss on the turn itself")
     p.add_argument("--batch", type=int, default=8)
     p.add_argument("--batches-a-step", type=int, default=1)
     p.add_argument("--steps", type=int, default=2000)
