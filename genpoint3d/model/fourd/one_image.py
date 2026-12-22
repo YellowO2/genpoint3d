@@ -9,6 +9,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint
 from genpoint3d.model.fourd.data import MOVI, copied_from, held_out
 
 MOGE = Path.home() / "src/MoGe"
@@ -50,7 +51,7 @@ class OneImage(MoGeModel):
         if "objects" in self.taught:
             said = F.interpolate(self.objects_head(self.notes)[-1].float(), (SIZE, SIZE), mode="bilinear")
             made |= dict(on_object=said[:, 0], where=said[:, 1:4].permute(0, 2, 3, 1), own_size=said[:, 4])
-            redrawn, owner = zip(*[gathered(*one, rays) for one in zip(*[made[k] for k in ("log_depth", "on_object", "where", "own_size")])])
+            redrawn, owner = zip(*[checkpoint(gathered, *one, rays, use_reentrant=False) for one in zip(*[made[k] for k in ("log_depth", "on_object", "where", "own_size")])])
             made |= dict(redrawn=torch.stack(redrawn), owner=torch.stack(owner))
         return made
 
