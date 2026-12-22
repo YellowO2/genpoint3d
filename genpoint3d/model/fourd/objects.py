@@ -272,6 +272,8 @@ def measured(model, clips, errors, features_of_another=False):
             tokens = clips[i - 1][0] if features_of_another else tokens
             rows += [errors(model, truth, made) for made, truth in zip(model(*[t.cuda(non_blocking=True) for t in tokens]), truths)]
     model.train()
+    if len(rows) <= 5:
+        print("outline by clip:", *[f"{r['outline IoU'].item():.3f}" for r in rows], flush=True)
     return {k: float(np.nanmean([r[k].item() for r in rows if k in r])) for k in {k: 0 for r in rows for k in r}}
 
 
