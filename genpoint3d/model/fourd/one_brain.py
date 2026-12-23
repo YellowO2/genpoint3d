@@ -21,9 +21,9 @@ LEAST = 50
 PULL, PUSH, PULL_ACROSS, PUSH_ACROSS = 0.15, 1.1, 0.3, 1.0
 NEAREST = 5
 ALIKE = 0.8
+ALIKE_NEIGHBOURS = 0.9
 PASS = 0.98
 SHARP = 0.1
-COARSE = 2
 VAL = [f"f{i:06d}" for i in range(980, 1000)]
 TERMS = ("depth", "edges", "turn", "move", "rays", "size", "tags", "map")
 
@@ -114,28 +114,33 @@ def losses(model, b, ts):
     return torch.stack([depth, edge_loss(log_depth, b["depth"]), turn, move, (rays - b["rays"]).abs().mean(), 0.1 * size, tag_loss(tags, b["labels"]), map_loss(tags, b["labels"])])
 
 
+def calm(tags):
+    down, across = [(tags * tags.roll(-1, side)).sum(1) > ALIKE_NEIGHBOURS for side in (2, 3)]
+    return down & across & down.roll(1, 1) & across.roll(1, 2)
+
+
 def gathered(tags):
-    left, names = torch.ones(len(tags), dtype=torch.bool, device=tags.device), torch.full((len(tags),), -1, device=tags.device)
-    found = []
-    while left.sum() >= LEAST:
-        seeds = left.nonzero()[:, 0][torch.randperm(int(left.sum()), device=tags.device)[:256]]
-        near = (tags[seeds] @ tags[left].T > ALIKE).sum(1)
-        middle = tags[seeds[near.argmax()]]
+    each = tags.transpose(0, 1).flatten(1).T
+    left, found = each[calm(tags).flatten()], []
+    while len(left) >= LEAST:
+        seeds = left[torch.randperm(len(left), device=tags.device)[:128]]
+        middle = seeds[(seeds @ left.T > ALIKE).sum(1).argmax()]
         for _ in range(3):
-            middle = F.normalize(tags[left & (tags @ middle > ALIKE)].mean(0), dim=0)
-        mine = left & (tags @ middle > ALIKE)
+            middle = F.normalize(left[left @ middle > ALIKE].mean(0), dim=0)
+        mine = left @ middle > ALIKE
         if mine.sum() < LEAST:
             break
-        found.append(middle); left &= ~mine
-    return (tags @ torch.stack(found).T).argmax(1) if found else names
+        found.append(middle); left = left[~mine]
+    return (each @ torch.stack(found).T).argmax(1).reshape(len(tags), SIZE, SIZE) if found else torch.zeros(len(tags), SIZE, SIZE, dtype=torch.long, device=tags.device)
 
 
 def overlap(names, labels):
-    bodies, seen = labels.unique(return_counts=True); bodies = bodies[(bodies > 0) & (seen >= LEAST)]
-    made, true = names[None] == names.unique()[:, None], labels[None] == bodies[:, None]
-    iou = (made.float() @ true.float().T / (made[:, None] | true[None]).sum(-1)).cpu().numpy()
+    all_bodies, seen = labels.unique(return_counts=True); wanted = (all_bodies > 0) & (seen >= LEAST)
+    made, true = names.unique(return_inverse=True)[1], torch.searchsorted(all_bodies, labels)
+    shared = torch.bincount(made * len(all_bodies) + true, minlength=(made.max() + 1) * len(all_bodies)).reshape(-1, len(all_bodies))
+    iou = (shared / (shared.sum(1, keepdim=True) + shared.sum(0) - shared))[:, wanted].cpu().numpy()
     a, t = linear_sum_assignment(-iou)
-    found = np.zeros(len(bodies)); found[t] = iou[a, t]
+    found = np.zeros(int(wanted.sum())); found[t] = iou[a, t]
     return found
 
 
@@ -153,9 +158,7 @@ def measured(model, names, given=np.arange(24), some=np.arange(24)):
         depth, turn, move = depth_and_camera_errors(log_depth, poses, b)
         off = log_depth - b["depth"].log(); off = (off - off[b["depth"] > 0].median()).abs()
         things = (b["labels"] > 0) & (b["depth"] > 0)
-        small = lambda x: x[..., COARSE // 2::COARSE, COARSE // 2::COARSE]
-        labels = small(b["labels"])
-        iou = overlap(gathered(small(tags).transpose(0, 1).flatten(1).T), labels.flatten())
+        iou = overlap(gathered(tags).flatten(), b["labels"].flatten())
         scores.append([depth.item(), off[things].mean().item(), off[borders(b["depth"])].mean().item(), np.degrees(turn.item()), move.item(), (rays - b["rays"]).abs().mean().item(), abs((scale.log() + (log_depth - b["depth"].log())[b["depth"] > 0].median()).item()), iou.mean()])
     model.train()
     return np.array(scores)
