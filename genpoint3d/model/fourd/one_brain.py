@@ -39,6 +39,8 @@ STREETS_UNSEEN = (Path(__file__).parents[2] / "data/splits/street_unseen.txt").r
 STREET_VAL = STREETS_UNSEEN[:30]
 MOVI_FRAMES, STREET_FRAMES, MANY_FRAMES = 24, 20, 6
 CROWDED = 500
+ROAD, PAINT = 24, [8, 11, 41, 55, 57, 59, 61, 63]
+CARS_PEOPLE_POLES = [1, 2, 4, 5, 6, 7, 13, 14, 22, 35, 36, 38, 47, 104]
 
 
 # box: the picture itself, looked at at four sizes and given back to the map reader at each step of its sharpening, as ViTMatte
@@ -113,16 +115,22 @@ def centred(meanings):
     return np.pad((meanings - middle["mean"]) / middle["spread"], ((1, 0), (0, 0)))
 
 
+# paint on the road (lanes, arrows, crossings, empty parking places) is the road
+def unpainted(labels, kinds):
+    road = np.flatnonzero(kinds == ROAD)
+    return np.where(np.isin(kinds, PAINT), road[0], np.arange(len(kinds)))[labels] if len(road) else labels
+
+
 def street_clip(name, given, ts):
     read = lambda kind: np.load(STREET / f"{name}.{kind}.npy", mmap_mode="r")
     saved, depth = np.load(STREET / f"{name}.clip.npz"), read("depth")[ts]
-    return {"start": read("start")[given], "picture": as_picture(read("rgb")[ts]), "depth": depth, "labels": read("labels")[ts].astype(np.int64) + 1, "kinds": np.r_[0, saved["kinds"]], "meanings": centred(saved["meanings"]),
+    return {"start": read("start")[given], "picture": as_picture(read("rgb")[ts]), "depth": depth, "labels": unpainted(read("labels")[ts].astype(np.int64) + 1, np.r_[0, saved["kinds"]]), "kinds": np.r_[0, saved["kinds"]], "meanings": centred(saved["meanings"]),
             "rays": true_rays(np.repeat(saved["K"][None], len(ts), 0), saved["hw"], depth.shape[1:], saved["hw"][0] // depth.shape[1] // 2), "world_to_camera": saved["world_to_camera"][given].astype(np.float32)}
 
 
 def many_clip(name, given, ts):
     saved = np.load(STREET_MANY / f"{name}.npz")
-    labels = saved["labels"][ts].astype(np.int64) + 1
+    labels = unpainted(saved["labels"][ts].astype(np.int64) + 1, np.r_[0, saved["kinds"]])
     with np.load(STREET_SMALL / f"{name}.npz") as small:
         rgb = np.stack([cv2.cvtColor(cv2.resize(cv2.imdecode(small[f"rgb{t}"], cv2.IMREAD_COLOR), labels.shape[:0:-1], interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB) for t in ts])
     return {"start": saved["start"][given], "picture": as_picture(rgb), "labels": labels, "kinds": np.r_[0, saved["kinds"]], "meanings": centred(saved["meanings"]),
@@ -258,21 +266,22 @@ def overlap(names, labels):
 
 
 # objects that take 200 pixels or more in a frame, forgiving one pixel along every outline: found, in two pieces or more, sharing a name with another, keeping one name over the frames
-def roughly(names, labels):
+def roughly(names, labels, kinds):
     grown = lambda mask: F.max_pool2d(mask[:, None].float(), 3, 1, 1)[:, 0] > 0
     made, bodies = [one.unique(return_inverse=True)[1] for one in (names, labels)]
     L = int(bodies.max()) + 1
     shared = torch.bincount((made * L + bodies).flatten(), minlength=(int(made.max()) + 1) * L).reshape(-1, L).float()
     biggest = torch.stack([torch.bincount(one.flatten(), minlength=L) for one in bodies]).amax(0)
     biggest[bodies[labels == 0][:1]] = 0
-    judged = []
+    judged, wanted = [], np.isin(kinds[labels.unique()].cpu().numpy(), CARS_PEOPLE_POLES)
     for body in (biggest >= 200).nonzero()[:, 0].tolist():
         best = shared[:, body].argmax()
         mine, its = bodies == body, made == best
         right = ((its & grown(mine)).sum() + (mine & grown(its)).sum()) / 2
         seen = [made[t][mine[t]].mode().values for t in range(len(mine)) if mine[t].sum() >= 20]
-        judged.append([right / (its.sum() + mine.sum() - right) > 0.5, (shared[:, body] > 0.15 * mine.sum()).sum() > 1, (shared[best] > 0.3 * mine.sum()).sum() > 1, (torch.stack(seen) == torch.stack(seen).mode().values).float().mean() if len(seen) > 1 else 1.0])
-    return torch.tensor(judged, dtype=torch.float).mean(0).tolist() if judged else [np.nan] * 4
+        found = (right / (its.sum() + mine.sum() - right) > 0.5).item()
+        judged.append([found if wanted[body] else np.nan, found, (shared[:, body] > 0.15 * mine.sum()).sum() > 1, (shared[best] > 0.3 * mine.sum()).sum() > 1, (torch.stack(seen) == torch.stack(seen).mode().values).float().mean() if len(seen) > 1 else 1.0])
+    return torch.tensor(judged, dtype=torch.float).nanmean(0).tolist() if judged else [np.nan] * 5
 
 
 def borders(depth):
@@ -327,12 +336,12 @@ def measured(model, names, moments=None):
         rays, log_depth, notes, tags, poses, scale = model(b["start"], some, b["picture"])
         groups = gathered(tags)
         bodies, iou = overlap(groups.flatten(), b["labels"].flatten())
-        scores.append([*(depth_scores(b, rays, log_depth, poses, scale) if "depth" in b else 8 * [np.nan]), *[iou[one].mean() if one.any() else np.nan for one in moves(name, bodies)], kinds_right(model, notes, groups, b) if "kinds" in b else np.nan, iou.mean(), *roughly(groups, b["labels"])])
+        scores.append([*(depth_scores(b, rays, log_depth, poses, scale) if "depth" in b else 8 * [np.nan]), *[iou[one].mean() if one.any() else np.nan for one in moves(name, bodies)], kinds_right(model, notes, groups, b) if "kinds" in b else np.nan, iou.mean(), *roughly(groups, b["labels"], b.get("kinds", torch.zeros(int(b["labels"].max()) + 1, device=tags.device)))])
     model.train()
     return np.array(scores)
 
 
-NAMES = ("depth", "on objects", "at object borders", "camera turn deg", "camera move", "rays", "size", "thin objects bend", "IoU moving", "IoU still", "what it is, right", "objects over the clip, IoU", "found", "split", "merged", "keeps its name")
+NAMES = ("depth", "on objects", "at object borders", "camera turn deg", "camera move", "rays", "size", "thin objects bend", "IoU moving", "IoU still", "what it is, right", "objects over the clip, IoU", "cars, people, poles found", "found", "split", "merged", "keeps its name")
 
 
 def shown(tag, scores):
