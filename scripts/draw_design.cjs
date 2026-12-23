@@ -43,20 +43,21 @@ const nodes = [
     stack('scale', 'learns', 'scale reader', [learns('s1', '1 blank token'), loop('×2', [attention('s2', 'cross-attention', 'the notes'), learns('s3', 'MLP')]), learns('s4', 'linear', '1 number')], READER)),
   ...column(5, result('which', 'which object', '', 'vs true masks'), result('rest', 'depth, pixel by pixel', '', 'vs true depth'), result('cam', 'the camera', '', 'vs true camera'), result('size', 'the real size', '', 'vs true size')),
   ...column(6,
-    { id: 'object', name: 'object decoder: every still thing is one sticker', layoutOptions: { 'elk.padding': '[top=52,left=14,bottom=16,right=14]' }, children: [
+    { id: 'object', name: 'object decoder: every thing is one sticker', layoutOptions: { 'elk.padding': '[top=52,left=14,bottom=16,right=14]' }, children: [
       stack('own', 'learns', 'cut the stickers', [rule('o1', 'cut big ones into tiles'), rule('o2', 'pick its biggest frame'), rule('o3', 'one token per patch')], PART),
       stack('look', 'learns', 'thinks', [learns('o4', 'norm + linear', 'its notes'), learns('o9', '+ linear', 'where it looks'), loop('×3', [attention('o5', 'self-attention', 'its tokens'), attention('o6', 'cross-attention', 'all frames'), learns('o7', 'MLP')])], PART),
-      stack('shape', 'learns', 'its depth, per pixel', [rule('p3', 'flat sheet', 'its pixels'), learns('h1', '+ norm + linear', 'bumps')], PART)] },
+      stack('shape', 'learns', 'its depth, per pixel', [rule('p3', 'flat sheet', 'its pixels'), learns('h2', '+ norm + linear', 'nearer or farther'), learns('h1', '+ norm + linear', 'bumps')], PART),
+      stack('gone', 'learns', 'where it is, per frame', [rule('w1', 'average', 'its tokens'), learns('w2', '+ the frame number'), loop('×2', [attention('w3', 'self-attention', 'its frames'), attention('w4', 'cross-attention', 'its notes'), learns('w5', 'MLP')]), learns('w6', 'norm + linear', '6 numbers + moves?')], PART)] },
     stack('kind', 'learns', 'kind reader', [rule('k1', 'average', 'its own notes'), learns('k2', 'linear')], READER)),
-  ...column(7, result('one', 'the stickers', '', 'vs true depth'), result('what', 'what it is', '', 'vs original DINOv3')),
-  ...column(8, { ...box('rule')('draw', 'draw it back', 'nearest surface wins'), height: 150 }),
+  ...column(7, result('one', 'the stickers', '', 'vs true depth, every frame'), result('went', 'its moves', 'from the first frame it is seen', 'vs true moves'), result('what', 'what it is', '', 'vs original DINOv3')),
+  ...column(8, { ...box('rule')('draw', 'draw it back', 'a pixel shows its own object'), height: 150 }),
   ...column(9, result('out', 'depth map', '', 'vs true depth')),
 ]
 to('video', 'e1'); to('e4', 'g0'); to('g7', 'notes')
 to('notes', 'm1', 'k1', 'd1', 'c1', 's2', 'o4')
 to('m4', 'which'); to('which', 'k1', 'o1'); to('k2', 'what')
 to('d3', 'rest'); to('c8', 'cam'); to('cam', 'o9'); to('s4', 'size')
-to('o3', 'o4'); to('o7', 'h1'); to('rest', 'p3'); to('h1', 'one')
+to('o3', 'o4'); to('o7', 'h2', 'w1'); to('o9', 'w4'); to('w6', 'went'); to('went', 'draw'); to('which', 'draw'); to('rest', 'p3'); to('h1', 'one')
 for (const part of ['one', 'rest', 'cam', 'size']) to(part, 'draw')
 to('draw', 'out')
 
