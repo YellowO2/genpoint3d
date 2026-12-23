@@ -12,6 +12,7 @@ SAMPLES = 768
 NEAREST, FARTHEST = 1.0, 1000.0
 THICK = 0.5
 CLOSED = 2
+BEHIND = 1.02
 MOVERS = (0, 1, 2, 4, 5, 6, 7, 13, 14, 22, 36, 47)
 AROUND = 4
 SAME_SURFACE = 0.1
@@ -121,6 +122,8 @@ def sheets(depth, world, piece, owner, rays, cameras, wider, filled):
     mine = (piece >= 0) & (owner[piece.clamp_min(0)] == frames)
     near, kept = torch.zeros(T, *size, device=rays.device), torch.full((T, *size), -1, device=rays.device)
     inner = np.s_[:, pad[0]:pad[0] + height, pad[1]:pad[1] + width]
+    clear_to = torch.full_like(near, torch.inf)
+    clear_to[inner] = torch.where(depth > 0, 1 / depth.clamp_min(1e-3), 0) * BEHIND
     near[inner], kept[inner] = torch.where(mine, 1 / depth.clamp_min(1e-3), 0), torch.where(mine, piece, -1)
     if not filled:
         return [(near, kept)], focal, middle
@@ -133,12 +136,13 @@ def sheets(depth, world, piece, owner, rays, cameras, wider, filled):
     more_near, more_kept = torch.zeros_like(near).flatten(), torch.full_like(kept, -1).flatten()
     inside = (column >= 0) & (column < size[1]) & (row >= 0) & (row < size[0])
     place, value, name = ((home * size[0] + row) * size[1] + column)[inside], (1 / seen[:, 2])[inside], name[inside]
-    new = kept.flatten()[place] != name
+    new = (kept.flatten()[place] != name) & (value < clear_to.flatten()[place])
     place, value, name = place[new], value[new], name[new]
     more_near.scatter_reduce_(0, place, value, "amax")
     top = value == more_near[place]
     more_kept[place[top]] = name[top]
     more_near, more_kept = closed(more_near.reshape(near.shape), more_kept.reshape(kept.shape), kept)
+    more_kept = torch.where(more_near < clear_to, more_kept, -1)
     return [(near, kept), (more_near, more_kept)], focal, middle
 
 
