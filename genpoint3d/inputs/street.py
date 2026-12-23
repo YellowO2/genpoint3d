@@ -77,6 +77,28 @@ def saved_clip(pi4, dino, name):
     print(name, len(bodies), "objects", flush=True)
 
 
+def turned(q):
+    w, x, y, z = np.array([q["qw"], q["qx"], q["qy"], q["qz"]]) / np.linalg.norm([q["qw"], q["qx"], q["qy"], q["qz"]])
+    return [[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)], [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)], [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]]
+
+
+# where every object's true box is in every frame, seen from the camera; nan where it has none
+def saved_boxes(name):
+    bodies = np.unique(np.concatenate([np.unique(objects(name, f)) for f in range(len(files("rgb", name)))]))
+    assert (bodies // KIND == np.load(STREET / f"{name}.clip.npz")["kinds"]).all(), name
+    place, boxes = {int(b): i for i, b in enumerate(bodies)}, files("bounding_box_3d", name)
+    poses, sizes = np.full((len(bodies), len(boxes), 4, 4), np.nan), np.full((len(bodies), 3), np.nan)
+    for f, path in enumerate(boxes):
+        for one in json.loads(path.read_text())["annotations"]:
+            i, box = place.get(one["class_id"] * KIND + one["instance_id"]), one["box"]
+            if i is not None:
+                at = box["pose"]["translation"]
+                poses[i, f] = np.eye(4); poses[i, f, :3, :3] = turned(box["pose"]["rotation"]); poses[i, f, :3, 3] = at["x"], at["y"], at["z"]
+                sizes[i] = box["width"], box["length"], box["height"]
+    np.savez(STREET / f"{name}.boxes.npz", poses=poses, sizes=sizes)
+    print(name, np.isfinite(sizes[:, 0]).sum(), "of", len(bodies), "objects have a box", flush=True)
+
+
 # a clip from street_fetch: what the brain starts from and the truth of its map, no depth
 @torch.inference_mode()
 def small_clip(pi4, dino, path):
@@ -96,9 +118,14 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--small", action="store_true", help="prepare every clip street_fetch has brought so far")
     p.add_argument("--most", type=int, help="of those, only this many")
+    p.add_argument("--boxes", action="store_true", help="save the true boxes of the clips that have them")
     p.add_argument("--clips", nargs="+", default=sorted(f.name for f in (RAW / "rgb").iterdir()))
     args = p.parse_args()
     STREET.mkdir(parents=True, exist_ok=True)
+    if args.boxes:
+        for name in args.clips:
+            saved_boxes(name)
+        return
     pi4 = Pi4.from_pretrained("yyfz233/Pi4").cuda()
     dino = AutoModel.from_pretrained("facebook/dinov3-vitl16-pretrain-lvd1689m").cuda().eval()
     if args.small:
