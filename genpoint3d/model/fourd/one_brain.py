@@ -190,10 +190,14 @@ def borders(depth):
     return far - near > 0.1 * near
 
 
-def kind_right(said, true, kinds, meanings):
-    near = F.normalize(said, dim=1) @ F.normalize(meanings, dim=1).T
-    near[:, torch.isin(torch.arange(len(meanings), device=true.device), true, invert=True)] = -1
-    return (kinds[near.argmax(1)] == kinds[true]).float().mean().item()
+# the share of pixels given the right kind, each object found by the model naming its own
+def kinds_right(model, notes, names, b):
+    found, own_notes = gathered_notes(notes, names)
+    near = F.normalize(model.kind(own_notes), dim=1) @ F.normalize(b["meanings"], dim=1).T
+    near[:, torch.isin(torch.arange(len(b["meanings"]), device=near.device), b["labels"], invert=True)] = -1
+    said = torch.full((int(names.max()) + 1,), -1, device=near.device).scatter(0, found, b["kinds"][near.argmax(1)].to(torch.long))
+    known = b["labels"] > 0
+    return (said[names] == b["kinds"][b["labels"]])[known].float().mean().item()
 
 
 def thin_bend(off, depth, labels):
@@ -224,9 +228,9 @@ def measured(model, names, given=np.arange(24), some=np.arange(24)):
         depth, turn, move = depth_and_camera_errors(log_depth, poses, b)
         signed = log_depth - b["depth"].log(); signed = signed - signed[b["depth"] > 0].median(); off = signed.abs()
         things = (b["labels"] > 0) & (b["depth"] > 0)
-        bodies, iou = overlap(gathered(tags).flatten(), b["labels"].flatten())
-        own, own_notes = gathered_notes(notes, b["labels"])
-        what_right = kind_right(model.kind(own_notes), own, b["kinds"], b["meanings"])
+        names = gathered(tags)
+        bodies, iou = overlap(names.flatten(), b["labels"].flatten())
+        what_right = kinds_right(model, notes, names, b)
         scores.append([depth.item(), off[things].mean().item(), off[borders(b["depth"])].mean().item(), np.degrees(turn.item()), move.item(), (rays - b["rays"]).abs().mean().item(), abs((scale.log() + (log_depth - b["depth"].log())[b["depth"] > 0].median()).item()), *[iou[one].mean() if one.any() else np.nan for one in moves(name, bodies)], thin_bend(signed, b["depth"], b["labels"]), what_right, iou.mean()])
     model.train()
     return np.array(scores)
