@@ -1227,3 +1227,11 @@ How: TeX of Depth Pro 2, MoGe-2, MoGe-3, SurGe, MDA, MoE3D, InfiniDepth, Pixel-P
 Found: several depths trained as a mixture and picked, not averaged (MDA); resolution, clean labels and gradient losses for boundary F1; Kim 2022 is the only direct test of the pick with a mask. Answer in mda/summary.md.
 Not found: an object head in the same network with the pick, scored at depth edges; a score for thin objects with and without objects known; mixture depth on a small model.
 Not checked: memory on 8 GB, nothing was run; SharpDepth's numbers.
+
+## 23 Dec 2026: why poles bend in feed-forward depth, and synthetic street videos with poles
+
+Question: who studied why feed-forward depth bends or melts thin objects, and what fixed it, in numbers; which free synthetic videos have poles with true depth, camera and object masks, with ids over time and motion?
+How: references/ first (SurGe, MoGe-3, MDA, Depth Pro 2), web searches, TeX of VisTa3D, DDOS, UCorr, Fin3R, HD-VGGT, RealDriveSim, SEED4D, R3ST; dataset pages; CARLA's Tagger.cpp; 9 mask pairs of RealDriveSim read from its small archive over the network.
+Found: SurGe blames the convolutional decoder and the averaged loss; MoGe-3's 3D refiner has the largest gain on a thin mask. RealDriveSim is the one ready street set with an id per pole. CARLA's code writes class plus 16 bits of an actor id into its instance image, so a pole placed as its own actor would have its own id. Answers in surge/summary.md and the README data table.
+Not found: anyone showing that missing object knowledge is the cause; a per-object loss or an object prior scored on thin things; a test of street poles on Pi4, or of DA3 beyond MoGe-3's thin mask.
+Not checked: SYNTHIA, ParallelDomain-4D; SHIFT's poses and data licence; masks in SEED4D's dynamic part; whether CARLA's towns place each pole as its own actor.

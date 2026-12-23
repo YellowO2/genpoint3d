@@ -889,6 +889,10 @@ Numbers in mda/summary.md.
 | InfiniDepth | 2026-01 | depth asked at any point; best or second F1, at higher resolution | CVPR 2026; code out | sharp from resolution | 2601.03252 |
 | MoE3D | 2026-01 | several depths blended on VGGT: F1 0.232 to 0.319 on NYU | TeX read; code not found | MDA's copy of it hardly helped | 2601.05208, moe3d/ |
 | Pixel-Perfect Depth | 2025-10 | diffusion on pixels | code and weights out | slow, mixed evidence | 2510.07316 |
+| VisTa3D | 2026-08 | real thin objects with scanned truth: VGGT AbsRel 0.215 whole image, 0.262 on the object | TeX read | a test, its fix is touch | 2608.20740, surge/ |
+| HD-VGGT | 2026-03 | high-resolution branch on VGGT | TeX read in parts; thin things in pictures only | no thin number | 2603.27222 |
+| Fin3R | 2025-11 | VGGT's encoder fine-tuned by distilling MoGe, decoder frozen | NeurIPS 2025; TeX read in parts | sharper, still below MoGe | 2511.22429 |
+| UCorr | 2025-09 | wire mask beside wire depth: AbsRel 0.606 to 0.564 | TeX read in parts | class mask helps wires a little | 2509.14989, surge/ |
 | MoDOT | 2025-05 | occlusion edges beside depth help more than object outlines | TeX read; no edge score | whole depth only | 2505.21231, modot/ |
 | Layered depth refinement | 2022-06 | given a mask, each pixel takes object or background depth: 2.07 to 1.49; one depth with the mask as input 1.60 | CVPR 2022; TeX read; no code found | the one direct test of the pick | 2206.03048, layered_refine/ |
 
@@ -919,6 +923,12 @@ Numbers in mda/summary.md.
 | WorldRover | 2026-08 | UE, minute-long routes; depth, camera, actions; third-person part adds flow and 2D/3D tracks | abstract only; data not out | wait | 2608.15659 |
 | OmniWorld-Game | 2025-09 | ReShade depth from commercial games, 96K clips, 18.5M frames; poses estimated, flow, foreground masks | non-commercial; DA3 and Pi4 train on it | game look, no object truth | 2509.12201 |
 | BEDLAM2 render tools | 2025-11 | UE5.3 tools for SMPL-X people in bought scenes | research only, no redistribution | people only | 2511.14394 |
+| RealDriveSim | 2025-06 | Parallel Domain streets, 6,691 clips of 2 s at 10 Hz, moving traffic; depth, pose, flow, classes; every vertical pole, light and sign has its own id kept over frames (checked in 3 clips), OtherPole and powerlines only a class | CC BY 4.0, direct zips; full RGB 367 GB, depth 606 GB; 90 rain, night and fog clips 13 GB | best ready street set for poles | 2506.16319, realdrivesim.github.io |
+| DDOS | 2023-12 | low drone flights, 340 x 100 frames, 10 Hz; depth, pose, flow, wire and pole class masks, no ids | CC BY-NC 4.0, HF, 136 GB | thin labels, not street level | 2312.12494 |
+| SEED4D | 2024-12 | CARLA; static part 212K images with depth, instance masks, poses; dynamic part 10.5K x 100 steps, masks and depth there not confirmed | CC BY-SA 4.0; 483 GB and 1.48 TB | big; its generator is the use | 2412.00730 |
+| R3ST | 2025-12 | intersections from fixed street cameras | TeX read in parts | camera does not move | 2512.16784 |
+| SHIFT | 2022-06 | CARLA, 4,800+ clips at 10 fps, depth, instance masks, ids for 6 moving kinds | CVPR 2022; download did not answer from here | poles only a class | 2206.08367 |
+| Virtual KITTI 2 | 2020-01 | 5 streets in 10 variations, 2 cameras, 42,520 images; depth, pose; ids for vehicles, poles and signs only a class | CC BY-NC-SA 3.0, about 16 GB | smallest, easy to fetch | - |
 | SAIL-VOS 3D | 2021 | GTA V frames with per-frame object meshes, amodal masks | by request (snippet) | only game set with meshes | - |
 | TartanAir V2, TartanGround | 2025 | about 70 UE scenes, RGB-D, poses; static | TartanGround CC BY 4.0 (mirror) | Depth Pro 2 trains on them; no motion | 2505.10696 |
 | CARLA 1.0 | 2026-11 | own UE5 fork, Town01-15, depth, instance masks | open (licence not rechecked) | streets; no mesh or SMPL export | - |
