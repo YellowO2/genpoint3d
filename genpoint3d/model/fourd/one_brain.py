@@ -21,9 +21,10 @@ LEAST = 50
 PULL, PUSH, PULL_ACROSS, PUSH_ACROSS = 0.15, 1.1, 0.3, 1.0
 NEAREST = 5
 ALIKE = 0.8
+SHARP = 0.1
 COARSE = 4
 VAL = [f"f{i:06d}" for i in range(980, 1000)]
-TERMS = ("depth", "turn", "move", "rays", "size", "tags")
+TERMS = ("depth", "turn", "move", "rays", "size", "tags", "map")
 
 
 class OneBrain(Pi4Extended):
@@ -89,12 +90,21 @@ def tag_loss(tags, labels):
     return torch.stack(pulled).mean() + torch.stack(pushed).mean() + 2 * (apart[across & same] - PULL_ACROSS).relu().mean() + (PUSH_ACROSS - apart[across & ~same]).relu().mean()
 
 
+def map_loss(tags, labels):
+    bodies, places = labels.flatten().unique(return_inverse=True)
+    each = tags.transpose(0, 1).flatten(1).T
+    means = F.normalize(torch.zeros(len(bodies), TAG, device=tags.device).index_add(0, places, each), dim=1)
+    logits = each @ means.T / SHARP
+    made, true = logits.softmax(1), F.one_hot(places, len(bodies)).float()
+    return F.cross_entropy(logits, places) + (1 - (2 * (made * true).sum(0) + 1) / (made.sum(0) + true.sum(0) + 1)).mean()
+
+
 def losses(model, b, ts):
     rays, log_depth, tags, poses, scale = model(b["start"], ts)
     depth, turn, move = depth_and_camera_errors(log_depth, poses, b)
     valid = b["depth"] > 0
     size = (scale.log() + (log_depth[valid] - b["depth"][valid].log()).median().detach()).abs()
-    return torch.stack([depth, turn, move, (rays - b["rays"]).abs().mean(), 0.1 * size, tag_loss(tags, b["labels"])])
+    return torch.stack([depth, turn, move, (rays - b["rays"]).abs().mean(), 0.1 * size, tag_loss(tags, b["labels"]), map_loss(tags, b["labels"])])
 
 
 def gathered(tags):
