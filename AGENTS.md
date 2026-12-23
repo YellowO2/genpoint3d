@@ -95,6 +95,7 @@ What we will keep using (a venv, weights, data), not a one-off test, is set up o
 - No memory files or other new notes files: what should be remembered goes in this file, or in a skill when it is a procedure. 
 - Commit and push without asking.
 - When a problem comes up, keep solving it and keep improving; don't stop. Always be making progress: on a plateau (things tried, nothing improving), spin up a fresh agent at once to look at the problem, so it is not influenced by what was tried before, and think creatively about where we might be wrong.
+- No run starts before the speed agent says yes. The orchestrator asks it first, with what we do if it works and if it does not, and it checks results.tsv for the same question. If it says no, the run does not start; when the orchestrator disagrees, the user decides. scripts/run_gate.py enforces it: any command that starts a run is blocked without its yes.
 - Who leads: while the user is here, the user is the captain. The orchestrator finishes what is agreed or already running, answers, and proposes the next step in a line, but does not start a new run or change direction by itself. When the user hands off, or has sent nothing for about 40 minutes (`python3 scripts/who_leads.py`, or the feel of the chat), the orchestrator leads and keeps going without asking. When the user is back, it says shortly what was done and follows again.
 - When the orchestrator leads, never ask the user to say go. Once the plan is settled (verifier done, own doubts settled), start it and say what started. Ask only when blocked on a choice that is truly the user's.
 - Keep the user's own phrasing in docs. Change it only for an error. When adding or editing text in the design or any doc, keep it as simple as possible, or write it the way the user writes (their words, sentence style and tone).
@@ -105,7 +106,7 @@ Timed jobs. They live only in a session, so the orchestrator sets them again (Cr
 
 - Every night: clean the repo, the workflow files and the machines of anything redundant or outdated by the current design. Also look for any simplification opportunities (result in net less code): avoid overly defensive validations that are already asserted ahead of time or result in acceptable errors downstream, overly generalized functions or small one-time-use helpers, and tests that are redundant or not valuable enough. There may be none; if so, just say so. Think of simplifying any design or code if possible. You may commit without asking the user. 
 - Every 3 days: a search agent adds new close projects to references/README.md.
-- Every 30 minutes: run scripts/who_leads.py to know who leads now, then wake the speed agent (kept, continued with SendMessage) to look at everything running and planned, so it is always on, not only when messaged. Besides that, whenever something significant starts (a test, a run, a build, a change of plan), the orchestrator or the agent starting it tells the speed agent at that moment what it is, why and how long, without waiting for the reply, and a run it shows to be a waste is stopped.
+- Every 30 minutes: run scripts/who_leads.py to know who leads now, then wake the speed agent (kept, continued with SendMessage) to look at everything running and planned, so it is always on, not only when messaged.
 
 ## How to talk to the user (for the main agent)
 

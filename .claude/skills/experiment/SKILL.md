@@ -13,7 +13,7 @@ For anything that has to be run to find something out. Reread this file before e
 2. An overfit takes the same videos and the same frames in every step, with no weight decay.
 3. At every score, look at how much of the gap to 1 has closed since the last one. If at that pace it will not reach 0.98 within the planned steps, stop at once and find the cause. Do not wait for it to end.
 4. No real training until the overfit reaches 0.98.
-5. The verifier checks before a long run.
+5. No run starts without the speed agent's yes (scripts/run_gate.py blocks it). If it says no, do not start it: the user decides.
 
 ## 1. Before running
 
@@ -26,7 +26,7 @@ For anything that has to be run to find something out. Reread this file before e
   4. A short run at small scale (fewer frames, lower resolution, a smaller model) against a reference at the same steps, stopped once the gap is clear.
   5. The full run (section 3), only for the winner.
 - Cut it down: the fewest runs (for two add-ons, A and A+B), the smallest input, and a warm start from the latest kept model (`--init`, a new part's last layer at zero). Its reference is the same model continued for the same steps without the change; make a new one only when no earlier run is one. A speed-up that makes every later test faster comes first (docs/optimise.md): give me six hours to chop down a tree and I will spend the first four sharpening the axe.
-- The verifier checks the above against results.tsv, in under a minute: is it needed, do we already have the answer, can it be faster.
+- Send the above to the speed agent: the run's name, the command, the time, what we do if it works and if it does not. It searches results.tsv itself. Its yes counts for one start, with RUN=<name> in front of the command.
 
 ## 2. The overfit
 
