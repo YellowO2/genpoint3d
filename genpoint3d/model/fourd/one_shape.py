@@ -1,6 +1,5 @@
 # box: one brain, and every object made once, on the pixels of the frame where it looks biggest (kept_once.py), drawn from there into every frame
 import argparse
-import shutil
 import time
 from pathlib import Path
 
@@ -481,7 +480,6 @@ def main():
             if not args.clips:
                 print(f"step {step} learned:", look(model, folder, learned[:5], args.scored, args.out / f"learned{step}.npz"), flush=True)
             torch.save(model.state_dict(), args.out / "model.pt")
-    shutil.rmtree(folder)
 
 
 if __name__ == "__main__":
