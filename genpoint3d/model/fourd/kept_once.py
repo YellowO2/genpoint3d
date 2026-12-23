@@ -19,12 +19,12 @@ def points_in_world(depth, rays, cameras):
     return torch.einsum("tji,thwj->thwi", cameras[:, :3, :3], seen - cameras[:, None, None, :3, 3])
 
 
-# box: cut what is too big into tiles; a crumb of a tile is left out
-def pieces(labels, world, valid, tile):
+# box: cut what is too big into tiles, never a thing that could move; a crumb of a tile is left out
+def pieces(labels, world, valid, tile, whole):
     objects = labels.flatten().unique(return_inverse=True)[1]
     count, points, there = objects.max() + 1, world.flatten(0, 2), valid.flatten()
     ends = [torch.full((count, 3), start, device=points.device).scatter_reduce(0, objects[there, None].expand(-1, 3), points[there], how) for start, how in ((torch.inf, "amin"), (-torch.inf, "amax"))]
-    big = (ends[1] - ends[0]).amax(1) > tile
+    big = ((ends[1] - ends[0]).amax(1) > tile) & (torch.bincount(objects, whole.flatten().float()) == 0)
     cell = torch.where(big[objects][:, None], (points / tile).floor(), 0).long()
     made = torch.cat([objects[:, None], cell], 1).unique(dim=0, return_inverse=True)[1].reshape(labels.shape)
     counts, of = torch.bincount(made[valid], minlength=made.max() + 1), torch.zeros(made.max() + 1, dtype=torch.long, device=made.device).scatter_(0, made.flatten(), objects)
@@ -122,8 +122,8 @@ def closed(near, name, seen):
     return near, name
 
 
-# box: each piece's own sheet, wider than the picture: what its frame sees, then what only other frames see (past the edge, or behind something)
-def sheets(depth, world, piece, owner, rays, homes, wider):
+# box: each piece's own sheet, wider than the picture: what its frame sees, then, for what stands still, what only other frames see (past the edge, or behind something)
+def sheets(depth, world, piece, owner, rays, homes, wider, whole):
     T, height, width = piece.shape
     pad = [int(wider * n) for n in (height, width)]
     size = (height + 2 * pad[0], width + 2 * pad[1])
@@ -136,7 +136,7 @@ def sheets(depth, world, piece, owner, rays, homes, wider):
     clear_to = torch.full_like(near, torch.inf)
     clear_to[inner] = torch.where(depth > 0, 1 / depth.clamp_min(1e-3), 0) * BEHIND
     near[inner], kept[inner] = torch.where(mine, 1 / depth.clamp_min(1e-3), 0), torch.where(mine, piece, -1)
-    others = (piece >= 0) & ~mine
+    others = (piece >= 0) & ~mine & ~whole
     name, home = piece[others], owner[piece[others]]
     seen = torch.einsum("nij,nj->ni", homes[name, :3, :3], world[others]) + homes[name, :3, 3]
     ahead = seen[:, 2] > 0.1
