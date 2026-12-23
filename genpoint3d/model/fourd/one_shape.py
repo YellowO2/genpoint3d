@@ -1,5 +1,6 @@
 # box: one shape per pole for the whole video, placed by the camera, drawn in front of the depth of everything else
 import argparse
+import copy
 import time
 from pathlib import Path
 
@@ -28,7 +29,6 @@ IN_FRONT = 12
 STEEP = 20
 SUREST = 10
 BESIDE = 0.25
-MIDDLE_LOG = 3.0
 MELTED = 0.5
 WARMUP = 5
 
@@ -53,6 +53,7 @@ class OneShape(Pi4Extended):
     def __init__(self):
         super().__init__()
         del self.layers, self.camera
+        self.far = copy.deepcopy(self.depth)
         self.read, self.where = nn.Sequential(nn.LayerNorm(1024), nn.Linear(1024, WIDTH)), nn.Linear(7 * 2 * WAVES, WIDTH)
         self.tokens = nn.Parameter(torch.randn(COARSE ** 3 + 1, WIDTH))
         self.looks = nn.ModuleList(Look() for _ in range(ROUNDS))
@@ -61,16 +62,18 @@ class OneShape(Pi4Extended):
         self.place = nn.Sequential(nn.Linear(WIDTH, WIDTH), nn.GELU(), nn.Linear(WIDTH, 6))
         nn.init.zeros_(self.place[-1].weight); nn.init.zeros_(self.place[-1].bias)
 
-    def reader(self, notes, height, width):
-        return self.depth(BLOCKS.feature_pyramid(notes[None], height, width, 5))[0][0, 2]
+    def reader(self, head, notes, height, width):
+        return head(BLOCKS.feature_pyramid(notes[None], height, width, 5))[0][0, 2]
 
     def forward(self, b, ts, poles):
         height, width = b["depth"].shape[1:]
         notes = self.geometry(b["start"], BLOCKS.patch_positions(len(b["start"]), height // PATCH, width // PATCH, b["start"].device))[ts, 5:]
-        rest = torch.stack([checkpoint(self.reader, one, height, width, use_reentrant=False) for one in notes])
-        return rest, self.shapes(notes, b, poles) if len(poles) else None
+        read = lambda head: torch.stack([checkpoint(self.reader, head, one, height, width, use_reentrant=False) for one in notes])
+        rest = read(self.depth)
+        return rest, self.shapes(notes, read(self.far) - shift_to_metres(rest, b, True).detach(), b, poles) if len(poles) else None
 
-    def shapes(self, notes, b, poles):
+    # box: the pole's distance is read by a copy of the depth reader, averaged over the pole's own pixels
+    def shapes(self, notes, far, b, poles):
         world_to_camera, rays = b["cameras"], F.pad(b["rays"].permute(0, 2, 3, 1), (0, 1), value=1.0)
         share = F.avg_pool2d((b["labels"][None] == poles[:, None, None, None]).float(), PATCH).flatten(1)
         middle = F.avg_pool2d(rays.permute(0, 3, 1, 2), PATCH).permute(0, 2, 3, 1)
@@ -87,7 +90,8 @@ class OneShape(Pi4Extended):
         said = self.place(tokens[:, -1])
         clearest = share.reshape(len(poles), len(notes), -1).sum(2).argmax(1)
         low, high = [torch.stack(end) for end in zip(*[outline(rays[t][b["labels"][t] == p]) for t, p in zip(clearest, poles)])]
-        ahead = ((low + high) / 2 + F.pad(0.1 * said[:, :2], (0, 1))) * (MIDDLE_LOG + said[:, 2:3]).exp()
+        distance = torch.stack([far[t][b["labels"][t] == p].mean() for t, p in zip(clearest, poles)])[:, None]
+        ahead = ((low + high) / 2 + F.pad(0.1 * said[:, :2], (0, 1))) * (distance + said[:, 2:3]).exp()
         turn, shift = world_to_camera[clearest, :3, :3], world_to_camera[clearest, :3, 3]
         middles = torch.einsum("oji,oj->oi", turn, ahead - shift)
         across = ((high - low) / 2)[:, [0, 1, 0]] * ahead[:, 2:]
@@ -132,9 +136,13 @@ def loaded(name, given, ts):
     return b, poles, true_boxes(b, poles)
 
 
-def of_metres(rest, b, behind):
+def shift_to_metres(rest, b, behind):
     valid = (b["depth"] > 0) & ~(b["is_pole"] & behind)
-    return rest - (rest[valid] - b["depth"][valid].log()).median()
+    return (rest[valid] - b["depth"][valid].log()).median()
+
+
+def of_metres(rest, b, behind):
+    return rest - shift_to_metres(rest, b, behind)
 
 
 def each_object(off, labels, valid):
@@ -258,8 +266,8 @@ def main():
     model = OneShape().cuda()
     if args.init:
         model.load_state_dict(torch.load(args.init, map_location="cuda"))
-    old = [p for n, p in model.named_parameters() if n.startswith(("frame_block", "global_block", "readout", "depth."))]
-    new = [p for n, p in model.named_parameters() if not n.startswith(("frame_block", "global_block", "readout", "depth."))]
+    old = [p for n, p in model.named_parameters() if n.startswith(("frame_block", "global_block", "readout", "depth.", "far."))]
+    new = [p for n, p in model.named_parameters() if not n.startswith(("frame_block", "global_block", "readout", "depth.", "far."))]
     optimiser = torch.optim.AdamW([{"params": old, "lr": args.lr}, {"params": new, "lr": args.new_lr}], weight_decay=0)
     print("step 0:", look(model, clips, ts, not args.plain, args.out / "step0.npz"), flush=True)
     warming = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda done: min(1, (done + 1) / WARMUP))
