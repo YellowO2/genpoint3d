@@ -1,4 +1,4 @@
-# box: one image (MoGe-2's model, losses and rates; beside its point head, a head where every pixel says where on its object it is, the pixels gathered into objects, and the depth redrawn from the objects)
+# box: one image (MoGe-2's model, losses and rates; beside its point head, a head where every pixel says where on its object it is, the pixels gathered into objects)
 import argparse
 import json
 import sys
@@ -10,7 +10,6 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from huggingface_hub import hf_hub_download
-from torch.utils.checkpoint import checkpoint
 from genpoint3d.model.fourd.data import MOVI, copied_from, held_out
 
 MOGE = Path.home() / "src/MoGe"
@@ -22,20 +21,19 @@ from moge.utils.geometry_torch import recover_focal_shift
 
 WEIGHTS = "microsoft/moge-2-vits-normal"
 SIZE = 384
-TOKENS = 729
+TOKENS = 1800
 FRAMES = 24
 VAL = [f"f{i:06d}" for i in range(900, 1000)]
 VAL_FRAMES = (4, 16)
 LEAST = 20
-EDGE = 3
-MOST_OBJECTS, NEAR, COARSE, ALONG = 128, 0.1, 4, 0.5
+EDGE, RING, STEP = 3, 5, 0.1
+MOST_OBJECTS, NEAR, FAR, COARSE, ALONG = 128, 0.1, 2.5, 4, 0.5
 TOGETHER = 4
-PLACE = 0.3
 APART, AT_ONCE = 2, 32
 THIN = 0.9
 GROUPS = {"toys": ("known", "new"), "rooms": ("thick", "thin")}
-KINDS = ("pixels", "distance", "shape", "edge")
-WAYS = {"depth": ("depth",), "shapes": ("depth", "shapes"), "placed": ("depth", "shapes", "placed"), "sharing": ("depth", "objects"), "beside": ("depth", "objects", "grouping"), "made": ("depth", "objects", "grouping", "redrawn", "trust"), "forced": ("depth", "objects", "grouping", "redrawn")}
+KINDS = ("pixels", "distance", "behind", "melted")
+WAYS = {"depth": ("depth",), "sharing": ("depth", "objects"), "grouped": ("depth", "objects", "grouping")}
 
 
 class OneImage(MoGeModel):
@@ -48,27 +46,26 @@ class OneImage(MoGeModel):
         return model
 
     def knowing(self, way):
-        self.taught = WAYS[way]
+        self.taught, self.tokens = WAYS[way], TOKENS
         del self.normal_head, self.mask_head, self.scale_head
         self.neck.register_forward_hook(lambda *passed: setattr(self, "notes", passed[-1]))
         if "objects" in self.taught:
             self.objects_head = deepcopy(self.points_head)
-            self.objects_head.output_blocks[-1] = nn.Conv2d(self.points_head.output_blocks[-1].in_channels, 6, 1)
+            self.objects_head.output_blocks[-1] = nn.Conv2d(self.points_head.output_blocks[-1].in_channels, 5, 1)
             nn.init.zeros_(self.objects_head.output_blocks[-1].weight); nn.init.zeros_(self.objects_head.output_blocks[-1].bias)
         self.enable_gradient_checkpointing(); self.enable_mixed_precision()
         return self
 
     def forward(self, image, rays, focal):
-        points = super().forward(image, TOKENS)["points"].float()
+        points = super().forward(image, self.tokens)["points"].float()
         _, shift = recover_focal_shift(points, focal=focal)
         depth = (points[..., 2] + shift[:, None, None]).clamp_min(1e-3)
         made = dict(points=points, log_depth=depth.log())
         if "objects" in self.taught:
             said = F.interpolate(self.objects_head(self.notes)[-1].float(), (SIZE, SIZE), mode="bilinear")
-            made |= dict(on_object=said[:, 0], where=said[:, 1:4].permute(0, 2, 3, 1), own_size=said[:, 4], trust=said[:, 5] if "trust" in self.taught else torch.full_like(said[:, 5], 20))
-        if "redrawn" in self.taught or "objects" in self.taught and not torch.is_grad_enabled():
-            redrawn, owner = zip(*[checkpoint(gathered, *one, *object_seeds(*said_middles(one[0], one[2], one[3], one[5]), one[1]), use_reentrant=False) for one in zip(*[made[k] for k in ("log_depth", "on_object", "where", "own_size", "trust")], rays)])
-            made |= dict(redrawn=torch.stack(redrawn), owner=torch.stack(owner))
+            made |= dict(on_object=said[:, 0], where=said[:, 1:4].permute(0, 2, 3, 1), own_size=said[:, 4])
+            if not torch.is_grad_enabled():
+                made["owner"] = torch.stack([owners(*one) for one in zip(*[made[k] for k in ("log_depth", "on_object", "where", "own_size")], rays)])
         return made
 
 
@@ -99,18 +96,13 @@ def said_middles(log_depth, where, own_size, rays):
     return F.pad(rays, (0, 1), value=1.0) * depth[..., None] - sizes[..., None] * where, sizes
 
 
-def gathered(log_depth, on, where, own_size, trust, rays, seeds, seed_sizes):
+def owners(log_depth, on, where, own_size, rays):
     middles, sizes = said_middles(log_depth, where, own_size, rays)
+    seeds, seed_sizes = object_seeds(middles, sizes, on)
     if not len(seeds):
-        return log_depth, torch.full(on.shape, -1, device=on.device)
-    votes = on.sigmoid().flatten()[:, None] * torch.exp(-0.5 * apart_squared(middles.flatten(0, 1), sizes.flatten(), seeds, seed_sizes) / NEAR ** 2)
-    votes = votes * votes / votes.sum(1, keepdim=True).clamp_min(1e-6)
-    share, total = votes.sum(1), votes.sum(0).clamp_min(1e-6)
-    distance, size = votes.T @ middles[..., 2].flatten() / total, votes.T @ sizes.flatten() / total
-    placed = distance + size * where[..., 2].flatten()[:, None]
-    redrawn = (votes * placed.clamp_min(1e-2).log()).sum(1) / share.clamp_min(1e-6)
-    kept = share.clamp(max=1) * trust.sigmoid().flatten()
-    return (kept * redrawn + (1 - kept) * log_depth.flatten()).reshape(on.shape), torch.where((on.flatten() > 0) & (share > 0.1), votes.argmax(1), -1).reshape(on.shape)
+        return torch.full(on.shape, -1, device=on.device)
+    closest, owner = apart_squared(middles.flatten(0, 1), sizes.flatten(), seeds, seed_sizes).min(1)
+    return torch.where((on.flatten() > 0) & (closest < (FAR * NEAR) ** 2), owner, -1).reshape(on.shape)
 
 
 class Toys(torch.utils.data.Dataset):
@@ -195,18 +187,6 @@ def grouping(log_depth, on, where, own_size, rays, labels, valid):
     return lovasz(joined, mine).mean()
 
 
-def shape_and_place(log_depth, depth, labels, valid):
-    shape, place = [], []
-    for said, true, whose, here in zip(log_depth, depth, labels, valid & (labels > 0)):
-        off = said - true.clamp_min(1e-3).log()
-        off, whose = (off - off.detach()[true > 0].median())[here], whose[here]
-        counts = torch.bincount(whose, minlength=1)
-        total = lambda values: torch.zeros(len(counts), device=values.device).index_add(0, whose, values) / counts.clamp_min(1)
-        shape.append(total((off - total(off)[whose]).abs())[counts >= LEAST])
-        place.append(total(off)[counts >= LEAST].abs())
-    return [torch.cat(one).sum() / max(len(torch.cat(one)), 1) for one in (shape, place)]
-
-
 def moge_rule():
     rule, lighter = [json.loads((MOGE / f"configs/train/{version}.json").read_text())["loss"][label]["points"] for version, label in (("v2", "A"), ("v1", "synthetic"))]
     for name in rule.keys() & lighter.keys():
@@ -230,24 +210,16 @@ def point_losses(points, truth, rule):
     return total
 
 
-def losses(made, truth, taught, rule, aside, depth_held):
-    each = 0.5 if "redrawn" in taught else 1
-    parts = {"depth": each * point_losses(made["points"], truth, rule)} if made["points"].requires_grad else {}
-    if "redrawn" in taught:
-        redrawn = F.pad(truth["rays"], (0, 1), value=1.0) * made["redrawn"].exp()[..., None]
-        parts["redrawn"] = each * point_losses(redrawn, truth, rule)
-    valid = (truth["depth"] > 0) & ~truth["new"] & (truth["labels"] >= 0)
-    if "shapes" in taught:
-        shape, place = shape_and_place(made["log_depth"], truth["depth"], truth["labels"], valid)
-        parts |= {"shapes": aside * shape} | ({"placed": PLACE * aside * place} if "placed" in taught else {})
+def losses(made, truth, taught, rule, aside):
+    parts = {"depth": point_losses(made["points"], truth, rule)} if made["points"].requires_grad else {}
     if "objects" in taught:
-        body = truth["labels"] > 0
+        valid, body = (truth["depth"] > 0) & ~truth["new"] & (truth["labels"] >= 0), truth["labels"] > 0
         on = by_object(truth["labels"], valid) * body
         parts |= {"on object": aside * average(F.binary_cross_entropy_with_logits(made["on_object"], body.float(), reduction="none"), valid),
                   "where": aside * average((made["where"] - truth["where"]).norm(dim=-1), on),
                   "own size": aside * average((made["own_size"] - truth["own_size"]).abs(), on)}
     if "grouping" in taught:
-        parts["grouping"] = aside * torch.stack([grouping(*one) for one in zip(made["log_depth"].detach() if depth_held else made["log_depth"], *[made[k] for k in ("on_object", "where", "own_size")], truth["rays"], truth["labels"], valid)]).mean()
+        parts["grouping"] = aside * torch.stack([grouping(*one) for one in zip(made["log_depth"].detach(), *[made[k] for k in ("on_object", "where", "own_size")], truth["rays"], truth["labels"], valid)]).mean()
     return parts
 
 
@@ -257,33 +229,36 @@ def measured(model, images, batch):
     for start, truth in loader(images, batch):
         truth = {k: v.cuda() for k, v in truth.items()}
         made = model(start.cuda(), truth["rays"], truth["focal"])
-        offs = [aligned(made[k], truth) for k in ("log_depth", "redrawn") if k in made]
+        offs = aligned(made["log_depth"], truth)
         for k, labels in enumerate(truth["labels"]):
             place = truth["place"][k].item()
-            still.append([place] + [100 * off[k][labels == 0].abs().nanmean().item() for off in offs])
+            off, depth = offs[k], truth["depth"][k]
+            still.append([place, 100 * off[labels == 0].abs().nanmean().item()])
             around = labels[None, None].float()
             edge = (F.max_pool2d(around, 2 * EDGE + 1, 1, EDGE) != -F.max_pool2d(-around, 2 * EDGE + 1, 1, EDGE))[0, 0]
             for body in labels.unique()[labels.unique() > 0]:
-                mine = (labels == body) & (truth["depth"][k] > 0)
+                mine = (labels == body) & (depth > 0)
                 if mine.sum() < LEAST:
                     continue
                 row = [place, (edge[mine].float().mean() > THIN if rooms else truth["new"][k][mine][0]).item(), mine.sum().item()]
-                for off in offs:
-                    own = off[k][mine]
-                    row += [100 * v.item() for v in (own.abs().mean(), own.median().abs(), (own - own.median()).abs().mean(), (own - own.median()).abs()[edge[mine]].mean())]
+                own, front = off[mine], depth[mine].median()
+                behind = (F.max_pool2d(mine[None, None].float(), 2 * RING + 1, 1, RING)[0, 0] > 0) & ~(F.max_pool2d(mine[None, None].float(), 3, 1, 1)[0, 0] > 0) & (depth > front * (1 + STEP))
+                step = (depth[behind].median() / front).log()
+                kept = 1 + (off[behind].median() - own.median()) / step
+                row += [100 * own.abs().mean().item(), 100 * own.median().abs().item()] + ([100 * off[behind].abs().mean().item(), 100 * float(kept < 0.5)] if behind.sum() >= LEAST else [np.nan, np.nan])
                 if "objects" in model.taught:
                     owner = made["owner"][k]
                     best = owner[mine][owner[mine] >= 0].mode().values if (owner[mine] >= 0).any() else -2
-                    row += [(made["where"][k][mine] - truth["where"][k][mine]).norm(dim=-1).mean().item(), (made["own_size"][k][mine] - truth["own_size"][k][mine]).abs().mean().item(), made["trust"][k][mine].sigmoid().mean().item(), ((owner == best) & mine).sum().item() / ((owner == best) | mine).sum().item()]
+                    row += [(made["where"][k][mine] - truth["where"][k][mine]).norm(dim=-1).mean().item(), (made["own_size"][k][mine] - truth["own_size"][k][mine]).abs().mean().item(), ((owner == best) & mine).sum().item() / ((owner == best) | mine).sum().item()]
                 objects.append(row)
     return dict(objects=np.array(objects), still=np.array(still), groups=np.array(GROUPS["rooms" if rooms else "toys"]))
 
 
 def shown(scores):
     objects = scores["objects"]
-    lines = ["still " + " / ".join(f"{v:.2f}%" for v in np.nanmean(scores["still"][:, 1:], 0))]
+    lines = [f"still {np.nanmean(scores['still'][:, 1]):.2f}%"]
     for name, chosen in ((name, objects[:, 1] == k) for k, name in enumerate(scores["groups"])):
-        names = [f"{k} %" for k in KINDS] + [f"redrawn {k} %" for k in KINDS] + ["where off", "size off", "trust", "outline"]
+        names = [f"{k} %" for k in KINDS] + ["where off", "size off", "outline"]
         lines.append(f"{name} ({chosen.sum()}): " + ", ".join(f"{k} {v:.3f}" for k, v in zip(names, np.nanmean(objects[chosen, 3:], 0))))
     return " | ".join(lines)
 
@@ -303,6 +278,7 @@ def train(args):
         images = val = type(val)(val.images[::len(val) // args.heart][:args.heart])
     torch.manual_seed(args.seed)
     model = OneImage.started(args.start).knowing(args.way).cuda()
+    model.tokens = args.tokens
     rule = moge_rule()
     kind = lambda name: "new" if name.startswith("objects_head.") else "encoder" if ".backbone." in name else "heads"
     rates = {"new": args.new_lr} if args.frozen else {"heads": args.lr, "encoder": args.lr / 10, "new": args.new_lr}
@@ -318,7 +294,7 @@ def train(args):
     recent, started = [], time.time()
     for turn, (start, truth) in enumerate(loader(images, args.batch, sampler=draws), 1):
         truth = {k: v.cuda(non_blocking=True) for k, v in truth.items()}
-        parts = losses(model(start.cuda(non_blocking=True), truth["rays"], truth["focal"]), truth, model.taught, rule, args.aside, args.depth_held)
+        parts = losses(model(start.cuda(non_blocking=True), truth["rays"], truth["focal"]), truth, model.taught, rule, args.aside)
         (sum(parts.values()) / args.times).backward()
         recent.append({k: v.detach() for k, v in parts.items()})
         if turn % args.times:
@@ -337,14 +313,22 @@ def train(args):
         started = time.time()
 
 
+def scored(args):
+    model = OneImage.started("moge").knowing(args.way).cuda()
+    model.tokens = args.tokens
+    if args.weights:
+        model.load_state_dict(torch.load(args.weights, map_location="cpu", weights_only=True))
+    scores = measured(model, Rooms(sorted((ROOMS / "val").glob("*.npz"))), args.batch)
+    print(shown(scores)); np.savez(args.out, **scores)
+
+
 def compared(args):
     first, second = [np.load(path) for path in args.scores]
     a, b = first["objects"], second["objects"]
     assert (a[:, :3] == b[:, :3]).all(), "not the same objects"
     by_place = lambda places, values: np.array([np.nanmean(values[places == place]) for place in np.unique(places[~np.isnan(values)])])
-    shift = len(KINDS) * args.redrawn
-    lines = {f"{name} {kind}": (a[chosen, 0], a[chosen, 3 + k], b[chosen, 3 + k + shift]) for name, chosen in ((name, a[:, 1] == g) for g, name in enumerate(first["groups"])) for k, kind in enumerate(KINDS)}
-    for name, (places, one, two) in (lines | {"still": (first["still"][:, 0], first["still"][:, 1], second["still"][:, 1 + args.redrawn])}).items():
+    lines = {f"{name} {kind}": (a[chosen, 0], a[chosen, 3 + k], b[chosen, 3 + k]) for name, chosen in ((name, a[:, 1] == g) for g, name in enumerate(first["groups"])) for k, kind in enumerate(KINDS)}
+    for name, (places, one, two) in (lines | {"still": (first["still"][:, 0], first["still"][:, 1], second["still"][:, 1])}).items():
         change = by_place(places, two - one)
         print(f"{name}: {by_place(places, one).mean():.3f}% to {by_place(places, two).mean():.3f}%, change {change.mean():+.3f} +- {change.std(ddof=1) / len(change) ** 0.5:.3f}")
 
@@ -353,10 +337,13 @@ def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="command", required=True)
     t = sub.add_parser("train"); t.add_argument("--way", choices=WAYS, required=True); t.add_argument("--seed", type=int, default=0); t.add_argument("--data", choices=GROUPS, default="rooms"); t.add_argument("--heart", type=int, help="learn this many images by heart: trained and scored on the same ones"); t.add_argument("--steps", type=int, default=4000)
-    t.add_argument("--batch", type=int, default=8, help="images at once"); t.add_argument("--times", type=int, default=4, help="batches added up for one step: MoGe asks for at least 32 images a step"); t.add_argument("--lr", type=float, default=1e-5, help="the most MoGe allows its heads when fine-tuned; its encoder learns at a tenth"); t.add_argument("--new-lr", type=float, default=5e-4, help="the object head, which starts from nothing"); t.add_argument("--start", choices=("moge", "dino"), default="moge", help="MoGe's weights, or its network with only DINOv2's encoder learnt"); t.add_argument("--frozen", action="store_true", help="MoGe stays as it is, only the object head learns"); t.add_argument("--aside", type=float, default=0.1, help="how much the object or shape losses count beside depth's"); t.add_argument("--depth-held", action="store_true", help="the grouping loss teaches the object head only, never the depth directly"); t.add_argument("--every", type=int, default=500); t.add_argument("--out", type=Path, required=True)
-    c = sub.add_parser("compare"); c.add_argument("scores", nargs=2, type=Path); c.add_argument("--redrawn", action="store_true", help="the second one's redrawn depth")
+    t.add_argument("--batch", type=int, default=8, help="images at once"); t.add_argument("--times", type=int, default=4, help="batches added up for one step: MoGe asks for at least 32 images a step"); t.add_argument("--lr", type=float, default=1e-5, help="the most MoGe allows its heads when fine-tuned; its encoder learns at a tenth"); t.add_argument("--new-lr", type=float, default=5e-4, help="the object head, which starts from nothing"); t.add_argument("--start", choices=("moge", "dino"), default="moge", help="MoGe's weights, or its network with only DINOv2's encoder learnt"); t.add_argument("--frozen", action="store_true", help="MoGe stays as it is, only the object head learns"); t.add_argument("--aside", type=float, default=0.1, help="how much the object losses count beside depth's"); t.add_argument("--every", type=int, default=500); t.add_argument("--out", type=Path, required=True)
+    m = sub.add_parser("score"); m.add_argument("--weights", type=Path, help="without them, MoGe untouched"); m.add_argument("--way", choices=WAYS, default="depth"); m.add_argument("--batch", type=int, default=4); m.add_argument("--out", type=Path, required=True)
+    for one in (t, m):
+        one.add_argument("--tokens", type=int, default=TOKENS, help="patches the picture is cut into; MoGe learnt with 1200 to 3600")
+    c = sub.add_parser("compare"); c.add_argument("scores", nargs=2, type=Path)
     args = p.parse_args()
-    {"train": train, "compare": compared}[args.command](args)
+    {"train": train, "score": scored, "compare": compared}[args.command](args)
 
 
 if __name__ == "__main__":
