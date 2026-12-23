@@ -125,13 +125,15 @@ class Pi4Extended(nn.Module):
         self.layers.output = nn.Conv2d(32, 2 * BEHIND, 1)
         nn.init.zeros_(self.layers.output.weight); nn.init.zeros_(self.layers.output.bias)
 
-    def geometry(self, start, positions):
+    def geometry(self, start, positions, learning=STEPS):
+        run = checkpoint if learning == STEPS else lambda block, *given, use_reentrant: block(*given)
         T, N, C = start.shape
         features = start.float()
         with torch.autocast("cuda", dtype=torch.bfloat16):
             for step in range(STEPS):
-                features = checkpoint(self.frame_block, features.reshape(T, N, C), positions, None, self.frame_gates[step], use_reentrant=False)
-                features = checkpoint(self.global_block, features.reshape(1, T * N, C), None, None, self.global_gates[step], use_reentrant=False)
+                with torch.set_grad_enabled(torch.is_grad_enabled() and step >= STEPS - learning):
+                    features = run(self.frame_block, features.reshape(T, N, C), positions, None, self.frame_gates[step], use_reentrant=False)
+                    features = run(self.global_block, features.reshape(1, T * N, C), None, None, self.global_gates[step], use_reentrant=False)
             return self.readout(features.reshape(T, N, C), positions).float()
 
     def forward(self, start, ts, seen):

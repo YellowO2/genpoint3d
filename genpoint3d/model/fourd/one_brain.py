@@ -13,7 +13,7 @@ from safetensors.torch import load_file
 from scipy.optimize import linear_sum_assignment
 from torch.utils.checkpoint import checkpoint
 from genpoint3d.model.fourd.data import MOVI, copied_from
-from genpoint3d.model.fourd.pi4_layers import BLOCKS, GRID, SIZE, Pi4Extended, depth_and_camera_errors, part
+from genpoint3d.model.fourd.pi4_layers import BLOCKS, GRID, SIZE, STEPS, Pi4Extended, depth_and_camera_errors, part
 
 METRIC = importlib.import_module("pi4_parts.heads.metric")
 TAG = 8
@@ -30,9 +30,10 @@ TERMS = ("depth", "edges", "turn", "move", "rays", "size", "tags", "map")
 
 
 class OneBrain(Pi4Extended):
-    def __init__(self):
+    def __init__(self, learning=STEPS):
         super().__init__()
         del self.layers
+        self.learning = learning
         weights = load_file(hf_hub_download("yyfz233/Pi4", "model.safetensors"))
         self.scale = METRIC.MetricHead()
         self.scale.load_state_dict(part(weights, "metric_head."))
@@ -47,7 +48,7 @@ class OneBrain(Pi4Extended):
 
     def forward(self, start, ts):
         positions = BLOCKS.patch_positions(len(start), GRID, GRID, start.device)
-        notes = self.geometry(start, positions)
+        notes = self.geometry(start, positions, self.learning)
         rays, depths, tags = zip(*[checkpoint(self.maps, notes[t, 5:], use_reentrant=False) for t in ts])
         return torch.stack(rays), torch.stack(depths), torch.stack(tags), self.camera(notes, positions), self.scale(notes[:, 5:], positions[:, 5:], 1)[0]
 
@@ -179,7 +180,7 @@ def train(args):
         reached = np.load(args.overfit)[:, -1].mean()
         assert reached >= PASS, f"the overfit reached {reached:.3f}, not {PASS}: no real training yet"
     torch.manual_seed(args.seed); rng = np.random.default_rng(args.seed)
-    model = OneBrain().cuda()
+    model = OneBrain(args.rounds).cuda()
     if args.init:
         model.load_state_dict(torch.load(args.init, map_location="cuda"))
     model.requires_grad_(not args.tags_only); model.tags.requires_grad_(True)
@@ -196,13 +197,17 @@ def train(args):
     same = np.linspace(0, 23, args.given).round().astype(int), np.linspace(0, args.given - 1, args.frames).round().astype(int)
     scored = same if args.clips else ()
     order = [n for _ in range(args.steps * args.batch // len(clips) + 1) for n in rng.permutation(clips)]
-    print(shown("step 0 val", measured(model, val, *scored)), flush=True)
+    done = 0
+    if args.resume:
+        saved = torch.load(args.resume, map_location="cpu"); done = saved["step"]
+        model.load_state_dict(saved["model"]); optimiser.load_state_dict(saved["optimiser"]); schedule.load_state_dict(saved["schedule"])
+    print(shown(f"step {done} val", measured(model, val, *scored)), flush=True)
     picks = [same if args.clips else (np.sort(rng.choice(24, args.given, replace=False)), np.sort(rng.choice(args.given, args.frames, replace=False))) for _ in order]
     recent, began = [], time.time()
     with ThreadPoolExecutor(4) as pool:
-        for step in range(1, args.steps + 1):
+        for step in range(done + 1, args.steps + 1):
             now = range((step - 1) * args.batch, step * args.batch)
-            if step == 1:
+            if step == done + 1:
                 coming = [pool.submit(clip, order[i], picks[i][0], picks[i][0][picks[i][1]]) for i in now]
             loaded, coming = coming, [pool.submit(clip, order[j], picks[j][0], picks[j][0][picks[j][1]]) for j in (i + args.batch for i in now) if j < len(order)]
             for i, one in zip(now, loaded):
@@ -211,7 +216,7 @@ def train(args):
             nn.utils.clip_grad_norm_(kept, 1.0) if kept else None; nn.utils.clip_grad_norm_(new, 1.0)
             optimiser.step(); schedule.step(); optimiser.zero_grad()
             if step % args.show == 0:
-                print(f"step {step}: " + ", ".join(f"{n} {v:.4f}" for n, v in zip(TERMS, torch.stack(recent).mean(0).tolist())) + f" ({(time.time() - began) / step:.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
+                print(f"step {step}: " + ", ".join(f"{n} {v:.4f}" for n, v in zip(TERMS, torch.stack(recent).mean(0).tolist())) + f" ({(time.time() - began) / (step - done):.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
                 recent = []
             if step % args.every == 0:
                 scores = measured(model, val, *scored)
@@ -219,6 +224,7 @@ def train(args):
                 if not args.clips:
                     print(shown(f"step {step} train", measured(model, clips[::len(clips) // 5][:5])), flush=True)
                 torch.save(model.state_dict(), args.out / "saving.pt"); (args.out / "saving.pt").replace(args.out / "one_brain.pt")
+                torch.save({"model": model.state_dict(), "optimiser": optimiser.state_dict(), "schedule": schedule.state_dict(), "step": step}, args.out / "saving.pt"); (args.out / "saving.pt").replace(args.out / "resume.pt")
 
 
 def main():
@@ -226,7 +232,7 @@ def main():
     p.add_argument("--clips", nargs="+", help="overfit these"); p.add_argument("--overfit", type=Path, help="the scores of the overfit that passed, needed for the real training"); p.add_argument("--val", nargs="+"); p.add_argument("--tags-only", action="store_true", help="only the segmentation reader learns"); p.add_argument("--count", type=int)
     p.add_argument("--steps", type=int, required=True); p.add_argument("--batch", type=int, default=8, help="clips a step; an overfit takes all of its clips"); p.add_argument("--given", type=int, default=12, help="frames of the clip the brain sees in a step"); p.add_argument("--frames", type=int, default=6, help="of those, the frames whose maps are corrected")
     p.add_argument("--lr", type=float, default=1.5e-5); p.add_argument("--new-lr", type=float, default=2e-4); p.add_argument("--decay", action="store_true")
-    p.add_argument("--show", type=int, default=25); p.add_argument("--every", type=int, default=250); p.add_argument("--seed", type=int, default=0); p.add_argument("--init", type=Path); p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--show", type=int, default=25); p.add_argument("--every", type=int, default=250); p.add_argument("--seed", type=int, default=0); p.add_argument("--init", type=Path); p.add_argument("--resume", type=Path, help="continue this run from its resume.pt"); p.add_argument("--rounds", type=int, default=STEPS, help="the last rounds of the geometry decoder that learn"); p.add_argument("--out", type=Path, required=True)
     train(p.parse_args())
 
 
