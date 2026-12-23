@@ -1,0 +1,193 @@
+# box: Pi4 as one brain (its geometry decoder and its depth, camera and scale readers learning together with a segmentation reader that gives every pixel its object's name tag)
+import argparse
+import importlib
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from huggingface_hub import hf_hub_download
+from safetensors.torch import load_file
+from scipy.optimize import linear_sum_assignment
+from torch.utils.checkpoint import checkpoint
+from genpoint3d.model.fourd.data import MOVI
+from genpoint3d.model.fourd.pi4_layers import BLOCKS, GRID, SIZE, Pi4Extended, depth_and_camera_errors, part
+
+METRIC = importlib.import_module("pi4_parts.heads.metric")
+TAG = 8
+LEAST = 50
+PULL, PUSH, PULL_ACROSS, PUSH_ACROSS = 0.1, 1.0, 0.1, 1.0
+NEAREST = 5
+ALIKE = 0.8
+COARSE = 4
+VAL = [f"f{i:06d}" for i in range(980, 1000)]
+TERMS = ("depth", "turn", "move", "size", "tags")
+
+
+class OneBrain(Pi4Extended):
+    def __init__(self):
+        super().__init__()
+        del self.layers
+        weights = load_file(hf_hub_download("yyfz233/Pi4", "model.safetensors"))
+        self.scale = METRIC.MetricHead()
+        self.scale.load_state_dict(part(weights, "metric_head."))
+        self.tags = BLOCKS.ConvPyramid((512, 256, 128, 64, 32), 3)
+        self.tags.load_state_dict(part(weights, "point_head.points."))
+        self.tags.output = nn.Conv2d(32, TAG, 1)
+
+    def maps(self, notes):
+        pyramid = BLOCKS.feature_pyramid(notes[None], SIZE, SIZE, 5)
+        return self.depth(pyramid)[0][0, 2], F.normalize(self.tags(pyramid)[0][0], dim=0)
+
+    def forward(self, start, ts):
+        positions = BLOCKS.patch_positions(len(start), GRID, GRID, start.device)
+        notes = self.geometry(start, positions)
+        depths, tags = zip(*[checkpoint(self.maps, notes[t, 5:], use_reentrant=False) for t in ts])
+        return torch.stack(depths), torch.stack(tags), self.camera(notes, positions), self.scale(notes[:, 5:], positions[:, 5:], 1)[0]
+
+
+def clip(name, ts):
+    read = lambda kind: np.load(MOVI / f"{name}.{kind}384.npy", mmap_mode="r")
+    return {"start": read("pi4enc")[:], "depth": read("depth")[ts].astype(np.float32), "labels": read("labels")[ts].astype(np.int64),
+            "world_to_camera": np.load(MOVI / f"{name}.camera.npz")["extrinsics"].astype(np.float32)}
+
+
+def on_gpu(b):
+    return {k: torch.from_numpy(np.ascontiguousarray(v)).cuda() for k, v in b.items()}
+
+
+def middles(tags, labels):
+    bodies, places, counts = labels.flatten().unique(return_inverse=True, return_counts=True)
+    summed = torch.zeros(len(bodies), TAG, device=tags.device).index_add(0, places, tags.flatten(1).T)
+    means = F.normalize(summed, dim=1)
+    spread = (tags.flatten(1).T - means[places]).square().sum(1).add(1e-8).sqrt()
+    pulled = torch.zeros(len(bodies), device=tags.device).index_add(0, places, (spread - PULL).relu()) / counts
+    enough = counts >= LEAST
+    return means[enough], bodies[enough], pulled[enough].mean()
+
+
+def tag_loss(tags, labels):
+    means, bodies, pulled = zip(*[middles(*one) for one in zip(tags, labels)])
+    pushed = []
+    for mine in means:
+        if len(mine) > 1:
+            apart = torch.cdist(mine, mine) + 9 * torch.eye(len(mine), device=mine.device)
+            pushed.append((PUSH - apart.topk(min(NEAREST, len(mine) - 1), largest=False).values).relu().mean())
+    frames = torch.cat([torch.full_like(b, t) for t, b in enumerate(bodies)])
+    means, bodies = torch.cat(means), torch.cat(bodies)
+    apart, across, same = torch.cdist(means, means), frames[:, None] != frames, bodies[:, None] == bodies
+    return torch.stack(pulled).mean() + torch.stack(pushed).mean() + (apart[across & same] - PULL_ACROSS).relu().mean() + (PUSH_ACROSS - apart[across & ~same]).relu().mean()
+
+
+def losses(model, b, ts, way):
+    log_depth, tags, poses, scale = model(b["start"], ts)
+    depth, turn, move = depth_and_camera_errors(log_depth, poses, b)
+    valid = b["depth"] > 0
+    size = (scale.log() + (log_depth[valid] - b["depth"][valid].log()).median().detach()).abs()
+    return torch.stack([depth, turn, move, 0.1 * size] + ([tag_loss(tags, b["labels"])] if way == "both" else []))
+
+
+def gathered(tags):
+    left, names = torch.ones(len(tags), dtype=torch.bool, device=tags.device), torch.full((len(tags),), -1, device=tags.device)
+    found = []
+    while left.sum() >= LEAST:
+        seeds = left.nonzero()[:, 0][torch.randperm(int(left.sum()), device=tags.device)[:256]]
+        near = (tags[seeds] @ tags[left].T > ALIKE).sum(1)
+        middle = tags[seeds[near.argmax()]]
+        for _ in range(3):
+            middle = F.normalize(tags[left & (tags @ middle > ALIKE)].mean(0), dim=0)
+        mine = left & (tags @ middle > ALIKE)
+        if mine.sum() < LEAST:
+            break
+        found.append(middle); left &= ~mine
+    return (tags @ torch.stack(found).T).argmax(1) if found else names
+
+
+def overlap(names, labels):
+    bodies = labels.unique(); bodies = bodies[bodies > 0]
+    made, true = names[None] == names.unique()[:, None], labels[None] == bodies[:, None]
+    iou = (made.float() @ true.float().T / (made[:, None] | true[None]).sum(-1)).cpu().numpy()
+    a, t = linear_sum_assignment(-iou)
+    found = np.zeros(len(bodies)); found[t] = iou[a, t]
+    return found
+
+
+def borders(depth):
+    far, near = [F.max_pool2d(side * depth[:, None], 3, 1, 1)[:, 0] * side for side in (1, -1)]
+    return far - near > 0.1 * near
+
+
+@torch.no_grad()
+def measured(model, names):
+    model.eval(); scores = []
+    for name in names:
+        b = on_gpu(clip(name, np.arange(24)))
+        log_depth, tags, poses, scale = model(b["start"], np.arange(24))
+        depth, turn, move = depth_and_camera_errors(log_depth, poses, b)
+        off = log_depth - b["depth"].log(); off = (off - off[b["depth"] > 0].median()).abs()
+        things = (b["labels"] > 0) & (b["depth"] > 0)
+        small = lambda x: x[..., COARSE // 2::COARSE, COARSE // 2::COARSE]
+        labels = small(b["labels"])
+        iou = overlap(gathered(small(tags).transpose(0, 1).flatten(1).T), labels.flatten())
+        scores.append([depth.item(), off[things].mean().item(), off[borders(b["depth"])].mean().item(), np.degrees(turn.item()), move.item(), abs((scale.log() + (log_depth - b["depth"].log())[b["depth"] > 0].median()).item()), iou.mean()])
+    model.train()
+    return np.array(scores)
+
+
+NAMES = ("depth", "on objects", "at object borders", "camera turn deg", "camera move", "size", "objects over the clip, IoU")
+
+
+def shown(tag, scores):
+    return f"{tag}: " + ", ".join(f"{n} {v:.4f}" for n, v in zip(NAMES, scores.mean(0)))
+
+
+def train(args):
+    torch.manual_seed(args.seed); rng = np.random.default_rng(args.seed)
+    model = OneBrain().cuda()
+    if args.init:
+        model.load_state_dict(torch.load(args.init, map_location="cuda"))
+    kept = [p for n, p in model.named_parameters() if not n.startswith("tags.")]
+    optimiser = torch.optim.AdamW([{"params": kept, "lr": args.lr}, {"params": model.tags.parameters(), "lr": args.new_lr}], weight_decay=0.05)
+    warmup = max(1, args.steps // 20)
+    schedule = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda s: min(1, (s + 1) / warmup) * (0.5 * (1 + np.cos(np.pi * s / args.steps)) if args.decay else 1))
+    clips = args.clips or [n for n in sorted(p.name.split(".")[0] for p in MOVI.glob("*.pi4enc384.npy")) if n not in VAL][:args.count]
+    val = args.val or VAL
+    args.out.mkdir(parents=True, exist_ok=True)
+    print(len(clips), "train clips,", len(val), "val clips", flush=True)
+    print(shown("step 0 val", measured(model, val)), flush=True)
+    order = [n for _ in range(args.steps * args.batch // len(clips) + 1) for n in rng.permutation(clips)]
+    picks = [np.sort(rng.choice(24, args.frames, replace=False)) for _ in order]
+    recent, began = [], time.time()
+    with ThreadPoolExecutor(4) as pool:
+        for step in range(1, args.steps + 1):
+            now = range((step - 1) * args.batch, step * args.batch)
+            if step == 1:
+                coming = [pool.submit(clip, order[i], picks[i]) for i in now]
+            loaded, coming = coming, [pool.submit(clip, order[i + args.batch], picks[i + args.batch]) for i in now if i + args.batch < len(order)]
+            for i, one in zip(now, loaded):
+                terms = losses(model, on_gpu(one.result()), picks[i], args.way)
+                (terms.sum() / args.batch).backward(); recent.append(terms.detach())
+            nn.utils.clip_grad_norm_(kept, 1.0); nn.utils.clip_grad_norm_(model.tags.parameters(), 1.0)
+            optimiser.step(); schedule.step(); optimiser.zero_grad()
+            if step % args.show == 0:
+                print(f"step {step}: " + ", ".join(f"{n} {v:.4f}" for n, v in zip(TERMS, torch.stack(recent).mean(0).tolist())) + f" ({(time.time() - began) / step:.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
+                recent = []
+            if step % args.every == 0:
+                scores = measured(model, val)
+                np.save(args.out / f"step{step}.npy", scores); print(shown(f"step {step} val", scores), flush=True)
+                torch.save(model.state_dict(), args.out / "saving.pt"); (args.out / "saving.pt").replace(args.out / "one_brain.pt")
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--way", choices=("both", "depth"), required=True); p.add_argument("--clips", nargs="+"); p.add_argument("--val", nargs="+"); p.add_argument("--count", type=int)
+    p.add_argument("--steps", type=int, required=True); p.add_argument("--batch", type=int, default=1); p.add_argument("--frames", type=int, default=6)
+    p.add_argument("--lr", type=float, default=1.5e-5); p.add_argument("--new-lr", type=float, default=2e-4); p.add_argument("--decay", action="store_true")
+    p.add_argument("--show", type=int, default=25); p.add_argument("--every", type=int, default=250); p.add_argument("--seed", type=int, default=0); p.add_argument("--init", type=Path); p.add_argument("--out", type=Path, required=True)
+    train(p.parse_args())
+
+
+if __name__ == "__main__":
+    main()
