@@ -31,6 +31,7 @@ ALIKE_NEIGHBOURS = 0.9
 PASS = 0.98
 SHARP = 0.1
 VAL = [f"f{i:06d}" for i in range(980, 1000)]
+FIRST_STREETS = ["scene_000809", "scene_002052", "scene_001789", "scene_003155", "scene_002133"]
 STREET_VAL = ["scene_004066", "scene_004534", "scene_001911", "scene_002835", "scene_001893"]
 TERMS = ("depth", "edges", "turn", "move", "rays", "size", "tags", "map", "kind")
 
@@ -245,7 +246,7 @@ def shown(tag, scores):
 
 
 def train(args):
-    if not args.clips:
+    if not args.clips and not args.streets:
         reached = np.load(args.overfit)[:, -1].mean()
         assert reached >= PASS, f"the overfit reached {reached:.3f}, not {PASS}: no real training yet"
     torch.manual_seed(args.seed); rng = np.random.default_rng(args.seed)
@@ -258,20 +259,22 @@ def train(args):
     optimiser = torch.optim.AdamW([{"params": [p for p in some if (p.ndim > 1) == wide], "lr": lr, "weight_decay": 0.05 if wide and not args.clips else 0} for some, lr in ((new, args.new_lr), (kept, args.lr)) for wide in (True, False) if some])
     warmup = max(1, args.steps // 20)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda s: min(1, (s + 1) / warmup) * (0.5 * (1 + np.cos(np.pi * s / args.steps)) if args.decay else 1))
-    clips = args.clips or [n for n in sorted(p.name.split(".")[0] for p in MOVI.glob("*.pi4enc384.npy")) if n not in VAL][:args.count]
-    val = args.val or args.clips or VAL
+    streets = FIRST_STREETS + [n for n in sorted(p.name.split(".")[0] for p in STREET.glob("*.clip.npz")) if n not in FIRST_STREETS + STREET_VAL]
+    assert len(streets) >= args.streets, f"only {len(streets)} streets to learn from"
+    clips = args.clips or streets[:args.streets] or [n for n in sorted(p.name.split(".")[0] for p in MOVI.glob("*.pi4enc384.npy")) if n not in VAL][:args.count]
+    val = args.val or args.clips or (STREET_VAL if args.streets else VAL)
     args.batch = len(clips) if args.clips else args.batch
     args.out.mkdir(parents=True, exist_ok=True)
     print(len(clips), "train clips,", len(val), "val clips", flush=True)
     same = np.linspace(0, args.length - 1, args.given).round().astype(int), np.linspace(0, args.given - 1, args.frames).round().astype(int)
-    scored = same if args.clips else ()
+    scored = same if args.clips or args.streets else ()
     order = [n for _ in range(args.steps * args.batch // len(clips) + 1) for n in rng.permutation(clips)]
     done = 0
     if args.resume:
         saved = torch.load(args.resume, map_location="cpu"); done = saved["step"]
         model.load_state_dict(saved["model"]); optimiser.load_state_dict(saved["optimiser"]); schedule.load_state_dict(saved["schedule"])
     print(shown(f"step {done} val", measured(model, val, *scored)), flush=True)
-    picks = [same if args.clips else (np.sort(rng.choice(24, args.given, replace=False)), np.sort(rng.choice(args.given, args.frames, replace=False))) for _ in order]
+    picks = [same if args.clips else (np.sort(rng.choice(args.length, args.given, replace=False)), np.sort(rng.choice(args.given, args.frames, replace=False))) for _ in order]
     recent, began = [], time.time()
     with ThreadPoolExecutor(4) as pool:
         for step in range(done + 1, args.steps + 1):
@@ -291,14 +294,14 @@ def train(args):
                 scores = measured(model, val, *scored)
                 np.save(args.out / f"step{step}.npy", scores); print(shown(f"step {step} val", scores), flush=True)
                 if not args.clips:
-                    print(shown(f"step {step} train", measured(model, clips[::len(clips) // 5][:5])), flush=True)
+                    print(shown(f"step {step} train", measured(model, clips[::len(clips) // 5][:5], *scored)), flush=True)
                 torch.save(model.state_dict(), args.out / "saving.pt"); (args.out / "saving.pt").replace(args.out / "one_brain.pt")
                 torch.save({"model": model.state_dict(), "optimiser": optimiser.state_dict(), "schedule": schedule.state_dict(), "step": step}, args.out / "saving.pt"); (args.out / "saving.pt").replace(args.out / "resume.pt")
 
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--clips", nargs="+", help="overfit these"); p.add_argument("--overfit", type=Path, help="the scores of the overfit that passed, needed for the real training"); p.add_argument("--val", nargs="+"); p.add_argument("--map-only", action="store_true", help="only the map reader and the kind reader learn"); p.add_argument("--count", type=int)
+    p.add_argument("--clips", nargs="+", help="overfit these"); p.add_argument("--overfit", type=Path, help="the scores of the overfit that passed, needed for the real training"); p.add_argument("--val", nargs="+"); p.add_argument("--streets", type=int, default=0, help="learn from this many street clips, scored on STREET_VAL"); p.add_argument("--map-only", action="store_true", help="only the map reader and the kind reader learn"); p.add_argument("--count", type=int)
     p.add_argument("--steps", type=int, required=True); p.add_argument("--batch", type=int, default=8, help="clips a step; an overfit takes all of its clips"); p.add_argument("--length", type=int, default=24, help="frames in an overfit clip"); p.add_argument("--given", type=int, default=12, help="frames of the clip the brain sees in a step"); p.add_argument("--frames", type=int, default=6, help="of those, the frames whose maps are corrected")
     p.add_argument("--lr", type=float, default=1.5e-5); p.add_argument("--new-lr", type=float, default=2e-4); p.add_argument("--decay", action="store_true")
     p.add_argument("--show", type=int, default=25); p.add_argument("--every", type=int, default=250); p.add_argument("--seed", type=int, default=0); p.add_argument("--init", type=Path); p.add_argument("--resume", type=Path, help="continue this run from its resume.pt"); p.add_argument("--keep", action="store_true", help="the depth and map readers run once a step, not twice, for more memory"); p.add_argument("--rounds", type=int, default=STEPS, help="the last rounds of the geometry decoder that learn"); p.add_argument("--out", type=Path, required=True)
