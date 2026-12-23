@@ -852,6 +852,21 @@ Numbers in aux_depth/summary.md.
 | Depth Anything v1 | 2024-01 | section 3.3: class names beside depth gave nothing | no number given | the source of the known negative, on names, not shapes | 2401.10891, depth_anything_v1/ |
 | Instance convolution | 2021-12 | no mixing across superpixel edges: sharper edges, whole depth slightly worse | arXiv; old | edges only | 2112.01521, inst_conv/ |
 
+### Features that hold both the kind and which object (23 Dec 2026)
+
+All of them side by side in mindi/summary.md. None scores thin things.
+
+| name | date | what it is | trust | verdict | link |
+| --- | --- | --- | --- | --- | --- |
+| MINDI | 2026-12 | DINO tuned so half a patch's numbers say the kind, half which object: telling same-kind objects apart 38.5 to 87.2 ARI | preprint; TeX read; no code found | the idea exactly; no depth test | 2612.06304, mindi/ |
+| EPS3D | 2026-06 | a kind head and an object head on a frozen VGGT-like trunk, each helping the other | ICML 2026; TeX read; code out | no depth test | 2606.08980, eps3d/ |
+| FF3R | 2026-04 | VGGT with LSeg tokens mixed in, kind only | TeX read in parts | view quality up, no depth ablation | 2604.09862 |
+| UNITE | 2025-12 | kind and object heads on VGGT: AbsRel 0.256 to 0.251 with the kind loss | arXiv; TeX read | small gain, object loss not tested | 2512.14364, unite/ |
+| IGGT | 2025 | object numbers trained beside depth: better than VGGT on ScanNet++, slightly worse on ScanNet | ICLR 2026; TeX read in parts; code out | no controlled test | iggt/ |
+| MGNiceNet | 2024-11 | panoptic and self-supervised depth: RMSE 7.9 to 7.1, but 7.8 when masks do not mark moving things | TeX read in parts | the gain is the motion masking | 2411.11466 |
+| He 2023 | 2023-07 | depth per object 0.087 to 0.068, object pull on depth features 0.065 to 0.064 | ICCV 2023; TeX read | the clearest gain, from depth per object | 2307.14786, he_dps/ |
+| X-Distill | 2021-10 | depth must be readable as 4 groups, poles among them: 0.110 to 0.106 | BMVC 2021; TeX read | kind only, small gain | 2110.12516, xdistill/ |
+
 ### Pixels voting for their object, and small ones (23 Dec 2026)
 
 | Name | Date | What it is | Trust | Verdict | Link |
@@ -869,7 +884,7 @@ Numbers in p3depth/summary.md and moge1/summary.md.
 
 | name | date | what it is | trust | verdict | link |
 | --- | --- | --- | --- | --- | --- |
-| RoSAMDepth | 2026-10 | self-supervised driving depth, SAM masks in training; forcing depth consistent inside a mask made it worse | arXiv; TeX read in parts | not centre plus offset | 2610.38587 |
+| RoSAMDepth | 2026-10 | self-supervised driving depth, SAM masks in training; forcing depth consistent inside a mask made it worse, pulling the features together helped a little | arXiv; TeX read in parts | not centre plus offset | 2610.38587, rosamdepth/ |
 | InstanceDepth | 2025 | corrects depth per object with masks and shape priors: REL 0.0506 to 0.045 on its own set | ICCV 2025; tables read | objects help, masks needed to learn | github ViktorLiang/GID |
 | MoGe-1 | 2024-10 | spheres aligned on their own: local point Rel 7.47 to 7.16 | CVPR 2025; TeX read | the spheres do position, a gradient loss does surface | 2410.19115, moge1/ |
 | DID-M3D | 2022-07 | surface depth plus offset to the car's centre, averaged: AP3D 11.24 to 16.12 | ECCV 2022; TeX read | the nearest to votes for a middle; scores the centre only | 2207.08531, p3depth/ |

@@ -1235,3 +1235,11 @@ How: references/ first (SurGe, MoGe-3, MDA, Depth Pro 2), web searches, TeX of V
 Found: SurGe blames the convolutional decoder and the averaged loss; MoGe-3's 3D refiner has the largest gain on a thin mask. RealDriveSim is the one ready street set with an id per pole. CARLA's code writes class plus 16 bits of an actor id into its instance image, so a pole placed as its own actor would have its own id. Answers in surge/summary.md and the README data table.
 Not found: anyone showing that missing object knowledge is the cause; a per-object loss or an object prior scored on thin things; a test of street poles on Pi4, or of DA3 beyond MoGe-3's thin mask.
 Not checked: SYNTHIA, ParallelDomain-4D; SHIFT's poses and data licence; masks in SEED4D's dynamic part; whether CARLA's towns place each pole as its own actor.
+
+## 23 Dec 2026: features that hold both the kind and which object, and whether that helps depth
+
+Question: how do EPS3D, UNITE, X-Distill and the newest 2026 work give a pixel both the kind of thing and which one, and does it make depth better, on thin things too?
+How: TeX of those three, IGGT, FF3R, RoSAMDepth, He 2023, MGNiceNet, MINDI; web searches for 2026 ones.
+Found: the split is common, and MINDI (December 2026) is the idea exactly, on DINO. Depth gains with and without are small (0.3 to 4% of AbsRel); depth per object gives more (He 2023, 22%). Answer in mindi/summary.md.
+Not found: a score on poles or thin things with and without; a multi-view network tested on depth with and without the which-object loss alone; MINDI-like features used for depth.
+Not checked: 2511.14238, 2510.09320, UniScene 2612.10796, UniT 2605.21131, MonoDVPS beyond search results; the code of EPS3D and IGGT.
