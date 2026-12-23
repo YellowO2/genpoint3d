@@ -56,22 +56,21 @@ class OneImage(MoGeModel):
         if "objects" in self.taught:
             said = F.interpolate(self.objects_head(self.notes)[-1].float(), (SIZE, SIZE), mode="bilinear")
             made |= dict(on_object=said[:, 0], where=said[:, 1:4].permute(0, 2, 3, 1), own_size=said[:, 4], trust=said[:, 5] if "trust" in self.taught else torch.full_like(said[:, 5], 20))
-            redrawn, owner = zip(*[checkpoint(gathered, *one, use_reentrant=False) for one in zip(*[made[k] for k in ("log_depth", "on_object", "where", "own_size", "trust")], rays)])
+            redrawn, owner = zip(*[checkpoint(gathered, *one, *object_seeds(*said_middles(one[0], one[2], one[3], one[5]), one[1]), use_reentrant=False) for one in zip(*[made[k] for k in ("log_depth", "on_object", "where", "own_size", "trust")], rays)])
             made |= dict(redrawn=torch.stack(redrawn), owner=torch.stack(owner))
         return made
 
 
-def apart(middles, sizes, seeds, seed_sizes):
-    off = (middles[:, None] - seeds) * middles.new_tensor([1, 1, ALONG]) / seed_sizes[:, None]
-    return torch.cat([off, ALONG * (sizes[:, None] / seed_sizes).log()[..., None]], -1).norm(dim=-1)
+def apart_squared(middles, sizes, seeds, seed_sizes):
+    flat = middles.new_tensor([1, 1, ALONG])
+    return (torch.cdist(middles * flat, seeds * flat) / seed_sizes).square() + (ALONG * (sizes[:, None] / seed_sizes).log()).square()
 
 
 @torch.no_grad()
 def object_seeds(middles, sizes, on):
     middles, sizes, on = [one[COARSE // 2::COARSE, COARSE // 2::COARSE].flatten(0, 1) for one in (middles, sizes, on)]
     middles, sizes = middles[on > 0], sizes[on > 0]
-    flat = middles * middles.new_tensor([1, 1, ALONG])
-    near = torch.hypot(torch.cdist(flat, flat) / sizes, ALONG * (sizes[:, None] / sizes).log()) < 2 * NEAR
+    near = apart_squared(middles, sizes, middles, sizes) < (2 * NEAR) ** 2
     seeds, left, count = [], torch.ones(len(middles), dtype=torch.bool, device=on.device), near.sum(1)
     while left.any() and len(seeds) < MOST_OBJECTS:
         seeds.append((count * left).argmax())
@@ -89,12 +88,11 @@ def said_middles(log_depth, where, own_size, rays):
     return F.pad(rays, (0, 1), value=1.0) * depth[..., None] - sizes[..., None] * where, sizes
 
 
-def gathered(log_depth, on, where, own_size, trust, rays):
+def gathered(log_depth, on, where, own_size, trust, rays, seeds, seed_sizes):
     middles, sizes = said_middles(log_depth, where, own_size, rays)
-    seeds, seed_sizes = object_seeds(middles, sizes, on)
     if not len(seeds):
         return log_depth, torch.full(on.shape, -1, device=on.device)
-    votes = on.sigmoid().flatten()[:, None] * torch.exp(-0.5 * (apart(middles.flatten(0, 1), sizes.flatten(), seeds, seed_sizes) / NEAR).square())
+    votes = on.sigmoid().flatten()[:, None] * torch.exp(-0.5 * apart_squared(middles.flatten(0, 1), sizes.flatten(), seeds, seed_sizes) / NEAR ** 2)
     votes = votes * votes / votes.sum(1, keepdim=True).clamp_min(1e-6)
     share, total = votes.sum(1), votes.sum(0).clamp_min(1e-6)
     distance, size = votes.T @ middles[..., 2].flatten() / total, votes.T @ sizes.flatten() / total
@@ -182,7 +180,7 @@ def grouping(log_depth, on, where, own_size, rays, labels, valid):
         return log_depth.sum() * 0
     mine = (labels == bodies[:, None]).float()
     share = mine / mine.sum(1, keepdim=True)
-    joined = on * torch.exp(-0.5 * (apart(middles, sizes, share @ middles, share @ sizes) / NEAR).square()).T
+    joined = on * torch.exp(-0.5 * apart_squared(middles, sizes, share @ middles, share @ sizes) / NEAR ** 2).T
     return lovasz(joined, mine).mean()
 
 
@@ -222,7 +220,7 @@ def losses(made, truth, taught, rule):
         parts |= {"on object": ASIDE * average(F.binary_cross_entropy_with_logits(made["on_object"], body.float(), reduction="none"), valid),
                   "where": ASIDE * average((made["where"] - truth["where"]).norm(dim=-1), on),
                   "own size": ASIDE * average((made["own_size"] - truth["own_size"]).abs(), on),
-                  "grouping": ASIDE * torch.stack([checkpoint(grouping, *one, use_reentrant=False) for one in zip(*[made[k] for k in ("log_depth", "on_object", "where", "own_size")], truth["rays"], truth["labels"], valid)]).mean()}
+                  "grouping": ASIDE * torch.stack([grouping(*one) for one in zip(*[made[k] for k in ("log_depth", "on_object", "where", "own_size")], truth["rays"], truth["labels"], valid)]).mean()}
     return parts
 
 
