@@ -381,6 +381,7 @@ def main():
         said = []
         for b, _ in clips:
             terms = losses(*model(b), b)
+            assert terms.isfinite().all(), dict(zip(TERMS, terms.tolist()))
             (terms.sum() / len(clips)).backward(); said.append(terms.detach())
         nn.utils.clip_grad_norm_(old, 1.0); nn.utils.clip_grad_norm_(new, 1.0)
         optimiser.step(); warming.step(); optimiser.zero_grad()
