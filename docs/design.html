@@ -42,7 +42,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <main>
 <h1>The design</h1>
 <figure id="proposed">
-<svg viewBox="0 0 2300 6474" role="img" aria-label="Six designs: the old pipeline, version 5, version 7, version 8 as is tested now on the laptop, what it becomes on NSCC, Pi4 as one brain, depth and segmentation first">
+<svg viewBox="0 0 2300 7669" role="img" aria-label="Six designs: the old pipeline, version 5, version 7, version 8 as is tested now on the laptop, what it becomes on NSCC, Pi4 as one brain, one shape per object">
 <defs>
 <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
 <linearGradient id="ray" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f06fa8"/><stop offset=".5" stop-color="#c9b6e8"/><stop offset="1" stop-color="#3f7fd0"/></linearGradient>
@@ -872,9 +872,9 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 </g>
 <g transform="translate(20 4756)">
 <defs><marker id="al" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker><marker id="alr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#e6194b"/></marker></defs>
-<rect x="0" y="0" width="2260" height="1698" rx="14" fill="none" stroke="#e6194b" stroke-width="1.8" stroke-dasharray="8 5"/>
+<rect x="0" y="0" width="2260" height="2893" rx="14" fill="none" stroke="#e6194b" stroke-width="1.8" stroke-dasharray="8 5"/>
 <g transform="scale(0.941)">
-<text x="34" y="58" text-anchor="start" style="font-size:30px;font-weight:700;fill:currentColor">6. Pi4 as one brain, depth and the map first. Which one: every pixel. What it is: once per object</text>
+<text x="34" y="58" text-anchor="start" style="font-size:30px;font-weight:700;fill:currentColor">6. Pi4 as one brain, and one shape per object, drawn back into the depth map</text>
 <text x="1450" y="58" text-anchor="start" style="font-size:19px;font-weight:400;fill:var(--soft)">green: attention · yellow: learns · grey: a fixed rule · blue: Pi4’s, frozen</text>
 <text x="125" y="119" text-anchor="middle" style="font-size:24px;font-weight:700;fill:currentColor">video frames</text>
 <image x="50" y="141" width="150" height="84" href="data:image/jpeg;base64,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"/>
@@ -979,12 +979,12 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="904" y="511" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">direction + depth</text>
 <path d="M996 495 H1018" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
 <text x="1024" y="493" text-anchor="start" style="font-size:21px;font-weight:700;fill:currentColor">OUT: depth, direction</text>
-<text x="1024" y="519" text-anchor="start" style="font-size:16px;font-weight:400;fill:var(--soft)">of every pixel, every frame</text>
+<text x="1024" y="519" text-anchor="start" style="font-size:16px;font-weight:400;fill:var(--soft)">of what has no shape yet</text>
 <path d="M1326 495 H1828" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#al)"/>
 <rect x="1830" y="440" width="400" height="110" rx="14" fill="var(--box)" stroke="var(--line)" stroke-width="1.4"/>
 <text x="2030" y="473" text-anchor="middle" style="font-size:20px;font-weight:700;fill:currentColor">true depth, direction</text>
-<text x="2030" y="501" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:var(--soft)">how far off is every pixel, one scale</text>
-<text x="2030" y="525" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:var(--soft)">a video? Are the edges as sharp?</text>
+<text x="2030" y="501" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:var(--soft)">how far off is the rest? Never in</text>
+<text x="2030" y="525" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:var(--soft)">front of an object that has a shape</text>
 <path d="M50 710 H78" fill="none" stroke="currentColor" stroke-width="3" marker-end="url(#al)"/>
 <rect x="80" y="610" width="1228" height="188" rx="14" fill="#ffd84a" stroke="#c9a400" stroke-width="1.6"/>
 <text x="694" y="642" text-anchor="middle" style="font-size:22px;font-weight:700;fill:#101418">map reader, new, the same shape as the depth reader: which object is each pixel?</text>
@@ -1117,49 +1117,195 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="2030" y="1328" text-anchor="middle" style="font-size:20px;font-weight:700;fill:currentColor">true size</text>
 <text x="2030" y="1356" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:var(--soft)">how big is the</text>
 <text x="2030" y="1380" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:var(--soft)">real scene?</text>
+<text x="70" y="1515" text-anchor="start" style="font-size:24px;font-weight:700;fill:currentColor">object decoder, new: every object is made once for the whole video. Built, tried on poles only, with the true outlines and camera given</text>
+<path d="M50 1350 V2135 H78" fill="none" stroke="currentColor" stroke-width="3" marker-end="url(#al)"/>
+<path d="M50 1650 H78" fill="none" stroke="currentColor" stroke-width="3" marker-end="url(#al)"/>
+<rect x="80" y="1550" width="1361" height="188" rx="14" fill="#ffd84a" stroke="#c9a400" stroke-width="1.6"/>
+<text x="760" y="1582" text-anchor="middle" style="font-size:22px;font-weight:700;fill:#101418">every object reads its own notes, from every frame at once</text>
+<rect x="98" y="1621" width="192" height="58" rx="8" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
+<text x="194" y="1647" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:currentColor">its own patches</text>
+<text x="194" y="1666" text-anchor="middle" style="font-size:14px;font-weight:400;fill:currentColor">by the map, at most 256</text>
+<g color="#101418"><path d="M290 1650 H310" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="312" y="1621" width="136" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="380" y="1647" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">norm + linear</text>
+<text x="380" y="1666" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">1024 → 256</text>
+<g color="#101418"><path d="M448 1650 H468" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="470" y="1621" width="170" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="555" y="1647" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">+ linear</text>
+<text x="555" y="1666" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">where each one looks</text>
+<g color="#101418"><path d="M640 1650 H660" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="662" y="1621" width="222" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="773" y="1647" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">513 blank tokens</text>
+<text x="773" y="1666" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">learned: 512 shape, 1 place</text>
+<g color="#101418"><path d="M885 1650 H905" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="907" y="1606" width="439" height="116" rx="10" fill="none" stroke="#101418" stroke-width="1.6"/>
+<rect x="919" y="1621" width="145" height="58" rx="8" fill="#2f9e6e" stroke="#101418" stroke-width="1.4"/>
+<text x="991" y="1647" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#fff">self-attention</text>
+<text x="991" y="1666" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#fff">its tokens</text>
+<g color="#101418"><path d="M1063 1650 H1083" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="1085" y="1621" width="154" height="58" rx="8" fill="#2f9e6e" stroke="#101418" stroke-width="1.4"/>
+<text x="1162" y="1647" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#fff">cross-attention</text>
+<text x="1162" y="1666" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#fff">its own patches</text>
+<g color="#101418"><path d="M1239 1650 H1259" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="1261" y="1621" width="72" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="1297" y="1647" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">MLP</text>
+<text x="1297" y="1666" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">a token</text>
+<text x="1126" y="1708" text-anchor="middle" style="font-size:16px;font-weight:700;fill:#101418">3 rounds</text>
+<g color="#101418"><path d="M1345 1650 H1365" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="1367" y="1621" width="56" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="1395" y="1647" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">norm</text>
+<text x="1395" y="1666" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">256</text>
+<g color="#2f9e6e"><path d="M1381 1738 V1768 H66 V2375 H78" fill="none" stroke="#2f9e6e" stroke-width="3" marker-end="url(#al)"/></g>
+<g color="#2f9e6e"><path d="M66 1895 H78" fill="none" stroke="#2f9e6e" stroke-width="3" marker-end="url(#al)"/></g>
+<text x="1367" y="1761" text-anchor="end" style="font-size:16px;font-weight:700;fill:#2f9e6e">512 shape tokens to the first, 1 place token to the last</text>
+<rect x="80" y="1795" width="883" height="188" rx="14" fill="#ffd84a" stroke="#c9a400" stroke-width="1.6"/>
+<text x="522" y="1827" text-anchor="middle" style="font-size:22px;font-weight:700;fill:#101418">shape reader: a block of clay in 128 × 128 × 128 cells</text>
+<rect x="98" y="1866" width="109" height="58" rx="8" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
+<text x="152" y="1892" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:currentColor">512 tokens</text>
+<text x="152" y="1911" text-anchor="middle" style="font-size:14px;font-weight:400;fill:currentColor">an 8³ grid</text>
+<g color="#101418"><path d="M207 1895 H227" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="229" y="1866" width="155" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="306" y="1892" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">3D CNN ×2</text>
+<text x="306" y="1911" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">twice as fine, 16³</text>
+<g color="#101418"><path d="M384 1895 H404" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="406" y="1866" width="170" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="491" y="1892" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">3D CNN ×2</text>
+<text x="491" y="1911" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">4 times as fine, 64³</text>
+<g color="#101418"><path d="M576 1895 H596" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="598" y="1866" width="162" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="679" y="1892" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">3D CNN</text>
+<text x="679" y="1911" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">twice as fine, 128³</text>
+<g color="#101418"><path d="M760 1895 H780" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="782" y="1866" width="162" height="58" rx="8" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
+<text x="864" y="1892" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:currentColor">+ a ball</text>
+<text x="864" y="1911" text-anchor="middle" style="font-size:14px;font-weight:400;fill:currentColor">what it starts from</text>
+<path d="M963 1895 H985" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<text x="991" y="1893" text-anchor="start" style="font-size:21px;font-weight:700;fill:currentColor">OUT: one shape</text>
+<text x="991" y="1919" text-anchor="start" style="font-size:16px;font-weight:400;fill:var(--soft)">once per object, whole video</text>
+<path d="M1293 1895 H1828" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#al)"/>
+<rect x="1830" y="1840" width="400" height="110" rx="14" fill="var(--box)" stroke="var(--line)" stroke-width="1.4"/>
+<text x="2030" y="1873" text-anchor="middle" style="font-size:20px;font-weight:700;fill:currentColor">true depth</text>
+<text x="2030" y="1901" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:var(--soft)">empty in front of the surface,</text>
+<text x="2030" y="1925" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:var(--soft)">solid just behind it?</text>
+<rect x="80" y="2035" width="1044" height="188" rx="14" fill="#ffd84a" stroke="#c9a400" stroke-width="1.6"/>
+<text x="602" y="2067" text-anchor="middle" style="font-size:22px;font-weight:700;fill:#101418">distance reader, starts as Pi4’s depth reader</text>
+<rect x="98" y="2106" width="127" height="58" rx="8" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
+<text x="161" y="2132" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:currentColor">pick 6 of 12</text>
+<text x="161" y="2151" text-anchor="middle" style="font-size:14px;font-weight:400;fill:currentColor">training</text>
+<g color="#101418"><path d="M225 2135 H245" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="247" y="2106" width="171" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="332" y="2132" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">1×1 conv + CNN ×2</text>
+<text x="332" y="2151" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">1024 → 512</text>
+<g color="#101418"><path d="M418 2135 H438" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="440" y="2091" width="368" height="116" rx="10" fill="none" stroke="#101418" stroke-width="1.6"/>
+<rect x="452" y="2106" width="102" height="58" rx="8" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
+<text x="503" y="2132" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:currentColor">tell it</text>
+<text x="503" y="2151" text-anchor="middle" style="font-size:14px;font-weight:400;fill:currentColor">spot’s x, y</text>
+<g color="#101418"><path d="M555 2135 H575" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="577" y="2106" width="118" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="635" y="2132" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">CNN</text>
+<text x="635" y="2151" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">twice as fine</text>
+<g color="#101418"><path d="M694 2135 H714" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="716" y="2106" width="80" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="756" y="2132" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">CNN ×2</text>
+<text x="756" y="2151" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">residual</text>
+<text x="624" y="2193" text-anchor="middle" style="font-size:16px;font-weight:700;fill:#101418">4 times: 48², 96², 192², 384² spots</text>
+<g color="#101418"><path d="M808 2135 H828" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="830" y="2106" width="91" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="876" y="2132" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">1×1 conv</text>
+<text x="876" y="2151" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">depth</text>
+<g color="#101418"><path d="M921 2135 H941" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="943" y="2106" width="162" height="58" rx="8" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
+<text x="1025" y="2132" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:currentColor">average</text>
+<text x="1025" y="2151" text-anchor="middle" style="font-size:14px;font-weight:400;fill:currentColor">over its own pixels</text>
+<path d="M1124 2135 H1146" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<text x="1152" y="2133" text-anchor="start" style="font-size:21px;font-weight:700;fill:currentColor">OUT: how far</text>
+<text x="1152" y="2159" text-anchor="start" style="font-size:16px;font-weight:400;fill:var(--soft)">one number per object</text>
+<path d="M1454 2135 H1828" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#al)"/>
+<rect x="1830" y="2080" width="400" height="110" rx="14" fill="var(--box)" stroke="var(--line)" stroke-width="1.4"/>
+<text x="2030" y="2113" text-anchor="middle" style="font-size:20px;font-weight:700;fill:currentColor">true place</text>
+<text x="2030" y="2141" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:var(--soft)">is the object</text>
+<text x="2030" y="2165" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:var(--soft)">as far as the true one?</text>
+<rect x="80" y="2275" width="624" height="188" rx="14" fill="#ffd84a" stroke="#c9a400" stroke-width="1.6"/>
+<text x="392" y="2307" text-anchor="middle" style="font-size:22px;font-weight:700;fill:#101418">place and size</text>
+<rect x="98" y="2346" width="73" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="135" y="2372" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">linear</text>
+<text x="135" y="2391" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">256</text>
+<g color="#101418"><path d="M171 2375 H191" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="193" y="2346" width="162" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="275" y="2372" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">linear</text>
+<text x="275" y="2391" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">4 small corrections</text>
+<g color="#101418"><path d="M356 2375 H376" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="378" y="2346" width="109" height="58" rx="8" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
+<text x="432" y="2372" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:currentColor">× distance</text>
+<text x="432" y="2391" text-anchor="middle" style="font-size:14px;font-weight:400;fill:currentColor">and size</text>
+<g color="#101418"><path d="M487 2375 H507" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="509" y="2346" width="178" height="58" rx="8" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
+<text x="598" y="2372" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:currentColor">+ its outline</text>
+<text x="598" y="2391" text-anchor="middle" style="font-size:14px;font-weight:400;fill:currentColor">middle, width, height</text>
+<path d="M704 2375 H726" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<text x="732" y="2373" text-anchor="start" style="font-size:21px;font-weight:700;fill:currentColor">OUT: where, how big</text>
+<text x="732" y="2399" text-anchor="start" style="font-size:16px;font-weight:400;fill:var(--soft)">once: only still objects</text>
+<path d="M1034 2375 H1828" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#al)"/>
+<rect x="1830" y="2320" width="400" height="110" rx="14" fill="var(--box)" stroke="var(--line)" stroke-width="1.4"/>
+<text x="2030" y="2353" text-anchor="middle" style="font-size:20px;font-weight:700;fill:currentColor">true place and size</text>
+<text x="2030" y="2381" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:var(--soft)">is its box as big</text>
+<text x="2030" y="2405" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:var(--soft)">as the true one?</text>
+<rect x="80" y="2515" width="718" height="188" rx="14" fill="var(--box)" stroke="var(--line)" stroke-width="1.6"/>
+<text x="439" y="2547" text-anchor="middle" style="font-size:22px;font-weight:700;fill:currentColor">draw it back</text>
+<rect x="98" y="2586" width="230" height="58" rx="8" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
+<text x="213" y="2612" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:currentColor">put in place</text>
+<text x="213" y="2631" text-anchor="middle" style="font-size:14px;font-weight:400;fill:currentColor">seen by every frame’s camera</text>
+<g color="#101418"><path d="M328 2615 H348" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="350" y="2586" width="170" height="58" rx="8" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
+<text x="435" y="2612" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:currentColor">draw the shapes</text>
+<text x="435" y="2631" text-anchor="middle" style="font-size:14px;font-weight:400;fill:currentColor">nearest surface wins</text>
+<g color="#101418"><path d="M520 2615 H540" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="542" y="2586" width="238" height="58" rx="8" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
+<text x="661" y="2612" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:currentColor">+ the rest</text>
+<text x="661" y="2631" text-anchor="middle" style="font-size:14px;font-weight:400;fill:currentColor">from the depth reader, behind</text>
+<path d="M798 2615 H820" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<text x="826" y="2613" text-anchor="start" style="font-size:21px;font-weight:700;fill:currentColor">OUT: the depth map</text>
+<text x="826" y="2639" text-anchor="start" style="font-size:16px;font-weight:400;fill:var(--soft)">every frame</text>
+<path d="M1128 2615 H1828" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#al)"/>
+<rect x="1830" y="2560" width="400" height="110" rx="14" fill="var(--box)" stroke="var(--line)" stroke-width="1.4"/>
+<text x="2030" y="2593" text-anchor="middle" style="font-size:20px;font-weight:700;fill:currentColor">true depth</text>
+<text x="2030" y="2621" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:var(--soft)">are the drawn objects</text>
+<text x="2030" y="2645" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:var(--soft)">as far as the true ones?</text>
+<path d="M1184 2169 V2255 H700 V2273" fill="none" stroke="currentColor" stroke-width="3" marker-end="url(#al)"/>
+<path d="M764 2409 V2497 H500 V2513" fill="none" stroke="currentColor" stroke-width="3" marker-end="url(#al)"/>
+<path d="M1293 1895 V2015 H1700 V2483 H300 V2513" fill="none" stroke="currentColor" stroke-width="3" marker-end="url(#al)"/>
+<path d="M1808 495 V2719 H708 V2705" fill="none" stroke="currentColor" stroke-width="3" marker-end="url(#al)"/>
+<rect x="28" y="2775" width="2202" height="270" rx="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="7 5"/>
+<text x="70" y="2815" text-anchor="start" style="font-size:24px;font-weight:700;fill:currentColor">NOT built yet, in this order</text>
+<rect x="60" y="2847" width="516" height="150" rx="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="7 5"/>
+<text x="318" y="2887" text-anchor="middle" style="font-size:21px;font-weight:700;fill:currentColor">1. every still thing</text>
+<text x="318" y="2923" text-anchor="middle" style="font-size:17px;font-weight:400;fill:currentColor">signs, traffic lights, trees, parked cars:</text>
+<text x="318" y="2953" text-anchor="middle" style="font-size:17px;font-weight:400;fill:currentColor">the same decoder as the poles</text>
+<rect x="602" y="2847" width="516" height="150" rx="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="7 5"/>
+<text x="860" y="2887" text-anchor="middle" style="font-size:21px;font-weight:700;fill:currentColor">2. moving things</text>
+<text x="860" y="2923" text-anchor="middle" style="font-size:17px;font-weight:400;fill:currentColor">cars, people: the same shape, plus</text>
+<text x="860" y="2953" text-anchor="middle" style="font-size:17px;font-weight:400;fill:currentColor">a motion reader: one move every frame</text>
+<rect x="1144" y="2847" width="516" height="150" rx="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="7 5"/>
+<text x="1402" y="2887" text-anchor="middle" style="font-size:21px;font-weight:700;fill:currentColor">3. road and buildings</text>
+<text x="1402" y="2923" text-anchor="middle" style="font-size:17px;font-weight:400;fill:currentColor">too big for 128 cells: a finer kind</text>
+<text x="1402" y="2953" text-anchor="middle" style="font-size:17px;font-weight:400;fill:currentColor">of shape, then no depth reader at the end</text>
+<rect x="1686" y="2847" width="516" height="150" rx="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="7 5"/>
+<text x="1944" y="2887" text-anchor="middle" style="font-size:21px;font-weight:700;fill:currentColor">4. nothing true given</text>
+<text x="1944" y="2923" text-anchor="middle" style="font-size:17px;font-weight:400;fill:currentColor">which pixels: from the map above;</text>
+<text x="1944" y="2953" text-anchor="middle" style="font-size:17px;font-weight:400;fill:currentColor">where the camera is: from its reader</text>
 <g color="#e6194b"><path d="M2230 495 H2290" fill="none" stroke="#e6194b" stroke-width="3"/></g>
 <g color="#e6194b"><path d="M2230 710 H2290" fill="none" stroke="#e6194b" stroke-width="3"/></g>
 <g color="#e6194b"><path d="M2230 925 H2290" fill="none" stroke="#e6194b" stroke-width="3"/></g>
 <g color="#e6194b"><path d="M2230 1140 H2290" fill="none" stroke="#e6194b" stroke-width="3"/></g>
 <g color="#e6194b"><path d="M2230 1350 H2290" fill="none" stroke="#e6194b" stroke-width="3"/></g>
-<g color="#e6194b"><path d="M2290 1350 V96 H1528 V133" fill="none" stroke="#e6194b" stroke-width="3" marker-end="url(#alr)"/></g>
+<g color="#e6194b"><path d="M2230 1895 H2290" fill="none" stroke="#e6194b" stroke-width="3"/></g>
+<g color="#e6194b"><path d="M2230 2135 H2290" fill="none" stroke="#e6194b" stroke-width="3"/></g>
+<g color="#e6194b"><path d="M2230 2375 H2290" fill="none" stroke="#e6194b" stroke-width="3"/></g>
+<g color="#e6194b"><path d="M2230 2615 H2290" fill="none" stroke="#e6194b" stroke-width="3"/></g>
+<g color="#e6194b"><path d="M2290 2615 V96 H1528 V133" fill="none" stroke="#e6194b" stroke-width="3" marker-end="url(#alr)"/></g>
 <text x="1512" y="104" text-anchor="end" style="font-size:19px;font-weight:700;fill:#e6194b">red: every mistake corrects the geometry decoder</text>
-<rect x="28" y="1477" width="2344" height="300" rx="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="7 5"/>
-<text x="70" y="1515" text-anchor="start" style="font-size:24px;font-weight:700;fill:currentColor">step two: NOT built yet</text>
-<path d="M50 1350 V1642 H108" fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="7 5" marker-end="url(#al)"/>
-<text x="66" y="1455" text-anchor="start" style="font-size:18px;font-weight:700;fill:currentColor">the notes, read again in step two</text>
-<rect x="110" y="1584" width="280" height="116" rx="12" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
-<text x="250" y="1620" text-anchor="middle" style="font-size:20px;font-weight:700;fill:currentColor">gather each object</text>
-<text x="250" y="1650" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:currentColor">its pixels from every frame:</text>
-<text x="250" y="1674" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:currentColor">their notes and 3D points</text>
-<path d="M390 1642 H428" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
-<rect x="430" y="1584" width="330" height="116" rx="12" fill="#ffd84a" stroke="#c9a400" stroke-width="1.4"/>
-<text x="595" y="1620" text-anchor="middle" style="font-size:20px;font-weight:700;fill:#101418">motion reader</text>
-<text x="595" y="1650" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:#101418">one move per object</text>
-<text x="595" y="1674" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:#101418">for every frame</text>
-<path d="M760 1642 H798" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
-<rect x="800" y="1584" width="330" height="116" rx="12" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
-<text x="965" y="1620" text-anchor="middle" style="font-size:20px;font-weight:700;fill:currentColor">line them up</text>
-<text x="965" y="1650" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:currentColor">undo each frame’s move:</text>
-<text x="965" y="1674" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:currentColor">one still object</text>
-<path d="M1130 1642 H1168" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
-<rect x="1170" y="1584" width="330" height="116" rx="12" fill="#ffd84a" stroke="#c9a400" stroke-width="1.4"/>
-<text x="1335" y="1620" text-anchor="middle" style="font-size:20px;font-weight:700;fill:#101418">shape reader</text>
-<text x="1335" y="1650" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:#101418">version 4’s builder:</text>
-<text x="1335" y="1674" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:#101418">the whole shape, back included</text>
-<path d="M1500 1642 H1538" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
-<rect x="1540" y="1584" width="330" height="116" rx="12" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
-<text x="1705" y="1620" text-anchor="middle" style="font-size:20px;font-weight:700;fill:currentColor">draw it back</text>
-<text x="1705" y="1650" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:currentColor">the shapes, moved, seen</text>
-<text x="1705" y="1674" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:currentColor">from every frame’s camera</text>
-<path d="M1870 1642 H1908" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
-<rect x="1910" y="1584" width="370" height="116" rx="12" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
-<text x="2095" y="1620" text-anchor="middle" style="font-size:20px;font-weight:700;fill:currentColor">compare</text>
-<text x="2095" y="1650" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:currentColor">with the depth and</text>
-<text x="2095" y="1674" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:currentColor">segmentation maps above</text>
-<g color="#e6194b"><path d="M2095 1584 V1497 H2340 V96 H2290" fill="none" stroke="#e6194b" stroke-width="3" stroke-dasharray="7 5"/></g>
-<text x="1220" y="1752" text-anchor="middle" style="font-size:18px;font-weight:700;fill:#e6194b">dashed red, later: the drawn objects correct the maps and the geometry decoder</text>
-<rect x="822" y="675" width="197" height="70" rx="10" fill="none" stroke="#e6194b" stroke-width="5"/><rect x="74" y="831" width="384" height="188" rx="10" fill="none" stroke="#e6194b" stroke-width="5"/><rect x="1824" y="864" width="412" height="122" rx="10" fill="none" stroke="#e6194b" stroke-width="5"/></g>
+<rect x="74" y="1544" width="1373" height="200" rx="10" fill="none" stroke="#e6194b" stroke-width="5"/><rect x="1824" y="434" width="412" height="122" rx="10" fill="none" stroke="#e6194b" stroke-width="5"/><rect x="74" y="1789" width="895" height="200" rx="10" fill="none" stroke="#e6194b" stroke-width="5"/><rect x="1824" y="1834" width="412" height="122" rx="10" fill="none" stroke="#e6194b" stroke-width="5"/><rect x="74" y="2029" width="1056" height="200" rx="10" fill="none" stroke="#e6194b" stroke-width="5"/><rect x="1824" y="2074" width="412" height="122" rx="10" fill="none" stroke="#e6194b" stroke-width="5"/><rect x="74" y="2269" width="636" height="200" rx="10" fill="none" stroke="#e6194b" stroke-width="5"/><rect x="1824" y="2314" width="412" height="122" rx="10" fill="none" stroke="#e6194b" stroke-width="5"/><rect x="74" y="2509" width="730" height="200" rx="10" fill="none" stroke="#e6194b" stroke-width="5"/><rect x="1824" y="2554" width="412" height="122" rx="10" fill="none" stroke="#e6194b" stroke-width="5"/></g>
 </g>
 </svg>
 </figure>
