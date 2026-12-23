@@ -18,7 +18,7 @@ from genpoint3d.model.fourd.pi4_layers import BLOCKS, GRID, SIZE, Pi4Extended, d
 METRIC = importlib.import_module("pi4_parts.heads.metric")
 TAG = 8
 LEAST = 50
-PULL, PUSH, PULL_ACROSS, PUSH_ACROSS = 0.1, 1.0, 0.1, 1.0
+PULL, PUSH, PULL_ACROSS, PUSH_ACROSS = 0.15, 1.1, 0.3, 1.0
 NEAREST = 5
 ALIKE = 0.8
 COARSE = 4
@@ -78,7 +78,7 @@ def tag_loss(tags, labels):
     frames = torch.cat([torch.full_like(b, t) for t, b in enumerate(bodies)])
     means, bodies = torch.cat(means), torch.cat(bodies)
     apart, across, same = torch.cdist(means, means), frames[:, None] != frames, bodies[:, None] == bodies
-    return torch.stack(pulled).mean() + torch.stack(pushed).mean() + (apart[across & same] - PULL_ACROSS).relu().mean() + (PUSH_ACROSS - apart[across & ~same]).relu().mean()
+    return torch.stack(pulled).mean() + torch.stack(pushed).mean() + 2 * (apart[across & same] - PULL_ACROSS).relu().mean() + (PUSH_ACROSS - apart[across & ~same]).relu().mean()
 
 
 def losses(model, b, ts, way):
