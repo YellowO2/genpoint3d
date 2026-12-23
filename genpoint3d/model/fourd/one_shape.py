@@ -11,7 +11,7 @@ from torch.utils.checkpoint import checkpoint
 
 from genpoint3d.model.fourd.data import STREET
 from genpoint3d.model.fourd.kept_once import biggest, drawn, lens, pieces, points_in_world, sheets, thickness, unmissed
-from genpoint3d.model.fourd.one_brain import PATCH, borders, on_gpu, street_clip, true_rays
+from genpoint3d.model.fourd.one_brain import PATCH, borders, on_gpu, street_clip, true_rays, unpainted
 from genpoint3d.model.fourd.pi4_layers import BLOCKS, Pi4Extended
 
 POLE = 38
@@ -33,6 +33,7 @@ CHECKED = 100000
 GENTLY = 0.1
 FARTHEST_OFF, PIXEL_COUNTS = 10, 0.05
 POINTS = 32
+AT_ONCE = 4096
 TERMS = ("pixel by pixel", "stickers", "their unseen parts", "in every frame", "moves", "moves or not")
 BRAIN = ("frame_block", "global_block", "readout", "depth.", "frame_gates", "global_gates")
 
@@ -51,6 +52,18 @@ class Look(nn.Module):
     def forward(self, tokens, memory, not_mine, not_my_notes):
         with torch.autocast("cuda", torch.bfloat16):
             return self.layer(tokens[None], memory[None], tgt_mask=not_mine, memory_mask=not_my_notes)[0]
+
+
+# nothing looks outside its own sticker or object, so they are done a few at a time; tokens come sorted by whose they are
+def looked(look, tokens, memory, mine, theirs):
+    part = mine.unique_consecutive(return_inverse=True, return_counts=True)
+    chunk = ((part[2].cumsum(0) - part[2]) // AT_ONCE)[part[1]]
+    made = []
+    for one in chunk.unique_consecutive():
+        some = chunk == one
+        noted = (theirs >= mine[some][0]) & (theirs <= mine[some][-1])
+        made.append(checkpoint(look, tokens[some], memory[noted], mine[some][:, None] != mine[some], mine[some][:, None] != theirs[noted], use_reentrant=False))
+    return torch.cat(made)
 
 
 class OneShape(Pi4Extended):
@@ -80,7 +93,7 @@ class OneShape(Pi4Extended):
         memory = own[s["note"]] + self.where(waves(s["note_at"]))
         tokens = torch.where(s["at_home"][:, None], own[s["home_note"]], 0) + self.where(waves(s["token_at"]))
         for look in self.looks:
-            tokens = checkpoint(look, tokens, memory, s["token_piece"][:, None] != s["token_piece"], s["token_piece"][:, None] != s["note_piece"], use_reentrant=False)
+            tokens = looked(look, tokens, memory, s["token_piece"], s["note_piece"])
         tokens = tokens.float()
         far = flat(-rest.flatten()[s["answer"]] - GENTLY * self.far(tokens)[s["token"][s["seen"]], 0], s) - self.bumps(tokens)[s["token"], s["inner"]]
         return far, self.followed(tokens, memory, s, b)
@@ -94,7 +107,7 @@ class OneShape(Pi4Extended):
         body = torch.arange(len(bodies), device=asked.device).repeat_interleave(T)
         memory = memory + self.when(s["note"] // s["patches"])
         for look in self.follows:
-            asked = checkpoint(look, asked, memory, body[:, None] != body, body[:, None] != noted, use_reentrant=False)
+            asked = looked(look, asked, memory, body, noted)
         said = self.gone(asked.float()).reshape(len(bodies), T, 7)
         return dict(shift=GENTLY * said[..., :3], turn=GENTLY * said[..., 3:6], moving=said[..., 6].mean(1))
 
@@ -213,8 +226,8 @@ def poles_of(b):
 def loaded(name, given, groups=None):
     b = on_gpu(street_clip(name, given, given))
     sharp, saved = np.load(STREET / f"{name}.sharp.npz"), np.load(STREET / f"{name}.clip.npz")
-    b["sharp_depth"], b["sharp_labels"] = [torch.from_numpy(sharp[kind][given]).cuda() for kind in ("depth", "labels")]
-    b["sharp_labels"] = b["sharp_labels"].long() + 1
+    b["sharp_depth"] = torch.from_numpy(sharp["depth"][given]).cuda()
+    b["sharp_labels"] = torch.from_numpy(unpainted(sharp["labels"][given].astype(np.int64) + 1, np.r_[0, saved["kinds"]])).cuda()
     b["sharp_rays"] = torch.from_numpy(true_rays(np.repeat(saved["K"][None], len(given), 0), saved["hw"], b["sharp_depth"].shape[1:])).cuda()
     same = b["sharp_rays"][:, :, SHARPER // 2::SHARPER, SHARPER // 2::SHARPER]
     assert (same - b["rays"]).abs().max() < 1e-5, "the sharp pixels and the pixels do not point the same way"
