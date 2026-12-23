@@ -23,7 +23,7 @@ NEAREST = 5
 ALIKE = 0.8
 PASS = 0.98
 SHARP = 0.1
-COARSE = 4
+COARSE = 2
 VAL = [f"f{i:06d}" for i in range(980, 1000)]
 TERMS = ("depth", "turn", "move", "rays", "size", "tags", "map")
 
@@ -139,11 +139,11 @@ def borders(depth):
 
 
 @torch.no_grad()
-def measured(model, names):
+def measured(model, names, given=np.arange(24), some=np.arange(24)):
     model.eval(); scores = []
     for name in names:
-        b = on_gpu(clip(name, np.arange(24), np.arange(24)))
-        rays, log_depth, tags, poses, scale = model(b["start"], np.arange(24))
+        b = on_gpu(clip(name, given, given[some]))
+        rays, log_depth, tags, poses, scale = model(b["start"], some)
         depth, turn, move = depth_and_camera_errors(log_depth, poses, b)
         off = log_depth - b["depth"].log(); off = (off - off[b["depth"] > 0].median()).abs()
         things = (b["labels"] > 0) & (b["depth"] > 0)
@@ -170,17 +170,20 @@ def train(args):
     model = OneBrain().cuda()
     if args.init:
         model.load_state_dict(torch.load(args.init, map_location="cuda"))
-    kept = [p for n, p in model.named_parameters() if not n.startswith("tags.")]
-    optimiser = torch.optim.AdamW([{"params": kept, "lr": args.lr}, {"params": model.tags.parameters(), "lr": args.new_lr}], weight_decay=0 if args.clips else 0.05)
+    model.requires_grad_(not args.tags_only); model.tags.requires_grad_(True)
+    kept = [p for n, p in model.named_parameters() if p.requires_grad and not n.startswith("tags.")]
+    optimiser = torch.optim.AdamW([{"params": model.tags.parameters(), "lr": args.new_lr}] + ([{"params": kept, "lr": args.lr}] if kept else []), weight_decay=0 if args.clips else 0.05)
     warmup = max(1, args.steps // 20)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda s: min(1, (s + 1) / warmup) * (0.5 * (1 + np.cos(np.pi * s / args.steps)) if args.decay else 1))
     clips = args.clips or [n for n in sorted(p.name.split(".")[0] for p in MOVI.glob("*.pi4enc384.npy")) if n not in VAL][:args.count]
     val = args.val or VAL
     args.out.mkdir(parents=True, exist_ok=True)
     print(len(clips), "train clips,", len(val), "val clips", flush=True)
-    print(shown("step 0 val", measured(model, val)), flush=True)
+    same = np.linspace(0, 23, args.given).round().astype(int), np.linspace(0, args.given - 1, args.frames).round().astype(int)
+    scored = same if args.clips else ()
     order = [n for _ in range(args.steps * args.batch // len(clips) + 1) for n in rng.permutation(clips)]
-    picks = [(np.sort(rng.choice(24, args.given, replace=False)), np.sort(rng.choice(args.given, args.frames, replace=False))) for _ in order]
+    print(shown("step 0 val", measured(model, val, *scored)), flush=True)
+    picks = [same if args.clips else (np.sort(rng.choice(24, args.given, replace=False)), np.sort(rng.choice(args.given, args.frames, replace=False))) for _ in order]
     recent, began = [], time.time()
     with ThreadPoolExecutor(4) as pool:
         for step in range(1, args.steps + 1):
@@ -191,20 +194,20 @@ def train(args):
             for i, one in zip(now, loaded):
                 terms = losses(model, on_gpu(one.result()), picks[i][1])
                 (terms.sum() / args.batch).backward(); recent.append(terms.detach())
-            nn.utils.clip_grad_norm_(kept, 1.0); nn.utils.clip_grad_norm_(model.tags.parameters(), 1.0)
+            nn.utils.clip_grad_norm_(kept, 1.0) if kept else None; nn.utils.clip_grad_norm_(model.tags.parameters(), 1.0)
             optimiser.step(); schedule.step(); optimiser.zero_grad()
             if step % args.show == 0:
                 print(f"step {step}: " + ", ".join(f"{n} {v:.4f}" for n, v in zip(TERMS, torch.stack(recent).mean(0).tolist())) + f" ({(time.time() - began) / step:.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
                 recent = []
             if step % args.every == 0:
-                scores = measured(model, val)
+                scores = measured(model, val, *scored)
                 np.save(args.out / f"step{step}.npy", scores); print(shown(f"step {step} val", scores), flush=True)
                 torch.save(model.state_dict(), args.out / "saving.pt"); (args.out / "saving.pt").replace(args.out / "one_brain.pt")
 
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--clips", nargs="+", help="overfit these"); p.add_argument("--overfit", type=Path, help="the scores of the overfit that passed, needed for the real training"); p.add_argument("--val", nargs="+"); p.add_argument("--count", type=int)
+    p.add_argument("--clips", nargs="+", help="overfit these"); p.add_argument("--overfit", type=Path, help="the scores of the overfit that passed, needed for the real training"); p.add_argument("--val", nargs="+"); p.add_argument("--tags-only", action="store_true", help="only the segmentation reader learns"); p.add_argument("--count", type=int)
     p.add_argument("--steps", type=int, required=True); p.add_argument("--batch", type=int, default=1); p.add_argument("--given", type=int, default=12, help="frames of the clip the brain sees in a step"); p.add_argument("--frames", type=int, default=6, help="of those, the frames whose maps are corrected")
     p.add_argument("--lr", type=float, default=1.5e-5); p.add_argument("--new-lr", type=float, default=2e-4); p.add_argument("--decay", action="store_true")
     p.add_argument("--show", type=int, default=25); p.add_argument("--every", type=int, default=250); p.add_argument("--seed", type=int, default=0); p.add_argument("--init", type=Path); p.add_argument("--out", type=Path, required=True)
