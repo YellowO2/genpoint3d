@@ -129,7 +129,7 @@ def loaded(name, given, ts):
 
 def of_metres(rest, b, behind):
     valid = (b["depth"] > 0) & ~(b["is_pole"] & behind)
-    return rest - (rest[valid] - b["depth"][valid].log()).median().detach()
+    return rest - (rest[valid] - b["depth"][valid].log()).median()
 
 
 def each_object(off, labels, valid):
@@ -160,14 +160,15 @@ def shape_losses(made, b, poles, boxes):
     rays, depth = b["rays"][which, :, row, column], b["depth"][which, row, column]
     depth = torch.where(depth > 0, depth, 1000)
     directions = F.pad(rays, (0, 1), value=1.0)
+    told = made | seen_from(b["cameras"], middles, halves, made["fields"])
     with torch.no_grad():
-        near, far = [end.gather(0, whose[None])[0] for end in span(made, directions, which)]
+        near, far = [end.gather(0, whose[None])[0] for end in span(told, directions, which)]
         stop = far.minimum(depth - 0.02)
         ahead = near[:, None] + (stop - near)[:, None] * torch.rand(len(near), IN_FRONT, device=near.device)
         thick = 0.5 * (halves[whose].amin(1) - BESIDE).clamp_min(0.03)
         inside = (depth + thick * torch.rand_like(depth))[:, None]
         places = torch.cat([ahead, inside], 1)
-    fields = (one_each(made, directions, which, whose, places) * STEEP).clamp(max=SUREST)
+    fields = (one_each(told, directions, which, whose, places) * STEEP).clamp(max=SUREST)
     empty = F.softplus(-fields[:, :-1]) * (stop > near)[:, None]
     full = F.softplus(fields[:, -1])[mine]
     hits = one_drawn(made, directions, which, whose, mine, rays)
