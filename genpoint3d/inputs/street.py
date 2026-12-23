@@ -1,6 +1,7 @@
 # box: the street clips (RealDriveSim: frames, true depth, camera, objects, kinds) and what the original DINOv3 says about each object, saved once
 import argparse
 import json
+import time
 from pathlib import Path
 
 import cv2
@@ -11,9 +12,10 @@ from transformers import AutoModel
 
 from genpoint3d.inputs.pi4_tokens import pi4_encoded
 from genpoint3d.inputs.street_fetch import KIND, intrinsics_in, objects_in, poses_in
-from genpoint3d.model.fourd.data import STREET
+from genpoint3d.model.fourd.data import STREET, STREET_MANY
 
 RAW = Path.home() / "data/realdrivesim/clips"
+SMALL = Path.home() / "data/realdrivesim/small"
 SHRINK = 4
 FARTHEST = 1000
 MEAN, DEVIATION = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
@@ -40,10 +42,10 @@ def objects(name, f):
 
 
 @torch.inference_mode()
-def meanings(dino, name, labels, bodies):
+def meanings(dino, pictures, labels, bodies):
     summed, counts = torch.zeros(len(bodies), dino.config.hidden_size, device="cuda"), torch.zeros(len(bodies), device="cuda")
-    for path, frame in zip(files("rgb", name), labels):
-        image = torch.from_numpy(picture(path)).cuda().permute(2, 0, 1)[None].float() / 255
+    for shown, frame in zip(pictures, labels):
+        image = torch.from_numpy(shown).cuda().permute(2, 0, 1)[None].float() / 255
         image = (image - image.new_tensor(MEAN)[:, None, None]) / image.new_tensor(DEVIATION)[:, None, None]
         rows, columns = image.shape[2] // 16, image.shape[3] // 16
         with torch.autocast("cuda", dtype=torch.bfloat16):
@@ -72,17 +74,41 @@ def saved_clip(pi4, dino, name):
     every = np.s_[:, ::SHRINK // 2, ::SHRINK // 2]
     sharp = np.stack([np.load(p)["data"] for p in files("depth", name)])[every]
     np.savez(STREET / f"{name}.sharp.npz", depth=np.where(sharp < FARTHEST, sharp, 0).astype(np.float32), labels=labels.reshape(full.shape)[every].astype(np.int16))
-    np.savez(STREET / f"{name}.clip.npz", K=intrinsics(name), world_to_camera=np.linalg.inv(camera_to_world(name)), hw=colours.shape[1:3], kinds=bodies // KIND, meanings=meanings(dino, name, full, bodies))
+    np.savez(STREET / f"{name}.clip.npz", K=intrinsics(name), world_to_camera=np.linalg.inv(camera_to_world(name)), hw=colours.shape[1:3], kinds=bodies // KIND, meanings=meanings(dino, colours, full, bodies))
     print(name, len(bodies), "objects", flush=True)
+
+
+# a clip from street_fetch: what the brain starts from and the truth of its map, no depth
+@torch.inference_mode()
+def small_clip(pi4, dino, path):
+    saved = np.load(path)
+    colours = np.stack([cv2.cvtColor(cv2.imdecode(saved[f"rgb{i}"], cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB) for i in range(len(saved["frames"]))])
+    small = np.stack([cv2.resize(c, (c.shape[1] // 2, c.shape[0] // 2), interpolation=cv2.INTER_AREA) for c in colours])
+    labels, kinds = saved["labels"], saved["kinds"]
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        start = pi4_encoded(pi4, torch.from_numpy(small).cuda().permute(0, 3, 1, 2)[None].float() / 255)["pi4enc"]
+    said = meanings(dino, colours, labels, np.arange(len(kinds)))
+    making = STREET_MANY / f".{path.name}"
+    np.savez(making, start=start.half().cpu().numpy(), labels=labels[:, 1::2, 1::2], kinds=kinds, meanings=said, K=saved["K"], hw=saved["hw"], world_to_camera=saved["world_to_camera"])
+    making.rename(STREET_MANY / path.name)
 
 
 def main():
     p = argparse.ArgumentParser()
+    p.add_argument("--small", action="store_true", help="prepare every clip street_fetch has brought so far")
     p.add_argument("--clips", nargs="+", default=sorted(f.name for f in (RAW / "rgb").iterdir()))
     args = p.parse_args()
     STREET.mkdir(parents=True, exist_ok=True)
     pi4 = Pi4.from_pretrained("yyfz233/Pi4").cuda()
     dino = AutoModel.from_pretrained("facebook/dinov3-vitl16-pretrain-lvd1689m").cuda().eval()
+    if args.small:
+        STREET_MANY.mkdir(parents=True, exist_ok=True)
+        waiting = [f for f in sorted(SMALL.glob("*.npz")) if not f.name.endswith(".making.npz") and not (STREET_MANY / f.name).exists()]
+        began = time.time()
+        for f in waiting:
+            small_clip(pi4, dino, f)
+        print(len(waiting), "clips prepared in", round(time.time() - began), "s", flush=True)
+        return
     for name in args.clips:
         if not (STREET / f"{name}.clip.npz").exists():
             saved_clip(pi4, dino, name)

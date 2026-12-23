@@ -12,8 +12,8 @@ from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file
 from scipy.optimize import linear_sum_assignment
 from torch.utils.checkpoint import checkpoint
-from genpoint3d.model.fourd.data import MOVI, STREET, copied_from
-from genpoint3d.model.fourd.pi4_layers import BLOCKS, SIZE, STEPS, Pi4Extended, depth_and_camera_errors, part
+from genpoint3d.model.fourd.data import MOVI, STREET, STREET_MANY, copied_from
+from genpoint3d.model.fourd.pi4_layers import BLOCKS, SIZE, STEPS, Pi4Extended, depth_and_camera_errors, part, turn_error
 
 METRIC = importlib.import_module("pi4_parts.heads.metric")
 WHICH = 32
@@ -33,7 +33,7 @@ SHARP = 0.1
 VAL = [f"f{i:06d}" for i in range(980, 1000)]
 FIRST_STREETS = ["scene_000809", "scene_002052", "scene_001789", "scene_003155", "scene_002133"]
 STREET_VAL = ["scene_004066", "scene_004534", "scene_001911", "scene_002835", "scene_001893"]
-TERMS = ("depth", "edges", "turn", "move", "rays", "size", "tags", "map", "kind")
+MOVI_FRAMES, STREET_FRAMES, MANY_FRAMES = 24, 20, 6
 
 
 class OneBrain(Pi4Extended):
@@ -74,15 +74,31 @@ def movi_clip(name, given, ts):
             "rays": true_rays(camera["intrinsics"][ts], camera["hw"], (SIZE, SIZE)), "world_to_camera": camera["extrinsics"][given].astype(np.float32)}
 
 
+def centred(meanings):
+    middle = np.load(STREET / "middle.npz")
+    return np.pad((meanings - middle["mean"]) / middle["spread"], ((1, 0), (0, 0)))
+
+
 def street_clip(name, given, ts):
     read = lambda kind: np.load(STREET / f"{name}.{kind}.npy", mmap_mode="r")
-    saved, depth, middle = np.load(STREET / f"{name}.clip.npz"), read("depth")[ts], np.load(STREET / "middle.npz")
-    return {"start": read("start")[given], "depth": depth, "labels": read("labels")[ts].astype(np.int64) + 1, "kinds": np.r_[0, saved["kinds"]], "meanings": np.pad((saved["meanings"] - middle["mean"]) / middle["spread"], ((1, 0), (0, 0))),
+    saved, depth = np.load(STREET / f"{name}.clip.npz"), read("depth")[ts]
+    return {"start": read("start")[given], "depth": depth, "labels": read("labels")[ts].astype(np.int64) + 1, "kinds": np.r_[0, saved["kinds"]], "meanings": centred(saved["meanings"]),
             "rays": true_rays(np.repeat(saved["K"][None], len(ts), 0), saved["hw"], depth.shape[1:], saved["hw"][0] // depth.shape[1] // 2), "world_to_camera": saved["world_to_camera"][given].astype(np.float32)}
 
 
+def many_clip(name, given, ts):
+    saved = np.load(STREET_MANY / f"{name}.npz")
+    labels = saved["labels"][ts].astype(np.int64) + 1
+    return {"start": saved["start"][given], "labels": labels, "kinds": np.r_[0, saved["kinds"]], "meanings": centred(saved["meanings"]),
+            "rays": true_rays(np.repeat(saved["K"][None], len(ts), 0), saved["hw"], labels.shape[1:], saved["hw"][0] // labels.shape[1] // 2), "world_to_camera": saved["world_to_camera"][given].astype(np.float32)}
+
+
+def source(name):
+    return (movi_clip, MOVI_FRAMES) if name.startswith("f") else (street_clip, STREET_FRAMES) if (STREET / f"{name}.clip.npz").exists() else (many_clip, MANY_FRAMES)
+
+
 def clip(name, given, ts):
-    return (movi_clip if name.startswith("f") else street_clip)(name, given, ts)
+    return source(name)[0](name, given, ts)
 
 
 def on_gpu(b):
@@ -144,12 +160,20 @@ def edge_loss(log_depth, true):
     return sum((off.diff(dim=side)[valid.narrow(side, 1, valid.shape[side] - 1) & valid.narrow(side, 0, valid.shape[side] - 1)]).abs().mean() for side in (1, 2))
 
 
+# a clip teaches only what it has the truth of: the many streets have no depth, MOVi has no kinds
 def losses(model, b, ts):
-    rays, log_depth, notes, tags, poses, scale = model(b["start"], ts, *b["depth"].shape[1:])
-    depth, turn, move = depth_and_camera_errors(log_depth, poses, b)
-    valid = b["depth"] > 0
-    size = (scale.log() + (log_depth[valid] - b["depth"][valid].log()).median().detach()).abs()
-    return torch.stack([depth, edge_loss(log_depth, b["depth"]), turn, move, (rays - b["rays"]).abs().mean(), 0.1 * size, tag_loss(tags, b["labels"]), map_loss(tags, b["labels"], b["kinds"]), kind_loss(model, notes, b["labels"], b["meanings"])])
+    rays, log_depth, notes, tags, poses, scale = model(b["start"], ts, *b["labels"].shape[1:])
+    terms = {"rays": (rays - b["rays"]).abs().mean(), "tags": tag_loss(tags, b["labels"]), "map": map_loss(tags, b["labels"], b.get("kinds", torch.arange(int(b["labels"].max()) + 1, device=tags.device)))}
+    if "depth" in b:
+        terms["depth"], terms["turn"], terms["move"] = depth_and_camera_errors(log_depth, poses, b)
+        valid = b["depth"] > 0
+        terms["edges"] = edge_loss(log_depth, b["depth"])
+        terms["size"] = 0.1 * (scale.log() + (log_depth[valid] - b["depth"][valid].log()).median().detach()).abs()
+    else:
+        terms["turn"] = turn_error(poses, b["world_to_camera"])
+    if "kinds" in b:
+        terms["kind"] = kind_loss(model, notes, b["labels"], b["meanings"])
+    return terms
 
 
 def alike_neighbours(tags):
@@ -259,23 +283,31 @@ def train(args):
     optimiser = torch.optim.AdamW([{"params": [p for p in some if (p.ndim > 1) == wide], "lr": lr, "weight_decay": 0.05 if wide and not args.clips else 0} for some, lr in ((new, args.new_lr), (kept, args.lr)) for wide in (True, False) if some])
     warmup = max(1, args.steps // 20)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda s: min(1, (s + 1) / warmup) * (0.5 * (1 + np.cos(np.pi * s / args.steps)) if args.decay else 1))
-    streets = FIRST_STREETS + [n for n in sorted(p.name.split(".")[0] for p in STREET.glob("*.clip.npz")) if n not in FIRST_STREETS + STREET_VAL]
-    assert len(streets) >= args.streets, f"only {len(streets)} streets to learn from"
-    clips = args.clips or streets[:args.streets] or [n for n in sorted(p.name.split(".")[0] for p in MOVI.glob("*.pi4enc384.npy")) if n not in VAL][:args.count]
+    streets = FIRST_STREETS + sorted({p.name.split(".")[0] for folder, some in ((STREET, "*.clip.npz"), (STREET_MANY, "scene_*.npz")) for p in folder.glob(some)} - {*FIRST_STREETS, *STREET_VAL})
+    movis = [n for n in sorted(p.name.split(".")[0] for p in MOVI.glob("*.pi4enc384.npy")) if n not in VAL][:args.count]
+    clips = args.clips or (streets if args.streets else movis)
     val = args.val or args.clips or (STREET_VAL if args.streets else VAL)
     args.batch = len(clips) if args.clips else args.batch
     args.out.mkdir(parents=True, exist_ok=True)
     print(len(clips), "train clips,", len(val), "val clips", flush=True)
     same = np.linspace(0, args.length - 1, args.given).round().astype(int), np.linspace(0, args.given - 1, args.frames).round().astype(int)
-    scored = same if args.clips or args.streets else ()
-    order = [n for _ in range(args.steps * args.batch // len(clips) + 1) for n in rng.permutation(clips)]
+    scored = same if args.clips else (np.arange(STREET_FRAMES),) * 2 if args.streets else ()
     done = 0
     if args.resume:
         saved = torch.load(args.resume, map_location="cpu"); done = saved["step"]
         model.load_state_dict(saved["model"]); optimiser.load_state_dict(saved["optimiser"]); schedule.load_state_dict(saved["schedule"])
-    print(shown(f"step {done} val", measured(model, val, *scored)), flush=True)
-    picks = [same if args.clips else (np.sort(rng.choice(args.length, args.given, replace=False)), np.sort(rng.choice(args.given, args.frames, replace=False))) for _ in order]
-    recent, began = [], time.time()
+        rng = np.random.default_rng(args.seed + done)
+    shuffled = lambda some, count: [n for _ in range(count // len(some) + 1) for n in rng.permutation(some)][:count]
+    order = shuffled(clips, args.steps * args.batch)
+    if args.movi_every:
+        order[::args.movi_every] = shuffled(movis, len(order[::args.movi_every]))
+        with_depth = [n for n in streets if (STREET / f"{n}.clip.npz").exists()]
+        order[1::2 * args.movi_every] = shuffled(with_depth, len(order[1::2 * args.movi_every]))
+    taught = FIRST_STREETS if args.streets else clips[::max(1, len(clips) // 5)][:5]
+    if not args.resume:
+        print(shown("step 0 val", measured(model, val, *scored)), flush=True)
+    picks = [same if args.clips else (np.sort(rng.choice(source(n)[1], seen, replace=False)), np.sort(rng.choice(seen, args.frames, replace=False))) for n in order for seen in [min(args.given, source(n)[1])]]
+    recent, began = {}, time.time()
     with ThreadPoolExecutor(4) as pool:
         for step in range(done + 1, args.steps + 1):
             now = range((step - 1) * args.batch, step * args.batch)
@@ -284,24 +316,28 @@ def train(args):
             loaded, coming = coming, [pool.submit(clip, order[j], picks[j][0], picks[j][0][picks[j][1]]) for j in (i + args.batch for i in now) if j < len(order)]
             for i, one in zip(now, loaded):
                 terms = losses(model, on_gpu(one.result()), picks[i][1])
-                (terms.sum() / args.batch).backward(); recent.append(terms.detach())
+                total = sum(terms.values())
+                assert total.isfinite(), f"{order[i]}: {terms}"
+                (total / args.batch).backward()
+                for n, v in terms.items():
+                    recent.setdefault(n, []).append(v.detach())
             nn.utils.clip_grad_norm_(kept, 1.0) if kept else None; nn.utils.clip_grad_norm_(new, 1.0)
             optimiser.step(); schedule.step(); optimiser.zero_grad()
             if step % args.show == 0:
-                print(f"step {step}: " + ", ".join(f"{n} {v:.4f}" for n, v in zip(TERMS, torch.stack(recent).mean(0).tolist())) + f" ({(time.time() - began) / (step - done):.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
-                recent = []
+                print(f"step {step}: " + ", ".join(f"{n} {torch.stack(v).mean():.4f}" for n, v in recent.items()) + f" ({(time.time() - began) / (step - done):.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
+                recent = {}
             if step % args.every == 0:
                 scores = measured(model, val, *scored)
                 np.save(args.out / f"step{step}.npy", scores); print(shown(f"step {step} val", scores), flush=True)
                 if not args.clips:
-                    print(shown(f"step {step} train", measured(model, clips[::len(clips) // 5][:5], *scored)), flush=True)
+                    print(shown(f"step {step} train", measured(model, taught, *scored)), flush=True)
                 torch.save(model.state_dict(), args.out / "saving.pt"); (args.out / "saving.pt").replace(args.out / "one_brain.pt")
                 torch.save({"model": model.state_dict(), "optimiser": optimiser.state_dict(), "schedule": schedule.state_dict(), "step": step}, args.out / "saving.pt"); (args.out / "saving.pt").replace(args.out / "resume.pt")
 
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--clips", nargs="+", help="overfit these"); p.add_argument("--overfit", type=Path, help="the scores of the overfit that passed, needed for the real training"); p.add_argument("--val", nargs="+"); p.add_argument("--streets", type=int, default=0, help="learn from this many street clips, scored on STREET_VAL"); p.add_argument("--map-only", action="store_true", help="only the map reader and the kind reader learn"); p.add_argument("--count", type=int)
+    p.add_argument("--clips", nargs="+", help="overfit these"); p.add_argument("--overfit", type=Path, help="the scores of the overfit that passed, needed for the real training"); p.add_argument("--val", nargs="+"); p.add_argument("--streets", action="store_true", help="learn from every prepared street clip, scored on STREET_VAL"); p.add_argument("--movi-every", type=int, help="among the streets, one clip in this many is a MOVi clip, and one in twice as many a street with true depth"); p.add_argument("--map-only", action="store_true", help="only the map reader and the kind reader learn"); p.add_argument("--count", type=int)
     p.add_argument("--steps", type=int, required=True); p.add_argument("--batch", type=int, default=8, help="clips a step; an overfit takes all of its clips"); p.add_argument("--length", type=int, default=24, help="frames in an overfit clip"); p.add_argument("--given", type=int, default=12, help="frames of the clip the brain sees in a step"); p.add_argument("--frames", type=int, default=6, help="of those, the frames whose maps are corrected")
     p.add_argument("--lr", type=float, default=1.5e-5); p.add_argument("--new-lr", type=float, default=2e-4); p.add_argument("--decay", action="store_true")
     p.add_argument("--show", type=int, default=25); p.add_argument("--every", type=int, default=250); p.add_argument("--seed", type=int, default=0); p.add_argument("--init", type=Path); p.add_argument("--resume", type=Path, help="continue this run from its resume.pt"); p.add_argument("--keep", action="store_true", help="the depth and map readers run once a step, not twice, for more memory"); p.add_argument("--rounds", type=int, default=STEPS, help="the last rounds of the geometry decoder that learn"); p.add_argument("--out", type=Path, required=True)

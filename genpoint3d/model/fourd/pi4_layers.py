@@ -170,18 +170,22 @@ def windows(frames):
     return np.array_split(np.arange(frames.frames), frames.frames // WINDOW)
 
 
+def every_move(camera_to_world):
+    return (torch.linalg.inv(camera_to_world)[:, None] @ camera_to_world[None]).flatten(0, 1)
+
+
+def turn_error(poses, world_to_camera):
+    turn = every_move(poses)[:, :3, :3].transpose(-1, -2) @ every_move(torch.linalg.inv(world_to_camera))[:, :3, :3]
+    return ((turn.diagonal(dim1=-2, dim2=-1).sum(-1) - 1) / 2).clamp(-1 + 1e-6, 1 - 1e-6).acos().mean()
+
+
 def depth_and_camera_errors(log_depth, poses, b):
     valid = b["depth"] > 0
     log_ratio = log_depth[valid] - b["depth"][valid].log()
     shift = log_ratio.median()
     depth_error = (log_ratio - shift).abs().mean()
-    true = torch.linalg.inv(b["world_to_camera"])
-    made_moves = (torch.linalg.inv(poses)[:, None] @ poses[None]).flatten(0, 1)
-    true_moves = (torch.linalg.inv(true)[:, None] @ true[None]).flatten(0, 1)
-    turn = made_moves[:, :3, :3].transpose(-1, -2) @ true_moves[:, :3, :3]
-    turn_error = ((turn.diagonal(dim1=-2, dim2=-1).sum(-1) - 1) / 2).clamp(-1 + 1e-6, 1 - 1e-6).acos().mean()
-    move_error = (made_moves[:, :3, 3] * (-shift.detach()).exp() - true_moves[:, :3, 3]).norm(dim=-1).mean() / b["depth"][valid].median()
-    return depth_error, turn_error, move_error
+    move_error = (every_move(poses)[:, :3, 3] * (-shift.detach()).exp() - every_move(torch.linalg.inv(b["world_to_camera"]))[:, :3, 3]).norm(dim=-1).mean() / b["depth"][valid].median()
+    return depth_error, turn_error(poses, b["world_to_camera"]), move_error
 
 
 def compared(model, frames, window, ts, b=None):

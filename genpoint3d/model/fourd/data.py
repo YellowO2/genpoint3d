@@ -6,6 +6,7 @@ import numpy as np
 SCRATCH = Path.home() / "scratch"
 MOVI = SCRATCH / "cache" / "movi_f384"
 STREET = SCRATCH / "cache" / "street512"
+STREET_MANY = SCRATCH / "cache" / "street_many"
 KUBRIC_VAL = SCRATCH / "cache" / "kubric_frames384"
 COLOURED = SCRATCH / "cache" / "gso_coloured"
 
