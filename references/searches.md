@@ -1251,3 +1251,11 @@ How: references/ first (MapSplat, 6DOPE-GS, IGGLoop, MDA, layered_refine), web s
 Found: Gaussians are the usual form. One set in the object's own frame plus a pose per frame: EVolSplat4D, PointForward (boxes given in both). MapSplat is the one read where drawn depth alone teaches the network (static, a Gaussian per pixel). Training code out: MapSplat (Apache-2.0), EVolSplat4D, DGGT, SuperDec (MIT).
 Not found: any score on poles or thin things for any of these forms made in one pass; one whole shape per object with no boxes given, taught by drawn depth alone.
 Not checked: thin claims of 2DGS, Slender3D and superquadric splatting beyond search results (all fitted per scene); code beyond READMEs and file lists; memory on 8 GB; nothing was run.
+
+## 23 Dec 2026: sharp outlines of small and thin objects from a ViT with 16 px patches
+
+Question: what is the standard cheap way of the best 2025 and 2026 segmentation models?
+How: references/ first (SAM 2, SAM 3, Mask2Former, EoMT), web searches, TeX of ViTMatte, ViT-Adapter, DEIMv2, DINOv3, AnyUp, NAF, JAFAR, LoftUp, UPLiFT; code of ViTMatte's and DEIMv2's picture branch.
+Found: small convolutions on the picture, joined at each upsampling step. The gain on small objects is small where measured (about 1 AP). Table in vitmatte/summary.md. Our own test on MOVi (segmentation_reader_fixes) was already wired this way and gained nothing.
+Not found: a with and without number for SAM 2's skips; boundary scores or thin objects with and without the picture; any of it on geometry notes such as Pi4's.
+Not checked: PointRend's and other point refinement's own tables, SAM 2's licence for reuse of parts, Dino U-Net, ViT-Up 2606.14024, dinov3.seg beyond search results; memory on 8 GB; nothing was run.

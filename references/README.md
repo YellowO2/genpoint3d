@@ -1074,6 +1074,7 @@ Does each object read the whole image or a crop around it (14 Dec 2026, searches
 | PVUW 2026 MOSEv2 entries | arXiv 2604.00395, 2603.23788 | SAM 3 whole frame; 3rd place infers at 1288 instead of 1008 | pvuw5_1st/, pvuw5_3rd/ |
 | VIGIL | arXiv 2611.38601 | VLM zoom crops as a check on SAM 3; small gain (SA-V test 84.8 to 85.6) | evidence_vos/ |
 | MOSEv2 | arXiv 2508.05630 | benchmark: half the masks under 1% of the frame; "limited input resolutions ... lose fine details" | mosev2/ |
+| ViTMatte | arXiv 2305.15272 | small convolutions on the picture at 1/2, 1/4, 1/8 joined into the upsampling of a 16 px ViT; also how SAM 2, DINOv3, DEIMv2, ViT-Adapter, EoMT and the feature upsamplers do it | vitmatte/ |
 | EoMT | arXiv 2503.19108, CVPR 2025 | whole image, stride 16 at 640, masked attention annealed away; 56.0 PQ at 128 fps | eomt/ |
 | SeC, SAM2Long, DAM4SAM, SAMURAI | arXiv 2507.15852, 2410.16268, 2411.17576, 2411.11922 | SAM 2 whole frame at 1024 with memory add-ons; no small-object trick | sec/, sam2long/, dam4sam/, samurai/ |
 | DVIS++, DVIS-DAQ, CAVIS, OMG-Seg | arXiv 2312.13305, 2404.00086, 2407.03010, 2401.10229 | Mask2Former segmenter per frame; tracker reads only queries (CAVIS adds mask-boundary pooling) | dvispp/, dvis_daq/, cavis/, omgseg/ |
