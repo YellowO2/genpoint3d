@@ -31,6 +31,7 @@ ALIKE_NEIGHBOURS = 0.9
 PASS = 0.98
 SHARP = 0.1
 VAL = [f"f{i:06d}" for i in range(980, 1000)]
+STREET_VAL = ["scene_004066", "scene_004534", "scene_001911", "scene_002835", "scene_001893"]
 TERMS = ("depth", "edges", "turn", "move", "rays", "size", "tags", "map", "kind")
 
 
