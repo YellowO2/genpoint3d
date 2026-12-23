@@ -210,7 +210,7 @@ def poles_of(b):
     return torch.stack(found)
 
 
-def loaded(name, given):
+def loaded(name, given, groups=None):
     b = on_gpu(street_clip(name, given, given))
     sharp, saved = np.load(STREET / f"{name}.sharp.npz"), np.load(STREET / f"{name}.clip.npz")
     b["sharp_depth"], b["sharp_labels"] = [torch.from_numpy(sharp[kind][given]).cuda() for kind in ("depth", "labels")]
@@ -219,9 +219,20 @@ def loaded(name, given):
     same = b["sharp_rays"][:, :, SHARPER // 2::SHARPER, SHARPER // 2::SHARPER]
     assert (same - b["rays"]).abs().max() < 1e-5, "the sharp pixels and the pixels do not point the same way"
     b["boxes"] = F.pad(torch.from_numpy(np.load(STREET / f"{name}.boxes.npz")["poses"][:, given]).float().cuda(), (0, 0, 0, 0, 0, 0, 1, 0), value=torch.nan)
+    b["true_labels"], b["on_mover"], poles = b["labels"], moves(b)[2][b["labels"]] & (b["depth"] > 0), poles_of(b)
+    if groups:
+        grouped(b, torch.from_numpy(np.load(groups / f"{name}.npy")).cuda().long())
     laid_out(b)
-    b["on_mover"] = b["moving"][b["labels"]] & (b["depth"] > 0)
-    return b, poles_of(b)
+    return b, poles
+
+
+# the model's own map in place of the true one: a group learns to move like the object most of its pixels are on
+def grouped(b, names):
+    names = names.unique(return_inverse=True)[1]
+    count = int(b["true_labels"].max()) + 1
+    whose = torch.bincount((names * count + b["true_labels"]).flatten(), minlength=(int(names.max()) + 1) * count).reshape(-1, count).argmax(1)
+    b["labels"], b["sharp_labels"] = names, names.repeat_interleave(SHARPER, 1).repeat_interleave(SHARPER, 2)
+    b["boxes"], b["kinds"] = b["boxes"][whose], b["kinds"][whose]
 
 
 def shift_to_metres(rest, b):
@@ -358,7 +369,7 @@ def look(model, clips, frames, path, true=False):
         stickers, moves = (b["sheet"]["true"], b["moves"]) if true else (stickers - own_scale(stickers, b["sheet"]), None)
         moves = said_moves(stickers, said, said["moving"] > 0, b) if moves is None else moves
         log_depth, missed, nothing = composed(stickers, moves, b, frames)
-        some = {k: b[k][frames] for k in ("depth", "labels", "on_mover")}
+        some = {"depth": b["depth"][frames], "labels": b["true_labels"][frames], "on_mover": b["on_mover"][frames]}
         gone, moving = move_errors(said, b)[0], b["moving"][b["bodies"]]
         rows["stickers"].append(right(log_depth, some, poles) | {"missed first %": 100 * missed.float().mean().item(), "nothing drawn %": 100 * nothing.float().mean().item(), "off in every frame px": off_in_every_frame(stickers, moves, b).item(),
                                                                 "moves off m": gone[moving[:, None] & b["moves_known"][b["bodies"]]].median().item(), "moves or not right %": 100 * ((said["moving"] > 0) == moving).float().mean().item()})
@@ -372,11 +383,11 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--clips", nargs="+", default=sorted(f.name.split(".")[0] for f in STREET.glob("*.clip.npz")))
     p.add_argument("--steps", type=int, default=200); p.add_argument("--every", type=int, default=40); p.add_argument("--given", type=int, default=6); p.add_argument("--scored", type=int, nargs="+", default=[1, 4])
-    p.add_argument("--lr", type=float, default=5e-6); p.add_argument("--new-lr", type=float, default=3e-4); p.add_argument("--seed", type=int, default=0); p.add_argument("--init", type=Path); p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--lr", type=float, default=5e-6); p.add_argument("--new-lr", type=float, default=3e-4); p.add_argument("--seed", type=int, default=0); p.add_argument("--init", type=Path); p.add_argument("--groups", type=Path, help="the model's own map of every clip, name.npy, in place of the true one"); p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     torch.manual_seed(args.seed); args.out.mkdir(parents=True, exist_ok=True)
     given = np.linspace(0, 19, args.given).round().astype(int)
-    clips = [loaded(name, given) for name in args.clips]
+    clips = [loaded(name, given, args.groups) for name in args.clips]
     print([b["sheet"]["count"] for b, _ in clips], "stickers,", [len(b["sheet"]["token_piece"]) for b, _ in clips], "tokens,", [len(b["sheet"]["note"]) for b, _ in clips], "notes", flush=True)
     model = OneShape().cuda()
     if args.init:
