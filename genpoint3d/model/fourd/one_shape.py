@@ -59,7 +59,7 @@ class OneShape(Pi4Extended):
         self.looks = nn.ModuleList(Look() for _ in range(ROUNDS))
         self.after = nn.LayerNorm(WIDTH)
         self.shape = Shape(0.3 * (cell_centres().norm(dim=-1) - 0.6))
-        self.place = nn.Sequential(nn.Linear(WIDTH, WIDTH), nn.GELU(), nn.Linear(WIDTH, 6))
+        self.place = nn.Sequential(nn.Linear(WIDTH, WIDTH), nn.GELU(), nn.Linear(WIDTH, 4))
         nn.init.zeros_(self.place[-1].weight); nn.init.zeros_(self.place[-1].bias)
 
     def reader(self, head, notes, height, width):
@@ -91,11 +91,11 @@ class OneShape(Pi4Extended):
         clearest = share.reshape(len(poles), len(notes), -1).sum(2).argmax(1)
         low, high = [torch.stack(end) for end in zip(*[outline(rays[t][b["labels"][t] == p]) for t, p in zip(clearest, poles)])]
         distance = torch.stack([far[t][b["labels"][t] == p].mean() for t, p in zip(clearest, poles)])[:, None]
-        ahead = ((low + high) / 2 + F.pad(0.1 * said[:, :2], (0, 1))) * (distance + said[:, 2:3]).exp()
+        ahead = (low + high) / 2 * (distance + said[:, :1]).exp()
         turn, shift = world_to_camera[clearest, :3, :3], world_to_camera[clearest, :3, 3]
         middles = torch.einsum("oji,oj->oi", turn, ahead - shift)
         across = ((high - low) / 2)[:, [0, 1, 0]] * ahead[:, 2:]
-        boxes = (torch.einsum("oji,oj->oi", turn.abs(), across) + BESIDE) * said[:, 3:].exp()
+        boxes = (torch.einsum("oji,oj->oi", turn.abs(), across) + BESIDE) * said[:, 1:].exp()
         return seen_from(world_to_camera, middles, boxes, self.shape(tokens[:, :-1])) | {"ahead": ahead, "clearest": clearest, "middles": middles}
 
 
@@ -165,7 +165,7 @@ def shape_losses(made, b, poles, boxes):
     camera = b["cameras"][made["clearest"]]
     true = torch.einsum("oij,oj->oi", camera[:, :3, :3], middles) + camera[:, :3, 3]
     far = true[:, 2].clamp_min(1)
-    placed = (made["ahead"][:, 2].log() - far.log()).abs().mean() + 10 * (made["ahead"][:, :2] / made["ahead"][:, 2:] - true[:, :2] / far[:, None]).abs().mean() + (made["boxes"].log() - halves.log()).abs().mean()
+    placed = (made["ahead"][:, 2].log() - far.log()).abs().mean() + (made["boxes"].log() - halves.log()).abs().mean()
     picks = torch.cat([some[torch.randint(len(some), (count,), device=some.device)] for own, near in zip(b["own"], b["near"]) for some, count in ((own, OWN_RAYS), (near, NEAR_RAYS))])
     which, row, column = picks.unbind(1)
     whose = torch.arange(len(poles), device=picks.device).repeat_interleave(OWN_RAYS + NEAR_RAYS)
