@@ -88,7 +88,7 @@ class OneShape(nn.Module):
             tokens = looked(look, tokens, memory, s["token_piece"], s["note_piece"])
         tokens = tokens.float()
         far = s["start"] - GENTLY * self.far(tokens)[s["token"], 0]
-        return far, self.followed(tokens, memory, s, b) | dict(there=torch.where(s["first"], torch.inf, self.there(tokens)[s["token"], s["inner"]]))
+        return far, self.followed(tokens, memory, s, b) | dict(there=torch.where(s["first"], torch.inf, self.there(tokens)[s["token"], s["place"][2] % FINE * FINE + s["place"][3] % FINE]))
 
     # box: where each object is in every frame, from its own notes there: a still one says it has not moved
     def followed(self, tokens, memory, s, b):
@@ -171,10 +171,10 @@ def laid_out(b):
     frame = note_spot // (grid[0] * grid[1])
     note_at = torch.cat([looking(frame, ray), eye[frame], torch.zeros_like(ray), torch.full_like(ray[:, :1], 2), (many / FINE ** 2)[:, None].float()], 1)
     b["pieces"], b["owner"] = piece, owner
-    b["sheet"] = dict(count=count, piece=name, token=token, inner=(row % FINE) * FINE + column % FINE, start=-near[layer, home, row, column].log(), true=-torch.where(true_kept == kept, true_near, near)[layer, home, row, column].log(), known=(true_kept == kept)[layer, home, row, column], place=(layer, home, row, column), shape=near.shape, kept=kept, focal=focal, middle=middle,
+    b["sheet"] = dict(count=count, piece=name, token=token, start=-near[layer, home, row, column].log(), true=-torch.where(true_kept == kept, true_near, near)[layer, home, row, column].log(), known=(true_kept == kept)[layer, home, row, column], place=(layer, home, row, column), shape=near.shape, focal=focal, middle=middle,
                       token_piece=name[first], token_at=token_at, home_note=note[first], at_home=inside[first], note=note_spot, note_piece=note_piece, note_at=note_at,
                       first=layer == 0, patches=grid[0] * grid[1],
-                      ahead=F.pad((place - middle[home]) / focal[home], (0, 1), value=1.0), back=torch.linalg.inv(cameras[owner]))
+                      back=torch.linalg.inv(cameras[owner]))
     b["sheet"]["sure"] = (in_layer & b["sheet"]["known"]).nonzero()[:, 0]
     b["sheet"]["chance"] = 1 / torch.bincount(name[b["sheet"]["sure"]], minlength=count)[name[b["sheet"]["sure"]]]
     b["bodies"] = b["whose"][b["sheet"]["token_piece"]].unique()
@@ -250,7 +250,20 @@ def street(name, given):
 
 
 def put_on(b, device):
-    return {k: put_on(v, device) if isinstance(v, dict) else v.to(device) if torch.is_tensor(v) else v for k, v in b.items()}
+    return each_tensor(b, lambda one: one.to(device, torch.long if one.dtype == torch.int32 else one.dtype))
+
+
+# whole numbers are kept half as wide on the disk, each tensor alone without what it was cut from
+def small(b):
+    return each_tensor(b, lambda one: one.to("cpu", torch.int32 if one.dtype == torch.int64 else one.dtype).clone())
+
+
+def each_tensor(b, change):
+    if isinstance(b, dict):
+        return {k: each_tensor(v, change) for k, v in b.items()}
+    if type(b) is tuple:
+        return tuple(each_tensor(v, change) for v in b)
+    return change(b) if torch.is_tensor(b) else b
 
 
 # what every kind of thing looks like to the kind reader, over all the streets
@@ -294,7 +307,9 @@ def each_piece(off, names, least=20):
 
 # where a sticker's places are at the moment of its own frame
 def in_the_world(far, some, s):
-    return torch.einsum("nij,nj->ni", s["back"][s["piece"][some], :3, :3], s["ahead"][some] * far[some].exp()[:, None]) + s["back"][s["piece"][some], :3, 3]
+    _, home, row, column = [one[some] for one in s["place"]]
+    ahead = F.pad((torch.stack([column, row], 1) - s["middle"][home]) / s["focal"][home], (0, 1), value=1.0)
+    return torch.einsum("nij,nj->ni", s["back"][s["piece"][some], :3, :3], ahead * far[some].exp()[:, None]) + s["back"][s["piece"][some], :3, 3]
 
 
 # from its own frame, back to where the object was first seen, and on to every frame
@@ -364,7 +379,7 @@ def said_moves(far, said, moving, b):
 @torch.no_grad()
 def composed(log_depth, there, moves, b, frames):
     s, (height, width) = b["sheet"], b["depth"].shape[1:]
-    near, kept = torch.zeros(s["shape"], device=log_depth.device), torch.full_like(s["kept"], -1)
+    near, kept = torch.zeros(s["shape"], device=log_depth.device), torch.full(s["shape"], -1, device=log_depth.device)
     near[s["place"]], kept[s["place"]] = (-log_depth).exp(), torch.where(there, s["piece"], -1)
     home = (1 / near[0].clamp_min(1e-6))[:, int(WIDER * SHARPER * height):, int(WIDER * SHARPER * width):][:, :SHARPER * height, :SHARPER * width]
     front = drawn(list(zip(near, kept)), thickness(home, b["pieces"], b["owner"], s["focal"]), s["focal"], s["middle"], b["rays"], b["world_to_camera"], b["whose"], moves, b["labels"], frames, SHARPER)
@@ -441,7 +456,7 @@ def main():
     brain.load_state_dict(torch.load(args.brain, map_location="cuda"))
     for name in dict.fromkeys(judged + learned):
         if not (folder / f"{name}.pt").exists():
-            b = put_on(prepared(pi4, brain, meanings, name, np.linspace(0, (MOVI_FRAMES if name.startswith("f") else STREET_FRAMES) - 1, args.given).round().astype(int)), "cpu")
+            b = small(prepared(pi4, brain, meanings, name, np.linspace(0, (MOVI_FRAMES if name.startswith("f") else STREET_FRAMES) - 1, args.given).round().astype(int)))
             torch.save(b, folder / f"{name}.pt"); print(name, b["sheet"]["count"], "stickers", len(b["sheet"]["token_piece"]), "tokens", flush=True)
     del pi4, brain; torch.cuda.empty_cache()
     model = OneShape().cuda()
