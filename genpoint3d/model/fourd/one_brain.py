@@ -1,4 +1,4 @@
-# box: Pi4 as one brain (its geometry decoder and its depth, camera and scale readers learning together with a map reader that says of every pixel what it is and which object it is)
+# box: Pi4 as one brain (its geometry decoder and its depth, camera and scale readers learning together with a map reader that gives every pixel its object's name tag, and a kind reader that says once per object what it is)
 import argparse
 import importlib
 import time
@@ -16,10 +16,9 @@ from genpoint3d.model.fourd.data import MOVI, STREET, copied_from
 from genpoint3d.model.fourd.pi4_layers import BLOCKS, SIZE, STEPS, Pi4Extended, depth_and_camera_errors, part
 
 METRIC = importlib.import_module("pi4_parts.heads.metric")
-WHAT, WHICH = 64, 32
+WHICH = 32
 MEANING = 1024
 SAME_KIND = 3
-SAMPLED = 64
 PATCH = 16
 THIN, LONG = 5, 40
 LEAST = 50
@@ -32,7 +31,7 @@ ALIKE_NEIGHBOURS = 0.9
 PASS = 0.98
 SHARP = 0.1
 VAL = [f"f{i:06d}" for i in range(980, 1000)]
-TERMS = ("depth", "edges", "turn", "move", "rays", "size", "tags", "map", "what")
+TERMS = ("depth", "edges", "turn", "move", "rays", "size", "tags", "map", "kind")
 
 
 class OneBrain(Pi4Extended):
@@ -43,20 +42,21 @@ class OneBrain(Pi4Extended):
         weights = load_file(hf_hub_download("yyfz233/Pi4", "model.safetensors"))
         self.scale = METRIC.MetricHead()
         self.scale.load_state_dict(part(weights, "metric_head."))
-        self.map = BLOCKS.ConvPyramid((512, 256, 128, 64, WHAT + WHICH), WHAT + WHICH)
-        self.map.load_state_dict(self.map.state_dict() | {k: v for k, v in part(weights, "point_head.points.").items() if not k.startswith(("input_blocks.4.", "res_blocks.4.", "resamplers.3.", "output."))})
-        self.meaning = nn.Linear(WHAT, MEANING)
+        self.map = BLOCKS.ConvPyramid((512, 256, 128, 64, 32), 3)
+        self.map.load_state_dict(part(weights, "point_head.points."))
+        self.map.output = nn.Conv2d(32, WHICH, 1)
+        self.kind = nn.Sequential(nn.LayerNorm(1024), nn.Linear(1024, MEANING))
 
     def maps(self, notes, height, width):
         pyramid = BLOCKS.feature_pyramid(notes[None], height, width, 5)
-        made, what_and_which = self.depth(pyramid)[0][0], self.map(pyramid)[0][0]
-        return made[:2], made[2], what_and_which[:WHAT], F.normalize(what_and_which[WHAT:], dim=0)
+        made = self.depth(pyramid)[0][0]
+        return made[:2], made[2], F.normalize(self.map(pyramid)[0][0], dim=0)
 
     def forward(self, start, ts, height, width):
         positions = BLOCKS.patch_positions(len(start), height // PATCH, width // PATCH, start.device)
         notes = self.geometry(start, positions, self.learning)
-        rays, depths, what, tags = zip(*[self.maps(notes[t, 5:], height, width) if self.keep else checkpoint(self.maps, notes[t, 5:], height, width, use_reentrant=False) for t in ts])
-        return torch.stack(rays), torch.stack(depths), torch.stack(what), torch.stack(tags), self.camera(notes, positions), self.scale(notes[:, 5:], positions[:, 5:], 1)[0]
+        rays, depths, tags = zip(*[self.maps(notes[t, 5:], height, width) if self.keep else checkpoint(self.maps, notes[t, 5:], height, width, use_reentrant=False) for t in ts])
+        return torch.stack(rays), torch.stack(depths), notes[ts, 5:], torch.stack(tags), self.camera(notes, positions), self.scale(notes[:, 5:], positions[:, 5:], 1)[0]
 
 
 def true_rays(K, hw, size):
@@ -120,16 +120,19 @@ def map_loss(tags, labels, kinds):
     return F.cross_entropy(logits + np.log(SAME_KIND) * alike[places], places) + (1 - (2 * (made * true).sum(0) + 1) / (made.sum(0) + true.sum(0) + 1)).mean()
 
 
-def sampled(labels):
-    order = torch.randperm(labels.numel(), device=labels.device)
-    sorted_labels, by_object = labels.flatten()[order].sort(stable=True)
-    first = torch.searchsorted(sorted_labels, sorted_labels)
-    return order[by_object[torch.arange(len(order), device=labels.device) - first < SAMPLED]]
+def gathered_notes(notes, names):
+    T, height, width = names.shape
+    bodies, places = names.unique(return_inverse=True)
+    t, y, x = torch.meshgrid(*[torch.arange(n, device=names.device) for n in names.shape], indexing="ij")
+    patch = (t * (height // PATCH) + y // PATCH) * (width // PATCH) + x // PATCH
+    share = torch.bincount((places * notes.shape[0] * notes.shape[1] + patch).flatten(), minlength=len(bodies) * notes.shape[0] * notes.shape[1]).reshape(len(bodies), -1).float()
+    enough = share.sum(1) >= LEAST
+    return bodies[enough], (share / share.sum(1, keepdim=True))[enough] @ notes.flatten(0, 1)
 
 
-def what_loss(model, what, labels, meanings):
-    picked = sampled(labels)
-    said, true = model.meaning(what.transpose(0, 1).flatten(1).T[picked]), meanings[labels.flatten()[picked]]
+def kind_loss(model, notes, labels, meanings):
+    bodies, own = gathered_notes(notes, labels)
+    said, true = model.kind(own), meanings[bodies]
     return F.mse_loss(said, true) + (1 - F.cosine_similarity(said, true)).mean()
 
 
@@ -140,11 +143,11 @@ def edge_loss(log_depth, true):
 
 
 def losses(model, b, ts):
-    rays, log_depth, what, tags, poses, scale = model(b["start"], ts, *b["depth"].shape[1:])
+    rays, log_depth, notes, tags, poses, scale = model(b["start"], ts, *b["depth"].shape[1:])
     depth, turn, move = depth_and_camera_errors(log_depth, poses, b)
     valid = b["depth"] > 0
     size = (scale.log() + (log_depth[valid] - b["depth"][valid].log()).median().detach()).abs()
-    return torch.stack([depth, edge_loss(log_depth, b["depth"]), turn, move, (rays - b["rays"]).abs().mean(), 0.1 * size, tag_loss(tags, b["labels"]), map_loss(tags, b["labels"], b["kinds"]), what_loss(model, what, b["labels"], b["meanings"])])
+    return torch.stack([depth, edge_loss(log_depth, b["depth"]), turn, move, (rays - b["rays"]).abs().mean(), 0.1 * size, tag_loss(tags, b["labels"]), map_loss(tags, b["labels"], b["kinds"]), kind_loss(model, notes, b["labels"], b["meanings"])])
 
 
 def alike_neighbours(tags):
@@ -217,13 +220,13 @@ def measured(model, names, given=np.arange(24), some=np.arange(24)):
     model.eval(); scores = []
     for name in names:
         b = on_gpu(clip(name, given, given[some]))
-        rays, log_depth, what, tags, poses, scale = model(b["start"], some, *b["depth"].shape[1:])
+        rays, log_depth, notes, tags, poses, scale = model(b["start"], some, *b["depth"].shape[1:])
         depth, turn, move = depth_and_camera_errors(log_depth, poses, b)
         signed = log_depth - b["depth"].log(); signed = signed - signed[b["depth"] > 0].median(); off = signed.abs()
         things = (b["labels"] > 0) & (b["depth"] > 0)
         bodies, iou = overlap(gathered(tags).flatten(), b["labels"].flatten())
-        picked = sampled(b["labels"])
-        what_right = kind_right(model.meaning(what.transpose(0, 1).flatten(1).T[picked]), b["labels"].flatten()[picked], b["kinds"], b["meanings"])
+        own, own_notes = gathered_notes(notes, b["labels"])
+        what_right = kind_right(model.kind(own_notes), own, b["kinds"], b["meanings"])
         scores.append([depth.item(), off[things].mean().item(), off[borders(b["depth"])].mean().item(), np.degrees(turn.item()), move.item(), (rays - b["rays"]).abs().mean().item(), abs((scale.log() + (log_depth - b["depth"].log())[b["depth"] > 0].median()).item()), *[iou[one].mean() if one.any() else np.nan for one in moves(name, bodies)], thin_bend(signed, b["depth"], b["labels"]), what_right, iou.mean()])
     model.train()
     return np.array(scores)
@@ -244,9 +247,9 @@ def train(args):
     model = OneBrain(args.rounds, args.keep).cuda()
     if args.init:
         model.load_state_dict(torch.load(args.init, map_location="cuda"))
-    model.requires_grad_(not args.map_only); model.map.requires_grad_(True); model.meaning.requires_grad_(True)
-    kept = [p for n, p in model.named_parameters() if p.requires_grad and not n.startswith(("map.", "meaning."))]
-    new = [*model.map.parameters(), *model.meaning.parameters()]
+    model.requires_grad_(not args.map_only); model.map.requires_grad_(True); model.kind.requires_grad_(True)
+    kept = [p for n, p in model.named_parameters() if p.requires_grad and not n.startswith(("map.", "kind."))]
+    new = [*model.map.parameters(), *model.kind.parameters()]
     optimiser = torch.optim.AdamW([{"params": [p for p in some if (p.ndim > 1) == wide], "lr": lr, "weight_decay": 0.05 if wide and not args.clips else 0} for some, lr in ((new, args.new_lr), (kept, args.lr)) for wide in (True, False) if some])
     warmup = max(1, args.steps // 20)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda s: min(1, (s + 1) / warmup) * (0.5 * (1 + np.cos(np.pi * s / args.steps)) if args.decay else 1))
@@ -290,7 +293,7 @@ def train(args):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--clips", nargs="+", help="overfit these"); p.add_argument("--overfit", type=Path, help="the scores of the overfit that passed, needed for the real training"); p.add_argument("--val", nargs="+"); p.add_argument("--map-only", action="store_true", help="only the map reader learns"); p.add_argument("--count", type=int)
+    p.add_argument("--clips", nargs="+", help="overfit these"); p.add_argument("--overfit", type=Path, help="the scores of the overfit that passed, needed for the real training"); p.add_argument("--val", nargs="+"); p.add_argument("--map-only", action="store_true", help="only the map reader and the kind reader learn"); p.add_argument("--count", type=int)
     p.add_argument("--steps", type=int, required=True); p.add_argument("--batch", type=int, default=8, help="clips a step; an overfit takes all of its clips"); p.add_argument("--length", type=int, default=24, help="frames in an overfit clip"); p.add_argument("--given", type=int, default=12, help="frames of the clip the brain sees in a step"); p.add_argument("--frames", type=int, default=6, help="of those, the frames whose maps are corrected")
     p.add_argument("--lr", type=float, default=1.5e-5); p.add_argument("--new-lr", type=float, default=2e-4); p.add_argument("--decay", action="store_true")
     p.add_argument("--show", type=int, default=25); p.add_argument("--every", type=int, default=250); p.add_argument("--seed", type=int, default=0); p.add_argument("--init", type=Path); p.add_argument("--resume", type=Path, help="continue this run from its resume.pt"); p.add_argument("--keep", action="store_true", help="the depth and map readers run once a step, not twice, for more memory"); p.add_argument("--rounds", type=int, default=STEPS, help="the last rounds of the geometry decoder that learn"); p.add_argument("--out", type=Path, required=True)
