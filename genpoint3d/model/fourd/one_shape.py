@@ -30,6 +30,7 @@ SUREST = 10
 BESIDE = 0.25
 MIDDLE_LOG = 3.0
 MELTED = 0.5
+WARMUP = 5
 
 
 def waves(x):
@@ -251,6 +252,7 @@ def main():
     new = [p for n, p in model.named_parameters() if not n.startswith(("frame_block", "global_block", "readout", "depth."))]
     optimiser = torch.optim.AdamW([{"params": old, "lr": args.lr}, {"params": new, "lr": args.new_lr}], weight_decay=0)
     print("step 0:", look(model, clips, ts, not args.plain, args.out / "step0.npz"), flush=True)
+    warming = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda done: min(1, (done + 1) / WARMUP))
     began = time.time()
     for step in range(1, args.steps + 1):
         said = []
@@ -261,7 +263,7 @@ def main():
                 terms = torch.cat([terms, shape_losses(made, b, poles, boxes)])
             (terms.sum() / len(clips)).backward(); said.append(terms.detach())
         nn.utils.clip_grad_norm_(old, 1.0); nn.utils.clip_grad_norm_(new, 1.0)
-        optimiser.step(); optimiser.zero_grad()
+        optimiser.step(); warming.step(); optimiser.zero_grad()
         if step % 5 == 0 or step == 1:
             print(f"step {step}: " + ", ".join(f"{n} {v:.4f}" for n, v in zip(("rest", "place", "empty", "full", "drawn"), torch.stack(said).mean(0).tolist())) + f" ({(time.time() - began) / step:.1f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
         if step % args.every == 0:
