@@ -68,7 +68,7 @@ genpoint3d/external/  — other people's models we compare with: TAPIP3D, and 3D
 genpoint3d/inputs/    — making the inputs and the training data
 scripts/              — job scripts and downloads still in use
 docs/design.md        — the design
-docs/design.html      — the design as one page, six drawings: 1 the old pipeline, 2 version 5, 3 version 7 and 4 version 8, tested on the laptop (checked against the code), 5 what it becomes on NSCC (not built), 6 one image first, on the laptop now (checked against the code); the only design drawing, redrawn with every design change
+docs/design.html      — the design as one page, six drawings: 1 the old pipeline, 2 version 5, 3 version 7 and 4 version 8, tested on the laptop (checked against the code), 5 what it becomes on NSCC (not built), 6 Pi4 as one brain, depth and segmentation first, then the objects (not built); the only design drawing, redrawn with every design change
 docs/versions.html    — every version of the design we tried, how it did and why we left it; add one when the design changes
 docs/viewer.html      — the standard way to look at our output: plays a scene .glb in the browser (scripts/show_scene.py makes one from stage 1's output: each object's mesh moving by its poses, the true motion see-through, the static scene)
 docs/models.html      — the other models we build on or compare to, drawn the same way (Pi4, LaRI, DA3, Depth Pro 2, 3D-Fixer, MIDI-3D, 4DAnything, TRELLIS.2, DETR)

@@ -42,7 +42,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <main>
 <h1>The design</h1>
 <figure id="proposed">
-<svg viewBox="0 0 2300 5586" role="img" aria-label="Six designs: the old pipeline, version 5, version 7, version 8 as is tested now on the laptop, what it becomes on NSCC, one image first">
+<svg viewBox="0 0 2300 6272" role="img" aria-label="Six designs: the old pipeline, version 5, version 7, version 8 as is tested now on the laptop, what it becomes on NSCC, Pi4 as one brain, depth and segmentation first">
 <defs>
 <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
 <linearGradient id="ray" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f06fa8"/><stop offset=".5" stop-color="#c9b6e8"/><stop offset="1" stop-color="#3f7fd0"/></linearGradient>
@@ -871,64 +871,266 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="735" y="655" text-anchor="middle" style="font-size:19px;font-weight:700;fill:#e6194b">red: the error corrects</text><text x="735" y="681" text-anchor="middle" style="font-size:19px;font-weight:700;fill:#e6194b">the decoder and the whole brain</text>
 </g>
 <g transform="translate(20 4756)">
-<rect x="0" y="0" width="2260" height="810" rx="14" fill="none" stroke="#e6194b" stroke-width="1.8" stroke-dasharray="8 5"/>
-<text x="24" y="46" text-anchor="start" class="" style="font-size:28px;font-weight:700">6. one image first, now on the laptop</text>
-<text x="640" y="46" text-anchor="start" class="s" style="font-size:18px;font-weight:400">green: an attention block · yellow: learns · grey: a fixed rule</text>
-<text x="105" y="195" text-anchor="middle" class="" style="font-size:26px;font-weight:700">one image</text>
-<rect x="25" y="215" width="160" height="160" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><path d="M25 335 H185" stroke="#7fa35a" stroke-width="4"/><rect x="110" y="285" width="46" height="50" fill="#5b8fd6"/><circle cx="68" cy="312" r="24" fill="#e0954a"/>
-<path class="a" style="stroke-width:2.6" d="M185 295 H393" marker-end="url(#ar)"/>
-
-
-<rect class="h" x="395" y="120" width="450" height="350" rx="14"/>
-<text x="620" y="156" text-anchor="middle" class="ht" style="font-size:25px;font-weight:700">MoGe-2, small: one brain</text>
-<rect x="410" y="180" width="235" height="230" rx="10" fill="none" stroke="#101418" stroke-width="1.6"/>
-<text x="527" y="396" text-anchor="middle" class="ht" style="font-size:18px;font-weight:700">DINOv2, 12 layers</text>
-<rect x="430" y="205" width="195" height="72" rx="8" fill="#2f9e6e" stroke="#101418" stroke-width="1.4"/><text x="527" y="237" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#fff">attention</text><text x="527" y="257" text-anchor="middle" style="font-size:15.5px;fill:#fff">all 729 patches</text>
-<path class="a" style="stroke-width:2.6" d="M527 277 V301" marker-end="url(#ar)"/>
-<rect x="430" y="303" width="195" height="52" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/><text x="527" y="335" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#101418">MLP</text>
-<path class="a" style="stroke-width:2.6" d="M645 295 H673" marker-end="url(#ar)"/>
-<rect x="675" y="235" width="155" height="120" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/><text x="752" y="290" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#101418">CNN</text><text x="752" y="312" text-anchor="middle" style="font-size:15.5px;fill:#101418">27 → 432 pixels</text>
-<path d="M845 295 H930 M930 206 V416" fill="none" stroke="currentColor" stroke-width="2.6"/>
-<text x="888" y="262" text-anchor="middle" class="s" style="font-size:19px;font-weight:400">notes</text>
-<path class="a" style="stroke-width:2.6" d="M930 206 H1008" marker-end="url(#ar)"/>
-<path class="a" style="stroke-width:2.6" d="M930 416 H1008" marker-end="url(#ar)"/>
-<rect class="h" x="990" y="112" width="306" height="144" rx="14"/>
-<text x="1143" y="146" text-anchor="middle" class="ht" style="font-size:20px;font-weight:700">point head</text>
-<rect x="1010" y="170" width="150" height="72" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/><text x="1085.0" y="202.0" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#101418">CNN</text><text x="1085.0" y="222.0" text-anchor="middle" style="font-size:15.5px;font-weight:400;fill:#101418">27 → 432 pixels</text><path class="a" style="stroke-width:2.6" d="M1160 206 H1186" marker-end="url(#ar)"/><rect x="1188" y="170" width="90" height="72" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/><text x="1233.0" y="202.0" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#101418">CNN</text><text x="1233.0" y="222.0" text-anchor="middle" style="font-size:15.5px;font-weight:400;fill:#101418">points</text>
-<rect class="h" x="990" y="322" width="306" height="144" rx="14"/>
-<text x="1143" y="356" text-anchor="middle" class="ht" style="font-size:20px;font-weight:700">object head</text>
-<rect x="1010" y="380" width="150" height="72" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/><text x="1085.0" y="412.0" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#101418">CNN</text><text x="1085.0" y="432.0" text-anchor="middle" style="font-size:15.5px;font-weight:400;fill:#101418">27 → 432 pixels</text><path class="a" style="stroke-width:2.6" d="M1160 416 H1186" marker-end="url(#ar)"/><rect x="1188" y="380" width="90" height="72" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/><text x="1233.0" y="412.0" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#101418">CNN</text><text x="1233.0" y="432.0" text-anchor="middle" style="font-size:15.5px;font-weight:400;fill:#101418">6 numbers</text>
-<text x="1143" y="494" text-anchor="middle" class="s" style="font-size:17px;font-weight:400">each pixel says: am I on an object?</text>
-<text x="1143" y="516" text-anchor="middle" class="s" style="font-size:17px;font-weight:400">where on it am I? how big is it? trust it?</text>
-<path class="a" style="stroke-width:2.6" d="M1296 416 H1358" marker-end="url(#ar)"/>
-<path d="M1296 206 H1325 V340" fill="none" stroke="currentColor" stroke-width="2.6"/>
-<path class="a" style="stroke-width:2.6" d="M1325 340 H1358" marker-end="url(#ar)"/>
-<rect x="1360" y="315" width="150" height="130" rx="8" fill="#d5dade" stroke="#101418" stroke-width="1.4"/><text x="1435.0" y="366.0" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#101418">each pixel votes</text><text x="1435.0" y="386.0" text-anchor="middle" style="font-size:15.5px;font-weight:400;fill:#101418">my object’s</text><text x="1435.0" y="406.0" text-anchor="middle" style="font-size:15.5px;font-weight:400;fill:#101418">middle is there</text>
-<path class="a" style="stroke-width:2.6" d="M1510 380 H1538" marker-end="url(#ar)"/>
-<rect x="1540" y="315" width="150" height="130" rx="8" fill="#d5dade" stroke="#101418" stroke-width="1.4"/><text x="1615.0" y="366.0" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#101418">gather votes</text><text x="1615.0" y="386.0" text-anchor="middle" style="font-size:15.5px;font-weight:400;fill:#101418">same middle, size</text><text x="1615.0" y="406.0" text-anchor="middle" style="font-size:15.5px;font-weight:400;fill:#101418">= one object</text>
-<path class="a" style="stroke-width:2.6" d="M1690 380 H1718" marker-end="url(#ar)"/>
-<rect x="1720" y="315" width="150" height="130" rx="8" fill="#d5dade" stroke="#101418" stroke-width="1.4"/><text x="1795.0" y="366.0" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#101418">average</text><text x="1795.0" y="386.0" text-anchor="middle" style="font-size:15.5px;font-weight:400;fill:#101418">one middle, one size</text><text x="1795.0" y="406.0" text-anchor="middle" style="font-size:15.5px;font-weight:400;fill:#101418">per object</text>
-<path class="a" style="stroke-width:2.6" d="M1870 380 H1898" marker-end="url(#ar)"/>
-<rect x="1900" y="315" width="150" height="130" rx="8" fill="#d5dade" stroke="#101418" stroke-width="1.4"/><text x="1975.0" y="366.0" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#101418">redraw depth</text><text x="1975.0" y="386.0" text-anchor="middle" style="font-size:15.5px;font-weight:400;fill:#101418">its middle + where</text><text x="1975.0" y="406.0" text-anchor="middle" style="font-size:15.5px;font-weight:400;fill:#101418">on it I am</text>
-<path d="M1325 206 H1975" fill="none" stroke="currentColor" stroke-width="2.6"/>
-<path class="a" style="stroke-width:2.6" d="M1975 206 V313" marker-end="url(#ar)"/>
-<text x="1650" y="194" text-anchor="middle" class="s" style="font-size:17px;font-weight:400">mixed by trust; pixels on no object keep this depth</text>
-<path class="a" style="stroke-width:2.6" d="M2050 380 H2088" marker-end="url(#ar)"/>
-<text x="2165" y="345" text-anchor="middle" class="" style="font-size:26px;font-weight:700">OUT</text>
-<text x="2165" y="375" text-anchor="middle" class="" style="font-size:19px;font-weight:400">depth and</text>
-<text x="2165" y="399" text-anchor="middle" class="" style="font-size:19px;font-weight:400">the objects</text>
-<path d="M20 560 H2240" stroke="var(--line)" stroke-width="1.2"/>
-<text x="24" y="596" text-anchor="start" class="" style="font-size:24px;font-weight:700">only while training</text>
-<text x="24" y="624" text-anchor="start" class="s" style="font-size:18px;font-weight:400">this is how it is corrected</text>
-<rect class="b" x="1330" y="620" width="250" height="110" rx="14"/><text x="1455.0" y="656" text-anchor="middle" class="" style="font-size:20px;font-weight:700">true depth</text><text x="1455.0" y="686" text-anchor="middle" class="s" style="font-size:17px;font-weight:400">whole and in pieces, against</text><text x="1455.0" y="709" text-anchor="middle" class="s" style="font-size:17px;font-weight:400">the first points</text>
-<rect class="b" x="990" y="620" width="306" height="110" rx="14"/><text x="1143.0" y="656" text-anchor="middle" class="" style="font-size:20px;font-weight:700">true objects</text><text x="1143.0" y="686" text-anchor="middle" class="s" style="font-size:17px;font-weight:400">on it or not, where on it, how big</text><text x="1143.0" y="709" text-anchor="middle" class="s" style="font-size:17px;font-weight:400">against 5 of the numbers</text>
-<rect class="b" x="1850" y="620" width="250" height="110" rx="14"/><text x="1975.0" y="656" text-anchor="middle" class="" style="font-size:20px;font-weight:700">true depth</text><text x="1975.0" y="686" text-anchor="middle" class="s" style="font-size:17px;font-weight:400">whole and in pieces, against</text><text x="1975.0" y="709" text-anchor="middle" class="s" style="font-size:17px;font-weight:400">the redrawn points</text>
-<path class="a" style="stroke-width:2.6" d="M1143 526 V618" marker-end="url(#ar)"/>
-<path class="a" style="stroke-width:2.6" d="M1975 445 V618" marker-end="url(#ar)"/>
-<path d="M1325 340 V505 H1455" fill="none" stroke="currentColor" stroke-width="2.6"/>
-<path class="a" style="stroke-width:2.6" d="M1455 505 V618" marker-end="url(#ar)"/>
-<path style="stroke:#e6194b;stroke-width:3;fill:none" d="M1975 730 V775 H620 V490 M1455 730 V775 M1143 730 V775"/><path fill="#e6194b" d="M620 472 l-9 20 h18 z"/>
-<text x="800" y="765" text-anchor="middle" class="" style="font-size:19px;font-weight:700">everything corrects the same brain</text>
+<defs><marker id="al" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker><marker id="alr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#e6194b"/></marker></defs>
+<rect x="0" y="0" width="2260" height="1496" rx="14" fill="none" stroke="#e6194b" stroke-width="1.8" stroke-dasharray="8 5"/>
+<g transform="scale(0.941)">
+<text x="34" y="58" text-anchor="start" style="font-size:30px;font-weight:700;fill:currentColor">6. next: Pi4 as one brain, depth and segmentation first, then the objects</text>
+<text x="1230" y="58" text-anchor="start" style="font-size:19px;font-weight:400;fill:var(--soft)">green: attention · yellow: learns · grey: a fixed rule · blue: frozen, kept from Pi4</text>
+<text x="125" y="119" text-anchor="middle" style="font-size:24px;font-weight:700;fill:currentColor">video frames</text>
+<image x="50" y="141" width="150" height="84" href="data:image/jpeg;base64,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"/>
+<rect x="50" y="141" width="150" height="84" rx="0" fill="none" stroke="var(--line)" stroke-width="1.4"/>
+<image x="50" y="235" width="150" height="84" href="data:image/jpeg;base64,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"/>
+<rect x="50" y="235" width="150" height="84" rx="0" fill="none" stroke="var(--line)" stroke-width="1.4"/>
+<text x="125" y="345" text-anchor="middle" style="font-size:16px;font-weight:400;fill:var(--soft)">24 × 384 × 384, only input</text>
+<path d="M200 235 H238" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<rect x="240" y="135" width="593" height="188" rx="14" fill="light-dark(#dbe7f7,#8fb1de)" stroke="#5b8fd6" stroke-width="1.6"/>
+<text x="537" y="167" text-anchor="middle" style="font-size:22px;font-weight:700;fill:currentColor">DINOv3 encoder, frozen</text>
+<rect x="258" y="206" width="102" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="309" y="232" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">linear</text>
+<text x="309" y="251" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">16 px patch</text>
+<g color="#101418"><path d="M360 235 H380" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="382" y="191" width="263" height="116" rx="10" fill="none" stroke="#101418" stroke-width="1.6"/>
+<rect x="394" y="206" width="145" height="58" rx="8" fill="#2f9e6e" stroke="#101418" stroke-width="1.4"/>
+<text x="467" y="232" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#fff">self-attention</text>
+<text x="467" y="251" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#fff">in one frame</text>
+<g color="#101418"><path d="M539 235 H559" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="561" y="206" width="72" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="597" y="232" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">MLP</text>
+<text x="597" y="251" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">a patch</text>
+<text x="514" y="293" text-anchor="middle" style="font-size:16px;font-weight:700;fill:#101418">18 blocks like this</text>
+<g color="#101418"><path d="M646 235 H666" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="668" y="206" width="148" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="741" y="232" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">linear</text>
+<text x="741" y="251" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">joins 12th + 18th</text>
+<path d="M833 235 H859" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<rect x="861" y="181" width="150" height="108" rx="14" fill="var(--box)" stroke="var(--line)" stroke-width="1.4"/>
+<text x="936" y="213" text-anchor="middle" style="font-size:19px;font-weight:700;fill:currentColor">patches</text>
+<text x="936" y="241" text-anchor="middle" style="font-size:15.5px;font-weight:400;fill:var(--soft)">24 × 576</text>
+<text x="936" y="265" text-anchor="middle" style="font-size:15.5px;font-weight:400;fill:var(--soft)">× 1024 numbers</text>
+<path d="M1011 235 H1037" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<rect x="1039" y="135" width="1001" height="188" rx="14" fill="#ffd84a" stroke="#c9a400" stroke-width="1.6"/>
+<text x="1540" y="167" text-anchor="middle" style="font-size:22px;font-weight:700;fill:#101418">geometry decoder: frames talk to each other. It learns, all 16 rounds</text>
+<rect x="1057" y="206" width="155" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="1135" y="232" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">5 blank tokens</text>
+<text x="1135" y="251" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">learned, joined on</text>
+<g color="#101418"><path d="M1212 235 H1232" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="1234" y="191" width="527" height="116" rx="10" fill="none" stroke="#101418" stroke-width="1.6"/>
+<rect x="1246" y="206" width="145" height="58" rx="8" fill="#2f9e6e" stroke="#101418" stroke-width="1.4"/>
+<text x="1318" y="232" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#fff">self-attention</text>
+<text x="1318" y="251" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#fff">in one frame</text>
+<g color="#101418"><path d="M1391 235 H1411" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="1413" y="206" width="72" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="1449" y="232" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">MLP</text>
+<text x="1449" y="251" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">a patch</text>
+<g color="#101418"><path d="M1485 235 H1505" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="1507" y="206" width="148" height="58" rx="8" fill="#2f9e6e" stroke="#101418" stroke-width="1.4"/>
+<text x="1581" y="232" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#fff">self-attention</text>
+<text x="1581" y="251" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#fff">across all frames</text>
+<g color="#101418"><path d="M1655 235 H1675" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="1677" y="206" width="72" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="1713" y="232" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">MLP</text>
+<text x="1713" y="251" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">a patch</text>
+<text x="1498" y="293" text-anchor="middle" style="font-size:16px;font-weight:700;fill:#101418">the same two blocks, 16 rounds, told which round it is</text>
+<g color="#101418"><path d="M1761 235 H1781" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="1783" y="206" width="145" height="58" rx="8" fill="#2f9e6e" stroke="#101418" stroke-width="1.4"/>
+<text x="1855" y="232" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#fff">self-attention</text>
+<text x="1855" y="251" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#fff">in one frame</text>
+<g color="#101418"><path d="M1928 235 H1948" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="1950" y="206" width="72" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="1986" y="232" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">MLP</text>
+<text x="1986" y="251" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">a patch</text>
+<path d="M2040 235 H2064" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<rect x="2066" y="157" width="160" height="156" rx="14" fill="var(--box)" stroke="var(--line)" stroke-width="1.4"/>
+<text x="2146" y="189" text-anchor="middle" style="font-size:19px;font-weight:700;fill:currentColor">the notes</text>
+<text x="2146" y="217" text-anchor="middle" style="font-size:15.5px;font-weight:400;fill:var(--soft)">24 × 576</text>
+<text x="2146" y="241" text-anchor="middle" style="font-size:15.5px;font-weight:400;fill:var(--soft)">× 1024 numbers</text>
+<text x="2146" y="265" text-anchor="middle" style="font-size:15.5px;font-weight:400;fill:var(--soft)">shared by all</text>
+<text x="2146" y="289" text-anchor="middle" style="font-size:15.5px;font-weight:400;fill:var(--soft)">the readers</text>
+<path d="M2146 314 V378 H50 V1135" fill="none" stroke="currentColor" stroke-width="3"/>
+<path d="M50 495 H78" fill="none" stroke="currentColor" stroke-width="3" marker-end="url(#al)"/>
+<rect x="80" y="395" width="876" height="188" rx="14" fill="#ffd84a" stroke="#c9a400" stroke-width="1.6"/>
+<text x="518" y="427" text-anchor="middle" style="font-size:22px;font-weight:700;fill:#101418">depth reader, starts as Pi4’s</text>
+<rect x="98" y="466" width="171" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="184" y="492" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">1×1 conv + CNN ×2</text>
+<text x="184" y="511" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">1024 → 512</text>
+<g color="#101418"><path d="M269 495 H289" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="291" y="451" width="368" height="116" rx="10" fill="none" stroke="#101418" stroke-width="1.6"/>
+<rect x="303" y="466" width="102" height="58" rx="8" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
+<text x="355" y="492" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:currentColor">tell it</text>
+<text x="355" y="511" text-anchor="middle" style="font-size:14px;font-weight:400;fill:currentColor">spot’s x, y</text>
+<g color="#101418"><path d="M406 495 H426" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="428" y="466" width="118" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="487" y="492" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">CNN</text>
+<text x="487" y="511" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">twice as fine</text>
+<g color="#101418"><path d="M545 495 H565" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="567" y="466" width="80" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="607" y="492" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">CNN ×2</text>
+<text x="607" y="511" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">residual</text>
+<text x="475" y="553" text-anchor="middle" style="font-size:16px;font-weight:700;fill:#101418">4 times: 48², 96², 192², 384² spots</text>
+<g color="#101418"><path d="M659 495 H679" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="681" y="466" width="148" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="755" y="492" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">1×1 conv</text>
+<text x="755" y="511" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">direction + depth</text>
+<g color="#101418"><path d="M829 495 H849" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="851" y="466" width="88" height="58" rx="8" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
+<text x="895" y="492" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:currentColor">depth ×</text>
+<text x="895" y="511" text-anchor="middle" style="font-size:14px;font-weight:400;fill:currentColor">direction</text>
+<path d="M956 495 H978" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<text x="984" y="493" text-anchor="start" style="font-size:21px;font-weight:700;fill:currentColor">OUT: depth map</text>
+<text x="984" y="519" text-anchor="start" style="font-size:16px;font-weight:400;fill:var(--soft)">of every frame</text>
+<path d="M1286 495 H1828" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#al)"/>
+<rect x="1830" y="440" width="400" height="110" rx="14" fill="var(--box)" stroke="var(--line)" stroke-width="1.4"/>
+<text x="2030" y="473" text-anchor="middle" style="font-size:20px;font-weight:700;fill:currentColor">true depth</text>
+<text x="2030" y="501" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:var(--soft)">how far off is</text>
+<text x="2030" y="525" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:var(--soft)">every pixel?</text>
+<path d="M50 710 H78" fill="none" stroke="currentColor" stroke-width="3" marker-end="url(#al)"/>
+<rect x="80" y="610" width="936" height="188" rx="14" fill="#ffd84a" stroke="#c9a400" stroke-width="1.6"/>
+<text x="548" y="642" text-anchor="middle" style="font-size:22px;font-weight:700;fill:#101418">segmentation reader, new, the same shape as the depth reader</text>
+<rect x="98" y="681" width="171" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="184" y="707" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">1×1 conv + CNN ×2</text>
+<text x="184" y="726" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">1024 → 512</text>
+<g color="#101418"><path d="M269 710 H289" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="291" y="666" width="368" height="116" rx="10" fill="none" stroke="#101418" stroke-width="1.6"/>
+<rect x="303" y="681" width="102" height="58" rx="8" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
+<text x="355" y="707" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:currentColor">tell it</text>
+<text x="355" y="726" text-anchor="middle" style="font-size:14px;font-weight:400;fill:currentColor">spot’s x, y</text>
+<g color="#101418"><path d="M406 710 H426" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="428" y="681" width="118" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="487" y="707" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">CNN</text>
+<text x="487" y="726" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">twice as fine</text>
+<g color="#101418"><path d="M545 710 H565" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="567" y="681" width="80" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="607" y="707" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">CNN ×2</text>
+<text x="607" y="726" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">residual</text>
+<text x="475" y="768" text-anchor="middle" style="font-size:16px;font-weight:700;fill:#101418">4 times: 48², 96², 192², 384² spots</text>
+<g color="#101418"><path d="M659 710 H679" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="681" y="681" width="178" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="770" y="707" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">1×1 conv</text>
+<text x="770" y="726" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">8 numbers: a name tag</text>
+<g color="#101418"><path d="M859 710 H879" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="881" y="681" width="118" height="58" rx="8" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
+<text x="940" y="707" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:currentColor">same tag</text>
+<text x="940" y="726" text-anchor="middle" style="font-size:14px;font-weight:400;fill:currentColor">= same object</text>
+<path d="M1016 710 H1038" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<text x="1044" y="708" text-anchor="start" style="font-size:21px;font-weight:700;fill:currentColor">OUT: segmentation map</text>
+<text x="1044" y="734" text-anchor="start" style="font-size:16px;font-weight:400;fill:var(--soft)">of every frame</text>
+<path d="M1346 710 H1828" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#al)"/>
+<rect x="1830" y="655" width="400" height="110" rx="14" fill="var(--box)" stroke="var(--line)" stroke-width="1.4"/>
+<text x="2030" y="688" text-anchor="middle" style="font-size:20px;font-weight:700;fill:currentColor">true masks</text>
+<text x="2030" y="716" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:var(--soft)">same object: tags pulled together,</text>
+<text x="2030" y="740" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:var(--soft)">different objects: pushed apart</text>
+<path d="M50 925 H78" fill="none" stroke="currentColor" stroke-width="3" marker-end="url(#al)"/>
+<rect x="80" y="825" width="1079" height="188" rx="14" fill="#ffd84a" stroke="#c9a400" stroke-width="1.6"/>
+<text x="619" y="857" text-anchor="middle" style="font-size:22px;font-weight:700;fill:#101418">camera reader, starts as Pi4’s</text>
+<rect x="98" y="896" width="95" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="146" y="922" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">linear</text>
+<text x="146" y="941" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">1024 → 768</text>
+<g color="#101418"><path d="M193 925 H213" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="215" y="881" width="263" height="116" rx="10" fill="none" stroke="#101418" stroke-width="1.6"/>
+<rect x="227" y="896" width="145" height="58" rx="8" fill="#2f9e6e" stroke="#101418" stroke-width="1.4"/>
+<text x="299" y="922" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#fff">self-attention</text>
+<text x="299" y="941" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#fff">in one frame</text>
+<g color="#101418"><path d="M372 925 H392" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="394" y="896" width="72" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="430" y="922" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">MLP</text>
+<text x="430" y="941" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">a patch</text>
+<text x="347" y="983" text-anchor="middle" style="font-size:16px;font-weight:700;fill:#101418">2 blocks</text>
+<g color="#101418"><path d="M478 925 H498" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="500" y="896" width="154" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="577" y="922" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">linear + MLP ×2</text>
+<text x="577" y="941" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">512 numbers</text>
+<g color="#101418"><path d="M654 925 H674" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="676" y="896" width="140" height="58" rx="8" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
+<text x="746" y="922" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:currentColor">average</text>
+<text x="746" y="941" text-anchor="middle" style="font-size:14px;font-weight:400;fill:currentColor">over the patches</text>
+<g color="#101418"><path d="M816 925 H836" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="838" y="896" width="47" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="861" y="922" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">MLP</text>
+<text x="861" y="941" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">512</text>
+<g color="#101418"><path d="M884 925 H904" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="906" y="896" width="95" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="954" y="922" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">linear</text>
+<text x="954" y="941" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">12 numbers</text>
+<g color="#101418"><path d="M1001 925 H1021" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="1023" y="896" width="118" height="58" rx="8" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
+<text x="1082" y="922" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:currentColor">nearest</text>
+<text x="1082" y="941" text-anchor="middle" style="font-size:14px;font-weight:400;fill:currentColor">true rotation</text>
+<path d="M1159 925 H1181" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<text x="1187" y="923" text-anchor="start" style="font-size:21px;font-weight:700;fill:currentColor">OUT: camera</text>
+<text x="1187" y="949" text-anchor="start" style="font-size:16px;font-weight:400;fill:var(--soft)">one per frame</text>
+<path d="M1489 925 H1828" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#al)"/>
+<rect x="1830" y="870" width="400" height="110" rx="14" fill="var(--box)" stroke="var(--line)" stroke-width="1.4"/>
+<text x="2030" y="903" text-anchor="middle" style="font-size:20px;font-weight:700;fill:currentColor">true camera</text>
+<text x="2030" y="931" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:var(--soft)">where was it,</text>
+<text x="2030" y="955" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:var(--soft)">where did it look?</text>
+<path d="M50 1135 H78" fill="none" stroke="currentColor" stroke-width="3" marker-end="url(#al)"/>
+<rect x="80" y="1035" width="577" height="188" rx="14" fill="#ffd84a" stroke="#c9a400" stroke-width="1.6"/>
+<text x="368" y="1067" text-anchor="middle" style="font-size:22px;font-weight:700;fill:#101418">scale reader, starts as Pi4’s</text>
+<rect x="98" y="1106" width="136" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="166" y="1132" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">1 blank token</text>
+<text x="166" y="1151" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">learned</text>
+<g color="#101418"><path d="M234 1135 H254" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="256" y="1091" width="281" height="116" rx="10" fill="none" stroke="#101418" stroke-width="1.6"/>
+<rect x="268" y="1106" width="162" height="58" rx="8" fill="#2f9e6e" stroke="#101418" stroke-width="1.4"/>
+<text x="349" y="1132" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#fff">cross-attention</text>
+<text x="349" y="1151" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#fff">reads all the notes</text>
+<g color="#101418"><path d="M430 1135 H450" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="452" y="1106" width="72" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="488" y="1132" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">MLP</text>
+<text x="488" y="1151" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">a patch</text>
+<text x="396" y="1193" text-anchor="middle" style="font-size:16px;font-weight:700;fill:#101418">2 blocks</text>
+<g color="#101418"><path d="M537 1135 H557" fill="none" stroke="#101418" stroke-width="2.4" marker-end="url(#al)"/></g>
+<rect x="559" y="1106" width="80" height="58" rx="8" fill="#fff" stroke="#101418" stroke-width="1.4"/>
+<text x="599" y="1132" text-anchor="middle" style="font-size:15.5px;font-weight:700;fill:#101418">linear</text>
+<text x="599" y="1151" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">1 number</text>
+<path d="M657 1135 H679" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<text x="685" y="1133" text-anchor="start" style="font-size:21px;font-weight:700;fill:currentColor">OUT: real size</text>
+<text x="685" y="1159" text-anchor="start" style="font-size:16px;font-weight:400;fill:var(--soft)">one number a video</text>
+<path d="M987 1135 H1828" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#al)"/>
+<rect x="1830" y="1080" width="400" height="110" rx="14" fill="var(--box)" stroke="var(--line)" stroke-width="1.4"/>
+<text x="2030" y="1113" text-anchor="middle" style="font-size:20px;font-weight:700;fill:currentColor">true size</text>
+<text x="2030" y="1141" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:var(--soft)">how big is the</text>
+<text x="2030" y="1165" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:var(--soft)">real scene?</text>
+<g color="#e6194b"><path d="M2230 495 H2290" fill="none" stroke="#e6194b" stroke-width="3"/></g>
+<g color="#e6194b"><path d="M2230 710 H2290" fill="none" stroke="#e6194b" stroke-width="3"/></g>
+<g color="#e6194b"><path d="M2230 925 H2290" fill="none" stroke="#e6194b" stroke-width="3"/></g>
+<g color="#e6194b"><path d="M2230 1135 H2290" fill="none" stroke="#e6194b" stroke-width="3"/></g>
+<g color="#e6194b"><path d="M2290 1135 V96 H1540 V133" fill="none" stroke="#e6194b" stroke-width="3" marker-end="url(#alr)"/></g>
+<text x="1524" y="104" text-anchor="end" style="font-size:19px;font-weight:700;fill:#e6194b">red: every mistake corrects the geometry decoder</text>
+<rect x="28" y="1262" width="2344" height="300" rx="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="7 5"/>
+<text x="54" y="1300" text-anchor="start" style="font-size:24px;font-weight:700;fill:currentColor">step two, once step one works by heart on 5 videos</text>
+<rect x="60" y="1369" width="330" height="116" rx="12" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
+<text x="225" y="1405" text-anchor="middle" style="font-size:20px;font-weight:700;fill:currentColor">gather each object</text>
+<text x="225" y="1435" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:currentColor">its pixels from every frame:</text>
+<text x="225" y="1459" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:currentColor">their notes and 3D points</text>
+<path d="M390 1427 H428" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<rect x="430" y="1369" width="330" height="116" rx="12" fill="#ffd84a" stroke="#c9a400" stroke-width="1.4"/>
+<text x="595" y="1405" text-anchor="middle" style="font-size:20px;font-weight:700;fill:#101418">motion reader</text>
+<text x="595" y="1435" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:#101418">one move per object</text>
+<text x="595" y="1459" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:#101418">for every frame</text>
+<path d="M760 1427 H798" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<rect x="800" y="1369" width="330" height="116" rx="12" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
+<text x="965" y="1405" text-anchor="middle" style="font-size:20px;font-weight:700;fill:currentColor">line them up</text>
+<text x="965" y="1435" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:currentColor">undo each frame’s move:</text>
+<text x="965" y="1459" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:currentColor">one still object</text>
+<path d="M1130 1427 H1168" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<rect x="1170" y="1369" width="330" height="116" rx="12" fill="#ffd84a" stroke="#c9a400" stroke-width="1.4"/>
+<text x="1335" y="1405" text-anchor="middle" style="font-size:20px;font-weight:700;fill:#101418">shape reader</text>
+<text x="1335" y="1435" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:#101418">version 4’s builder:</text>
+<text x="1335" y="1459" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:#101418">the whole shape, back included</text>
+<path d="M1500 1427 H1538" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<rect x="1540" y="1369" width="330" height="116" rx="12" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
+<text x="1705" y="1405" text-anchor="middle" style="font-size:20px;font-weight:700;fill:currentColor">draw it back</text>
+<text x="1705" y="1435" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:currentColor">the shapes, moved, seen</text>
+<text x="1705" y="1459" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:currentColor">from every frame’s camera</text>
+<path d="M1870 1427 H1908" fill="none" stroke="currentColor" stroke-width="2.5" marker-end="url(#al)"/>
+<rect x="1910" y="1369" width="370" height="116" rx="12" fill="light-dark(#d5dade,#4a545e)" stroke="#101418" stroke-width="1.4"/>
+<text x="2095" y="1405" text-anchor="middle" style="font-size:20px;font-weight:700;fill:currentColor">compare</text>
+<text x="2095" y="1435" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:currentColor">with the depth and</text>
+<text x="2095" y="1459" text-anchor="middle" style="font-size:16.5px;font-weight:400;fill:currentColor">segmentation maps above</text>
+<g color="#e6194b"><path d="M2095 1369 V1282 H2340 V96 H2290" fill="none" stroke="#e6194b" stroke-width="3" stroke-dasharray="7 5"/></g>
+<text x="1220" y="1537" text-anchor="middle" style="font-size:18px;font-weight:700;fill:#e6194b">dashed red, later: the drawn objects correct the maps and the geometry decoder</text>
+</g>
 </g>
 </svg>
 </figure>
