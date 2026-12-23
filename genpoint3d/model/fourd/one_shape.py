@@ -183,7 +183,7 @@ def laid_out(b):
                       token_piece=name[first], token_at=token_at, home_note=note[first], at_home=inside[first], note=note_spot, note_piece=note_piece, note_at=note_at,
                       seen=seen.nonzero()[:, 0], seen_piece=name[seen], seen_uv=uv[seen], first=layer == 0, patches=grid[0] * grid[1],
                       ahead=F.pad((place - middle[home]) / focal[home], (0, 1), value=1.0), back=torch.linalg.inv(homes), chance=1 / torch.bincount(name, minlength=count)[name])
-    b["bodies"] = b["whose"].unique()
+    b["bodies"] = b["whose"][b["sheet"]["token_piece"]].unique()
     return b
 
 
@@ -245,15 +245,15 @@ def in_the_world(far, some, s):
 
 
 # box: every object put into every frame: how many pixels is it from where it truly is?
-def off_in_every_frame(far, b):
+def off_in_every_frame(far, moves, b):
     s, picture = b["sheet"], b["depth"].shape[1:]
     n = len(s["piece"])
     some = torch.cat([torch.randint(n, (CHECKED // 2,), device=far.device), torch.searchsorted(s["chance"].cumsum(0), torch.rand(CHECKED // 2, device=far.device) * s["chance"].sum()).clamp_max(n - 1)])
-    into = torch.einsum("tij,otjk->otik", b["world_to_camera"], b["moves"])[b["whose"][s["piece"][some]]]
-    focal, middle = lens(b["rays"])
-    said, true = [torch.einsum("ntij,nj->nti", into[..., :3, :3], in_the_world(one, some, s)) + into[..., :3, 3] for one in (far, s["true"])]
+    whose, (focal, middle) = b["whose"][s["piece"][some]], lens(b["rays"])
+    said, true = [torch.einsum("ntij,nj->nti", into[..., :3, :3], in_the_world(one, some, s)) + into[..., :3, 3]
+                  for one, into in ((far, (b["world_to_camera"] @ moves)[whose]), (s["true"], (b["world_to_camera"] @ b["moves"])[whose]))]
     spot = lambda one: one[..., :2] / one[..., 2:].clamp_min(0.5) * focal + middle
-    seen = (true[..., 2] > 1) & (spot(true) >= 0).all(-1) & (spot(true) < torch.tensor([picture[1], picture[0]], device=far.device)).all(-1)
+    seen = b["moves_known"][whose] & (true[..., 2] > 1) & (spot(true) >= 0).all(-1) & (spot(true) < torch.tensor([picture[1], picture[0]], device=far.device)).all(-1)
     return (spot(said) - spot(true)).norm(dim=-1).clamp_max(FARTHEST_OFF)[seen].mean()
 
 
@@ -278,7 +278,7 @@ def losses(rest, stickers, said, b):
     gone, distance = move_errors(said, b)
     gone, moving, known = gone / distance[:, None], b["moving"][b["bodies"]], b["moves_known"][b["bodies"]]
     return torch.stack([off[valid].abs().mean() + each_object(off, b["labels"], valid), apart[s["first"]].mean() + each_piece(apart[s["first"]], s["piece"][s["first"]]), 0.5 * (apart[~s["first"]].mean() + each_piece(apart[~s["first"]], s["piece"][~s["first"]])),
-                        PIXEL_COUNTS * off_in_every_frame(far, b), gone[known & moving[:, None]].mean() + gone[known & ~moving[:, None]].mean(), 0.1 * F.binary_cross_entropy_with_logits(said["moving"], moving.float())])
+                        PIXEL_COUNTS * off_in_every_frame(far, said_moves(far, said, moving, b), b), sum(gone[some].sum() / some.sum().clamp_min(1) for some in (known & moving[:, None], known & ~moving[:, None])), 0.1 * F.binary_cross_entropy_with_logits(said["moving"], moving.float())])
 
 
 def own_scale(stickers, s):
@@ -286,14 +286,14 @@ def own_scale(stickers, s):
 
 
 # where the model says each object is in every frame, one that does not move left where it is
-def said_moves(far, said, b):
+def said_moves(far, said, moving, b):
     s, bodies = b["sheet"], b["bodies"]
     whose = torch.searchsorted(bodies, b["whose"][s["piece"]])
     n = torch.bincount(whose, minlength=len(bodies))
     points = in_the_world(far, torch.arange(len(whose), device=whose.device), s)
     made = moved(said, summed(points, whose, len(bodies)) / n[:, None], summed(far.exp(), whose, len(bodies)) / n)
     moves = torch.eye(4, device=far.device).expand_as(b["moves"]).clone()
-    moves[bodies] = torch.where((said["moving"] > 0)[:, None, None, None], made, moves[bodies])
+    moves[bodies] = torch.where(moving[:, None, None, None], made, moves[bodies])
     return moves
 
 
@@ -346,11 +346,11 @@ def look(model, clips, frames, path, true=False):
         rest, stickers, said = model(b)
         rest = rest - shift_to_metres(rest, b)
         stickers, moves = (b["sheet"]["true"], b["moves"]) if true else (stickers - own_scale(stickers, b["sheet"]), None)
-        moves = said_moves(stickers, said, b) if moves is None else moves
+        moves = said_moves(stickers, said, said["moving"] > 0, b) if moves is None else moves
         log_depth, missed, nothing = composed(stickers, moves, b, frames)
         some = {k: b[k][frames] for k in ("depth", "labels", "on_mover")}
         gone, moving = move_errors(said, b)[0], b["moving"][b["bodies"]]
-        rows["stickers"].append(right(log_depth, some, poles) | {"missed first %": 100 * missed.float().mean().item(), "nothing drawn %": 100 * nothing.float().mean().item(), "off in every frame px": off_in_every_frame(stickers, b).item(),
+        rows["stickers"].append(right(log_depth, some, poles) | {"missed first %": 100 * missed.float().mean().item(), "nothing drawn %": 100 * nothing.float().mean().item(), "off in every frame px": off_in_every_frame(stickers, moves, b).item(),
                                                                 "moves off m": gone[moving[:, None] & b["moves_known"][b["bodies"]]].median().item(), "moves or not right %": 100 * ((said["moving"] > 0) == moving).float().mean().item()})
         rows["pixel by pixel"].append(right(rest[frames], some, poles))
         saved |= {f"{k}{i}": v.cpu().numpy() for k, v in (("stickers", log_depth), ("rest", rest[frames]), ("true", some["depth"]), ("labels", some["labels"]), ("rays", b["rays"][frames]))}
