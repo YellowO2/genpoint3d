@@ -35,7 +35,7 @@ They are set up differently (Karpathy's recipe, Google's tuning playbook, FSDL l
 
 | | Overfit | Real training |
 |---|---|---|
-| Clips a step | the same few, all of them in every step | about 8 or more |
+| Clips a step | the same few, with the same frames, all of them in every step | about 8 or more |
 | Learning rate | constant, lowered if the loss swings | warmup, then falling to 0 |
 | Weight decay, dropout, augmentation | off | on (weight decay about 0.05, none on norms and embeddings) |
 | What is taught | one part first (the outline), the next added once it is near perfect | everything |

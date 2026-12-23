@@ -182,7 +182,8 @@ def train(args):
     warmup = max(1, args.steps // 20)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda s: min(1, (s + 1) / warmup) * (0.5 * (1 + np.cos(np.pi * s / args.steps)) if args.decay else 1))
     clips = args.clips or [n for n in sorted(p.name.split(".")[0] for p in MOVI.glob("*.pi4enc384.npy")) if n not in VAL][:args.count]
-    val = args.val or VAL
+    val = args.val or args.clips or VAL
+    args.batch = len(clips) if args.clips else args.batch
     args.out.mkdir(parents=True, exist_ok=True)
     print(len(clips), "train clips,", len(val), "val clips", flush=True)
     same = np.linspace(0, 23, args.given).round().astype(int), np.linspace(0, args.given - 1, args.frames).round().astype(int)
@@ -214,7 +215,7 @@ def train(args):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--clips", nargs="+", help="overfit these"); p.add_argument("--overfit", type=Path, help="the scores of the overfit that passed, needed for the real training"); p.add_argument("--val", nargs="+"); p.add_argument("--tags-only", action="store_true", help="only the segmentation reader learns"); p.add_argument("--count", type=int)
-    p.add_argument("--steps", type=int, required=True); p.add_argument("--batch", type=int, default=1); p.add_argument("--given", type=int, default=12, help="frames of the clip the brain sees in a step"); p.add_argument("--frames", type=int, default=6, help="of those, the frames whose maps are corrected")
+    p.add_argument("--steps", type=int, required=True); p.add_argument("--batch", type=int, default=8, help="clips a step; an overfit takes all of its clips"); p.add_argument("--given", type=int, default=12, help="frames of the clip the brain sees in a step"); p.add_argument("--frames", type=int, default=6, help="of those, the frames whose maps are corrected")
     p.add_argument("--lr", type=float, default=1.5e-5); p.add_argument("--new-lr", type=float, default=2e-4); p.add_argument("--decay", action="store_true")
     p.add_argument("--show", type=int, default=25); p.add_argument("--every", type=int, default=250); p.add_argument("--seed", type=int, default=0); p.add_argument("--init", type=Path); p.add_argument("--out", type=Path, required=True)
     train(p.parse_args())
