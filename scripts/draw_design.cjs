@@ -35,7 +35,7 @@ const nodes = [
   ...column(0, result('video', 'video')),
   ...column(1, stack('encoder', 'frozen', 'DINOv3 encoder', [frozen('e1', 'linear', '16 px patch'), loop('×18', [attention('e2', 'self-attention', 'a frame'), frozen('e3', 'MLP')]), frozen('e4', 'linear')])),
   ...column(2, stack('geometry', 'learns', 'geometry decoder', [rule('g0', 'pick 12 frames'), frozen('g1', '+ 5 blank tokens'), loop('×16', [attention('g2', 'self-attention', 'a frame'), learns('g3', 'MLP'), attention('g4', 'self-attention', 'all frames'), learns('g5', 'MLP')]), attention('g6', 'self-attention', 'a frame'), learns('g7', 'MLP')])),
-  ...column(3, result('notes', 'the notes')),
+  ...column(3, result('notes', 'the notes'), stack('eyes', 'learns', 'picture layers', [loop('×4', [learns('q1', 'CNN ×2', 'half as fine, after the first'), learns('q2', '1×1 conv')])])),
   ...column(4,
     stack('map', 'learns', 'map reader', [...finer('m', '32 numbers'), rule('m4', 'group same numbers')], READER),
     stack('depth', 'learns', 'depth reader', finer('d', 'depth'), READER),
@@ -53,7 +53,7 @@ const nodes = [
   ...column(8, { ...box('rule')('draw', 'draw it back', 'a pixel shows its own object'), height: 150 }),
   ...column(9, result('out', 'depth map', '', 'vs true depth')),
 ]
-to('video', 'e1'); to('e4', 'g0'); to('g7', 'notes')
+to('video', 'e1', 'q1'); to('q2', 'm2'); to('e4', 'g0'); to('g7', 'notes')
 to('notes', 'm1', 'k1', 'd1', 'c1', 's2', 'o4')
 to('m4', 'which'); to('which', 'k1', 'o1'); to('k2', 'what')
 to('d3', 'rest'); to('c8', 'cam'); to('cam', 'o9'); to('s4', 'size')
