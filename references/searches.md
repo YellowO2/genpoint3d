@@ -1243,3 +1243,11 @@ How: TeX of those three, IGGT, FF3R, RoSAMDepth, He 2023, MGNiceNet, MINDI; web 
 Found: the split is common, and MINDI (December 2026) is the idea exactly, on DINO. Depth gains with and without are small (about 0.4 to 5% of AbsRel, 11% in one table of He 2023); depth per object gives more (He 2023, 22%). Answer in mindi/summary.md.
 Not found: a score on poles or thin things with and without; a multi-view network tested on depth with and without the which-object loss alone; MINDI-like features used for depth.
 Not checked: 2511.14238, 2510.09320, UniScene 2612.10796, UniT 2605.21131, MonoDVPS beyond search results; the code of EPS3D and IGGT.
+
+## 23 Dec 2026: which form of shape when a network makes it in one pass and it is drawn as depth
+
+Question: distance field, Gaussians or surfels, points, mesh or simple solids for one shape per object over a street video, drawn back as depth; which works and fails on poles 2 to 5 px wide; what has training code?
+How: references/ first (MapSplat, 6DOPE-GS, IGGLoop, MDA, layered_refine), web searches, TeX of EVolSplat4D and the object parts of IGGLoop and PointForward, READMEs and file lists of the repos.
+Found: Gaussians are the usual form. One set in the object's own frame plus a pose per frame: EVolSplat4D, PointForward (boxes given in both). MapSplat is the one read where drawn depth alone teaches the network (static, a Gaussian per pixel). Training code out: MapSplat (Apache-2.0), EVolSplat4D, DGGT, SuperDec (MIT).
+Not found: any score on poles or thin things for any of these forms made in one pass; one whole shape per object with no boxes given, taught by drawn depth alone.
+Not checked: thin claims of 2DGS, Slender3D and superquadric splatting beyond search results (all fitted per scene); code beyond READMEs and file lists; memory on 8 GB; nothing was run.

@@ -1,6 +1,6 @@
 # MapSplat
 
-Source: arXiv 2612.25145 (15 Dec 2026), CVPR style. Code meharkhurana03/mapsplat (pushed 18 Dec, licence not checked).
+Source: arXiv 2612.25145 (15 Dec 2026), CVPR style. Code meharkhurana03/mapsplat (pushed 18 Dec; Apache-2.0, training code and weights out, checked 23 Dec from its README and file list).
 
 What it does
 
