@@ -435,7 +435,7 @@ def main():
     judged = args.clips or [name for name in streets if name in STREETS_UNSEEN]
     kinds_from = learned
     if args.movi:
-        learned, judged = [f"f{i:06d}" for i in range(args.movi)], VAL[:10]
+        learned, judged = [name for name in sorted(f.name.split(".")[0] for f in MOVI.glob("*.pi4enc384.npy")) if name not in VAL and name[0] == "f"][:args.movi], VAL[:10]
     folder = args.out / "clips"; folder.mkdir(exist_ok=True)
     pi4, brain, meanings = OneBrain().cuda().eval(), OneBrain().cuda().eval(), kinds_of_streets(kinds_from)
     brain.load_state_dict(torch.load(args.brain, map_location="cuda"))
