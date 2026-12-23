@@ -1240,6 +1240,6 @@ Not checked: SYNTHIA, ParallelDomain-4D; SHIFT's poses and data licence; masks i
 
 Question: how do EPS3D, UNITE, X-Distill and the newest 2026 work give a pixel both the kind of thing and which one, and does it make depth better, on thin things too?
 How: TeX of those three, IGGT, FF3R, RoSAMDepth, He 2023, MGNiceNet, MINDI; web searches for 2026 ones.
-Found: the split is common, and MINDI (December 2026) is the idea exactly, on DINO. Depth gains with and without are small (0.3 to 4% of AbsRel); depth per object gives more (He 2023, 22%). Answer in mindi/summary.md.
+Found: the split is common, and MINDI (December 2026) is the idea exactly, on DINO. Depth gains with and without are small (about 0.4 to 5% of AbsRel, 11% in one table of He 2023); depth per object gives more (He 2023, 22%). Answer in mindi/summary.md.
 Not found: a score on poles or thin things with and without; a multi-view network tested on depth with and without the which-object loss alone; MINDI-like features used for depth.
 Not checked: 2511.14238, 2510.09320, UniScene 2612.10796, UniT 2605.21131, MonoDVPS beyond search results; the code of EPS3D and IGGT.
