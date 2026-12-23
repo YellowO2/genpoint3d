@@ -128,15 +128,22 @@ def tag_loss(tags, labels):
     return torch.stack(pulled).mean() + torch.stack(pushed).mean() + 2 * (apart[across & same] - PULL_ACROSS).relu().mean() + (PUSH_ACROSS - apart[across & ~same]).relu().mean()
 
 
+# one frame's part of the map loss, made again on the way back so that only one frame's table is held at a time
+def frame_parts(each, places, means, alike):
+    logits = each @ means.T / SHARP
+    made = logits.softmax(1)
+    shared = torch.zeros(len(means), device=each.device).index_add(0, places, made.gather(1, places[:, None])[:, 0])
+    return F.cross_entropy(logits + np.log(SAME_KIND) * alike[places], places, reduction="sum"), shared, made.sum(0)
+
+
 def map_loss(tags, labels, kinds):
     bodies, places = labels.flatten().unique(return_inverse=True)
     each = tags.transpose(0, 1).flatten(1).T
     means = F.normalize(torch.zeros(len(bodies), WHICH, device=tags.device).index_add(0, places, each), dim=1)
-    logits = each @ means.T / SHARP
     alike = (kinds[bodies][:, None] == kinds[bodies]) & ~torch.eye(len(bodies), dtype=torch.bool, device=tags.device)
-    made = logits.softmax(1)
-    shared = torch.zeros(len(bodies), device=tags.device).index_add(0, places, made.gather(1, places[:, None])[:, 0])
-    return F.cross_entropy(logits + np.log(SAME_KIND) * alike[places], places) + (1 - (2 * shared + 1) / (made.sum(0) + torch.bincount(places, minlength=len(bodies)) + 1)).mean()
+    parts = [checkpoint(frame_parts, *one, means, alike, use_reentrant=False) for one in zip(each.chunk(len(tags)), places.chunk(len(tags)))]
+    wrong, shared, made = [sum(one) for one in zip(*parts)]
+    return wrong / len(places) + (1 - (2 * shared + 1) / (made + torch.bincount(places, minlength=len(bodies)) + 1)).mean()
 
 
 def gathered_notes(notes, names):
