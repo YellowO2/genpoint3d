@@ -205,18 +205,32 @@ def poles_of(b):
     return torch.tensor(found, dtype=torch.long)
 
 
-# box: the notes, depth and scale of Pi4 as published, whose depth our map training made worse on new streets, and the map and kinds of our brain; the truth is only what to learn and to score
+def moments(name, given):
+    return np.linspace(0, (MOVI_FRAMES if name.startswith("f") else STREET_FRAMES) - 1, given).round().astype(int)
+
+
+# box: the notes, depth and scale of Pi4 as published, whose depth our map training made worse on new streets, and the map and kinds of our brain, saved once a clip
 @torch.no_grad()
-def prepared(pi4, brain, meanings, name, given):
-    b = (movi if name.startswith("f") else street)(name, given)
+def seen_by_brains(pi4, brain, meanings, name, given):
+    ts = moments(name, given)
+    b = on_gpu((movi_clip if name.startswith("f") else street_clip)(name, ts, ts))
+    _, log_depth, plain, _, _, scale = pi4(b["start"].float(), np.arange(given), b["picture"], keep=True)
+    _, _, notes, tags, _, _ = brain(b["start"].float(), np.arange(given), b["picture"], keep=True)
+    names = gathered(tags).unique(return_inverse=True)[1]
+    return dict(notes=plain.half().cpu(), rest=(log_depth + scale.log()).cpu(), names=names.short().cpu(), kinds=None if name.startswith("f") else named(brain, meanings, notes, names).cpu())
+
+
+# what the brains said, laid out as stickers, with the truth to learn and to score
+@torch.no_grad()
+def prepared(folder, name, given):
+    said = put_on(torch.load(folder / f"{name}.pt"), "cuda")
+    b = (movi if name.startswith("f") else street)(name, moments(name, given))
     b["true_labels"], b["true_kinds"] = b["labels"], b["kinds"]
     b["on_mover"], b["poles"] = moves(b)[2][b["labels"]] & (b["depth"] > 0), poles_of(b)
-    _, log_depth, plain, _, _, scale = pi4(b["start"].float(), np.arange(len(given)), b["picture"], keep=True)
-    b["notes"], b["rest"] = plain.half(), log_depth + scale.log()
-    _, _, notes, tags, _, _ = brain(b["start"].float(), np.arange(len(given)), b["picture"], keep=True)
-    grouped(b, gathered(tags), None if name.startswith("f") else lambda names: named(brain, meanings, notes, names))
+    b["notes"], b["rest"] = said["notes"], said["rest"]
+    grouped(b, said["names"].long(), said["kinds"])
     laid_out(b)
-    return {k: v for k, v in b.items() if not k.startswith("sharp") and k not in ("start", "picture", "meanings")}
+    return b
 
 
 # a MOVi clip has no sharper truth than its pixels; its background stands still and every toy could move
@@ -249,20 +263,7 @@ def street(name, given):
 
 
 def put_on(b, device):
-    return each_tensor(b, lambda one: one.to(device, torch.long if one.dtype == torch.int32 else one.dtype))
-
-
-# whole numbers are kept half as wide on the disk, each tensor alone without what it was cut from
-def small(b):
-    return each_tensor(b, lambda one: one.to("cpu", torch.int32 if one.dtype == torch.int64 else one.dtype).clone())
-
-
-def each_tensor(b, change):
-    if isinstance(b, dict):
-        return {k: each_tensor(v, change) for k, v in b.items()}
-    if type(b) is tuple:
-        return tuple(each_tensor(v, change) for v in b)
-    return change(b) if torch.is_tensor(b) else b
+    return {k: v.to(device) if torch.is_tensor(v) else v for k, v in b.items()}
 
 
 # what every kind of thing looks like to the kind reader, over all the streets
@@ -280,12 +281,11 @@ def named(brain, meanings, notes, names):
 
 
 # the model's own map: a group learns to move like the object most of its pixels are on
-def grouped(b, names, kinds_of):
-    names = names.unique(return_inverse=True)[1]
+def grouped(b, names, kinds):
     count = int(b["true_labels"].max()) + 1
     whose = torch.bincount((names * count + b["true_labels"]).flatten(), minlength=(int(names.max()) + 1) * count).reshape(-1, count).argmax(1)
     b["labels"], b["sharp_labels"] = names, names.repeat_interleave(SHARPER, 1).repeat_interleave(SHARPER, 2)
-    b["boxes"], b["true_kinds_of_map"], b["kinds"] = b["boxes"][whose], b["true_kinds"], kinds_of(names) if kinds_of else b["true_kinds"][whose]
+    b["boxes"], b["true_kinds_of_map"], b["kinds"] = b["boxes"][whose], b["true_kinds"], b["true_kinds"][whose] if kinds is None else kinds
     b["true_kinds"] = b["true_kinds"][whose]
 
 
@@ -417,10 +417,10 @@ def right(log_depth, b, poles):
 
 
 @torch.no_grad()
-def look(model, folder, names, frames, path, true=False):
+def look(model, folder, names, given, frames, path, true=False):
     rows, saved = {"stickers": [], "pixel by pixel": []}, {}
     for i, name in enumerate(names):
-        b = put_on(torch.load(folder / f"{name}.pt"), "cuda")
+        b = prepared(folder, name, given)
         s, (stickers, said) = b["sheet"], model(b)
         rest = b["rest"] - shift_to_metres(b["rest"], b)
         stickers = s["true"] if true else stickers - own_scale(stickers, s)
@@ -455,19 +455,18 @@ def main():
     brain.load_state_dict(torch.load(args.brain, map_location="cuda"))
     for name in dict.fromkeys(judged + learned):
         if not (folder / f"{name}.pt").exists():
-            b = small(prepared(pi4, brain, meanings, name, np.linspace(0, (MOVI_FRAMES if name.startswith("f") else STREET_FRAMES) - 1, args.given).round().astype(int)))
-            torch.save(b, folder / f"{name}.pt"); print(name, b["sheet"]["count"], "stickers", len(b["sheet"]["token_piece"]), "tokens", flush=True)
+            torch.save(seen_by_brains(pi4, brain, meanings, name, args.given), folder / f"{name}.pt"); print(name, flush=True)
     del pi4, brain; torch.cuda.empty_cache()
     model = OneShape().cuda()
     if args.init:
         told = model.load_state_dict({k: v for k, v in torch.load(args.init, map_location="cuda").items() if k in model.state_dict()}, strict=False); print("new:", told.missing_keys, flush=True)
     optimiser = torch.optim.AdamW([{"params": [p for p in model.parameters() if (p.ndim > 1) == wide], "weight_decay": 0.05 if wide and not args.clips else 0} for wide in (True, False)], lr=args.lr)
-    print("true values in:", look(model, folder, judged, args.scored, args.out / "true.npz", True), flush=True)
-    print("step 0 judged:", look(model, folder, judged, args.scored, args.out / "step0.npz"), flush=True)
+    print("true values in:", look(model, folder, judged, args.given, args.scored, args.out / "true.npz", True), flush=True)
+    print("step 0 judged:", look(model, folder, judged, args.given, args.scored, args.out / "step0.npz"), flush=True)
     warming = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda done: min(1, (done + 1) / WARMUP) * (1 if args.clips else 0.5 * (1 + np.cos(np.pi * done / args.steps))))
     began, said = time.time(), []
     for step in range(1, args.steps + 1):
-        b = put_on(torch.load(folder / f"{rng.choice(learned)}.pt"), "cuda")
+        b = prepared(folder, rng.choice(learned), args.given)
         terms = losses(*model(b), b)
         assert terms.isfinite().all(), dict(zip(TERMS, terms.tolist()))
         terms.sum().backward(); said.append(terms.detach())
@@ -476,9 +475,9 @@ def main():
         if step % 50 == 0:
             print(f"step {step}: " + ", ".join(f"{n} {v:.4f}" for n, v in zip(TERMS, torch.stack(said).mean(0).tolist())) + f" ({(time.time() - began) / step:.1f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True); said = []
         if step % args.every == 0:
-            print(f"step {step} judged:", look(model, folder, judged, args.scored, args.out / f"step{step}.npz"), flush=True)
+            print(f"step {step} judged:", look(model, folder, judged, args.given, args.scored, args.out / f"step{step}.npz"), flush=True)
             if not args.clips:
-                print(f"step {step} learned:", look(model, folder, learned[:5], args.scored, args.out / f"learned{step}.npz"), flush=True)
+                print(f"step {step} learned:", look(model, folder, learned[:5], args.given, args.scored, args.out / f"learned{step}.npz"), flush=True)
             torch.save(model.state_dict(), args.out / "model.pt")
 
 
