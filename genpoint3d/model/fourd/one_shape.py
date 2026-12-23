@@ -232,10 +232,14 @@ def scores(log_depth, b, poles, is_drawn):
 @torch.no_grad()
 def look(model, clips, ts, shapes, path):
     rows, saved = [], {}
-    for i, (b, poles, _) in enumerate(clips):
+    for i, (b, poles, (middles, _)) in enumerate(clips):
         rest, made = model(b, ts, poles if shapes else poles[:0])
         log_depth, is_drawn = composed(of_metres(rest, b, shapes), made, b)
         rows.append(scores(log_depth, b, poles, is_drawn))
+        if made:
+            camera = b["cameras"][made["clearest"]]
+            far = torch.einsum("oj,oj->o", camera[:, 2, :3], middles) + camera[:, 2, 3]
+            rows[-1]["shape's distance off %"] = 100 * (made["ahead"][:, 2] / far).log().abs().median().item()
         saved |= {f"{k}{i}": v.cpu().numpy() for k, v in (("log_depth", log_depth), ("rest", of_metres(rest, b, shapes)), ("true", b["depth"]), ("labels", b["labels"]), ("rays", b["rays"]))}
     np.savez(path, **saved)
     return ", ".join(f"{k} {np.mean([r[k] for r in rows]):.3f}" for k in rows[0])
