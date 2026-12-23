@@ -30,11 +30,12 @@ LEAST = 20
 EDGE = 3
 MOST_OBJECTS, NEAR, COARSE, ALONG = 128, 0.1, 4, 0.5
 TOGETHER = 4
+PLACE = 0.3
 APART, AT_ONCE = 2, 32
 THIN = 0.9
 GROUPS = {"toys": ("known", "new"), "rooms": ("thick", "thin")}
 KINDS = ("pixels", "distance", "shape", "edge")
-WAYS = {"depth": ("depth",), "shapes": ("depth", "shapes"), "sharing": ("depth", "objects"), "beside": ("depth", "objects", "grouping"), "made": ("depth", "objects", "grouping", "redrawn", "trust"), "forced": ("depth", "objects", "grouping", "redrawn")}
+WAYS = {"depth": ("depth",), "shapes": ("depth", "shapes"), "placed": ("depth", "shapes", "placed"), "sharing": ("depth", "objects"), "beside": ("depth", "objects", "grouping"), "made": ("depth", "objects", "grouping", "redrawn", "trust"), "forced": ("depth", "objects", "grouping", "redrawn")}
 
 
 class OneImage(MoGeModel):
@@ -194,14 +195,16 @@ def grouping(log_depth, on, where, own_size, rays, labels, valid):
     return lovasz(joined, mine).mean()
 
 
-def shapes(log_depth, depth, labels, valid):
-    each = []
+def shape_and_place(log_depth, depth, labels, valid):
+    shape, place = [], []
     for said, true, whose, here in zip(log_depth, depth, labels, valid & (labels > 0)):
-        off, whose = said[here] - true[here].log(), whose[here]
+        off = said - true.clamp_min(1e-3).log()
+        off, whose = (off - off.detach()[true > 0].median())[here], whose[here]
         counts = torch.bincount(whose, minlength=1)
         total = lambda values: torch.zeros(len(counts), device=values.device).index_add(0, whose, values) / counts.clamp_min(1)
-        each.append(total((off - total(off)[whose]).abs())[counts >= LEAST])
-    return torch.cat(each).sum() / max(len(torch.cat(each)), 1)
+        shape.append(total((off - total(off)[whose]).abs())[counts >= LEAST])
+        place.append(total(off)[counts >= LEAST].abs())
+    return [torch.cat(one).sum() / max(len(torch.cat(one)), 1) for one in (shape, place)]
 
 
 def moge_rule():
@@ -235,7 +238,8 @@ def losses(made, truth, taught, rule, aside, depth_held):
         parts["redrawn"] = each * point_losses(redrawn, truth, rule)
     valid = (truth["depth"] > 0) & ~truth["new"] & (truth["labels"] >= 0)
     if "shapes" in taught:
-        parts["shapes"] = aside * shapes(made["log_depth"], truth["depth"], truth["labels"], valid)
+        shape, place = shape_and_place(made["log_depth"], truth["depth"], truth["labels"], valid)
+        parts |= {"shapes": aside * shape} | ({"placed": PLACE * aside * place} if "placed" in taught else {})
     if "objects" in taught:
         body = truth["labels"] > 0
         on = by_object(truth["labels"], valid) * body
