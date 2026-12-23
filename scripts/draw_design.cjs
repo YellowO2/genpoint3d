@@ -4,60 +4,61 @@ const ELK = require('elkjs/lib/elk.bundled.js')
 const COLOURS = { learns: ['#ffffff', '#101418'], attention: ['#2f9e6e', '#1d6b49'], rule: ['#d5dade', '#8b949c'], frozen: ['#dbe7f7', '#5b8fd6'], result: ['#f1edfb', '#7a5cc4'] }
 const GROUPS = { learns: ['#ffe27a', '#c9a400'], frozen: ['#eef4fc', '#5b8fd6'], object: ['#fff3f5', '#e6194b'] }
 const edges = [], rows = {}
-const wide = (text, size) => text.length * size * 0.56
+const wide = (text, size) => text.length * size * 0.53
 const box = kind => (id, name, small = '', truth = '') => ({ id, kind, name, small, truth, width: Math.max(110, wide(name, 17) + 24, wide(small, 14) + 24, wide(truth, 14) + 24), height: 32 + (small ? 18 : 0) + (truth ? 18 : 0) })
-const learns = box('learns'), attention = box('attention'), rule = box('rule'), result = box('result'), frozen = box('frozen')
+const row = kind => (id, name, small = '') => ({ id, kind, name, small, slim: true, width: wide(name, 16) + (small ? wide(small, 14) + 8 : 0) + 22, height: 30 })
+const learns = row('learns'), attention = row('attention'), rule = row('rule'), result = box('result'), frozen = row('frozen')
 const loop = (times, layers) => ({ times, layers })
-const GAP = 16, TITLE = 42
+const GAP = 5, TITLE = 38
 
-function stack(id, colour, name, layers) {
-  const flat = layers.flatMap(l => l.layers || [l]), inner = Math.max(...flat.map(l => l.width)), looped = layers.some(l => l.layers)
-  const width = Math.max(inner + (looped ? 100 : 32), wide(name, 18) + 34), placed = [], frames = []
+function stack(id, colour, name, layers, least = 0) {
+  const flat = layers.flatMap(l => l.layers || [l]), looped = layers.some(l => l.layers)
+  const inner = Math.max(...flat.map(l => l.width), least - (looped ? 98 : 24))
+  const width = Math.max(inner + (looped ? 98 : 24), wide(name, 18) + 34), placed = [], frames = []
   let y = TITLE
   for (const l of layers) {
     const top = y
-    if (l.layers) y += 10
+    if (l.layers) y += 7
     for (const one of l.layers || [l]) { placed.push({ ...one, x: (width - inner) / 2, y, width: inner }); y += one.height + GAP }
-    if (l.layers) { frames.push({ x: (width - inner) / 2 - 10, y: top, width: inner + 20, height: y - GAP + 10 - top, times: l.times }); y += 10 }
+    if (l.layers) { frames.push({ x: (width - inner) / 2 - 7, y: top, width: inner + 14, height: y - GAP + 7 - top, times: l.times }); y += 7 }
   }
-  const height = y
+  const height = y + 6
   for (const p of placed) rows[p.id] = { ...p, owner: id }
   return { id, colour, name, width, height, placed, frames }
 }
 const to = (from, ...ends) => ends.forEach(end => edges.push({ id: `e${edges.length}`, from, end, sources: [`${from}:out`], targets: [`${from}>${end}`] }))
-const finer = (id, last) => [learns(`${id}1`, '1×1 conv + CNN ×2', '1024 → 512'), loop('×4', [rule(`${id}2`, 'tell it', 'spot’s x, y'), learns(`${id}3`, 'CNN', 'twice as fine'), learns(`${id}4`, 'CNN ×2', 'residual')]), learns(`${id}5`, '1×1 conv', last)]
+const finer = (id, last) => [learns(`${id}1`, '1×1 conv + CNN ×2'), loop('×4', [learns(`${id}2`, 'CNN ×3', 'twice as fine')]), learns(`${id}3`, '1×1 conv', last)]
+const column = (level, ...parts) => parts.map(p => { p.level = level; return p })
+const READER = 306, PART = 250
 
 const nodes = [
-  result('video', 'video'),
-  stack('encoder', 'frozen', 'DINOv3 encoder', [frozen('e1', 'linear', '16 px patch'), loop('×18', [attention('e2', 'self-attention', 'in one frame'), frozen('e3', 'MLP', 'a patch')]), frozen('e4', 'linear', 'joins 12th + 18th')]),
-  stack('geometry', 'learns', 'geometry decoder', [rule('g0', 'pick 12 frames', 'by chance, training'), frozen('g1', '5 blank tokens', 'joined on'), loop('×16', [attention('g2', 'self-attention', 'in one frame'), learns('g3', 'MLP', 'a patch'), attention('g4', 'self-attention', 'across all frames'), learns('g5', 'MLP', 'a patch')]), attention('g6', 'self-attention', 'in one frame'), learns('g7', 'MLP', 'a patch')]),
-  result('notes', 'the notes', '12 × 576 × 1024'),
-  stack('map', 'learns', 'map reader', [...finer('m', '32 numbers: a tag'), rule('m6', 'same tag', '= same object')]),
-  result('which', 'which object', '', 'vs true masks'),
-  stack('kind', 'learns', 'kind reader', [rule('k1', 'average', 'its own notes'), learns('k2', 'linear', '1024 → 1024')]),
-  result('what', 'what it is', '', 'vs the original DINOv3'),
-  stack('depth', 'learns', 'depth reader', finer('d', 'direction + depth')),
-  result('rest', 'depth of the rest', '', 'vs true depth'),
-  stack('camera', 'learns', 'camera reader', [learns('c1', 'linear', '768'), loop('×2', [attention('c2', 'self-attention', 'in one frame'), learns('c3', 'MLP', 'a patch')]), learns('c4', 'linear + MLP ×2', '512 numbers'), rule('c5', 'average', 'the patches'), learns('c6', 'MLP', '512'), learns('c7', 'linear', '12 numbers'), rule('c8', 'nearest rotation')]),
-  result('cam', 'the camera', 'every frame', 'vs true camera'),
-  stack('scale', 'learns', 'scale reader', [learns('s1', '1 blank token'), loop('×2', [attention('s2', 'cross-attention', 'reads all the notes'), learns('s3', 'MLP')]), learns('s4', 'linear', '1 number')]),
-  result('size', 'the real size', '', 'vs true size'),
-  { id: 'object', name: 'object decoder: once per object, for the whole video (tried on poles so far)', layoutOptions: { 'elk.padding': '[top=56,left=26,bottom=24,right=26]' }, children: [
-    stack('own', 'learns', 'its own notes', [rule('o1', 'its patches', 'by the map'), learns('o2', 'norm + linear', '1024 → 256'), learns('o3', '+ linear', 'where it looks')]),
-    stack('look', 'learns', 'reads them', [learns('o4', '513 blank tokens'), loop('×3', [attention('o5', 'self-attention', 'its tokens'), attention('o6', 'cross-attention', 'its notes'), learns('o7', 'MLP', 'a token')]), learns('o8', 'norm')]),
-    stack('far', 'learns', 'how far it is', [...finer('f', 'depth'), rule('f6', 'average', 'its own pixels')]),
-    stack('shape', 'learns', 'its shape', [learns('h1', '3D CNN ×2', 'to 16³'), learns('h2', '3D CNN ×2', 'to 64³'), learns('h3', '3D CNN', 'to 128³'), rule('h4', '+ a ball', 'the start')]),
-    stack('place', 'learns', 'where and how big', [learns('p1', 'linear', '256'), learns('p2', 'linear', '4 corrections'), rule('p3', 'outline × distance', 'corrected'), rule('p4', 'into the world', 'by the camera')])] },
-  result('one', 'one shape', '', 'vs true depth'),
-  result('where', 'its place and size', '', 'vs true place'),
-  { ...rule('draw', 'draw it back', 'nearest surface wins'), height: 150 },
-  result('out', 'depth map', 'every frame', 'vs true depth'),
+  ...column(0, result('video', 'video')),
+  ...column(1, stack('encoder', 'frozen', 'DINOv3 encoder', [frozen('e1', 'linear', '16 px patch'), loop('×18', [attention('e2', 'self-attention', 'a frame'), frozen('e3', 'MLP')]), frozen('e4', 'linear')])),
+  ...column(2, stack('geometry', 'learns', 'geometry decoder', [rule('g0', 'pick 12 frames'), frozen('g1', '+ 5 blank tokens'), loop('×16', [attention('g2', 'self-attention', 'a frame'), learns('g3', 'MLP'), attention('g4', 'self-attention', 'all frames'), learns('g5', 'MLP')]), attention('g6', 'self-attention', 'a frame'), learns('g7', 'MLP')])),
+  ...column(3, result('notes', 'the notes')),
+  ...column(4,
+    stack('map', 'learns', 'map reader', [...finer('m', '32 numbers'), rule('m4', 'group same numbers')], READER),
+    stack('depth', 'learns', 'depth reader', finer('d', 'depth'), READER),
+    stack('camera', 'learns', 'camera reader', [learns('c1', 'linear'), loop('×2', [attention('c2', 'self-attention', 'a frame'), learns('c3', 'MLP')]), learns('c4', 'linear + MLP ×2'), rule('c5', 'average', 'the patches'), learns('c6', 'MLP + linear', '12 numbers'), rule('c8', 'nearest rotation')], READER),
+    stack('scale', 'learns', 'scale reader', [learns('s1', '1 blank token'), loop('×2', [attention('s2', 'cross-attention', 'the notes'), learns('s3', 'MLP')]), learns('s4', 'linear', '1 number')], READER)),
+  ...column(5, result('which', 'which object', '', 'vs true masks'), result('rest', 'depth of the rest', '', 'vs true depth'), result('cam', 'the camera', '', 'vs true camera'), result('size', 'the real size', '', 'vs true size')),
+  ...column(6,
+    { id: 'object', name: 'object decoder: once per object (tried on poles so far)', layoutOptions: { 'elk.padding': '[top=52,left=14,bottom=16,right=14]' }, children: [
+      stack('own', 'learns', 'its own notes', [rule('o1', 'its patches'), learns('o2', 'norm + linear'), learns('o3', '+ linear', 'where it looks')], PART),
+      stack('far', 'learns', 'how far it is', [...finer('f', 'depth'), rule('f4', 'average', 'its pixels')], PART),
+      stack('look', 'learns', 'reads them', [learns('o4', '513 blank tokens'), loop('×3', [attention('o5', 'self-attention'), attention('o6', 'cross-attention'), learns('o7', 'MLP')]), learns('o8', 'norm')], PART),
+      stack('shape', 'learns', 'its shape', [learns('h1', '3D CNN ×5', 'to 128³'), rule('h4', '+ a ball', 'the start')], PART),
+      stack('place', 'learns', 'where and how big', [learns('p1', 'linear ×2', '4 corrections'), rule('p3', 'outline × distance'), rule('p4', 'into the world')], PART)] },
+    stack('kind', 'learns', 'kind reader', [rule('k1', 'average', 'its own notes'), learns('k2', 'linear')], READER)),
+  ...column(7, result('one', 'one shape', '', 'vs true depth'), result('where', 'its place and size', '', 'vs true place'), result('what', 'what it is', '', 'vs original DINOv3')),
+  ...column(8, { ...box('rule')('draw', 'draw it back', 'nearest surface wins'), height: 150 }),
+  ...column(9, result('out', 'depth map', '', 'vs true depth')),
 ]
 to('video', 'e1'); to('e4', 'g0'); to('g7', 'notes')
 to('notes', 'm1', 'k1', 'd1', 'c1', 's2', 'o1', 'f1')
-to('m6', 'which'); to('which', 'k1', 'o1', 'f6', 'p3'); to('k2', 'what')
-to('d5', 'rest'); to('c8', 'cam'); to('cam', 'o3', 'p4'); to('s4', 'size')
-to('o3', 'o6'); to('o8', 'h1', 'p1'); to('f6', 'p3'); to('h4', 'one'); to('p4', 'where')
+to('m4', 'which'); to('which', 'k1', 'o1', 'f4', 'p3'); to('k2', 'what')
+to('d3', 'rest'); to('c8', 'cam'); to('cam', 'o3', 'p4'); to('s4', 'size')
+to('o3', 'o6'); to('o8', 'h1', 'p1'); to('f4', 'p3'); to('h4', 'one'); to('p4', 'where')
 for (const part of ['one', 'where', 'rest', 'cam', 'size']) to(part, 'draw')
 to('draw', 'out')
 
@@ -70,15 +71,17 @@ function withPorts(n) {
     coming.sort((a, b) => (order[a.from] ?? 0) - (order[b.from] ?? 0))
     return [...coming.map((e, i) => port(e.targets[0], 0, p.y + p.height * (i + 1) / (coming.length + 1), 'WEST')), ...(leaving ? [port(`${p.id}:out`, n.width, p.y + p.height / 2, 'EAST')] : [])]
   })
-  n.layoutOptions = { 'elk.portConstraints': 'FIXED_POS' }
+  n.layoutOptions = { ...n.layoutOptions, 'elk.portConstraints': 'FIXED_POS' }
 }
+for (const n of nodes) n.layoutOptions = { ...n.layoutOptions, 'elk.partitioning.partition': `${n.level}` }
 nodes.forEach(withPorts)
 
-const options = { 'elk.algorithm': 'layered', 'elk.direction': 'RIGHT', 'elk.hierarchyHandling': 'INCLUDE_CHILDREN', 'elk.edgeRouting': 'ORTHOGONAL', 'elk.json.edgeCoords': 'ROOT', 'elk.json.shapeCoords': 'ROOT', 'elk.spacing.nodeNode': '30', 'elk.layered.spacing.nodeNodeBetweenLayers': '34', 'elk.spacing.edgeNode': '18', 'elk.spacing.edgeEdge': '14', 'elk.layered.spacing.edgeNodeBetweenLayers': '16', 'elk.layered.spacing.edgeEdgeBetweenLayers': '12', 'elk.layered.nodePlacement.strategy': process.argv[4] || 'NETWORK_SIMPLEX', 'elk.layered.thoroughness': '100' }
+const options = { 'elk.algorithm': 'layered', 'elk.partitioning.activate': 'true', 'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES', 'elk.direction': 'RIGHT', 'elk.hierarchyHandling': 'INCLUDE_CHILDREN', 'elk.edgeRouting': 'ORTHOGONAL', 'elk.json.edgeCoords': 'ROOT', 'elk.json.shapeCoords': 'ROOT', 'elk.spacing.nodeNode': '30', 'elk.layered.spacing.nodeNodeBetweenLayers': '22', 'elk.spacing.edgeNode': '18', 'elk.spacing.edgeEdge': '14', 'elk.layered.spacing.edgeNodeBetweenLayers': '12', 'elk.layered.spacing.edgeEdgeBetweenLayers': '12', 'elk.layered.nodePlacement.strategy': process.argv[4] || 'NETWORK_SIMPLEX', 'elk.layered.thoroughness': '100' }
 
 const text = (x, y, said, size, weight, colour, anchor = 'middle') => `<text x="${x}" y="${y}" text-anchor="${anchor}" style="font-size:${size}px;font-weight:${weight};fill:${colour}">${said}</text>`
 const rect = (n, [fill, line], thick, round) => `<rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="${round}" fill="${fill}" stroke="${line}" stroke-width="${thick}"/>`
 function layer(n) {
+  if (n.slim) return rect(n, COLOURS[n.kind], 1.3, 5) + `<text x="${n.x + n.width / 2}" y="${n.y + 21}" text-anchor="middle" style="font-size:16px;font-weight:700;fill:${n.kind === 'attention' ? '#fff' : '#101418'}">${n.name}${n.small ? `<tspan dx="8" style="font-size:14px;font-weight:400">${n.small}</tspan>` : ''}</text>`
   const ink = n.kind === 'attention' ? '#fff' : '#101418', middle = n.x + n.width / 2
   let y = n.y + 22 + (n.id === 'draw' ? 50 : 0), out = rect(n, COLOURS[n.kind], 1.5, n.kind === 'result' ? 16 : 6) + text(middle, y, n.name, 17, 700, ink)
   if (n.small) out += text(middle, y += 18, n.small, 14, 400, ink)
@@ -88,9 +91,8 @@ function layer(n) {
 function drawn(n) {
   if (n.kind) return layer(n)
   if (n.children) return rect(n, GROUPS.object, 3, 14) + text(n.x + 24, n.y + 34, n.name, 21, 700, '#101418', 'start') + n.children.map(drawn).join('')
-  const down = n.placed.slice(1).map((p, i) => [n.placed[i], p]).map(([a, p]) => `<path d="M${p.x + p.width / 2} ${a.y + a.height}V${p.y}" stroke="#5a646d" stroke-width="1.8" marker-end="url(#tip-5a646d)"/>`).join('')
   const around = n.frames.map(f => rect(f, ['none', '#101418'], 1.5, 10) + text(f.x + f.width + 6, f.y + f.height / 2 + 6, f.times, 17, 700, '#101418', 'start')).join('')
-  return rect(n, GROUPS[n.colour], 1.5, 12) + `<g transform="translate(${n.x} ${n.y})">${text(n.width / 2, 28, n.name, 18, 700, '#101418')}${around}${n.placed.map(layer).join('')}${down}</g>`
+  return rect(n, GROUPS[n.colour], 1.5, 12) + `<g transform="translate(${n.x} ${n.y})">${text(n.width / 2, 28, n.name, 18, 700, '#101418')}${around}${n.placed.map(layer).join('')}</g>`
 }
 const INKS = { notes: '#101418', which: '#8a3ffc', cam: '#0f73c9' }
 function line(e) {
@@ -106,7 +108,7 @@ async function main() {
   const made = await new ELK().layout({ id: 'root', layoutOptions: options, children: nodes, edges })
   const boxes = made.children.map(drawn).join('\n'), lines = made.edges.map(line).join('\n')
   const key = [['learns', 'learns'], ['attention', 'attention'], ['rule', 'a fixed rule'], ['frozen', 'frozen'], ['result', 'what comes out']].map(([kind, said], i) => `<rect x="${i * 170}" y="62" width="24" height="18" rx="4" fill="${COLOURS[kind][0]}" stroke="${COLOURS[kind][1]}"/>${text(i * 170 + 32, 77, said, 16, 400, 'currentColor', 'start')}`).join('') + text(870, 77, 'red: compared with the truth, every mistake corrects the brain too', 16, 700, '#d1123f', 'start')
-  const page = 2260, scale = Math.min(1.25, page / made.width), side = (page - made.width * scale) / 2, height = Math.ceil(made.height * scale + 110)
+  const page = 2260, scale = Math.min(1.4, page / made.width), side = (page - made.width * scale) / 2, height = Math.ceil(made.height * scale + 110)
   const drawing = `<g transform="translate(20 4756)">\n<defs>${[...Object.values(INKS), '#5a646d'].map(tip).join('')}</defs>\n${text(0, 34, '6. One brain, and one shape per object', 32, 700, 'currentColor', 'start')}${key}\n<g transform="translate(${side} 100) scale(${scale})">\n<rect width="${made.width}" height="${made.height}" fill="#fff" rx="14"/>\n${boxes}\n${lines}\n</g>\n</g>\n`
   const page_file = process.argv[2], old = fs.readFileSync(page_file, 'utf8')
   const start = old.indexOf('<g transform="translate(20 4756)">'), end = old.indexOf('</svg>', start)
