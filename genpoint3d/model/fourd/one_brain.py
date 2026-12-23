@@ -21,6 +21,7 @@ LEAST = 50
 PULL, PUSH, PULL_ACROSS, PUSH_ACROSS = 0.15, 1.1, 0.3, 1.0
 NEAREST = 5
 ALIKE = 0.8
+PASS = 0.98
 SHARP = 0.1
 COARSE = 4
 VAL = [f"f{i:06d}" for i in range(980, 1000)]
@@ -124,7 +125,7 @@ def gathered(tags):
 
 
 def overlap(names, labels):
-    bodies = labels.unique(); bodies = bodies[bodies > 0]
+    bodies, seen = labels.unique(return_counts=True); bodies = bodies[(bodies > 0) & (seen >= LEAST)]
     made, true = names[None] == names.unique()[:, None], labels[None] == bodies[:, None]
     iou = (made.float() @ true.float().T / (made[:, None] | true[None]).sum(-1)).cpu().numpy()
     a, t = linear_sum_assignment(-iou)
@@ -162,12 +163,15 @@ def shown(tag, scores):
 
 
 def train(args):
+    if not args.clips:
+        reached = np.load(args.overfit)[:, -1].mean()
+        assert reached >= PASS, f"the overfit reached {reached:.3f}, not {PASS}: no real training yet"
     torch.manual_seed(args.seed); rng = np.random.default_rng(args.seed)
     model = OneBrain().cuda()
     if args.init:
         model.load_state_dict(torch.load(args.init, map_location="cuda"))
     kept = [p for n, p in model.named_parameters() if not n.startswith("tags.")]
-    optimiser = torch.optim.AdamW([{"params": kept, "lr": args.lr}, {"params": model.tags.parameters(), "lr": args.new_lr}], weight_decay=0.05)
+    optimiser = torch.optim.AdamW([{"params": kept, "lr": args.lr}, {"params": model.tags.parameters(), "lr": args.new_lr}], weight_decay=0 if args.clips else 0.05)
     warmup = max(1, args.steps // 20)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda s: min(1, (s + 1) / warmup) * (0.5 * (1 + np.cos(np.pi * s / args.steps)) if args.decay else 1))
     clips = args.clips or [n for n in sorted(p.name.split(".")[0] for p in MOVI.glob("*.pi4enc384.npy")) if n not in VAL][:args.count]
@@ -200,7 +204,7 @@ def train(args):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--clips", nargs="+"); p.add_argument("--val", nargs="+"); p.add_argument("--count", type=int)
+    p.add_argument("--clips", nargs="+", help="overfit these"); p.add_argument("--overfit", type=Path, help="the scores of the overfit that passed, needed for the real training"); p.add_argument("--val", nargs="+"); p.add_argument("--count", type=int)
     p.add_argument("--steps", type=int, required=True); p.add_argument("--batch", type=int, default=1); p.add_argument("--given", type=int, default=12, help="frames of the clip the brain sees in a step"); p.add_argument("--frames", type=int, default=6, help="of those, the frames whose maps are corrected")
     p.add_argument("--lr", type=float, default=1.5e-5); p.add_argument("--new-lr", type=float, default=2e-4); p.add_argument("--decay", action="store_true")
     p.add_argument("--show", type=int, default=25); p.add_argument("--every", type=int, default=250); p.add_argument("--seed", type=int, default=0); p.add_argument("--init", type=Path); p.add_argument("--out", type=Path, required=True)
