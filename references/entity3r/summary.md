@@ -19,3 +19,12 @@ For our design
 Both less data and a frozen encoder cost it 7 to 8 points. Frame by frame decoding with matching is as good as one query over all frames.
 
 How much was read: TeX method, implementation, ablations (22 Dec 2026). Code not checked; size of its EntityWorld dataset not looked up.
+
+Queries, tags and picture size (24 Dec 2026)
+
+- Same data and backbone (tab:data_ablation c), VEQ VIPSeg / Waymo: tags and clustering 62.6 / 31.1, queries 71.2 / 40.3.
+- Without the high-resolution branch, trained again (tab:entity-seg): 63.7 / 27.9; with it 71.2 / 40.3. On Waymo this is worth more (12.4) than queries (9.2).
+- The branch: DINOv3 ViT-L/16 on each frame alone at 1024 px wide, reading the geometry network's tokens made at 512 wide. Trained at lr 1e-5. The test does not separate the larger picture from the second pretrained encoder.
+- IGGT4D trained on its data: 60.3 / 29.3 (58.1 / 27.1 as released) (tab:iggt4d_entityworld).
+- VEQ here does not charge directly for false objects, so it cannot be compared with our IoU.
+- Loss: 200 queries, Hungarian matching, BCE 2, dice 2, object or not 1, after each of 6 blocks. The first 80K iterations teach geometry only.

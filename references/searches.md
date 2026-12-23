@@ -1259,3 +1259,11 @@ How: references/ first (SAM 2, SAM 3, Mask2Former, EoMT), web searches, TeX of V
 Found: small convolutions on the picture, joined at each upsampling step. The gain on small objects is small where measured (about 1 AP). Table in vitmatte/summary.md. Our own test on MOVi (segmentation_reader_fixes) was already wired this way and gained nothing.
 Not found: a with and without number for SAM 2's skips; boundary scores or thin objects with and without the picture; any of it on geometry notes such as Pi4's.
 Not checked: PointRend's and other point refinement's own tables, SAM 2's licence for reuse of parts, Dino U-Net, ViT-Up 2606.14024, dinov3.seg beyond search results; memory on 8 GB; nothing was run.
+
+## 24 Dec 2026: how others teach a map of which object each pixel is
+
+Question: Mask2Former's exact point sampling; tags with grouping or one query per object in the 2025 and 2026 leaders; what most likely holds our map back on unseen streets?
+How: references/ first (Entity3R, IGGT, IGGT4D, UNITE, SegVGGT, VidEoMT), 3 web searches, TeX of FAST3DIS, code of Mask2Former, PointRend's sampling and IGGT4D's loss and grouping, our own rows in results.tsv.
+Found: the video leaders use queries; tags with grouping live on only in feed-forward 3D and 4D. Entity3R tests both on the same data: Waymo 31.1 with tags, 40.3 with queries; a 1024 px branch is worth more there, 27.9 to 40.3. Our tag loss is IGGT4D's, so it is not the difference. Mask2Former's point loss saves memory and adds no accuracy.
+Not found: a score by object size or at outlines for tags against queries; the larger picture tested apart from the second encoder.
+Not checked: DVIS++ and its 2026 followers beyond search results; Entity3R's code; nothing was run.

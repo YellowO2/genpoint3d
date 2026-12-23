@@ -30,3 +30,9 @@ Small objects (COCO val, AP / AP_S / AP_M / AP_L): R50 100 queries 43.7 / 23.4 /
 How much was read: sections approach, expts, appendix TeX; the decoder file. Not read: video version (Mask2Former-VIS).
 
 Video version, config code only (22 Dec 2026): Mask2Former-VIS starts from the COCO instance model, samples 2 frames within 20, flips, sizes 360 and 480, 100 queries, 10 supervised layers, weights class 2, mask 5, dice 5, no object 0.1, lr 1e-4 (backbone x0.1), gradient clip 0.01, batch 16, 6,000 iterations.
+
+Point sampling in the mask loss, from code (24 Dec 2026): mask2former/modeling/criterion.py and config.py; detectron2 projects/PointRend/point_rend/point_features.py, get_uncertain_point_coords_with_randomness.
+
+- For each matched mask on its own: 3 x 12,544 = 37,632 places drawn evenly at random (continuous coordinates), the predicted mask read there bilinearly. The 75% kept as least sure (9,408) are those with the smallest absolute logit, so nearest to 50%. The other 25% (3,136) are fresh random places. No gradient through the choosing. The truth is read at the same places.
+- Cross-entropy is averaged over a mask's own points, then over masks, so every object weighs the same; dice on the same points.
+- It saves memory, it does not add accuracy (tab:ablation:matching, matching loss / training loss, COCO AP, memory): mask / mask 41.0, 18G; mask / point 41.0, 6G; point / mask 43.1, 18G; point / point 43.7, 6G. The gain is from matching with points. Not measured there: outlines, or small objects, with and without.
