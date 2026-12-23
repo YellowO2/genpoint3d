@@ -78,10 +78,6 @@ def cube_box(path):
     return saved["center"], saved["rotation"], float(saved["scale"])
 
 
-def true_box(clip, b):
-    return cube_box(CUBES / f"{clip.assets[b]}.npz")
-
-
 def prefix(clip, b, k):
     first = clip.first_seen(b)
     return list(range(first, min(first + k, len(clip.labels))))
