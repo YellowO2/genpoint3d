@@ -11,7 +11,7 @@ import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
 from genpoint3d.model.fourd.data import STREET
-from genpoint3d.model.fourd.kept_once import biggest, drawn, lens, pieces, points_in_world, sheets, thickness, unmissed
+from genpoint3d.model.fourd.kept_once import NEAR, biggest, drawn, lens, pieces, points_in_world, sheets, thickness, unmissed
 from genpoint3d.model.fourd.one_brain import PATCH, STREETS_UNSEEN, OneBrain, borders, centred, gathered, gathered_notes, on_gpu, street_clip, true_rays, unpainted
 
 POLE, SKY = 38, 29
@@ -31,6 +31,7 @@ FLAT = 0.01
 WARMUP = 5
 MOVED = 0.2
 CHECKED = 100000
+COUNTS = 800
 GENTLY = 0.1
 FARTHEST_OFF, PIXEL_COUNTS = 10, 0.05
 POINTS = 32
@@ -147,7 +148,7 @@ def laid_out(b):
     back = torch.linalg.inv(b["moves"])[b["sharp_labels"], torch.arange(T, device=depth.device)[:, None, None]]
     true_world = torch.einsum("thwij,thwj->thwi", back[..., :3, :3], points_in_world(depth, rays, cameras)) + back[..., :3, 3]
     world, whole = points_in_world(guess, rays, cameras), torch.isin(b["kinds"], torch.tensor(COULD_MOVE, device=depth.device))[b["sharp_labels"]]
-    piece = pieces(b["sharp_labels"], world, b["kinds"][b["sharp_labels"]] != SKY, TILE, whole)
+    piece = pieces(b["sharp_labels"], world, b["kinds"][b["sharp_labels"]] != SKY, TILE, whole, torch.linalg.inv(cameras)[:, :3, 3])
     owner = biggest(piece)
     b["whose"] = torch.zeros(len(owner), dtype=torch.long, device=depth.device).scatter_(0, piece[piece >= 0], b["sharp_labels"][piece >= 0])
     layers, focal, middle = sheets(guess, world, piece, owner, rays, cameras[owner], WIDER, whole)
@@ -222,9 +223,9 @@ def poles_of(b):
     return torch.tensor(found, dtype=torch.long)
 
 
-# box: the frozen brain's own notes, depth, scale, map and kinds; the truth is only what to learn and to score
+# box: the notes, depth and scale of Pi4 as published, whose depth our map training made worse on new streets, and the map and kinds of our brain; the truth is only what to learn and to score
 @torch.no_grad()
-def prepared(brain, meanings, name, given):
+def prepared(pi4, brain, meanings, name, given):
     b = on_gpu(street_clip(name, given, given))
     sharp, saved = np.load(STREET / f"{name}.sharp.npz"), np.load(STREET / f"{name}.clip.npz")
     b["sharp_depth"] = torch.from_numpy(sharp["depth"][given]).cuda()
@@ -237,8 +238,9 @@ def prepared(brain, meanings, name, given):
     b["boxes"] = F.pad(torch.from_numpy(poses).float().cuda(), (0, 0, 0, 0, 0, 0, 1, 0), value=torch.nan)
     b["true_labels"], b["true_kinds"] = b["labels"], b["kinds"]
     b["on_mover"], b["poles"] = moves(b)[2][b["labels"]] & (b["depth"] > 0), poles_of(b)
-    _, log_depth, notes, tags, _, scale = brain(b["start"].float(), np.arange(len(given)), b["picture"], keep=True)
-    b["notes"], b["rest"] = notes.half(), log_depth + scale.log()
+    _, log_depth, plain, _, _, scale = pi4(b["start"].float(), np.arange(len(given)), b["picture"], keep=True)
+    b["notes"], b["rest"] = plain.half(), log_depth + scale.log()
+    _, _, notes, tags, _, _ = brain(b["start"].float(), np.arange(len(given)), b["picture"], keep=True)
     grouped(b, gathered(tags), lambda names: named(brain, meanings, notes, names))
     laid_out(b)
     return {k: v for k, v in b.items() if not k.startswith("sharp") and k not in ("start", "picture", "meanings")}
@@ -282,9 +284,9 @@ def each_object(off, labels, valid):
     return each_piece(off[valid].abs(), (labels + frames)[valid].unique(return_inverse=True)[1])
 
 
-def each_piece(off, names):
+def each_piece(off, names, least=20):
     counts = torch.bincount(names).float()
-    return (summed(off, names, len(counts)) / counts.clamp_min(1))[counts >= 20].mean()
+    return (summed(off, names, len(counts)) / counts.clamp_min(1))[counts >= least].mean()
 
 
 # where a sticker's places are at the moment of its own frame
@@ -326,14 +328,15 @@ def move_errors(said, b):
     return (put(moved(said, middle, distance)) - put(b["moves"][bodies])).norm(dim=-1).mean(-1), distance, b["moves_known"][bodies] & (counts > 0)[:, None]
 
 
-# box: compared with the truth: the stickers themselves, in every frame, and the moves
+# box: compared with the truth, every reasonably big object the same: the stickers themselves, in every frame, and the moves
 def losses(stickers, said, b):
     s = b["sheet"]
     far = stickers - own_scale(stickers, s)
     apart, first, unseen = (far - s["true"]).abs(), s["sure"], ~s["first"] & s["known"]
+    of = b["whose"][s["piece"]]
     gone, distance, known = move_errors(said, b)
     gone, moving, sure = gone / distance[:, None], b["moving"][b["bodies"]], known.any(1)
-    return torch.stack([apart[first].mean() + each_piece(apart[first], s["piece"][first]), 0.5 * (apart[unseen].mean() + each_piece(apart[unseen], s["piece"][unseen])), 0.1 * F.binary_cross_entropy_with_logits(said["there"][~s["first"]], s["known"][~s["first"]].float()),
+    return torch.stack([apart[first].mean() + each_piece(apart[first], of[first], COUNTS), 0.5 * (apart[unseen].mean() + each_piece(apart[unseen], of[unseen], 20)), 0.1 * F.binary_cross_entropy_with_logits(said["there"][~s["first"]], s["known"][~s["first"]].float()),
                         PIXEL_COUNTS * off_in_every_frame(far, said_moves(far, said, moving, b), b), sum(gone[some].sum() / some.sum().clamp_min(1) for some in (known & moving[:, None], known & ~moving[:, None])), 0.1 * F.binary_cross_entropy_with_logits(said["moving"][sure], moving[sure].float())])
 
 
@@ -393,7 +396,7 @@ def right(log_depth, b, poles):
     true = torch.where(b["depth"] > 0, b["depth"], 1).log()
     around = F.unfold(torch.where(b["depth"] > 0, b["depth"], 1e9)[:, None].log(), 3, padding=1).reshape(len(true), 9, *true.shape[1:])
     good = lambda off, where=valid: 100 * (off[where] < 0.05).float().mean().item()
-    return {"within 5% %": good((log_depth - true).abs()), "on moving things %": good((log_depth - true).abs(), b["on_mover"]), "on what could move %": good((log_depth - true).abs(), b["could_move"]), "one pixel off allowed %": good((log_depth[:, None] - around).abs().amin(1))} | scores(log_depth, b, poles)
+    return {"within 5% %": good((log_depth - true).abs()), "on moving things %": good((log_depth - true).abs(), b["on_mover"]), "on what could move %": good((log_depth - true).abs(), b["could_move"]), "within 20 m %": good((log_depth - true).abs(), valid & (b["depth"] < NEAR)), "one pixel off allowed %": good((log_depth[:, None] - around).abs().amin(1))} | scores(log_depth, b, poles)
 
 
 @torch.no_grad()
@@ -428,13 +431,13 @@ def main():
     learned = args.clips or [name for name in streets if name not in STREETS_UNSEEN]
     judged = args.clips or [name for name in streets if name in STREETS_UNSEEN]
     folder = args.out / "clips"; folder.mkdir(exist_ok=True)
-    brain, meanings = OneBrain().cuda().eval(), kinds_of_streets(learned)
+    pi4, brain, meanings = OneBrain().cuda().eval(), OneBrain().cuda().eval(), kinds_of_streets(learned)
     brain.load_state_dict(torch.load(args.brain, map_location="cuda"))
     for name in dict.fromkeys(judged + learned):
         if not (folder / f"{name}.pt").exists():
-            b = put_on(prepared(brain, meanings, name, given), "cpu")
+            b = put_on(prepared(pi4, brain, meanings, name, given), "cpu")
             torch.save(b, folder / f"{name}.pt"); print(name, b["sheet"]["count"], "stickers", len(b["sheet"]["token_piece"]), "tokens", flush=True)
-    del brain; torch.cuda.empty_cache()
+    del pi4, brain; torch.cuda.empty_cache()
     model = OneShape().cuda()
     if args.init:
         told = model.load_state_dict({k: v for k, v in torch.load(args.init, map_location="cuda").items() if k in model.state_dict()}, strict=False); print("new:", told.missing_keys, flush=True)

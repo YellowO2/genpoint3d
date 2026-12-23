@@ -12,6 +12,7 @@ ROOM = 3
 AROUND = 4
 SAME_SURFACE = 0.1
 CRUMB = 80
+NEAR = 20
 
 
 def points_in_world(depth, rays, cameras):
@@ -19,13 +20,15 @@ def points_in_world(depth, rays, cameras):
     return torch.einsum("tji,thwj->thwi", cameras[:, :3, :3], seen - cameras[:, None, None, :3, 3])
 
 
-# box: cut what is too big into tiles, never a thing that could move; a crumb of a tile is left out
-def pieces(labels, world, valid, tile, whole):
+# box: cut what is too big into tiles, twice as wide at twice the distance, never a thing that could move; a crumb of a tile is left out
+def pieces(labels, world, valid, tile, whole, eyes):
     objects = labels.flatten().unique(return_inverse=True)[1]
     count, points, there = objects.max() + 1, world.flatten(0, 2), valid.flatten()
     ends = [torch.full((count, 3), start, device=points.device).scatter_reduce(0, objects[there, None].expand(-1, 3), points[there], how) for start, how in ((torch.inf, "amin"), (-torch.inf, "amax"))]
+    away = torch.stack([(points - eye).norm(dim=1) for eye in eyes]).amin(0)
+    level = (away / NEAR).clamp_min(1).log2().floor()
     big = ((ends[1] - ends[0]).amax(1) > tile) & (torch.bincount(objects, whole.flatten().float()) == 0)
-    cell = torch.where(big[objects][:, None], (points / tile).floor(), 0).long()
+    cell = torch.where(big[objects][:, None], torch.cat([(points / (tile * 2 ** level[:, None])).floor(), level[:, None]], 1), 0).long()
     made = torch.cat([objects[:, None], cell], 1).unique(dim=0, return_inverse=True)[1].reshape(labels.shape)
     counts, of = torch.bincount(made[valid], minlength=made.max() + 1), torch.zeros(made.max() + 1, dtype=torch.long, device=made.device).scatter_(0, made.flatten(), objects)
     largest = torch.zeros_like(counts).scatter_reduce(0, of, counts, "amax")[of]
