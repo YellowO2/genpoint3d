@@ -12,10 +12,9 @@ from transformers import AutoModel
 
 from genpoint3d.inputs.pi4_tokens import pi4_encoded
 from genpoint3d.inputs.street_fetch import KIND, intrinsics_in, objects_in, poses_in
-from genpoint3d.model.fourd.data import STREET, STREET_MANY
+from genpoint3d.model.fourd.data import STREET, STREET_MANY, STREET_SMALL
 
 RAW = Path.home() / "data/realdrivesim/clips"
-SMALL = Path.home() / "data/realdrivesim/small"
 SHRINK = 4
 FARTHEST = 1000
 MEAN, DEVIATION = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
@@ -103,7 +102,7 @@ def main():
     dino = AutoModel.from_pretrained("facebook/dinov3-vitl16-pretrain-lvd1689m").cuda().eval()
     if args.small:
         STREET_MANY.mkdir(parents=True, exist_ok=True)
-        waiting = [f for f in sorted(SMALL.glob("*.npz")) if not f.name.endswith(".making.npz") and not (STREET_MANY / f.name).exists()]
+        waiting = [f for f in sorted(STREET_SMALL.glob("*.npz")) if not f.name.endswith(".making.npz") and not (STREET_MANY / f.name).exists()]
         began = time.time()
         for f in waiting:
             small_clip(pi4, dino, f)

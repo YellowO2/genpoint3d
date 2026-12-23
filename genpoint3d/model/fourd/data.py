@@ -7,6 +7,7 @@ SCRATCH = Path.home() / "scratch"
 MOVI = SCRATCH / "cache" / "movi_f384"
 STREET = SCRATCH / "cache" / "street512"
 STREET_MANY = SCRATCH / "cache" / "street_many"
+STREET_SMALL = Path.home() / "data/realdrivesim/small"
 KUBRIC_VAL = SCRATCH / "cache" / "kubric_frames384"
 COLOURED = SCRATCH / "cache" / "gso_coloured"
 

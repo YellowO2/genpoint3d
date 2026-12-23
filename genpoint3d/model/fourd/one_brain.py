@@ -4,6 +4,7 @@ import importlib
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import cv2
 import numpy as np
 import torch
 import torch.nn as nn
@@ -12,7 +13,7 @@ from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file
 from scipy.optimize import linear_sum_assignment
 from torch.utils.checkpoint import checkpoint
-from genpoint3d.model.fourd.data import MOVI, STREET, STREET_MANY, copied_from
+from genpoint3d.model.fourd.data import MOVI, STREET, STREET_MANY, STREET_SMALL, copied_from
 from genpoint3d.model.fourd.pi4_layers import BLOCKS, SIZE, STEPS, Pi4Extended, depth_and_camera_errors, part, turn_error
 
 METRIC = importlib.import_module("pi4_parts.heads.metric")
@@ -20,6 +21,7 @@ WHICH = 32
 MEANING = 1024
 SAME_KIND = 3
 PATCH = 16
+MAP_CHANNELS, PICTURE_CHANNELS = (512, 256, 128, 64, 32), (32, 48, 96, 192)
 THIN, LONG = 5, 40
 LEAST = 50
 SPECK = 25
@@ -34,30 +36,56 @@ VAL = [f"f{i:06d}" for i in range(980, 1000)]
 FIRST_STREETS = ["scene_000809", "scene_002052", "scene_001789", "scene_003155", "scene_002133"]
 STREET_VAL = ["scene_004066", "scene_004534", "scene_001911", "scene_002835", "scene_001893"]
 MOVI_FRAMES, STREET_FRAMES, MANY_FRAMES = 24, 20, 6
+CROWDED = 500
+
+
+# box: the picture itself, looked at at four sizes and given back to the map reader at each step of its sharpening, as ViTMatte
+class Picture(nn.Module):
+    def __init__(self):
+        super().__init__()
+        step = lambda came, goes, stride: nn.Sequential(nn.Conv2d(came, goes, 3, stride, 1), nn.GroupNorm(8, goes), nn.GELU(), nn.Conv2d(goes, goes, 3, 1, 1), nn.GroupNorm(8, goes), nn.GELU())
+        self.steps = nn.ModuleList(step(came, goes, 1 if came == 3 else 2) for came, goes in zip((3, *PICTURE_CHANNELS), PICTURE_CHANNELS))
+        self.joins = nn.ModuleList(nn.Conv2d(came, goes, 1) for came, goes in zip(PICTURE_CHANNELS, MAP_CHANNELS[:0:-1]))
+        for join in self.joins:
+            nn.init.zeros_(join.weight); nn.init.zeros_(join.bias)
+
+    def forward(self, picture):
+        seen = []
+        for step, join in zip(self.steps, self.joins):
+            picture = step(picture); seen.append(join(picture))
+        return seen[::-1]
 
 
 class OneBrain(Pi4Extended):
-    def __init__(self, learning=STEPS, keep=False):
+    def __init__(self, learning=STEPS):
         super().__init__()
         del self.layers
-        self.learning, self.keep = learning, keep
+        self.learning = learning
         weights = load_file(hf_hub_download("yyfz233/Pi4", "model.safetensors"))
         self.scale = METRIC.MetricHead()
         self.scale.load_state_dict(part(weights, "metric_head."))
-        self.map = BLOCKS.ConvPyramid((512, 256, 128, 64, 32), 3)
+        self.map = BLOCKS.ConvPyramid(MAP_CHANNELS, 3)
         self.map.load_state_dict(part(weights, "point_head.points."))
         self.map.output = nn.Conv2d(32, WHICH, 1)
+        self.picture = Picture()
         self.kind = nn.Sequential(nn.LayerNorm(1024), nn.Linear(1024, MEANING))
 
-    def maps(self, notes, height, width):
-        pyramid = BLOCKS.feature_pyramid(notes[None], height, width, 5)
-        made = self.depth(pyramid)[0][0]
-        return made[:2], made[2], F.normalize(self.map(pyramid)[0][0], dim=0)
+    def tags(self, pyramid, picture):
+        made = self.map.res_blocks[0](self.map.input_blocks[0](pyramid[0].float()))
+        for finer, place, mix, where, seen in zip(self.map.resamplers, self.map.input_blocks[1:], self.map.res_blocks[1:], pyramid[1:], self.picture(picture)):
+            made = mix(finer(made) + place(where.float()) + seen)
+        return F.normalize(self.map.output(made), dim=1)
 
-    def forward(self, start, ts, height, width):
+    def maps(self, notes, picture):
+        pyramid = BLOCKS.feature_pyramid(notes[None], *picture.shape[1:], 5)
+        made = self.depth(pyramid)[0][0]
+        return made[:2], made[2], self.tags(pyramid, picture[None])[0]
+
+    def forward(self, start, ts, pictures, keep=False):
+        height, width = pictures.shape[2:]
         positions = BLOCKS.patch_positions(len(start), height // PATCH, width // PATCH, start.device)
         notes = self.geometry(start, positions, self.learning)
-        rays, depths, tags = zip(*[self.maps(notes[t, 5:], height, width) if self.keep or len(start) <= MANY_FRAMES else checkpoint(self.maps, notes[t, 5:], height, width, use_reentrant=False) for t in ts])
+        rays, depths, tags = zip(*[self.maps(notes[t, 5:], one) if keep else checkpoint(self.maps, notes[t, 5:], one, use_reentrant=False) for t, one in zip(ts, pictures)])
         return torch.stack(rays), torch.stack(depths), notes[ts, 5:], torch.stack(tags), self.camera(notes, positions), self.scale(notes[:, 5:], positions[:, 5:], 1)[0]
 
 
@@ -67,10 +95,14 @@ def true_rays(K, hw, size, first=0):
     return np.stack([(x - spread(K[:, 0, 2])) / spread(K[:, 0, 0]), (y - spread(K[:, 1, 2])) / spread(K[:, 1, 1])], 1).astype(np.float32)
 
 
+def as_picture(rgb):
+    return (rgb.astype(np.float32) / 127.5 - 1).transpose(0, 3, 1, 2)
+
+
 def movi_clip(name, given, ts):
     read = lambda kind: np.load(MOVI / f"{name}.{kind}384.npy", mmap_mode="r")
     camera = np.load(MOVI / f"{name}.camera.npz")
-    return {"start": read("pi4enc")[given], "depth": read("depth")[ts].astype(np.float32), "labels": read("labels")[ts].astype(np.int64),
+    return {"start": read("pi4enc")[given], "picture": as_picture(np.load(MOVI / f"{name}.npy", mmap_mode="r")[ts]), "depth": read("depth")[ts].astype(np.float32), "labels": read("labels")[ts].astype(np.int64),
             "rays": true_rays(camera["intrinsics"][ts], camera["hw"], (SIZE, SIZE)), "world_to_camera": camera["extrinsics"][given].astype(np.float32)}
 
 
@@ -82,14 +114,16 @@ def centred(meanings):
 def street_clip(name, given, ts):
     read = lambda kind: np.load(STREET / f"{name}.{kind}.npy", mmap_mode="r")
     saved, depth = np.load(STREET / f"{name}.clip.npz"), read("depth")[ts]
-    return {"start": read("start")[given], "depth": depth, "labels": read("labels")[ts].astype(np.int64) + 1, "kinds": np.r_[0, saved["kinds"]], "meanings": centred(saved["meanings"]),
+    return {"start": read("start")[given], "picture": as_picture(read("rgb")[ts]), "depth": depth, "labels": read("labels")[ts].astype(np.int64) + 1, "kinds": np.r_[0, saved["kinds"]], "meanings": centred(saved["meanings"]),
             "rays": true_rays(np.repeat(saved["K"][None], len(ts), 0), saved["hw"], depth.shape[1:], saved["hw"][0] // depth.shape[1] // 2), "world_to_camera": saved["world_to_camera"][given].astype(np.float32)}
 
 
 def many_clip(name, given, ts):
     saved = np.load(STREET_MANY / f"{name}.npz")
     labels = saved["labels"][ts].astype(np.int64) + 1
-    return {"start": saved["start"][given], "labels": labels, "kinds": np.r_[0, saved["kinds"]], "meanings": centred(saved["meanings"]),
+    with np.load(STREET_SMALL / f"{name}.npz") as small:
+        rgb = np.stack([cv2.cvtColor(cv2.resize(cv2.imdecode(small[f"rgb{t}"], cv2.IMREAD_COLOR), labels.shape[:0:-1], interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB) for t in ts])
+    return {"start": saved["start"][given], "picture": as_picture(rgb), "labels": labels, "kinds": np.r_[0, saved["kinds"]], "meanings": centred(saved["meanings"]),
             "rays": true_rays(np.repeat(saved["K"][None], len(ts), 0), saved["hw"], labels.shape[1:], saved["hw"][0] // labels.shape[1] // 2), "world_to_camera": saved["world_to_camera"][given].astype(np.float32)}
 
 
@@ -170,7 +204,7 @@ def edge_loss(log_depth, true):
 
 # a clip teaches only what it has the truth of: the many streets have no depth, MOVi has no kinds
 def losses(model, b, ts):
-    rays, log_depth, notes, tags, poses, scale = model(b["start"], ts, *b["labels"].shape[1:])
+    rays, log_depth, notes, tags, poses, scale = model(b["start"], ts, b["picture"], keep=len(b["start"]) <= MANY_FRAMES and b["labels"].max() < CROWDED)
     terms = {"rays": (rays - b["rays"]).abs().mean(), "tags": tag_loss(tags, b["labels"]), "map": map_loss(tags, b["labels"], b.get("kinds", torch.arange(int(b["labels"].max()) + 1, device=tags.device)))}
     if "depth" in b:
         terms["depth"], terms["turn"], terms["move"] = depth_and_camera_errors(log_depth, poses, b)
@@ -258,7 +292,7 @@ def measured(model, names, given=np.arange(24), some=np.arange(24)):
     model.eval(); scores = []
     for name in names:
         b = on_gpu(clip(name, given, given[some]))
-        rays, log_depth, notes, tags, poses, scale = model(b["start"], some, *b["depth"].shape[1:])
+        rays, log_depth, notes, tags, poses, scale = model(b["start"], some, b["picture"])
         depth, turn, move = depth_and_camera_errors(log_depth, poses, b)
         signed = log_depth - b["depth"].log(); signed = signed - signed[b["depth"] > 0].median(); off = signed.abs()
         things = (b["labels"] > 0) & (b["depth"] > 0)
@@ -282,12 +316,13 @@ def train(args):
         reached = np.load(args.overfit)[:, -1].mean()
         assert reached >= PASS, f"the overfit reached {reached:.3f}, not {PASS}: no real training yet"
     torch.manual_seed(args.seed); rng = np.random.default_rng(args.seed)
-    model = OneBrain(args.rounds, args.keep).cuda()
+    model = OneBrain(args.rounds).cuda()
     if args.init:
-        model.load_state_dict(torch.load(args.init, map_location="cuda"))
-    model.requires_grad_(not args.map_only); model.map.requires_grad_(True); model.kind.requires_grad_(True)
-    kept = [p for n, p in model.named_parameters() if p.requires_grad and not n.startswith(("map.", "kind."))]
-    new = [*model.map.parameters(), *model.kind.parameters()]
+        told = model.load_state_dict(torch.load(args.init, map_location="cuda"), strict=False)
+        assert not told.unexpected_keys and all(k.startswith("picture.") for k in told.missing_keys), told
+    model.requires_grad_(not args.map_only); [one.requires_grad_(True) for one in (model.map, model.picture, model.kind)]
+    kept = [p for n, p in model.named_parameters() if p.requires_grad and not n.startswith(("map.", "picture.", "kind."))]
+    new = [*model.map.parameters(), *model.picture.parameters(), *model.kind.parameters()]
     optimiser = torch.optim.AdamW([{"params": [p for p in some if (p.ndim > 1) == wide], "lr": lr, "weight_decay": 0.05 if wide and not args.clips else 0} for some, lr in ((new, args.new_lr), (kept, args.lr)) for wide in (True, False) if some])
     warmup = max(1, args.steps // 20)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda s: min(1, (s + 1) / warmup) * (0.5 * (1 + np.cos(np.pi * s / args.steps)) if args.decay else 1))
@@ -348,7 +383,7 @@ def main():
     p.add_argument("--clips", nargs="+", help="overfit these"); p.add_argument("--overfit", type=Path, help="the scores of the overfit that passed, needed for the real training"); p.add_argument("--val", nargs="+"); p.add_argument("--streets", action="store_true", help="learn from every prepared street clip, scored on STREET_VAL"); p.add_argument("--movi-every", type=int, help="among the streets, one clip in this many is a MOVi clip, and one in twice as many a street with true depth"); p.add_argument("--map-only", action="store_true", help="only the map reader and the kind reader learn"); p.add_argument("--count", type=int)
     p.add_argument("--steps", type=int, required=True); p.add_argument("--batch", type=int, default=8, help="clips a step; an overfit takes all of its clips"); p.add_argument("--length", type=int, default=24, help="frames in an overfit clip"); p.add_argument("--given", type=int, default=12, help="frames of the clip the brain sees in a step"); p.add_argument("--frames", type=int, default=6, help="of those, the frames whose maps are corrected")
     p.add_argument("--lr", type=float, default=1.5e-5); p.add_argument("--new-lr", type=float, default=2e-4); p.add_argument("--decay", action="store_true")
-    p.add_argument("--show", type=int, default=25); p.add_argument("--every", type=int, default=250); p.add_argument("--seed", type=int, default=0); p.add_argument("--init", type=Path); p.add_argument("--resume", type=Path, help="continue this run from its resume.pt"); p.add_argument("--keep", action="store_true", help="the depth and map readers run once a step, not twice, for more memory"); p.add_argument("--rounds", type=int, default=STEPS, help="the last rounds of the geometry decoder that learn"); p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--show", type=int, default=25); p.add_argument("--every", type=int, default=250); p.add_argument("--seed", type=int, default=0); p.add_argument("--init", type=Path); p.add_argument("--resume", type=Path, help="continue this run from its resume.pt"); p.add_argument("--rounds", type=int, default=STEPS, help="the last rounds of the geometry decoder that learn"); p.add_argument("--out", type=Path, required=True)
     train(p.parse_args())
 
 
