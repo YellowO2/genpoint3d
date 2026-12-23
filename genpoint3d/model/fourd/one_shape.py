@@ -126,8 +126,8 @@ def loaded(name, given, ts):
     return b, poles, true_boxes(b, poles)
 
 
-def of_metres(rest, b):
-    valid = b["depth"] > 0
+def of_metres(rest, b, behind):
+    valid = (b["depth"] > 0) & ~(b["is_pole"] & behind)
     return rest - (rest[valid] - b["depth"][valid].log()).median().detach()
 
 
@@ -163,7 +163,7 @@ def shape_losses(made, b, poles, boxes):
         near, far = [end.gather(0, whose[None])[0] for end in span(made, directions, which)]
         stop = far.minimum(depth - 0.02)
         ahead = near[:, None] + (stop - near)[:, None] * torch.rand(len(near), IN_FRONT, device=near.device)
-        thick = 0.5 * (halves[whose, :2].amin(1) - BESIDE).clamp_min(0.03)
+        thick = 0.5 * (halves[whose].amin(1) - BESIDE).clamp_min(0.03)
         inside = (depth + thick * torch.rand_like(depth))[:, None]
         places = torch.cat([ahead, inside], 1)
     fields = (one_each(made, directions, which, whose, places) * STEEP).clamp(max=SUREST)
@@ -227,9 +227,9 @@ def look(model, clips, ts, shapes, path):
     rows, saved = [], {}
     for i, (b, poles, _) in enumerate(clips):
         rest, made = model(b, ts, poles if shapes else poles[:0])
-        log_depth, is_drawn = composed(of_metres(rest, b), made, b)
+        log_depth, is_drawn = composed(of_metres(rest, b, shapes), made, b)
         rows.append(scores(log_depth, b, poles, is_drawn))
-        saved |= {f"{k}{i}": v.cpu().numpy() for k, v in (("log_depth", log_depth), ("rest", of_metres(rest, b)), ("true", b["depth"]), ("labels", b["labels"]), ("rays", b["rays"]))}
+        saved |= {f"{k}{i}": v.cpu().numpy() for k, v in (("log_depth", log_depth), ("rest", of_metres(rest, b, shapes)), ("true", b["depth"]), ("labels", b["labels"]), ("rays", b["rays"]))}
     np.savez(path, **saved)
     return ", ".join(f"{k} {np.mean([r[k] for r in rows]):.3f}" for k in rows[0])
 
@@ -256,7 +256,7 @@ def main():
         said = []
         for b, poles, boxes in clips:
             rest, made = model(b, ts, poles[:0] if args.plain else poles)
-            terms = rest_loss(of_metres(rest, b), b, not args.plain)[None]
+            terms = rest_loss(of_metres(rest, b, not args.plain), b, not args.plain)[None]
             if made:
                 terms = torch.cat([terms, shape_losses(made, b, poles, boxes)])
             (terms.sum() / len(clips)).backward(); said.append(terms.detach())
