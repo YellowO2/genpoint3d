@@ -79,7 +79,7 @@ class OneShape(nn.Module):
             nn.init.zeros_(last.weight); nn.init.zeros_(last.bias)
         nn.init.ones_(self.there[-1].bias)
 
-    # box: each sticker starts as a flat sheet as far as the depth reader says, its own tokens move it and add the bumps
+    # box: each sticker starts as what the depth reader says on its own pixels, a flat sheet where they do not reach; its own tokens move it and add the bumps
     def forward(self, b):
         s, rest = b["sheet"], b["rest"]
         own = self.read(b["notes"].flatten(0, 1).float())
@@ -88,7 +88,8 @@ class OneShape(nn.Module):
         for look in self.looks:
             tokens = looked(look, tokens, memory, s["token_piece"], s["note_piece"])
         tokens = tokens.float()
-        far = flat(-rest.flatten()[s["answer"]] - GENTLY * self.far(tokens)[s["token"][s["seen"]], 0], s) - self.bumps(tokens)[s["token"], s["inner"]]
+        start = -rest.flatten()[s["answer"]]
+        far = flat(start, s).index_put((s["seen"],), -start) - GENTLY * self.far(tokens)[s["token"], 0] - self.bumps(tokens)[s["token"], s["inner"]]
         return far, self.followed(tokens, memory, s, b) | dict(there=torch.where(s["first"], torch.inf, self.there(tokens)[s["token"], s["inner"]]))
 
     # box: where each object is in every frame, from its own notes there: a still one says it has not moved
