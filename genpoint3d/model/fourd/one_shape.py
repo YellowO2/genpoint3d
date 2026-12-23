@@ -218,7 +218,7 @@ def poles_of(b):
             mine = (b["labels"] == body) & (b["depth"] > 0)
             if any(m.sum() >= LEAST and m.any(1).sum() >= TALL and z[m].max() <= FARTHEST for m, z in zip(mine, b["depth"])):
                 found.append(body)
-    return torch.stack(found)
+    return torch.tensor(found, dtype=torch.long)
 
 
 # box: the frozen brain's own notes, depth, scale, map and kinds; the truth is only what to learn and to score
@@ -383,7 +383,7 @@ def scores(log_depth, b, poles):
                 behind.append(off[t][ring].median().item())
     window = lambda x: F.unfold(x[:, None].float(), 5, padding=2).reshape(len(x), 25, *x.shape[1:])
     air = torch.where(window(valid) > 0, (log_depth[:, None] - window(true)).abs(), 9).amin(1) > 0.05
-    return {"bend m": np.median(bends), "worst tenth m": np.percentile(bends, 90), "place off %": 100 * np.median(placed), "step kept": np.median(kept), "melted %": 100 * np.mean(np.array(kept) < MELTED), "behind off %": 100 * np.median(behind),
+    return {"bend m": np.median(bends), "worst tenth m": np.percentile(bends or [np.nan], 90), "place off %": 100 * np.median(placed), "step kept": np.median(kept), "melted %": 100 * np.mean(np.array(kept) < MELTED), "behind off %": 100 * np.median(behind),
             "in the air %": 100 * air[borders(b["depth"]) & valid].float().mean().item(), "all pixels %": 100 * off[valid].abs().mean().item(), "each object %": 100 * each_object(off, b["labels"], valid).item()}
 
 
