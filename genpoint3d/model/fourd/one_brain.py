@@ -57,7 +57,7 @@ class OneBrain(Pi4Extended):
     def forward(self, start, ts, height, width):
         positions = BLOCKS.patch_positions(len(start), height // PATCH, width // PATCH, start.device)
         notes = self.geometry(start, positions, self.learning)
-        rays, depths, tags = zip(*[self.maps(notes[t, 5:], height, width) if self.keep else checkpoint(self.maps, notes[t, 5:], height, width, use_reentrant=False) for t in ts])
+        rays, depths, tags = zip(*[self.maps(notes[t, 5:], height, width) if self.keep or len(start) <= MANY_FRAMES else checkpoint(self.maps, notes[t, 5:], height, width, use_reentrant=False) for t in ts])
         return torch.stack(rays), torch.stack(depths), notes[ts, 5:], torch.stack(tags), self.camera(notes, positions), self.scale(notes[:, 5:], positions[:, 5:], 1)[0]
 
 
@@ -134,8 +134,9 @@ def map_loss(tags, labels, kinds):
     means = F.normalize(torch.zeros(len(bodies), WHICH, device=tags.device).index_add(0, places, each), dim=1)
     logits = each @ means.T / SHARP
     alike = (kinds[bodies][:, None] == kinds[bodies]) & ~torch.eye(len(bodies), dtype=torch.bool, device=tags.device)
-    made, true = logits.softmax(1), F.one_hot(places, len(bodies)).float()
-    return F.cross_entropy(logits + np.log(SAME_KIND) * alike[places], places) + (1 - (2 * (made * true).sum(0) + 1) / (made.sum(0) + true.sum(0) + 1)).mean()
+    made = logits.softmax(1)
+    shared = torch.zeros(len(bodies), device=tags.device).index_add(0, places, made.gather(1, places[:, None])[:, 0])
+    return F.cross_entropy(logits + np.log(SAME_KIND) * alike[places], places) + (1 - (2 * shared + 1) / (made.sum(0) + torch.bincount(places, minlength=len(bodies)) + 1)).mean()
 
 
 def gathered_notes(notes, names):

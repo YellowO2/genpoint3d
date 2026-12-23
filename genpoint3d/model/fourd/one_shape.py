@@ -181,17 +181,17 @@ def laid_out(b):
     b["sheet"] = dict(count=count, piece=name, token=token, inner=(row % FINE) * FINE + column % FINE, uv=uv, true=-near[layer, home, row, column].log(), place=(layer, home, row, column), shape=near.shape, kept=kept, focal=focal, middle=middle,
                       token_piece=name[first], token_at=token_at, home_note=note[first], at_home=inside[first], note=note_spot, note_piece=note_piece, note_at=note_at,
                       seen=seen.nonzero()[:, 0], answer=((home * (height // SHARPER) + in_row // SHARPER) * (width // SHARPER) + in_column // SHARPER)[seen], seen_piece=name[seen], seen_uv=uv[seen], first=layer == 0, patches=grid[0] * grid[1],
-                      ahead=F.pad((place - middle[home]) / focal[home], (0, 1), value=1.0), back=torch.linalg.inv(homes), chance=1 / torch.bincount(name, minlength=count)[name])
+                      ahead=F.pad((place - middle[home]) / focal[home], (0, 1), value=1.0), back=torch.linalg.inv(cameras[owner]), chance=1 / torch.bincount(name, minlength=count)[name])
     b["bodies"] = b["whose"][b["sheet"]["token_piece"]].unique()
     return b
 
 
-# where each thing has gone since the frame where it looks biggest, from its true box; still things have not moved
+# where each thing has gone since the first frame it is seen, from its true box; still things have not moved
 def moves(b):
     T, inverse = len(b["world_to_camera"]), torch.linalg.inv
     placed = inverse(b["world_to_camera"])[None] @ b["boxes"]
     seen = torch.stack([torch.bincount(one[z > 0], minlength=len(placed)) for one, z in zip(b["sharp_labels"], b["sharp_depth"])])
-    first = placed[torch.arange(len(placed), device=placed.device), seen.argmax(0)]
+    first = placed[torch.arange(len(placed), device=placed.device), ((seen.T > 0) & placed.isfinite().flatten(2).all(-1)).int().argmax(1)]
     missing, still = first.isnan().flatten(1).any(1), torch.eye(4, device=placed.device)
     gone = placed @ inverse(torch.where(missing[:, None, None], still, first))[:, None]
     path = placed[..., :3, 3]
@@ -239,8 +239,15 @@ def each_piece(off, names):
     return (summed(off, names, len(counts)) / counts.clamp_min(1))[counts >= 20].mean()
 
 
+# where a sticker's places are at the moment of its own frame
 def in_the_world(far, some, s):
     return torch.einsum("nij,nj->ni", s["back"][s["piece"][some], :3, :3], s["ahead"][some] * far[some].exp()[:, None]) + s["back"][s["piece"][some], :3, 3]
+
+
+# from its own frame, back to where the object was first seen, and on to every frame
+def onward(moves, b):
+    home = moves[b["whose"], b["owner"]]
+    return moves[b["whose"]] @ torch.linalg.inv(home)[:, None]
 
 
 # box: every object put into every frame: how many pixels is it from where it truly is?
@@ -248,9 +255,10 @@ def off_in_every_frame(far, moves, b):
     s, picture = b["sheet"], b["depth"].shape[1:]
     n = len(s["piece"])
     some = torch.cat([torch.randint(n, (CHECKED // 2,), device=far.device), torch.searchsorted(s["chance"].cumsum(0), torch.rand(CHECKED // 2, device=far.device) * s["chance"].sum()).clamp_max(n - 1)])
-    whose, (focal, middle) = b["whose"][s["piece"][some]], lens(b["rays"])
+    piece, (focal, middle) = s["piece"][some], lens(b["rays"])
+    whose = b["whose"][piece]
     said, true = [torch.einsum("ntij,nj->nti", into[..., :3, :3], in_the_world(one, some, s)) + into[..., :3, 3]
-                  for one, into in ((far, (b["world_to_camera"] @ moves)[whose]), (s["true"], (b["world_to_camera"] @ b["moves"])[whose]))]
+                  for one, into in ((far, (b["world_to_camera"] @ onward(moves, b))[piece]), (s["true"], (b["world_to_camera"] @ onward(b["moves"], b))[piece]))]
     spot = lambda one: one[..., :2] / one[..., 2:].clamp_min(0.5) * focal + middle
     seen = b["moves_known"][whose] & (true[..., 2] > 1) & (spot(true) >= 0).all(-1) & (spot(true) < torch.tensor([picture[1], picture[0]], device=far.device)).all(-1)
     return (spot(said) - spot(true)).norm(dim=-1).clamp_max(FARTHEST_OFF)[seen].mean()
@@ -262,7 +270,9 @@ def move_errors(said, b):
     order = (whose + torch.rand(len(whose), device=whose.device)).argsort()
     counts = torch.bincount(whose, minlength=len(bodies))
     some = order[(counts.cumsum(0) - counts)[:, None] + (torch.rand(len(bodies), POINTS, device=whose.device) * counts[:, None]).long()]
-    points = in_the_world(s["true"], some.flatten(), s).reshape(len(bodies), POINTS, 3)
+    pieces_of, points = s["piece"][some.flatten()], in_the_world(s["true"], some.flatten(), s)
+    start = torch.linalg.inv(b["moves"][b["whose"], b["owner"]])[pieces_of]
+    points = (torch.einsum("nij,nj->ni", start[:, :3, :3], points) + start[:, :3, 3]).reshape(len(bodies), POINTS, 3)
     middle, distance = points.mean(1), s["true"][some].exp().mean(1)
     put = lambda moves: torch.einsum("otij,onj->otni", moves[..., :3, :3], points) + moves[..., None, :3, 3]
     return (put(moved(said, middle, distance)) - put(b["moves"][bodies])).norm(dim=-1).mean(-1), distance
@@ -289,8 +299,9 @@ def said_moves(far, said, moving, b):
     s, bodies = b["sheet"], b["bodies"]
     whose = torch.searchsorted(bodies, b["whose"][s["piece"]])
     n = torch.bincount(whose, minlength=len(bodies))
-    points = in_the_world(far, torch.arange(len(whose), device=whose.device), s)
-    made = moved(said, summed(points, whose, len(bodies)) / n[:, None], summed(far.exp(), whose, len(bodies)) / n)
+    distance = summed(far.exp(), whose, len(bodies)) / n
+    points = in_the_world(far, torch.arange(len(whose), device=whose.device), s) - (said["shift"] * distance[:, None, None])[whose, b["owner"][s["piece"]]]
+    made = moved(said, summed(points, whose, len(bodies)) / n[:, None], distance)
     moves = torch.eye(4, device=far.device).expand_as(b["moves"]).clone()
     moves[bodies] = torch.where(moving[:, None, None, None], made, moves[bodies])
     return moves
