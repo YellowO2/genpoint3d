@@ -71,15 +71,14 @@ class OneShape(nn.Module):
         super().__init__()
         self.read, self.where = nn.Sequential(nn.LayerNorm(1024), nn.Linear(1024, WIDTH)), nn.Linear(10 * 2 * WAVES, WIDTH)
         self.looks = nn.ModuleList(Look() for _ in range(ROUNDS))
-        self.bumps = nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, FINE ** 2))
         self.far = nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, 1))
         self.there = nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, FINE ** 2))
         self.when, self.follows, self.gone = nn.Embedding(24, WIDTH), nn.ModuleList(Look() for _ in range(2)), nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, 7))
-        for last in (self.bumps[-1], self.far[-1], self.gone[-1], self.there[-1]):
+        for last in (self.far[-1], self.gone[-1], self.there[-1]):
             nn.init.zeros_(last.weight); nn.init.zeros_(last.bias)
         nn.init.ones_(self.there[-1].bias)
 
-    # box: each sticker starts as what the depth reader said there, on its own pixels or from the frame that saw it; its own tokens move it and add the bumps
+    # box: each sticker starts as what the depth reader said there, on its own pixels or from the frame that saw it; its own tokens move each patch of it nearer or farther
     def forward(self, b):
         s = b["sheet"]
         own = self.read(b["notes"].flatten(0, 1).float())
@@ -88,7 +87,7 @@ class OneShape(nn.Module):
         for look in self.looks:
             tokens = looked(look, tokens, memory, s["token_piece"], s["note_piece"])
         tokens = tokens.float()
-        far = s["start"] - GENTLY * self.far(tokens)[s["token"], 0] - self.bumps(tokens)[s["token"], s["inner"]]
+        far = s["start"] - GENTLY * self.far(tokens)[s["token"], 0]
         return far, self.followed(tokens, memory, s, b) | dict(there=torch.where(s["first"], torch.inf, self.there(tokens)[s["token"], s["inner"]]))
 
     # box: where each object is in every frame, from its own notes there: a still one says it has not moved
