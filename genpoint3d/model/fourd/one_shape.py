@@ -27,7 +27,6 @@ WAVES = 6
 FARTHEST = 60
 LEAST, TALL = 40, 40
 MELTED = 0.5
-FLAT = 0.01
 WARMUP = 5
 MOVED = 0.2
 CHECKED = 100000
@@ -80,17 +79,16 @@ class OneShape(nn.Module):
             nn.init.zeros_(last.weight); nn.init.zeros_(last.bias)
         nn.init.ones_(self.there[-1].bias)
 
-    # box: each sticker starts as what the depth reader says on its own pixels, a flat sheet where they do not reach; its own tokens move it and add the bumps
+    # box: each sticker starts as what the depth reader said there, on its own pixels or from the frame that saw it; its own tokens move it and add the bumps
     def forward(self, b):
-        s, rest = b["sheet"], b["rest"]
+        s = b["sheet"]
         own = self.read(b["notes"].flatten(0, 1).float())
         memory = own[s["note"]] + self.where(waves(s["note_at"]))
         tokens = torch.where(s["at_home"][:, None], own[s["home_note"]], 0) + self.where(waves(s["token_at"]))
         for look in self.looks:
             tokens = looked(look, tokens, memory, s["token_piece"], s["note_piece"])
         tokens = tokens.float()
-        start = -rest.flatten()[s["answer"]]
-        far = flat(start, s).index_put((s["seen"],), -start) - GENTLY * self.far(tokens)[s["token"], 0] - self.bumps(tokens)[s["token"], s["inner"]]
+        far = s["start"] - GENTLY * self.far(tokens)[s["token"], 0] - self.bumps(tokens)[s["token"], s["inner"]]
         return far, self.followed(tokens, memory, s, b) | dict(there=torch.where(s["first"], torch.inf, self.there(tokens)[s["token"], s["inner"]]))
 
     # box: where each object is in every frame, from its own notes there: a still one says it has not moved
@@ -123,19 +121,6 @@ def moved(said, middle, distance):
 
 def summed(values, names, count):
     return torch.zeros(count, *values.shape[1:], device=values.device).index_add(0, names, values)
-
-
-# the flat sheet through the distances said over a piece's own pixels: 1 / depth is linear in the picture
-def flat(log_near, s):
-    count, piece, u = s["count"], s["seen_piece"], s["seen_uv"]
-    n = summed(torch.ones_like(log_near), piece, count).clamp_min(1)
-    middle = summed(log_near, piece, count) / n
-    y = (log_near - middle[piece]).clamp(-3, 3).exp()
-    level = summed(y, piece, count) / n
-    square = summed(u[:, :, None] * u[:, None], piece, count) / n[:, None, None] + FLAT * torch.eye(2, device=u.device)
-    slope = torch.linalg.solve(square, summed(u * (y - level[piece])[:, None], piece, count) / n[:, None])
-    tilt = level[s["piece"]] + (slope[s["piece"]] * s["uv"]).sum(1)
-    return -(tilt.clamp_min(0.1).log() + middle[s["piece"]])
 
 
 # every place on every sticker: which piece, which token, where on it, and its true depth; what is laid out where comes from the model's own depth and kinds, the truth is only what to learn
@@ -186,11 +171,10 @@ def laid_out(b):
     ray = summed(rays[t, :, r, c], which, len(seen_pairs)) / many[:, None]
     frame = note_spot // (grid[0] * grid[1])
     note_at = torch.cat([looking(frame, ray), eye[frame], torch.zeros_like(ray), torch.full_like(ray[:, :1], 2), (many / FINE ** 2)[:, None].float()], 1)
-    seen = in_layer & inside
     b["pieces"], b["owner"] = piece, owner
-    b["sheet"] = dict(count=count, piece=name, token=token, inner=(row % FINE) * FINE + column % FINE, uv=uv, true=-torch.where(true_kept == kept, true_near, near)[layer, home, row, column].log(), known=(true_kept == kept)[layer, home, row, column], place=(layer, home, row, column), shape=near.shape, kept=kept, focal=focal, middle=middle,
+    b["sheet"] = dict(count=count, piece=name, token=token, inner=(row % FINE) * FINE + column % FINE, start=-near[layer, home, row, column].log(), true=-torch.where(true_kept == kept, true_near, near)[layer, home, row, column].log(), known=(true_kept == kept)[layer, home, row, column], place=(layer, home, row, column), shape=near.shape, kept=kept, focal=focal, middle=middle,
                       token_piece=name[first], token_at=token_at, home_note=note[first], at_home=inside[first], note=note_spot, note_piece=note_piece, note_at=note_at,
-                      seen=seen.nonzero()[:, 0], answer=((home * (height // SHARPER) + in_row // SHARPER) * (width // SHARPER) + in_column // SHARPER)[seen], seen_piece=name[seen], seen_uv=uv[seen], first=layer == 0, patches=grid[0] * grid[1],
+                      first=layer == 0, patches=grid[0] * grid[1],
                       ahead=F.pad((place - middle[home]) / focal[home], (0, 1), value=1.0), back=torch.linalg.inv(cameras[owner]))
     b["sheet"]["sure"] = (in_layer & b["sheet"]["known"]).nonzero()[:, 0]
     b["sheet"]["chance"] = 1 / torch.bincount(name[b["sheet"]["sure"]], minlength=count)[name[b["sheet"]["sure"]]]
