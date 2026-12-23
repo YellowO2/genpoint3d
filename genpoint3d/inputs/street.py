@@ -95,6 +95,7 @@ def small_clip(pi4, dino, path):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--small", action="store_true", help="prepare every clip street_fetch has brought so far")
+    p.add_argument("--most", type=int, help="of those, only this many")
     p.add_argument("--clips", nargs="+", default=sorted(f.name for f in (RAW / "rgb").iterdir()))
     args = p.parse_args()
     STREET.mkdir(parents=True, exist_ok=True)
@@ -103,6 +104,7 @@ def main():
     if args.small:
         STREET_MANY.mkdir(parents=True, exist_ok=True)
         waiting = [f for f in sorted(STREET_SMALL.glob("*.npz")) if not f.name.endswith(".making.npz") and not (STREET_MANY / f.name).exists()]
+        waiting = waiting[::max(1, len(waiting) // args.most)][:args.most] if args.most else waiting
         began = time.time()
         for f in waiting:
             small_clip(pi4, dino, f)
