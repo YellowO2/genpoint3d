@@ -29,8 +29,8 @@ MELTED = 0.5
 FLAT = 0.01
 WARMUP = 5
 MOVED = 0.2
-TYPICAL_LOG_DISTANCE = 3.4
 CHECKED = 100000
+GENTLY = 0.1
 FARTHEST_OFF, PIXEL_COUNTS = 10, 0.05
 POINTS = 32
 TERMS = ("pixel by pixel", "stickers", "their unseen parts", "in every frame", "moves", "moves or not")
@@ -64,7 +64,6 @@ class OneShape(Pi4Extended):
         self.when, self.follows, self.gone = nn.Embedding(24, WIDTH), nn.ModuleList(Look() for _ in range(2)), nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, 7))
         for last in (self.bumps[-1], self.far[-1], self.gone[-1]):
             nn.init.zeros_(last.weight); nn.init.zeros_(last.bias)
-        nn.init.constant_(self.far[-1].bias, TYPICAL_LOG_DISTANCE)
 
     def reader(self, notes, height, width):
         return self.depth(BLOCKS.feature_pyramid(notes[None], height, width, 5))[0][0, 2]
@@ -73,17 +72,17 @@ class OneShape(Pi4Extended):
         height, width = b["depth"].shape[1:]
         notes = self.geometry(b["start"], BLOCKS.patch_positions(len(b["start"]), height // PATCH, width // PATCH, b["start"].device))[:, 5:]
         rest = torch.stack([checkpoint(self.reader, one, height, width, use_reentrant=False) for one in notes])
-        return rest, *self.stickers(notes.flatten(0, 1), b["sheet"], b)
+        return rest, *self.stickers(notes.flatten(0, 1), rest, b["sheet"], b)
 
-    # box: each sticker is a flat sheet as far as its own tokens say, plus the bumps they say
-    def stickers(self, notes, s, b):
+    # box: each sticker starts as a flat sheet as far as the depth reader says, its own tokens move it and add the bumps
+    def stickers(self, notes, rest, s, b):
         own = self.read(notes)
         memory = own[s["note"]] + self.where(waves(s["note_at"]))
         tokens = torch.where(s["at_home"][:, None], own[s["home_note"]], 0) + self.where(waves(s["token_at"]))
         for look in self.looks:
             tokens = checkpoint(look, tokens, memory, s["token_piece"][:, None] != s["token_piece"], s["token_piece"][:, None] != s["note_piece"], use_reentrant=False)
         tokens = tokens.float()
-        far = flat(-self.far(tokens)[s["token"][s["seen"]], 0], s) - self.bumps(tokens)[s["token"], s["inner"]]
+        far = flat(-rest.flatten()[s["answer"]] - GENTLY * self.far(tokens)[s["token"][s["seen"]], 0], s) - self.bumps(tokens)[s["token"], s["inner"]]
         return far, self.followed(tokens, memory, s, b)
 
     # box: where each object is in every frame, from its own notes there: a still one says it has not moved
@@ -97,7 +96,7 @@ class OneShape(Pi4Extended):
         for look in self.follows:
             asked = checkpoint(look, asked, memory, body[:, None] != body, body[:, None] != noted, use_reentrant=False)
         said = self.gone(asked.float()).reshape(len(bodies), T, 7)
-        return dict(shift=said[..., :3], turn=said[..., 3:6], moving=said[..., 6].mean(1))
+        return dict(shift=GENTLY * said[..., :3], turn=GENTLY * said[..., 3:6], moving=said[..., 6].mean(1))
 
 
 def turned(v):
@@ -118,7 +117,7 @@ def summed(values, names, count):
     return torch.zeros(count, *values.shape[1:], device=values.device).index_add(0, names, values)
 
 
-# the flat sheet through what a piece's tokens say over its own pixels: 1 / depth is linear in the picture
+# the flat sheet through the distances said over a piece's own pixels: 1 / depth is linear in the picture
 def flat(log_near, s):
     count, piece, u = s["count"], s["seen_piece"], s["seen_uv"]
     n = summed(torch.ones_like(log_near), piece, count).clamp_min(1)
@@ -181,7 +180,7 @@ def laid_out(b):
     b["pieces"], b["owner"] = piece, owner
     b["sheet"] = dict(count=count, piece=name, token=token, inner=(row % FINE) * FINE + column % FINE, uv=uv, true=-near[layer, home, row, column].log(), place=(layer, home, row, column), shape=near.shape, kept=kept, focal=focal, middle=middle,
                       token_piece=name[first], token_at=token_at, home_note=note[first], at_home=inside[first], note=note_spot, note_piece=note_piece, note_at=note_at,
-                      seen=seen.nonzero()[:, 0], seen_piece=name[seen], seen_uv=uv[seen], first=layer == 0, patches=grid[0] * grid[1],
+                      seen=seen.nonzero()[:, 0], answer=((home * (height // SHARPER) + in_row // SHARPER) * (width // SHARPER) + in_column // SHARPER)[seen], seen_piece=name[seen], seen_uv=uv[seen], first=layer == 0, patches=grid[0] * grid[1],
                       ahead=F.pad((place - middle[home]) / focal[home], (0, 1), value=1.0), back=torch.linalg.inv(homes), chance=1 / torch.bincount(name, minlength=count)[name])
     b["bodies"] = b["whose"][b["sheet"]["token_piece"]].unique()
     return b
@@ -362,7 +361,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--clips", nargs="+", default=sorted(f.name.split(".")[0] for f in STREET.glob("*.clip.npz")))
     p.add_argument("--steps", type=int, default=200); p.add_argument("--every", type=int, default=40); p.add_argument("--given", type=int, default=6); p.add_argument("--scored", type=int, nargs="+", default=[1, 4])
-    p.add_argument("--lr", type=float, default=3e-5); p.add_argument("--new-lr", type=float, default=3e-4); p.add_argument("--seed", type=int, default=0); p.add_argument("--init", type=Path); p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--lr", type=float, default=5e-6); p.add_argument("--new-lr", type=float, default=3e-4); p.add_argument("--seed", type=int, default=0); p.add_argument("--init", type=Path); p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     torch.manual_seed(args.seed); args.out.mkdir(parents=True, exist_ok=True)
     given = np.linspace(0, 19, args.given).round().astype(int)
