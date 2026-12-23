@@ -35,7 +35,7 @@ SPREAD, THINNEST = 0.05, 0.01
 THIN = 0.9
 GROUPS = {"toys": ("known", "new"), "rooms": ("thick", "thin")}
 KINDS = ("pixels", "distance", "behind", "melted")
-WAYS = {"depth": ("depth",), "sharing": ("depth", "objects"), "grouped": ("depth", "objects", "grouping"), "several": ("depth", "several")}
+WAYS = {"depth": ("depth",), "sharing": ("depth", "objects"), "grouped": ("depth", "objects", "grouping"), "several": ("depth", "several"), "picked": ("depth", "several", "objects", "grouping")}
 
 
 class OneImage(MoGeModel):
@@ -48,7 +48,7 @@ class OneImage(MoGeModel):
         return model
 
     def knowing(self, way, depths=2):
-        self.taught, self.tokens = WAYS[way], TOKENS
+        self.taught, self.tokens, self.objects_pick = WAYS[way], TOKENS, True
         del self.normal_head, self.mask_head, self.scale_head
         self.neck.register_forward_hook(lambda *passed: setattr(self, "notes", passed[-1]))
         if "objects" in self.taught:
@@ -74,16 +74,18 @@ class OneImage(MoGeModel):
         _, shift = recover_focal_shift(points, focal=focal)
         depth = (points[..., 2] + shift[:, None, None]).clamp_min(1e-3)
         made = dict(points=points, log_depth=depth.log())
-        if "objects" in self.taught:
-            said = F.interpolate(self.objects_head(self.notes)[-1].float(), (SIZE, SIZE), mode="bilinear")
-            made |= dict(on_object=said[:, 0], where=said[:, 1:4].permute(0, 2, 3, 1), own_size=said[:, 4])
-            if not torch.is_grad_enabled():
-                made["owner"] = torch.stack([owners(*one) for one in zip(*[made[k] for k in ("log_depth", "on_object", "where", "own_size")], rays)])
         if "several" in self.taught:
             said = F.interpolate(self.several_head(self.notes)[-1].float(), (SIZE, SIZE), mode="bilinear").unflatten(1, (-1, 3))
             made |= dict(depths=(said[:, :, 0].exp() + shift[:, None, None, None]).clamp_min(1e-3).log(), widths=said[:, :, 1].clamp(np.log(THINNEST), 0), chances=said[:, :, 2].log_softmax(1), own_depth=made["log_depth"])
             each = torch.stack([likelihood(one, made) for one in made["depths"].unbind(1)], 1)
             made["log_depth"] = made["depths"].gather(1, each.argmax(1, keepdim=True))[:, 0]
+        if "objects" in self.taught:
+            said = F.interpolate(self.objects_head(self.notes)[-1].float(), (SIZE, SIZE), mode="bilinear")
+            made |= dict(on_object=said[:, 0], where=said[:, 1:4].permute(0, 2, 3, 1), own_size=said[:, 4])
+            if not torch.is_grad_enabled():
+                depths, chances = (made["depths"], made["chances"]) if "several" in self.taught else (made["log_depth"][:, None], torch.zeros_like(made["log_depth"][:, None]))
+                picked, owner = zip(*[picked_by_objects(*one) for one in zip(made["log_depth"], depths, chances, *[made[k] for k in ("on_object", "where", "own_size")], rays)])
+                made |= dict(log_depth=torch.stack(picked) if self.objects_pick else made["log_depth"], owner=torch.stack(owner))
         return made
 
 
@@ -118,13 +120,24 @@ def said_middles(log_depth, where, own_size, rays):
     return F.pad(rays, (0, 1), value=1.0) * depth[..., None] - sizes[..., None] * where, sizes
 
 
-def owners(log_depth, on, where, own_size, rays):
+def picked_by_objects(log_depth, depths, chances, on, where, own_size, rays):
     middles, sizes = said_middles(log_depth, where, own_size, rays)
     seeds, seed_sizes = object_seeds(middles, sizes, on)
     if not len(seeds):
-        return torch.full(on.shape, -1, device=on.device)
-    closest, owner = apart_squared(middles.flatten(0, 1), sizes.flatten(), seeds, seed_sizes).min(1)
-    return torch.where((on.flatten() > 0) & (closest < (FAR * NEAR) ** 2), owner, -1).reshape(on.shape)
+        return log_depth, torch.full(on.shape, -1, device=on.device)
+    apart, owner = apart_squared(middles.flatten(0, 1), sizes.flatten(), seeds, seed_sizes).min(1)
+    inside = F.one_hot(owner, len(seeds)).float() * ((on.flatten() > 0) & (apart < (FAR * NEAR) ** 2))[:, None]
+    share = inside / inside.sum(0).clamp_min(1)
+    seeds, seed_sizes = share.T @ middles.flatten(0, 1), share.T @ sizes.flatten()
+    fits = []
+    for one, chance in zip(depths, chances):
+        middles, sizes = said_middles(one, where, own_size, rays)
+        apart, owner = apart_squared(middles.flatten(0, 1), sizes.flatten(), seeds, seed_sizes).min(1)
+        fits.append((apart, owner, chance.flatten() - 0.5 * apart / NEAR ** 2))
+    apart, owner, score = [torch.stack(one) for one in zip(*fits)]
+    best = score.argmax(0, keepdim=True)
+    owned = (on.flatten() > 0) & (apart.gather(0, best)[0] < (FAR * NEAR) ** 2)
+    return torch.where(owned, depths.flatten(1).gather(0, best)[0], log_depth.flatten()).reshape(on.shape), torch.where(owned, owner.gather(0, best)[0], -1).reshape(on.shape)
 
 
 class Toys(torch.utils.data.Dataset):
@@ -240,12 +253,12 @@ def losses(made, truth, taught, rule, aside):
         parts |= {"on object": aside * average(F.binary_cross_entropy_with_logits(made["on_object"], body.float(), reduction="none"), valid),
                   "where": aside * average((made["where"] - truth["where"]).norm(dim=-1), on),
                   "own size": aside * average((made["own_size"] - truth["own_size"]).abs(), on)}
+    own = made.get("own_depth", made["log_depth"]).detach()
+    true = torch.nan_to_num(own - aligned(own, truth))
     if "several" in taught:
-        off = aligned(made["own_depth"].detach(), truth)
-        true = made["own_depth"].detach() - off
-        parts["several"] = aside * average(-likelihood(torch.nan_to_num(true), made), truth["depth"] > 0)
+        parts["several"] = average(-likelihood(true, made), truth["depth"] > 0)
     if "grouping" in taught:
-        parts["grouping"] = aside * torch.stack([grouping(*one) for one in zip(made["log_depth"].detach(), *[made[k] for k in ("on_object", "where", "own_size")], truth["rays"], truth["labels"], valid)]).mean()
+        parts["grouping"] = aside * torch.stack([grouping(*one) for one in zip(true, *[made[k] for k in ("on_object", "where", "own_size")], truth["rays"], truth["labels"], valid)]).mean()
     return parts
 
 
@@ -342,6 +355,7 @@ def train(args):
 def scored(args):
     model = OneImage.started("moge").knowing(args.way, args.depths).cuda()
     model.tokens = args.tokens
+    model.objects_pick = not args.pixels_pick
     if args.weights:
         model.load_state_dict(torch.load(args.weights, map_location="cpu", weights_only=True))
     scores = measured(model, Rooms(sorted((ROOMS / "val").glob("*.npz"))), args.batch)
@@ -364,7 +378,7 @@ def main():
     sub = p.add_subparsers(dest="command", required=True)
     t = sub.add_parser("train"); t.add_argument("--way", choices=WAYS, required=True); t.add_argument("--seed", type=int, default=0); t.add_argument("--data", choices=GROUPS, default="rooms"); t.add_argument("--heart", type=int, help="learn this many images by heart: trained and scored on the same ones"); t.add_argument("--steps", type=int, default=4000)
     t.add_argument("--batch", type=int, default=8, help="images at once"); t.add_argument("--times", type=int, default=4, help="batches added up for one step: MoGe asks for at least 32 images a step"); t.add_argument("--lr", type=float, default=1e-5, help="the most MoGe allows its heads when fine-tuned; its encoder learns at a tenth"); t.add_argument("--new-lr", type=float, default=5e-4, help="the object head, which starts from nothing"); t.add_argument("--start", choices=("moge", "dino"), default="moge", help="MoGe's weights, or its network with only DINOv2's encoder learnt"); t.add_argument("--frozen", action="store_true", help="MoGe stays as it is, only the object head learns"); t.add_argument("--aside", type=float, default=0.1, help="how much the object losses count beside depth's"); t.add_argument("--every", type=int, default=500); t.add_argument("--out", type=Path, required=True)
-    m = sub.add_parser("score"); m.add_argument("--weights", type=Path, help="without them, MoGe untouched"); m.add_argument("--way", choices=WAYS, default="depth"); m.add_argument("--batch", type=int, default=4); m.add_argument("--out", type=Path, required=True)
+    m = sub.add_parser("score"); m.add_argument("--weights", type=Path, required=True); m.add_argument("--way", choices=WAYS, default="depth"); m.add_argument("--batch", type=int, default=4); m.add_argument("--pixels-pick", action="store_true", help="each pixel picks its depth alone, not by its object"); m.add_argument("--out", type=Path, required=True)
     for one in (t, m):
         one.add_argument("--tokens", type=int, default=TOKENS, help="patches the picture is cut into; MoGe learnt with 1200 to 3600")
         one.add_argument("--depths", type=int, default=2, help="how many depths each pixel holds, one of which is picked")
