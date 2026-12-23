@@ -8,7 +8,6 @@ const wide = (text, size) => text.length * size * 0.53
 const box = kind => (id, name, small = '', truth = '') => ({ id, kind, name, small, truth, width: Math.max(110, wide(name, 17) + 24, wide(small, 14) + 24, wide(truth, 14) + 24), height: 32 + (small ? 18 : 0) + (truth ? 18 : 0) })
 const row = kind => (id, name, small = '') => ({ id, kind, name, small, slim: true, width: wide(name, 16) + (small ? wide(small, 14) + 8 : 0) + 22, height: 30 })
 const learns = row('learns'), attention = row('attention'), rule = row('rule'), result = box('result'), frozen = row('frozen')
-const changed = layer => ({ ...layer, changed: true })
 const loop = (times, layers) => ({ times, layers })
 const GAP = 5, TITLE = 38
 
@@ -42,25 +41,23 @@ const nodes = [
     stack('depth', 'learns', 'depth reader', finer('d', 'depth'), READER),
     stack('camera', 'learns', 'camera reader', [learns('c1', 'linear'), loop('×2', [attention('c2', 'self-attention', 'a frame'), learns('c3', 'MLP')]), learns('c4', 'linear + MLP ×2'), rule('c5', 'average', 'the patches'), learns('c6', 'MLP + linear', '12 numbers'), rule('c8', 'nearest rotation')], READER),
     stack('scale', 'learns', 'scale reader', [learns('s1', '1 blank token'), loop('×2', [attention('s2', 'cross-attention', 'the notes'), learns('s3', 'MLP')]), learns('s4', 'linear', '1 number')], READER)),
-  ...column(5, result('which', 'which object', '', 'vs true masks'), result('rest', 'depth of the rest', '', 'vs true depth'), result('cam', 'the camera', '', 'vs true camera'), result('size', 'the real size', '', 'vs true size')),
+  ...column(5, result('which', 'which object', '', 'vs true masks'), result('rest', 'depth, pixel by pixel', '', 'vs true depth'), result('cam', 'the camera', '', 'vs true camera'), result('size', 'the real size', '', 'vs true size')),
   ...column(6,
-    { id: 'object', name: 'object decoder: once per object (tried on poles so far)', layoutOptions: { 'elk.padding': '[top=52,left=14,bottom=16,right=14]' }, children: [
-      stack('own', 'learns', 'its own notes', [rule('o1', 'its patches'), learns('o2', 'norm + linear'), learns('o3', '+ linear', 'where it looks')], PART),
-      stack('far', 'learns', 'how far it is', [...finer('f', 'depth'), rule('f4', 'average', 'its pixels')], PART),
-      stack('look', 'learns', 'reads them', [learns('o4', '513 blank tokens'), loop('×3', [attention('o5', 'self-attention'), attention('o6', 'cross-attention'), learns('o7', 'MLP')]), learns('o8', 'norm')], PART),
-      stack('shape', 'learns', 'its shape', [changed(learns('h1', '3D CNN ×5', 'cells = its pixels')), changed(rule('h4', '+ its outline', 'the start'))], PART),
-      stack('place', 'learns', 'where and how big', [changed(learns('p1', 'linear ×2', 'distance, thickness')), rule('p3', 'outline × distance'), rule('p4', 'into the world')], PART)] },
+    { id: 'object', name: 'object decoder: every still thing is one sticker', layoutOptions: { 'elk.padding': '[top=52,left=14,bottom=16,right=14]' }, children: [
+      stack('own', 'learns', 'cut the stickers', [rule('o1', 'cut big ones into tiles'), rule('o2', 'pick its biggest frame'), rule('o3', 'one token per patch')], PART),
+      stack('look', 'learns', 'thinks', [learns('o4', 'norm + linear', 'its notes'), learns('o9', '+ linear', 'where it looks'), loop('×3', [attention('o5', 'self-attention', 'its tokens'), attention('o6', 'cross-attention', 'all frames'), learns('o7', 'MLP')])], PART),
+      stack('shape', 'learns', 'its depth, per pixel', [rule('p3', 'flat sheet', 'its pixels'), learns('h1', '+ norm + linear', 'bumps')], PART)] },
     stack('kind', 'learns', 'kind reader', [rule('k1', 'average', 'its own notes'), learns('k2', 'linear')], READER)),
-  ...column(7, result('one', 'one shape', '', 'vs true depth'), result('where', 'its place and size', '', 'vs true place'), result('what', 'what it is', '', 'vs original DINOv3')),
+  ...column(7, result('one', 'the stickers', '', 'vs true depth'), result('what', 'what it is', '', 'vs original DINOv3')),
   ...column(8, { ...box('rule')('draw', 'draw it back', 'nearest surface wins'), height: 150 }),
   ...column(9, result('out', 'depth map', '', 'vs true depth')),
 ]
 to('video', 'e1'); to('e4', 'g0'); to('g7', 'notes')
-to('notes', 'm1', 'k1', 'd1', 'c1', 's2', 'o1', 'f1')
-to('m4', 'which'); to('which', 'k1', 'o1', 'f4', 'p3', 'h4'); to('k2', 'what')
-to('d3', 'rest'); to('c8', 'cam'); to('cam', 'o3', 'p4'); to('s4', 'size')
-to('o3', 'o6'); to('o8', 'h1', 'p1'); to('f4', 'p3'); to('h4', 'one'); to('p4', 'where')
-for (const part of ['one', 'where', 'rest', 'cam', 'size']) to(part, 'draw')
+to('notes', 'm1', 'k1', 'd1', 'c1', 's2', 'o4')
+to('m4', 'which'); to('which', 'k1', 'o1'); to('k2', 'what')
+to('d3', 'rest'); to('c8', 'cam'); to('cam', 'o9'); to('s4', 'size')
+to('o3', 'o4'); to('o7', 'h1'); to('rest', 'p3'); to('h1', 'one')
+for (const part of ['one', 'rest', 'cam', 'size']) to(part, 'draw')
 to('draw', 'out')
 
 const port = (id, x, y, side) => ({ id, x, y, width: 0, height: 0, layoutOptions: { 'elk.port.side': side } })
@@ -82,7 +79,7 @@ const options = { 'elk.algorithm': 'layered', 'elk.partitioning.activate': 'true
 const text = (x, y, said, size, weight, colour, anchor = 'middle') => `<text x="${x}" y="${y}" text-anchor="${anchor}" style="font-size:${size}px;font-weight:${weight};fill:${colour}">${said}</text>`
 const rect = (n, [fill, line], thick, round) => `<rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="${round}" fill="${fill}" stroke="${line}" stroke-width="${thick}"/>`
 function layer(n) {
-  if (n.slim) return rect(n, [COLOURS[n.kind][0], n.changed ? '#e6194b' : COLOURS[n.kind][1]], n.changed ? 3 : 1.3, 5) + `<text x="${n.x + n.width / 2}" y="${n.y + 21}" text-anchor="middle" style="font-size:16px;font-weight:700;fill:${n.kind === 'attention' ? '#fff' : '#101418'}">${n.name}${n.small ? `<tspan dx="8" style="font-size:14px;font-weight:400">${n.small}</tspan>` : ''}</text>`
+  if (n.slim) return rect(n, COLOURS[n.kind], 1.3, 5) + `<text x="${n.x + n.width / 2}" y="${n.y + 21}" text-anchor="middle" style="font-size:16px;font-weight:700;fill:${n.kind === 'attention' ? '#fff' : '#101418'}">${n.name}${n.small ? `<tspan dx="8" style="font-size:14px;font-weight:400">${n.small}</tspan>` : ''}</text>`
   const ink = n.kind === 'attention' ? '#fff' : '#101418', middle = n.x + n.width / 2
   let y = n.y + 22 + (n.id === 'draw' ? 50 : 0), out = rect(n, COLOURS[n.kind], 1.5, n.kind === 'result' ? 16 : 6) + text(middle, y, n.name, 17, 700, ink)
   if (n.small) out += text(middle, y += 18, n.small, 14, 400, ink)
@@ -95,7 +92,7 @@ function drawn(n) {
   const around = n.frames.map(f => rect(f, ['none', '#101418'], 1.5, 10) + text(f.x + f.width + 6, f.y + f.height / 2 + 6, f.times, 17, 700, '#101418', 'start')).join('')
   return rect(n, GROUPS[n.colour], 1.5, 12) + `<g transform="translate(${n.x} ${n.y})">${text(n.width / 2, 28, n.name, 18, 700, '#101418')}${around}${n.placed.map(layer).join('')}</g>`
 }
-const INKS = { notes: '#101418', which: '#8a3ffc', cam: '#0f73c9' }
+const INKS = { notes: '#101418', rest: '#c2570c', which: '#8a3ffc', cam: '#0f73c9' }
 function line(e) {
   const ink = INKS[e.from] || '#5a646d', from = rows[e.from], end = rows[e.end], [{ startPoint, bendPoints = [], endPoint }] = e.sections
   const points = [startPoint, ...bendPoints, endPoint]
@@ -108,7 +105,7 @@ const tip = ink => `<marker id="tip-${ink.slice(1)}" viewBox="0 0 10 10" refX="9
 async function main() {
   const made = await new ELK().layout({ id: 'root', layoutOptions: options, children: nodes, edges })
   const boxes = made.children.map(drawn).join('\n'), lines = made.edges.map(line).join('\n')
-  const key = [['learns', 'learns'], ['attention', 'attention'], ['rule', 'a fixed rule'], ['frozen', 'frozen'], ['result', 'what comes out']].map(([kind, said], i) => `<rect x="${i * 170}" y="62" width="24" height="18" rx="4" fill="${COLOURS[kind][0]}" stroke="${COLOURS[kind][1]}"/>${text(i * 170 + 32, 77, said, 16, 400, 'currentColor', 'start')}`).join('') + text(870, 77, 'red: compared with the truth, every mistake corrects the brain too · red frame: the proposed change', 16, 700, '#d1123f', 'start')
+  const key = [['learns', 'learns'], ['attention', 'attention'], ['rule', 'a fixed rule'], ['frozen', 'frozen'], ['result', 'what comes out']].map(([kind, said], i) => `<rect x="${i * 170}" y="62" width="24" height="18" rx="4" fill="${COLOURS[kind][0]}" stroke="${COLOURS[kind][1]}"/>${text(i * 170 + 32, 77, said, 16, 400, 'currentColor', 'start')}`).join('') + text(870, 77, 'red: compared with the truth, every mistake corrects the brain too', 16, 700, '#d1123f', 'start')
   const page = 2260, scale = Math.min(1.4, page / made.width), side = (page - made.width * scale) / 2, height = Math.ceil(made.height * scale + 110)
   const drawing = `<g transform="translate(20 4756)">\n<defs>${[...Object.values(INKS), '#5a646d'].map(tip).join('')}</defs>\n${text(0, 34, '6. One brain, and one shape per object', 32, 700, 'currentColor', 'start')}${key}\n<g transform="translate(${side} 100) scale(${scale})">\n<rect width="${made.width}" height="${made.height}" fill="#fff" rx="14"/>\n${boxes}\n${lines}\n</g>\n</g>\n`
   const page_file = process.argv[2], old = fs.readFileSync(page_file, 'utf8')

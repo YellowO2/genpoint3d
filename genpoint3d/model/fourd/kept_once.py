@@ -142,18 +142,19 @@ def sheets(depth, world, piece, owner, rays, cameras, wider, filled):
     return [(near, kept), (more_near, more_kept)], focal, middle
 
 
-def drawn(kept_sheets, thick, focal, middle, rays, cameras):
+def drawn(kept_sheets, thick, focal, middle, rays, cameras, into=None):
     T, _, height, width = rays.shape
-    front, whose = torch.full((T, height, width), torch.inf, device=rays.device), torch.full((T, height, width), -1, device=rays.device)
+    into = range(T) if into is None else into
+    front, whose = torch.full((len(into), height, width), torch.inf, device=rays.device), torch.full((len(into), height, width), -1, device=rays.device)
     for near, kept in kept_sheets:
         for f in range(T):
-            for t in range(T):
+            for place, t in enumerate(into):
                 turn = cameras[f, :3, :3] @ cameras[t, :3, :3].T
                 shift = cameras[f, :3, 3] - turn @ cameras[t, :3, 3]
                 made, name = zip(*[drawn_from(near[f], kept[f], thick, focal[f], middle[f], turn, shift, some) for some in rays[t].flatten(1).T.split(32768)])
                 made, name = torch.cat(made).reshape(height, width), torch.cat(name).reshape(height, width)
-                nearer = made < front[t]
-                front[t], whose[t] = torch.where(nearer, made, front[t]), torch.where(nearer, name, whose[t])
+                nearer = made < front[place]
+                front[place], whose[place] = torch.where(nearer, made, front[place]), torch.where(nearer, name, whose[place])
     return front, whose
 
 
