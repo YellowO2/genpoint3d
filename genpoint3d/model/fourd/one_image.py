@@ -17,6 +17,7 @@ ROOMS = Path.home() / "scratch/cache/hypersim384"
 sys.path.insert(0, str(MOGE))
 from moge.model.v2 import MoGeModel
 from moge.train.losses import affine_invariant_global_loss, affine_invariant_local_loss, edge_loss
+from moge.test.metrics import boundary_f1
 from moge.utils.geometry_torch import recover_focal_shift
 
 WEIGHTS = "microsoft/moge-2-vits-normal"
@@ -30,10 +31,11 @@ EDGE, RING, STEP = 3, 5, 0.1
 MOST_OBJECTS, NEAR, FAR, COARSE, ALONG = 128, 0.1, 2.5, 4, 0.5
 TOGETHER = 4
 APART, AT_ONCE = 2, 32
+SPREAD, THINNEST = 0.05, 0.01
 THIN = 0.9
 GROUPS = {"toys": ("known", "new"), "rooms": ("thick", "thin")}
 KINDS = ("pixels", "distance", "behind", "melted")
-WAYS = {"depth": ("depth",), "sharing": ("depth", "objects"), "grouped": ("depth", "objects", "grouping")}
+WAYS = {"depth": ("depth",), "sharing": ("depth", "objects"), "grouped": ("depth", "objects", "grouping"), "several": ("depth", "several")}
 
 
 class OneImage(MoGeModel):
@@ -45,7 +47,7 @@ class OneImage(MoGeModel):
         model.init_weights()
         return model
 
-    def knowing(self, way):
+    def knowing(self, way, depths=2):
         self.taught, self.tokens = WAYS[way], TOKENS
         del self.normal_head, self.mask_head, self.scale_head
         self.neck.register_forward_hook(lambda *passed: setattr(self, "notes", passed[-1]))
@@ -53,6 +55,14 @@ class OneImage(MoGeModel):
             self.objects_head = deepcopy(self.points_head)
             self.objects_head.output_blocks[-1] = nn.Conv2d(self.points_head.output_blocks[-1].in_channels, 5, 1)
             nn.init.zeros_(self.objects_head.output_blocks[-1].weight); nn.init.zeros_(self.objects_head.output_blocks[-1].bias)
+        if "several" in self.taught:
+            self.several_head = deepcopy(self.points_head)
+            last = self.several_head.output_blocks[-1]
+            self.several_head.output_blocks[-1] = nn.Conv2d(last.in_channels, 3 * depths, 1)
+            with torch.no_grad():
+                weight, bias = [one.view(depths, 3, *one.shape[1:]) for one in (self.several_head.output_blocks[-1].weight, self.several_head.output_blocks[-1].bias)]
+                weight.zero_(); bias.zero_()
+                weight[:, 0], bias[:, 0], bias[:, 1] = last.weight[2], last.bias[2] + torch.linspace(-SPREAD, SPREAD, depths) * (depths > 1), np.log(SPREAD)
         self.enable_gradient_checkpointing(); self.enable_mixed_precision()
         return self
 
@@ -66,7 +76,16 @@ class OneImage(MoGeModel):
             made |= dict(on_object=said[:, 0], where=said[:, 1:4].permute(0, 2, 3, 1), own_size=said[:, 4])
             if not torch.is_grad_enabled():
                 made["owner"] = torch.stack([owners(*one) for one in zip(*[made[k] for k in ("log_depth", "on_object", "where", "own_size")], rays)])
+        if "several" in self.taught:
+            said = F.interpolate(self.several_head(self.notes)[-1].float(), (SIZE, SIZE), mode="bilinear").unflatten(1, (-1, 3))
+            made |= dict(depths=(said[:, :, 0].exp() + shift[:, None, None, None]).clamp_min(1e-3).log(), widths=said[:, :, 1].clamp(np.log(THINNEST), 0), chances=said[:, :, 2].log_softmax(1), own_depth=made["log_depth"])
+            each = torch.stack([likelihood(one, made) for one in made["depths"].unbind(1)], 1)
+            made["log_depth"] = made["depths"].gather(1, each.argmax(1, keepdim=True))[:, 0]
         return made
+
+
+def likelihood(log_depth, made):
+    return torch.logsumexp(made["chances"] - (made["depths"] - log_depth[:, None]).abs() / made["widths"].exp() - np.log(2) - made["widths"], 1)
 
 
 def apart_squared(middles, sizes, seeds, seed_sizes):
@@ -218,6 +237,10 @@ def losses(made, truth, taught, rule, aside):
         parts |= {"on object": aside * average(F.binary_cross_entropy_with_logits(made["on_object"], body.float(), reduction="none"), valid),
                   "where": aside * average((made["where"] - truth["where"]).norm(dim=-1), on),
                   "own size": aside * average((made["own_size"] - truth["own_size"]).abs(), on)}
+    if "several" in taught:
+        off = aligned(made["own_depth"].detach(), truth)
+        true = made["own_depth"].detach() - off
+        parts["several"] = aside * average(-likelihood(torch.nan_to_num(true), made), truth["depth"] > 0)
     if "grouping" in taught:
         parts["grouping"] = aside * torch.stack([grouping(*one) for one in zip(made["log_depth"].detach(), *[made[k] for k in ("on_object", "where", "own_size")], truth["rays"], truth["labels"], valid)]).mean()
     return parts
@@ -233,7 +256,7 @@ def measured(model, images, batch):
         for k, labels in enumerate(truth["labels"]):
             place = truth["place"][k].item()
             off, depth = offs[k], truth["depth"][k]
-            still.append([place, 100 * off[labels == 0].abs().nanmean().item()])
+            still.append([place, 100 * off[labels == 0].abs().nanmean().item(), 100 * boundary_f1(made["log_depth"][k].exp(), depth.clamp_min(1e-3), depth > 0)])
             around = labels[None, None].float()
             edge = (F.max_pool2d(around, 2 * EDGE + 1, 1, EDGE) != -F.max_pool2d(-around, 2 * EDGE + 1, 1, EDGE))[0, 0]
             for body in labels.unique()[labels.unique() > 0]:
@@ -256,7 +279,7 @@ def measured(model, images, batch):
 
 def shown(scores):
     objects = scores["objects"]
-    lines = [f"still {np.nanmean(scores['still'][:, 1]):.2f}%"]
+    lines = [f"still {np.nanmean(scores['still'][:, 1]):.2f}%, boundary F1 {np.nanmean(scores['still'][:, 2]):.2f}"]
     for name, chosen in ((name, objects[:, 1] == k) for k, name in enumerate(scores["groups"])):
         names = [f"{k} %" for k in KINDS] + ["where off", "size off", "outline"]
         lines.append(f"{name} ({chosen.sum()}): " + ", ".join(f"{k} {v:.3f}" for k, v in zip(names, np.nanmean(objects[chosen, 3:], 0))))
@@ -277,10 +300,10 @@ def train(args):
     if args.heart:
         images = val = type(val)(val.images[::len(val) // args.heart][:args.heart])
     torch.manual_seed(args.seed)
-    model = OneImage.started(args.start).knowing(args.way).cuda()
+    model = OneImage.started(args.start).knowing(args.way, args.depths).cuda()
     model.tokens = args.tokens
     rule = moge_rule()
-    kind = lambda name: "new" if name.startswith("objects_head.") else "encoder" if ".backbone." in name else "heads"
+    kind = lambda name: "new" if name.startswith(("objects_head.", "several_head.")) else "encoder" if ".backbone." in name else "heads"
     rates = {"new": args.new_lr} if args.frozen else {"heads": args.lr, "encoder": args.lr / 10, "new": args.new_lr}
     for name, weight in model.named_parameters():
         weight.requires_grad_(kind(name) in rates)
@@ -314,7 +337,7 @@ def train(args):
 
 
 def scored(args):
-    model = OneImage.started("moge").knowing(args.way).cuda()
+    model = OneImage.started("moge").knowing(args.way, args.depths).cuda()
     model.tokens = args.tokens
     if args.weights:
         model.load_state_dict(torch.load(args.weights, map_location="cpu", weights_only=True))
@@ -328,7 +351,7 @@ def compared(args):
     assert (a[:, :3] == b[:, :3]).all(), "not the same objects"
     by_place = lambda places, values: np.array([np.nanmean(values[places == place]) for place in np.unique(places[~np.isnan(values)])])
     lines = {f"{name} {kind}": (a[chosen, 0], a[chosen, 3 + k], b[chosen, 3 + k]) for name, chosen in ((name, a[:, 1] == g) for g, name in enumerate(first["groups"])) for k, kind in enumerate(KINDS)}
-    for name, (places, one, two) in (lines | {"still": (first["still"][:, 0], first["still"][:, 1], second["still"][:, 1])}).items():
+    for name, (places, one, two) in (lines | {name: (first["still"][:, 0], first["still"][:, k], second["still"][:, k]) for k, name in ((1, "still"), (2, "boundary F1"))}).items():
         change = by_place(places, two - one)
         print(f"{name}: {by_place(places, one).mean():.3f}% to {by_place(places, two).mean():.3f}%, change {change.mean():+.3f} +- {change.std(ddof=1) / len(change) ** 0.5:.3f}")
 
@@ -341,6 +364,7 @@ def main():
     m = sub.add_parser("score"); m.add_argument("--weights", type=Path, help="without them, MoGe untouched"); m.add_argument("--way", choices=WAYS, default="depth"); m.add_argument("--batch", type=int, default=4); m.add_argument("--out", type=Path, required=True)
     for one in (t, m):
         one.add_argument("--tokens", type=int, default=TOKENS, help="patches the picture is cut into; MoGe learnt with 1200 to 3600")
+        one.add_argument("--depths", type=int, default=2, help="how many depths each pixel holds, one of which is picked")
     c = sub.add_parser("compare"); c.add_argument("scores", nargs=2, type=Path)
     args = p.parse_args()
     {"train": train, "score": scored, "compare": compared}[args.command](args)
