@@ -93,6 +93,8 @@ def main():
     dino = AutoModel.from_pretrained("facebook/dinov3-vitl16-pretrain-lvd1689m").cuda().eval()
     for name in args.clips:
         saved_clip(pi4, dino, name)
+    every = np.concatenate([np.load(f)["meanings"] for f in sorted(STREET.glob("*.clip.npz"))])
+    np.savez(STREET / "middle.npz", mean=every.mean(0), spread=every.std(0).mean())
 
 
 if __name__ == "__main__":

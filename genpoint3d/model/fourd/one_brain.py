@@ -16,7 +16,7 @@ from genpoint3d.model.fourd.data import MOVI, STREET, copied_from
 from genpoint3d.model.fourd.pi4_layers import BLOCKS, SIZE, STEPS, Pi4Extended, depth_and_camera_errors, part
 
 METRIC = importlib.import_module("pi4_parts.heads.metric")
-WHAT, WHICH = 16, 16
+WHAT, WHICH = 64, 32
 MEANING = 1024
 SAME_KIND = 3
 SAMPLED = 64
@@ -43,9 +43,8 @@ class OneBrain(Pi4Extended):
         weights = load_file(hf_hub_download("yyfz233/Pi4", "model.safetensors"))
         self.scale = METRIC.MetricHead()
         self.scale.load_state_dict(part(weights, "metric_head."))
-        self.map = BLOCKS.ConvPyramid((512, 256, 128, 64, 32), 3)
-        self.map.load_state_dict(part(weights, "point_head.points."))
-        self.map.output = nn.Conv2d(32, WHAT + WHICH, 1)
+        self.map = BLOCKS.ConvPyramid((512, 256, 128, 64, WHAT + WHICH), WHAT + WHICH)
+        self.map.load_state_dict(self.map.state_dict() | {k: v for k, v in part(weights, "point_head.points.").items() if not k.startswith(("input_blocks.4.", "res_blocks.4.", "resamplers.3.", "output."))})
         self.meaning = nn.Linear(WHAT, MEANING)
 
     def maps(self, notes, height, width):
@@ -75,8 +74,8 @@ def movi_clip(name, given, ts):
 
 def street_clip(name, given, ts):
     read = lambda kind: np.load(STREET / f"{name}.{kind}.npy", mmap_mode="r")
-    saved, depth = np.load(STREET / f"{name}.clip.npz"), read("depth")[ts]
-    return {"start": read("start")[given], "depth": depth, "labels": read("labels")[ts].astype(np.int64) + 1, "kinds": np.r_[0, saved["kinds"]], "meanings": np.pad(saved["meanings"], ((1, 0), (0, 0))),
+    saved, depth, middle = np.load(STREET / f"{name}.clip.npz"), read("depth")[ts], np.load(STREET / "middle.npz")
+    return {"start": read("start")[given], "depth": depth, "labels": read("labels")[ts].astype(np.int64) + 1, "kinds": np.r_[0, saved["kinds"]], "meanings": np.pad((saved["meanings"] - middle["mean"]) / middle["spread"], ((1, 0), (0, 0))),
             "rays": true_rays(np.repeat(saved["K"][None], len(ts), 0), saved["hw"], depth.shape[1:]), "world_to_camera": saved["world_to_camera"][given].astype(np.float32)}
 
 
@@ -189,8 +188,7 @@ def borders(depth):
 
 
 def kind_right(said, true, kinds, meanings):
-    middle = meanings[true.unique()].mean(0)
-    near = F.normalize(said - middle, dim=1) @ F.normalize(meanings - middle, dim=1).T
+    near = F.normalize(said, dim=1) @ F.normalize(meanings, dim=1).T
     near[:, torch.isin(torch.arange(len(meanings), device=true.device), true, invert=True)] = -1
     return (kinds[near.argmax(1)] == kinds[true]).float().mean().item()
 
