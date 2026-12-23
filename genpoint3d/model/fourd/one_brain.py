@@ -30,10 +30,10 @@ TERMS = ("depth", "edges", "turn", "move", "rays", "size", "tags", "map")
 
 
 class OneBrain(Pi4Extended):
-    def __init__(self, learning=STEPS):
+    def __init__(self, learning=STEPS, keep=False):
         super().__init__()
         del self.layers
-        self.learning = learning
+        self.learning, self.keep = learning, keep
         weights = load_file(hf_hub_download("yyfz233/Pi4", "model.safetensors"))
         self.scale = METRIC.MetricHead()
         self.scale.load_state_dict(part(weights, "metric_head."))
@@ -49,7 +49,7 @@ class OneBrain(Pi4Extended):
     def forward(self, start, ts):
         positions = BLOCKS.patch_positions(len(start), GRID, GRID, start.device)
         notes = self.geometry(start, positions, self.learning)
-        rays, depths, tags = zip(*[checkpoint(self.maps, notes[t, 5:], use_reentrant=False) for t in ts])
+        rays, depths, tags = zip(*[self.maps(notes[t, 5:]) if self.keep else checkpoint(self.maps, notes[t, 5:], use_reentrant=False) for t in ts])
         return torch.stack(rays), torch.stack(depths), torch.stack(tags), self.camera(notes, positions), self.scale(notes[:, 5:], positions[:, 5:], 1)[0]
 
 
@@ -180,7 +180,7 @@ def train(args):
         reached = np.load(args.overfit)[:, -1].mean()
         assert reached >= PASS, f"the overfit reached {reached:.3f}, not {PASS}: no real training yet"
     torch.manual_seed(args.seed); rng = np.random.default_rng(args.seed)
-    model = OneBrain(args.rounds).cuda()
+    model = OneBrain(args.rounds, args.keep).cuda()
     if args.init:
         model.load_state_dict(torch.load(args.init, map_location="cuda"))
     model.requires_grad_(not args.tags_only); model.tags.requires_grad_(True)
@@ -232,7 +232,7 @@ def main():
     p.add_argument("--clips", nargs="+", help="overfit these"); p.add_argument("--overfit", type=Path, help="the scores of the overfit that passed, needed for the real training"); p.add_argument("--val", nargs="+"); p.add_argument("--tags-only", action="store_true", help="only the segmentation reader learns"); p.add_argument("--count", type=int)
     p.add_argument("--steps", type=int, required=True); p.add_argument("--batch", type=int, default=8, help="clips a step; an overfit takes all of its clips"); p.add_argument("--given", type=int, default=12, help="frames of the clip the brain sees in a step"); p.add_argument("--frames", type=int, default=6, help="of those, the frames whose maps are corrected")
     p.add_argument("--lr", type=float, default=1.5e-5); p.add_argument("--new-lr", type=float, default=2e-4); p.add_argument("--decay", action="store_true")
-    p.add_argument("--show", type=int, default=25); p.add_argument("--every", type=int, default=250); p.add_argument("--seed", type=int, default=0); p.add_argument("--init", type=Path); p.add_argument("--resume", type=Path, help="continue this run from its resume.pt"); p.add_argument("--rounds", type=int, default=STEPS, help="the last rounds of the geometry decoder that learn"); p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--show", type=int, default=25); p.add_argument("--every", type=int, default=250); p.add_argument("--seed", type=int, default=0); p.add_argument("--init", type=Path); p.add_argument("--resume", type=Path, help="continue this run from its resume.pt"); p.add_argument("--keep", action="store_true", help="the depth and segmentation readers run once a step, not twice, for more memory"); p.add_argument("--rounds", type=int, default=STEPS, help="the last rounds of the geometry decoder that learn"); p.add_argument("--out", type=Path, required=True)
     train(p.parse_args())
 
 
