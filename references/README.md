@@ -876,6 +876,22 @@ Numbers in p3depth/summary.md and moge1/summary.md.
 | P3Depth | 2022-04 | pixels borrow plane coefficients from a seed pixel: A.Rel 0.142 to 0.116 | CVPR 2022; TeX read | sharing wins, the representation alone does not; weak on far things | 2204.02091, p3depth/ |
 | PlaneTR, PlaneRCNN | 2021, 2018 | depth from detected planes | ICCV 2021, CVPR 2019; tables read | never compared with plain depth | 2107.13108, 1812.04072 |
 
+### Keeping depth edges and thin things sharp from one image (23 Dec 2026)
+
+Numbers in mda/summary.md.
+
+| name | date | what it is | trust | verdict | link |
+| --- | --- | --- | --- | --- | --- |
+| MoGe-3 | 2026-07 | sparse 3D refiner: local 3D up, boundary F1 only 15.6 to 16.0 | TeX read; code out, weights non-commercial | not the fix for melting edges | 2607.17967 |
+| MDA | 2026-06 | 4 depths a pixel trained as a mixture, the likeliest picked: edge error 57 to 25 on DA3; averaging them 114 | TeX and code read; Apache-2.0, large weights only | the closest to our melting pole | 2606.02552, mda/ |
+| SurGe | 2026-05 | attention decoder and point gradient loss: 0.2 to 1.4 points of F1 over MoGe-2 at one resolution | TeX read; no code found | small | 2605.31577 |
+| SHED | 2026-01 | depth through learned segments: edge error 6.40 to 5.71 and 1.44 to 0.61 over DPT | TeX read; no code found; old baseline | grouping helps edges; shares, not a pick | 2601.22529, shed/ |
+| InfiniDepth | 2026-01 | depth asked at any point; best or second F1, at higher resolution | CVPR 2026; code out | sharp from resolution | 2601.03252 |
+| MoE3D | 2026-01 | several depths blended on VGGT: F1 0.232 to 0.319 on NYU | TeX read; code not found | MDA's copy of it hardly helped | 2601.05208, moe3d/ |
+| Pixel-Perfect Depth | 2025-10 | diffusion on pixels | code and weights out | slow, mixed evidence | 2510.07316 |
+| MoDOT | 2025-05 | occlusion edges beside depth help more than object outlines | TeX read; no edge score | whole depth only | 2505.21231, modot/ |
+| Layered depth refinement | 2022-06 | given a mask, each pixel takes object or background depth: 2.07 to 1.49; one depth with the mask as input 1.60 | CVPR 2022; TeX read; no code found | the one direct test of the pick | 2206.03048, layered_refine/ |
+
 ### Do depth and 3D encoders know objects, against the DINO they start from (17 Dec 2026)
 
 | name | date | what it is | trust | verdict | link |

@@ -1219,3 +1219,11 @@ How: code of SpatialEmbeddings, EmbedSeg, Panoptic-DeepLab, Boxer's model file; 
 Found: each object counts once (mean per object) in SpatialEmbeddings, EmbedSeg, Dille, and per box in WildDet3D and Boxer; the grouping radius is learned per object. Answer in spatial_emb/summary.md.
 Not found: code that does middle, place on the object, size and depth together by voting; code of OCH3R or Dille; an ablation of the per-object weighting alone; 1 / sqrt(pixels) in any of them.
 Not checked: CuTR and MoCA3D beyond search results; WildDet3D's code; nothing was run.
+
+## 23 Dec 2026: keeping depth edges and thin things sharp, and whether objects help
+
+Question: what do the 2025 and 2026 leaders do that measurably keeps thin things and depth edges sharp from one image; has anyone shown that knowing the object sharpens depth edges by letting a pixel pick object or background; what is the standard boundary score?
+How: TeX of Depth Pro 2, MoGe-2, MoGe-3, SurGe, MDA, MoE3D, InfiniDepth, Pixel-Perfect Depth, Kim 2022, MoDOT, SHED; code of Depth Pro's and MoGe's score and MDA's head; three web searches on masks and depth edges.
+Found: several depths trained as a mixture and picked, not averaged (MDA); resolution, clean labels and gradient losses for boundary F1; Kim 2022 is the only direct test of the pick with a mask. Answer in mda/summary.md.
+Not found: an object head in the same network with the pick, scored at depth edges; a score for thin objects with and without objects known; mixture depth on a small model.
+Not checked: memory on 8 GB, nothing was run; SharpDepth's numbers.
