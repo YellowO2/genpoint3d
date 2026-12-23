@@ -21,6 +21,7 @@ LEAST = 50
 PULL, PUSH, PULL_ACROSS, PUSH_ACROSS = 0.15, 1.1, 0.3, 1.0
 NEAREST = 5
 ALIKE = 0.8
+MOVED = 0.1
 ALIKE_NEIGHBOURS = 0.9
 PASS = 0.98
 SHARP = 0.1
@@ -121,9 +122,9 @@ def calm(tags):
 
 def gathered(tags):
     each = tags.transpose(0, 1).flatten(1).T
-    left, found = each[calm(tags).flatten()], []
+    left, found, dice = each[calm(tags).flatten()], [], torch.Generator(tags.device).manual_seed(0)
     while len(left) >= LEAST:
-        seeds = left[torch.randperm(len(left), device=tags.device)[:128]]
+        seeds = left[torch.randperm(len(left), generator=dice, device=tags.device)[:128]]
         middle = seeds[(seeds @ left.T > ALIKE).sum(1).argmax()]
         for _ in range(3):
             middle = F.normalize(left[left @ middle > ALIKE].mean(0), dim=0)
@@ -141,7 +142,7 @@ def overlap(names, labels):
     iou = (shared / (shared.sum(1, keepdim=True) + shared.sum(0) - shared))[:, wanted].cpu().numpy()
     a, t = linear_sum_assignment(-iou)
     found = np.zeros(int(wanted.sum())); found[t] = iou[a, t]
-    return found
+    return all_bodies[wanted].cpu().numpy(), found
 
 
 def borders(depth):
@@ -158,17 +159,19 @@ def measured(model, names, given=np.arange(24), some=np.arange(24)):
         depth, turn, move = depth_and_camera_errors(log_depth, poses, b)
         off = log_depth - b["depth"].log(); off = (off - off[b["depth"] > 0].median()).abs()
         things = (b["labels"] > 0) & (b["depth"] > 0)
-        iou = overlap(gathered(tags).flatten(), b["labels"].flatten())
-        scores.append([depth.item(), off[things].mean().item(), off[borders(b["depth"])].mean().item(), np.degrees(turn.item()), move.item(), (rays - b["rays"]).abs().mean().item(), abs((scale.log() + (log_depth - b["depth"].log())[b["depth"] > 0].median()).item()), iou.mean()])
+        bodies, iou = overlap(gathered(tags).flatten(), b["labels"].flatten())
+        places = np.load(MOVI / f"{name}.poses.npy")[bodies - 1, :, :3, 3]
+        moving = np.abs(places - places[:, :1]).max((1, 2)) > MOVED
+        scores.append([depth.item(), off[things].mean().item(), off[borders(b["depth"])].mean().item(), np.degrees(turn.item()), move.item(), (rays - b["rays"]).abs().mean().item(), abs((scale.log() + (log_depth - b["depth"].log())[b["depth"] > 0].median()).item()), *[iou[one].mean() if one.any() else np.nan for one in (moving, ~moving)], iou.mean()])
     model.train()
     return np.array(scores)
 
 
-NAMES = ("depth", "on objects", "at object borders", "camera turn deg", "camera move", "rays", "size", "objects over the clip, IoU")
+NAMES = ("depth", "on objects", "at object borders", "camera turn deg", "camera move", "rays", "size", "IoU moving", "IoU still", "objects over the clip, IoU")
 
 
 def shown(tag, scores):
-    return f"{tag}: " + ", ".join(f"{n} {v:.4f}" for n, v in zip(NAMES, scores.mean(0)))
+    return f"{tag}: " + ", ".join(f"{n} {v:.4f}" for n, v in zip(NAMES, np.nanmean(scores, 0)))
 
 
 def train(args):
@@ -213,6 +216,8 @@ def train(args):
             if step % args.every == 0:
                 scores = measured(model, val, *scored)
                 np.save(args.out / f"step{step}.npy", scores); print(shown(f"step {step} val", scores), flush=True)
+                if not args.clips:
+                    print(shown(f"step {step} train", measured(model, clips[::len(clips) // 5][:5])), flush=True)
                 torch.save(model.state_dict(), args.out / "saving.pt"); (args.out / "saving.pt").replace(args.out / "one_brain.pt")
 
 
