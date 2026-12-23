@@ -32,7 +32,7 @@ APART, AT_ONCE = 2, 32
 THIN = 0.9
 GROUPS = {"toys": ("known", "new"), "rooms": ("thick", "thin")}
 KINDS = ("pixels", "distance", "shape", "edge")
-WAYS = {"depth": ("depth",), "beside": ("depth", "objects"), "made": ("depth", "objects", "redrawn", "trust"), "forced": ("depth", "objects", "redrawn")}
+WAYS = {"depth": ("depth",), "shapes": ("depth", "shapes"), "beside": ("depth", "objects"), "made": ("depth", "objects", "redrawn", "trust"), "forced": ("depth", "objects", "redrawn")}
 
 
 class OneImage(MoGeModel):
@@ -184,6 +184,16 @@ def grouping(log_depth, on, where, own_size, rays, labels, valid):
     return lovasz(joined, mine).mean()
 
 
+def shapes(log_depth, depth, labels, valid):
+    each = []
+    for said, true, whose, here in zip(log_depth, depth, labels, valid & (labels > 0)):
+        off, whose = said[here] - true[here].log(), whose[here]
+        counts = torch.bincount(whose, minlength=1)
+        total = lambda values: torch.zeros(len(counts), device=values.device).index_add(0, whose, values) / counts.clamp_min(1)
+        each.append(total((off - total(off)[whose]).abs())[counts >= LEAST])
+    return torch.cat(each).sum() / max(len(torch.cat(each)), 1)
+
+
 def moge_rule():
     rule, lighter = [json.loads((MOGE / f"configs/train/{version}.json").read_text())["loss"][label]["points"] for version, label in (("v2", "A"), ("v1", "synthetic"))]
     for name in rule.keys() & lighter.keys():
@@ -213,8 +223,10 @@ def losses(made, truth, taught, rule, aside, depth_held):
     if "redrawn" in taught:
         redrawn = F.pad(truth["rays"], (0, 1), value=1.0) * made["redrawn"].exp()[..., None]
         parts["redrawn"] = each * point_losses(redrawn, truth, rule)
+    valid = (truth["depth"] > 0) & ~truth["new"] & (truth["labels"] >= 0)
+    if "shapes" in taught:
+        parts["shapes"] = aside * shapes(made["log_depth"], truth["depth"], truth["labels"], valid)
     if "objects" in taught:
-        valid = (truth["depth"] > 0) & ~truth["new"] & (truth["labels"] >= 0)
         body = truth["labels"] > 0
         on = by_object(truth["labels"], valid) * body
         parts |= {"on object": aside * average(F.binary_cross_entropy_with_logits(made["on_object"], body.float(), reduction="none"), valid),
@@ -326,7 +338,7 @@ def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="command", required=True)
     t = sub.add_parser("train"); t.add_argument("--way", choices=WAYS, required=True); t.add_argument("--seed", type=int, default=0); t.add_argument("--data", choices=GROUPS, default="rooms"); t.add_argument("--heart", type=int, help="learn this many images by heart: trained and scored on the same ones"); t.add_argument("--steps", type=int, default=4000)
-    t.add_argument("--batch", type=int, default=8, help="images at once"); t.add_argument("--times", type=int, default=4, help="batches added up for one step: MoGe asks for at least 32 images a step"); t.add_argument("--lr", type=float, default=1e-5, help="the most MoGe allows its heads when fine-tuned; its encoder learns at a tenth"); t.add_argument("--new-lr", type=float, default=5e-4, help="the object head, which starts from nothing"); t.add_argument("--frozen", action="store_true", help="MoGe stays as it is, only the object head learns"); t.add_argument("--aside", type=float, default=0.1, help="how much the object losses count beside depth's"); t.add_argument("--depth-held", action="store_true", help="the grouping loss teaches the object head only, never the depth directly"); t.add_argument("--every", type=int, default=500); t.add_argument("--out", type=Path, required=True)
+    t.add_argument("--batch", type=int, default=8, help="images at once"); t.add_argument("--times", type=int, default=4, help="batches added up for one step: MoGe asks for at least 32 images a step"); t.add_argument("--lr", type=float, default=1e-5, help="the most MoGe allows its heads when fine-tuned; its encoder learns at a tenth"); t.add_argument("--new-lr", type=float, default=5e-4, help="the object head, which starts from nothing"); t.add_argument("--frozen", action="store_true", help="MoGe stays as it is, only the object head learns"); t.add_argument("--aside", type=float, default=0.1, help="how much the object or shape losses count beside depth's"); t.add_argument("--depth-held", action="store_true", help="the grouping loss teaches the object head only, never the depth directly"); t.add_argument("--every", type=int, default=500); t.add_argument("--out", type=Path, required=True)
     c = sub.add_parser("compare"); c.add_argument("scores", nargs=2, type=Path); c.add_argument("--redrawn", action="store_true", help="the second one's redrawn depth")
     args = p.parse_args()
     {"train": train, "compare": compared}[args.command](args)
