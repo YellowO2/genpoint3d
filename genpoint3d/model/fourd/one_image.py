@@ -27,7 +27,6 @@ VAL_FRAMES = (4, 16)
 LEAST = 20
 EDGE = 3
 MOST_OBJECTS, NEAR, COARSE, ALONG = 128, 0.1, 4, 0.5
-ASIDE = 0.1
 TOGETHER = 4
 APART, AT_ONCE = 2, 32
 THIN = 0.9
@@ -56,6 +55,7 @@ class OneImage(MoGeModel):
         if "objects" in self.taught:
             said = F.interpolate(self.objects_head(self.notes)[-1].float(), (SIZE, SIZE), mode="bilinear")
             made |= dict(on_object=said[:, 0], where=said[:, 1:4].permute(0, 2, 3, 1), own_size=said[:, 4], trust=said[:, 5] if "trust" in self.taught else torch.full_like(said[:, 5], 20))
+        if "redrawn" in self.taught or "objects" in self.taught and not torch.is_grad_enabled():
             redrawn, owner = zip(*[checkpoint(gathered, *one, *object_seeds(*said_middles(one[0], one[2], one[3], one[5]), one[1]), use_reentrant=False) for one in zip(*[made[k] for k in ("log_depth", "on_object", "where", "own_size", "trust")], rays)])
             made |= dict(redrawn=torch.stack(redrawn), owner=torch.stack(owner))
         return made
@@ -207,7 +207,7 @@ def point_losses(points, truth, rule):
     return total
 
 
-def losses(made, truth, taught, rule):
+def losses(made, truth, taught, rule, aside):
     each = 0.5 if "redrawn" in taught else 1
     parts = {"depth": each * point_losses(made["points"], truth, rule)} if made["points"].requires_grad else {}
     if "redrawn" in taught:
@@ -217,10 +217,10 @@ def losses(made, truth, taught, rule):
         valid = (truth["depth"] > 0) & ~truth["new"] & (truth["labels"] >= 0)
         body = truth["labels"] > 0
         on = by_object(truth["labels"], valid) * body
-        parts |= {"on object": ASIDE * average(F.binary_cross_entropy_with_logits(made["on_object"], body.float(), reduction="none"), valid),
-                  "where": ASIDE * average((made["where"] - truth["where"]).norm(dim=-1), on),
-                  "own size": ASIDE * average((made["own_size"] - truth["own_size"]).abs(), on),
-                  "grouping": ASIDE * torch.stack([grouping(*one) for one in zip(*[made[k] for k in ("log_depth", "on_object", "where", "own_size")], truth["rays"], truth["labels"], valid)]).mean()}
+        parts |= {"on object": aside * average(F.binary_cross_entropy_with_logits(made["on_object"], body.float(), reduction="none"), valid),
+                  "where": aside * average((made["where"] - truth["where"]).norm(dim=-1), on),
+                  "own size": aside * average((made["own_size"] - truth["own_size"]).abs(), on),
+                  "grouping": aside * torch.stack([grouping(*one) for one in zip(*[made[k] for k in ("log_depth", "on_object", "where", "own_size")], truth["rays"], truth["labels"], valid)]).mean()}
     return parts
 
 
@@ -291,7 +291,7 @@ def train(args):
     recent, started = [], time.time()
     for turn, (start, truth) in enumerate(loader(images, args.batch, sampler=draws), 1):
         truth = {k: v.cuda(non_blocking=True) for k, v in truth.items()}
-        parts = losses(model(start.cuda(non_blocking=True), truth["rays"], truth["focal"]), truth, model.taught, rule)
+        parts = losses(model(start.cuda(non_blocking=True), truth["rays"], truth["focal"]), truth, model.taught, rule, args.aside)
         (sum(parts.values()) / args.times).backward()
         recent.append({k: v.detach() for k, v in parts.items()})
         if turn % args.times:
@@ -326,7 +326,7 @@ def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="command", required=True)
     t = sub.add_parser("train"); t.add_argument("--way", choices=WAYS, required=True); t.add_argument("--seed", type=int, default=0); t.add_argument("--data", choices=GROUPS, default="rooms"); t.add_argument("--heart", type=int, help="learn this many images by heart: trained and scored on the same ones"); t.add_argument("--steps", type=int, default=4000)
-    t.add_argument("--batch", type=int, default=8, help="images at once"); t.add_argument("--times", type=int, default=4, help="batches added up for one step: MoGe asks for at least 32 images a step"); t.add_argument("--lr", type=float, default=1e-5, help="the most MoGe allows its heads when fine-tuned; its encoder learns at a tenth"); t.add_argument("--new-lr", type=float, default=5e-4, help="the object head, which starts from nothing"); t.add_argument("--frozen", action="store_true", help="MoGe stays as it is, only the object head learns"); t.add_argument("--every", type=int, default=500); t.add_argument("--out", type=Path, required=True)
+    t.add_argument("--batch", type=int, default=8, help="images at once"); t.add_argument("--times", type=int, default=4, help="batches added up for one step: MoGe asks for at least 32 images a step"); t.add_argument("--lr", type=float, default=1e-5, help="the most MoGe allows its heads when fine-tuned; its encoder learns at a tenth"); t.add_argument("--new-lr", type=float, default=5e-4, help="the object head, which starts from nothing"); t.add_argument("--frozen", action="store_true", help="MoGe stays as it is, only the object head learns"); t.add_argument("--aside", type=float, default=0.1, help="how much the object losses count beside depth's"); t.add_argument("--every", type=int, default=500); t.add_argument("--out", type=Path, required=True)
     c = sub.add_parser("compare"); c.add_argument("scores", nargs=2, type=Path); c.add_argument("--redrawn", action="store_true", help="the second one's redrawn depth")
     args = p.parse_args()
     {"train": train, "compare": compared}[args.command](args)
