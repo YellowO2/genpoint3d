@@ -35,8 +35,8 @@ def biggest(piece):
     return counts.argmax(0)
 
 
-# box: draw the pieces kept in one frame into another, by walking along each pixel's ray
-def drawn_from(near, kept, thick, focal, middle, turn, shift, rays, sharper=1):
+# box: draw the pieces kept in one frame into another, by walking along each pixel's ray to the object the map says is there
+def drawn_from(near, kept, thick, focal, middle, turn, shift, rays, sharper, whose, want):
     height, width = kept.shape
     steps = torch.linspace(1 / NEAREST, 1 / FARTHEST, sharper * SAMPLES, device=rays.device)
     directions = F.pad(rays, (0, 1), value=1.0) @ turn.T
@@ -49,7 +49,7 @@ def drawn_from(near, kept, thick, focal, middle, turn, shift, rays, sharper=1):
         x, y = [there[..., i] / ahead * focal[i] + middle[i] for i in (0, 1)]
         inside = (there[..., 2] > 1e-6) & (x > -0.5) & (x < width - 0.5) & (y > -0.5) & (y < height - 0.5)
         place = at(y.round(), x.round())
-        owner, surface = torch.where(inside, kept[place], -1), near[place]
+        owner, surface = torch.where(inside & (whose[kept[place]] == want[:, None]), kept[place], -1), near[place]
         if smooth:
             total, weights, left, top = 0, 0, x.floor(), y.floor()
             for dy in (0, 1):
@@ -85,6 +85,19 @@ def thickness(depth, piece, owner, focal):
         across = len(rows) / max(len(rows.unique()), len(columns.unique()), 1)
         made.append(min(THICK, across * depth[f][rows, columns].median().item() / focal[f, 0].item()))
     return torch.tensor(made, device=depth.device)
+
+
+# a pixel its own sticker just misses takes the nearest pixel of the same object
+def unmissed(front, labels, missed):
+    width = labels.shape[2]
+    for t in range(len(front)):
+        for body in labels[t][missed[t]].unique():
+            gone, there = [(m & (labels[t] == body)).flatten().nonzero()[:, 0] for m in (missed[t], front[t].isfinite())]
+            if len(there):
+                spot = lambda some: torch.stack([some // width, some % width], 1).float()
+                nearest = torch.cat([torch.cdist(spot(some), spot(there)).argmin(1) for some in gone.split(2048)])
+                front[t].view(-1)[gone] = front[t].flatten()[there[nearest]]
+    return front
 
 
 def lens(rays):
@@ -138,8 +151,8 @@ def sheets(depth, world, piece, owner, rays, homes, wider):
     return [(near, kept), (more_near, more_kept)], focal, middle
 
 
-# box: put every sticker where it is in each frame (still ones together, each moving thing with its own move) and draw it, the nearest surface wins
-def drawn(kept_sheets, thick, focal, middle, rays, cameras, whose, moves, into, sharper):
+# box: put every sticker where it is in each frame (still ones together, each moving thing with its own move) and draw it
+def drawn(kept_sheets, thick, focal, middle, rays, cameras, whose, moves, labels, into, sharper):
     _, _, height, width = rays.shape
     front = torch.full((len(into), height * width), torch.inf, device=rays.device)
     movers = whose[(moves[whose] != torch.eye(4, device=rays.device)).flatten(1).any(1)].unique()
@@ -148,7 +161,7 @@ def drawn(kept_sheets, thick, focal, middle, rays, cameras, whose, moves, into, 
 
     def put(near, kept, f, home, seen_from, place, pixels):
         back = home @ torch.linalg.inv(seen_from)
-        made = [drawn_from(near, kept, thick, focal[f], middle[f], back[:3, :3], back[:3, 3], some, sharper)[0] for some in rays[into[place]].flatten(1).T[pixels].split(32768 // sharper)]
+        made = [drawn_from(near, kept, thick, focal[f], middle[f], back[:3, :3], back[:3, 3], rays[into[place]].flatten(1).T[some], sharper, whose, labels[into[place]].flatten()[some])[0] for some in pixels.split(32768 // sharper)]
         front[place, pixels] = torch.minimum(front[place, pixels], torch.cat(made))
 
     every = torch.arange(height * width, device=rays.device)
