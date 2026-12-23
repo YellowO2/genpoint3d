@@ -1267,3 +1267,11 @@ How: references/ first (Entity3R, IGGT, IGGT4D, UNITE, SegVGGT, VidEoMT), 3 web 
 Found: the video leaders use queries; tags with grouping live on only in feed-forward 3D and 4D. Entity3R tests both on the same data: Waymo 31.1 with tags, 40.3 with queries; a 1024 px branch is worth more there, 27.9 to 40.3. Our tag loss is IGGT4D's, so it is not the difference. Mask2Former's point loss saves memory and adds no accuracy.
 Not found: a score by object size or at outlines for tags against queries; the larger picture tested apart from the second encoder.
 Not checked: DVIS++ and its 2026 followers beyond search results; Entity3R's code; nothing was run.
+
+## 24 Dec 2026: how the fast leaders find every object
+
+Question: picture size, mask size, edges, number of slots and what happens past it, speed, score by size; slots started from the picture; what fits a 512x256 brain and hundreds of objects.
+How: references/ first (EoMT, VidEoMT, YOLO26, Mask2Former, Entity3R), web searches, TeX of RF-DETR, GTR, EdgeCrafter, Mask DINO, EdgeTAM, IPFormer, DQ-DETR, BUTR; code of RF-DETR-Seg's and YOLO26's mask heads.
+Found: one recipe in the fast ones: about 640 px, 100 to 300 queries from the top-scoring picture tokens, one map resized to 1/4, a small convolution, a dot. Nothing special for edges. A larger picture is what lifts small objects. The query count can be set from the summed token scores (BUTR).
+Not found: exactly one slot per group already found, in 2D; any of these with masks and several hundred objects per picture; a light picture branch at a larger size beside a small brain, tested apart from a second full encoder.
+Not checked: GTR's code; IPFormer beyond its proposal table (3D completion, thing PQ 1.76 to 2.09 with proposals from the picture); SegFS 2607.00124, RAQG 2310.15725, CLUSTSEG 2305.02187, SGIFormer 2407.11564 beyond search results; nothing was run.

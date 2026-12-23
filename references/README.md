@@ -1058,7 +1058,11 @@ Read from their code on 13 Dec 2026 to check our tracker against the field's sta
 | SAM 2 | arXiv 2408.00714 | memory of the prompted frame plus 6 recent, RoPE, object score, focal 20 dice 1, 8-frame clips, grad clip 0.1 | sam2/ |
 | YOLO26 | arXiv 2606.03748 | box as 4 edge distances, CIoU 7.5, grad clip 10, linear lr decay, EMA | yolo26/ |
 | D-FINE | arXiv 2410.13842 | box refined per decoder layer with the reference detached, L1 5 GIoU 2, box MLP position code, grad clip 0.1 | dfine/ |
-| RF-DETR | arXiv 2511.09554 | COCO real-time leader by AP (N 48.0 to 2XL 60.1, Max 61.8); LW-DETR on DINOv2, two-stage; box as shift and log-scale on the reference box (bbox_reparam: cxcy = d*ref_wh + ref_cxcy, wh = exp(d)*ref_wh), L1 5 GIoU 2; code rfdetr/models/lwdetr.py read by an agent | not cloned |
+| RF-DETR | arXiv 2511.09554 | COCO real-time leader by AP (N 48.0 to 2XL 60.1, Max 61.8); LW-DETR on DINOv2, two-stage; box as shift and log-scale on the reference box (bbox_reparam: cxcy = d*ref_wh + ref_cxcy, wh = exp(d)*ref_wh), L1 5 GIoU 2; code rfdetr/models/lwdetr.py read by an agent; masks: top-scoring picture tokens as queries, one map resized to 1/4, 312 to 768 px doubles small AP | rfdetr/ |
+| GTR, EdgeCrafter | arXiv 2609.26590, 2603.18739 | fastest instance masks of 2026: 640 px, 300 queries from the picture, 49.8 AP at 2.5 ms on a 4090 | gtr/ |
+| Mask DINO | arXiv 2206.02777 | queries started from the top-scoring picture tokens: 39.6 mask AP before any decoder layer, 1.1 with learned ones | maskdino/ |
+| BUTR, DQ-DETR | arXiv 2610.33430, 2404.03507 | query count set per picture, up to 1500; how many matters, not which; boxes only | dqdetr/ |
+| EdgeTAM | arXiv 2501.07256, CVPR 2025 | faster SAM 2, 16 fps on a phone; follows what it is prompted with, finds nothing itself | tables only |
 | DEIMv2 | arXiv 2509.20787 | D-FINE decoder, per-edge distributions (FDR); X 57.8 AP; MAL 1, FGL 0.15, DDF 1.5, L1 5, GIoU 2 | not cloned |
 | MOTIP | CVPR 2025 | ID prediction over past embeddings, no recurrence, 30-frame clips with 4 frames trained | motip/ |
 | T6D-Direct | arXiv 2109.10948 | DETR-style multi-object 6D pose with Hungarian matching (YCB-V): symmetry-aware rotation loss (min over model points); Table 3: pose term in the matching cost 42.8 / 71.7 ADD(-S) / AUC against 48.7 / 74.6 without it; egocentric 6D rotation 47.0 against allocentric 42.9 (read by an agent from the abstract page and tables) | not cloned |
