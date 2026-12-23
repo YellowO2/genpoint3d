@@ -12,7 +12,7 @@ from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file
 from scipy.optimize import linear_sum_assignment
 from torch.utils.checkpoint import checkpoint
-from genpoint3d.model.fourd.data import MOVI
+from genpoint3d.model.fourd.data import MOVI, copied_from
 from genpoint3d.model.fourd.pi4_layers import BLOCKS, GRID, SIZE, Pi4Extended, depth_and_camera_errors, part
 
 METRIC = importlib.import_module("pi4_parts.heads.metric")
@@ -23,7 +23,7 @@ NEAREST = 5
 ALIKE = 0.8
 COARSE = 4
 VAL = [f"f{i:06d}" for i in range(980, 1000)]
-TERMS = ("depth", "turn", "move", "size", "tags")
+TERMS = ("depth", "turn", "move", "rays", "size", "tags")
 
 
 class OneBrain(Pi4Extended):
@@ -39,19 +39,27 @@ class OneBrain(Pi4Extended):
 
     def maps(self, notes):
         pyramid = BLOCKS.feature_pyramid(notes[None], SIZE, SIZE, 5)
-        return self.depth(pyramid)[0][0, 2], F.normalize(self.tags(pyramid)[0][0], dim=0)
+        made = self.depth(pyramid)[0][0]
+        return made[:2], made[2], F.normalize(self.tags(pyramid)[0][0], dim=0)
 
     def forward(self, start, ts):
         positions = BLOCKS.patch_positions(len(start), GRID, GRID, start.device)
         notes = self.geometry(start, positions)
-        depths, tags = zip(*[checkpoint(self.maps, notes[t, 5:], use_reentrant=False) for t in ts])
-        return torch.stack(depths), torch.stack(tags), self.camera(notes, positions), self.scale(notes[:, 5:], positions[:, 5:], 1)[0]
+        rays, depths, tags = zip(*[checkpoint(self.maps, notes[t, 5:], use_reentrant=False) for t in ts])
+        return torch.stack(rays), torch.stack(depths), torch.stack(tags), self.camera(notes, positions), self.scale(notes[:, 5:], positions[:, 5:], 1)[0]
+
+
+def true_rays(K, hw):
+    y, x = np.meshgrid(*[copied_from(SIZE, full) for full in hw], indexing="ij")
+    spread = lambda v: v[:, None, None]
+    return np.stack([(x - spread(K[:, 0, 2])) / spread(K[:, 0, 0]), (y - spread(K[:, 1, 2])) / spread(K[:, 1, 1])], 1).astype(np.float32)
 
 
 def clip(name, given, ts):
     read = lambda kind: np.load(MOVI / f"{name}.{kind}384.npy", mmap_mode="r")
+    camera = np.load(MOVI / f"{name}.camera.npz")
     return {"start": read("pi4enc")[given], "depth": read("depth")[ts].astype(np.float32), "labels": read("labels")[ts].astype(np.int64),
-            "world_to_camera": np.load(MOVI / f"{name}.camera.npz")["extrinsics"][given].astype(np.float32)}
+            "rays": true_rays(camera["intrinsics"][ts], camera["hw"]), "world_to_camera": camera["extrinsics"][given].astype(np.float32)}
 
 
 def on_gpu(b):
@@ -81,12 +89,12 @@ def tag_loss(tags, labels):
     return torch.stack(pulled).mean() + torch.stack(pushed).mean() + 2 * (apart[across & same] - PULL_ACROSS).relu().mean() + (PUSH_ACROSS - apart[across & ~same]).relu().mean()
 
 
-def losses(model, b, ts, way):
-    log_depth, tags, poses, scale = model(b["start"], ts)
+def losses(model, b, ts):
+    rays, log_depth, tags, poses, scale = model(b["start"], ts)
     depth, turn, move = depth_and_camera_errors(log_depth, poses, b)
     valid = b["depth"] > 0
     size = (scale.log() + (log_depth[valid] - b["depth"][valid].log()).median().detach()).abs()
-    return torch.stack([depth, turn, move, 0.1 * size] + ([tag_loss(tags, b["labels"])] if way == "both" else []))
+    return torch.stack([depth, turn, move, (rays - b["rays"]).abs().mean(), 0.1 * size, tag_loss(tags, b["labels"])])
 
 
 def gathered(tags):
@@ -124,19 +132,19 @@ def measured(model, names):
     model.eval(); scores = []
     for name in names:
         b = on_gpu(clip(name, np.arange(24), np.arange(24)))
-        log_depth, tags, poses, scale = model(b["start"], np.arange(24))
+        rays, log_depth, tags, poses, scale = model(b["start"], np.arange(24))
         depth, turn, move = depth_and_camera_errors(log_depth, poses, b)
         off = log_depth - b["depth"].log(); off = (off - off[b["depth"] > 0].median()).abs()
         things = (b["labels"] > 0) & (b["depth"] > 0)
         small = lambda x: x[..., COARSE // 2::COARSE, COARSE // 2::COARSE]
         labels = small(b["labels"])
         iou = overlap(gathered(small(tags).transpose(0, 1).flatten(1).T), labels.flatten())
-        scores.append([depth.item(), off[things].mean().item(), off[borders(b["depth"])].mean().item(), np.degrees(turn.item()), move.item(), abs((scale.log() + (log_depth - b["depth"].log())[b["depth"] > 0].median()).item()), iou.mean()])
+        scores.append([depth.item(), off[things].mean().item(), off[borders(b["depth"])].mean().item(), np.degrees(turn.item()), move.item(), (rays - b["rays"]).abs().mean().item(), abs((scale.log() + (log_depth - b["depth"].log())[b["depth"] > 0].median()).item()), iou.mean()])
     model.train()
     return np.array(scores)
 
 
-NAMES = ("depth", "on objects", "at object borders", "camera turn deg", "camera move", "size", "objects over the clip, IoU")
+NAMES = ("depth", "on objects", "at object borders", "camera turn deg", "camera move", "rays", "size", "objects over the clip, IoU")
 
 
 def shown(tag, scores):
@@ -167,7 +175,7 @@ def train(args):
                 coming = [pool.submit(clip, order[i], picks[i][0], picks[i][0][picks[i][1]]) for i in now]
             loaded, coming = coming, [pool.submit(clip, order[j], picks[j][0], picks[j][0][picks[j][1]]) for j in (i + args.batch for i in now) if j < len(order)]
             for i, one in zip(now, loaded):
-                terms = losses(model, on_gpu(one.result()), picks[i][1], args.way)
+                terms = losses(model, on_gpu(one.result()), picks[i][1])
                 (terms.sum() / args.batch).backward(); recent.append(terms.detach())
             nn.utils.clip_grad_norm_(kept, 1.0); nn.utils.clip_grad_norm_(model.tags.parameters(), 1.0)
             optimiser.step(); schedule.step(); optimiser.zero_grad()
@@ -182,7 +190,7 @@ def train(args):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--way", choices=("both", "depth"), required=True); p.add_argument("--clips", nargs="+"); p.add_argument("--val", nargs="+"); p.add_argument("--count", type=int)
+    p.add_argument("--clips", nargs="+"); p.add_argument("--val", nargs="+"); p.add_argument("--count", type=int)
     p.add_argument("--steps", type=int, required=True); p.add_argument("--batch", type=int, default=1); p.add_argument("--given", type=int, default=12, help="frames of the clip the brain sees in a step"); p.add_argument("--frames", type=int, default=6, help="of those, the frames whose maps are corrected")
     p.add_argument("--lr", type=float, default=1.5e-5); p.add_argument("--new-lr", type=float, default=2e-4); p.add_argument("--decay", action="store_true")
     p.add_argument("--show", type=int, default=25); p.add_argument("--every", type=int, default=250); p.add_argument("--seed", type=int, default=0); p.add_argument("--init", type=Path); p.add_argument("--out", type=Path, required=True)
