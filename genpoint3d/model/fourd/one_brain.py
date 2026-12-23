@@ -35,7 +35,8 @@ PASS = 0.98
 SHARP = 0.1
 VAL = [f"f{i:06d}" for i in range(980, 1000)]
 FIRST_STREETS = ["scene_000809", "scene_002052", "scene_001789", "scene_003155", "scene_002133"]
-STREET_VAL = ["scene_004066", "scene_004534", "scene_001911", "scene_002835", "scene_001893"]
+STREETS_UNSEEN = (Path(__file__).parents[2] / "data/splits/street_unseen.txt").read_text().split()
+STREET_VAL = STREETS_UNSEEN[:30]
 MOVI_FRAMES, STREET_FRAMES, MANY_FRAMES = 24, 20, 6
 CROWDED = 500
 
@@ -256,6 +257,24 @@ def overlap(names, labels):
     return all_bodies[wanted].cpu().numpy(), found
 
 
+# objects that take 200 pixels or more in a frame, forgiving one pixel along every outline: found, in two pieces or more, sharing a name with another, keeping one name over the frames
+def roughly(names, labels):
+    grown = lambda mask: F.max_pool2d(mask[:, None].float(), 3, 1, 1)[:, 0] > 0
+    made, bodies = [one.unique(return_inverse=True)[1] for one in (names, labels)]
+    L = int(bodies.max()) + 1
+    shared = torch.bincount((made * L + bodies).flatten(), minlength=(int(made.max()) + 1) * L).reshape(-1, L).float()
+    biggest = torch.stack([torch.bincount(one.flatten(), minlength=L) for one in bodies]).amax(0)
+    biggest[bodies[labels == 0][:1]] = 0
+    judged = []
+    for body in (biggest >= 200).nonzero()[:, 0].tolist():
+        best = shared[:, body].argmax()
+        mine, its = bodies == body, made == best
+        right = ((its & grown(mine)).sum() + (mine & grown(its)).sum()) / 2
+        seen = [made[t][mine[t]].mode().values for t in range(len(mine)) if mine[t].sum() >= 20]
+        judged.append([right / (its.sum() + mine.sum() - right) > 0.5, (shared[:, body] > 0.15 * mine.sum()).sum() > 1, (shared[best] > 0.3 * mine.sum()).sum() > 1, (torch.stack(seen) == torch.stack(seen).mode().values).float().mean() if len(seen) > 1 else 1.0])
+    return torch.tensor(judged, dtype=torch.float).mean(0).tolist() if judged else [np.nan] * 4
+
+
 def borders(depth):
     far, near = [F.max_pool2d(side * depth[:, None], 3, 1, 1)[:, 0] * side for side in (1, -1)]
     return far - near > 0.1 * near
@@ -290,24 +309,30 @@ def moves(name, bodies):
     return moving, ~moving
 
 
+def depth_scores(b, rays, log_depth, poses, scale):
+    depth, turn, move = depth_and_camera_errors(log_depth, poses, b)
+    signed = log_depth - b["depth"].log(); signed = signed - signed[b["depth"] > 0].median(); off = signed.abs()
+    things = (b["labels"] > 0) & (b["depth"] > 0)
+    return [depth.item(), off[things].mean().item(), off[borders(b["depth"])].mean().item(), np.degrees(turn.item()), move.item(), (rays - b["rays"]).abs().mean().item(), abs((scale.log() + (log_depth - b["depth"].log())[b["depth"] > 0].median()).item()), thin_bend(signed, b["depth"], b["labels"])]
+
+
+# the many streets have no true depth
 @torch.no_grad()
-def measured(model, names, given=np.arange(24), some=np.arange(24)):
+def measured(model, names, moments=None):
     model.eval(); scores = []
     for name in names:
+        length = source(name)[1]
+        given, some = moments or (np.linspace(0, length - 1, length if name.startswith("f") else MANY_FRAMES).round().astype(int), np.arange(length if name.startswith("f") else MANY_FRAMES))
         b = on_gpu(clip(name, given, given[some]))
         rays, log_depth, notes, tags, poses, scale = model(b["start"], some, b["picture"])
-        depth, turn, move = depth_and_camera_errors(log_depth, poses, b)
-        signed = log_depth - b["depth"].log(); signed = signed - signed[b["depth"] > 0].median(); off = signed.abs()
-        things = (b["labels"] > 0) & (b["depth"] > 0)
-        names = gathered(tags)
-        bodies, iou = overlap(names.flatten(), b["labels"].flatten())
-        what_right = kinds_right(model, notes, names, b)
-        scores.append([depth.item(), off[things].mean().item(), off[borders(b["depth"])].mean().item(), np.degrees(turn.item()), move.item(), (rays - b["rays"]).abs().mean().item(), abs((scale.log() + (log_depth - b["depth"].log())[b["depth"] > 0].median()).item()), *[iou[one].mean() if one.any() else np.nan for one in moves(name, bodies)], thin_bend(signed, b["depth"], b["labels"]), what_right, iou.mean()])
+        groups = gathered(tags)
+        bodies, iou = overlap(groups.flatten(), b["labels"].flatten())
+        scores.append([*(depth_scores(b, rays, log_depth, poses, scale) if "depth" in b else 8 * [np.nan]), *[iou[one].mean() if one.any() else np.nan for one in moves(name, bodies)], kinds_right(model, notes, groups, b) if "kinds" in b else np.nan, iou.mean(), *roughly(groups, b["labels"])])
     model.train()
     return np.array(scores)
 
 
-NAMES = ("depth", "on objects", "at object borders", "camera turn deg", "camera move", "rays", "size", "IoU moving", "IoU still", "thin objects bend", "what it is, right", "objects over the clip, IoU")
+NAMES = ("depth", "on objects", "at object borders", "camera turn deg", "camera move", "rays", "size", "thin objects bend", "IoU moving", "IoU still", "what it is, right", "objects over the clip, IoU", "found", "split", "merged", "keeps its name")
 
 
 def shown(tag, scores):
@@ -316,7 +341,7 @@ def shown(tag, scores):
 
 def train(args):
     if not args.clips and not args.streets:
-        reached = np.load(args.overfit)[:, -1].mean()
+        reached = np.load(args.overfit)[:, NAMES.index("objects over the clip, IoU")].mean()
         assert reached >= PASS, f"the overfit reached {reached:.3f}, not {PASS}: no real training yet"
     torch.manual_seed(args.seed); rng = np.random.default_rng(args.seed)
     model = OneBrain(args.rounds).cuda()
@@ -330,7 +355,7 @@ def train(args):
     optimiser = torch.optim.AdamW([{"params": [p for p in some if (p.ndim > 1) == wide], "lr": lr, "weight_decay": 0.05 if wide and not args.clips else 0} for some, lr in ((readers, args.new_lr), (picture, 5 * args.new_lr), (kept, args.lr)) for wide in (True, False) if some])
     warmup = max(1, args.steps // 20)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda s: min(1, (s + 1) / warmup) * (0.5 * (1 + np.cos(np.pi * s / args.steps)) if args.decay else 1))
-    streets = FIRST_STREETS + sorted({p.name.split(".")[0] for folder, some in ((STREET, "*.clip.npz"), (STREET_MANY, "scene_*.npz")) for p in folder.glob(some)} - {*FIRST_STREETS, *STREET_VAL})
+    streets = FIRST_STREETS + sorted({p.name.split(".")[0] for folder, some in ((STREET, "*.clip.npz"), (STREET_MANY, "scene_*.npz")) for p in folder.glob(some)} - {*FIRST_STREETS, *STREETS_UNSEEN})
     movis = [n for n in sorted(p.name.split(".")[0] for p in MOVI.glob("*.pi4enc384.npy")) if n not in VAL][:args.count]
     clips = args.clips or (streets if args.streets else movis)
     val = args.val or args.clips or (STREET_VAL if args.streets else VAL)
@@ -338,7 +363,7 @@ def train(args):
     args.out.mkdir(parents=True, exist_ok=True)
     print(len(clips), "train clips,", len(val), "val clips", flush=True)
     same = np.linspace(0, args.length - 1, args.given).round().astype(int), np.linspace(0, args.given - 1, args.frames).round().astype(int)
-    scored = same if args.clips else (np.arange(STREET_FRAMES),) * 2 if args.streets else ()
+    scored = same if args.clips else None
     done = 0
     if args.resume:
         saved = torch.load(args.resume, map_location="cpu"); done = saved["step"]
@@ -350,9 +375,9 @@ def train(args):
         order[::args.movi_every] = shuffled(movis, len(order[::args.movi_every]))
         with_depth = [n for n in streets if (STREET / f"{n}.clip.npz").exists()]
         order[1::2 * args.movi_every] = shuffled(with_depth, len(order[1::2 * args.movi_every]))
-    taught = FIRST_STREETS if args.streets else clips[::max(1, len(clips) // 5)][:5]
+    taught = streets[5:15] if args.streets else clips[::max(1, len(clips) // 5)][:5]
     if not args.resume:
-        print(shown("step 0 val", measured(model, val, *scored)), flush=True)
+        print(shown("step 0 val", measured(model, val, scored)), flush=True)
     picks = [same if args.clips else (np.sort(rng.choice(source(n)[1], seen, replace=False)), np.sort(rng.choice(seen, args.frames, replace=False))) for n in order for seen in [min(args.given, source(n)[1])]]
     recent, began = {}, time.time()
     with ThreadPoolExecutor(4) as pool:
@@ -374,10 +399,10 @@ def train(args):
                 print(f"step {step}: " + ", ".join(f"{n} {torch.stack(v).mean():.4f}" for n, v in recent.items()) + f" ({(time.time() - began) / (step - done):.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
                 recent = {}
             if step % args.every == 0:
-                scores = measured(model, val, *scored)
+                scores = measured(model, val, scored)
                 np.save(args.out / f"step{step}.npy", scores); print(shown(f"step {step} val", scores), flush=True)
                 if not args.clips:
-                    print(shown(f"step {step} train", measured(model, taught, *scored)), flush=True)
+                    print(shown(f"step {step} train", measured(model, taught, scored)), flush=True)
                 torch.save(model.state_dict(), args.out / "saving.pt"); (args.out / "saving.pt").replace(args.out / "one_brain.pt")
                 torch.save({"model": model.state_dict(), "optimiser": optimiser.state_dict(), "schedule": schedule.state_dict(), "step": step}, args.out / "saving.pt"); (args.out / "saving.pt").replace(args.out / "resume.pt")
 
