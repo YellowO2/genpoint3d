@@ -9,6 +9,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from huggingface_hub import hf_hub_download
 from torch.utils.checkpoint import checkpoint
 from genpoint3d.model.fourd.data import MOVI, copied_from, held_out
 
@@ -19,6 +20,7 @@ from moge.model.v2 import MoGeModel
 from moge.train.losses import affine_invariant_global_loss, affine_invariant_local_loss, edge_loss
 from moge.utils.geometry_torch import recover_focal_shift
 
+WEIGHTS = "microsoft/moge-2-vits-normal"
 SIZE = 384
 TOKENS = 729
 FRAMES = 24
@@ -32,10 +34,18 @@ APART, AT_ONCE = 2, 32
 THIN = 0.9
 GROUPS = {"toys": ("known", "new"), "rooms": ("thick", "thin")}
 KINDS = ("pixels", "distance", "shape", "edge")
-WAYS = {"depth": ("depth",), "shapes": ("depth", "shapes"), "beside": ("depth", "objects"), "made": ("depth", "objects", "redrawn", "trust"), "forced": ("depth", "objects", "redrawn")}
+WAYS = {"depth": ("depth",), "shapes": ("depth", "shapes"), "sharing": ("depth", "objects"), "beside": ("depth", "objects", "grouping"), "made": ("depth", "objects", "grouping", "redrawn", "trust"), "forced": ("depth", "objects", "grouping", "redrawn")}
 
 
 class OneImage(MoGeModel):
+    @classmethod
+    def started(cls, start):
+        if start == "moge":
+            return cls.from_pretrained(WEIGHTS)
+        model = cls(**torch.load(hf_hub_download(WEIGHTS, "model.pt"), map_location="cpu", weights_only=True)["model_config"])
+        model.init_weights()
+        return model
+
     def knowing(self, way):
         self.taught = WAYS[way]
         del self.normal_head, self.mask_head, self.scale_head
@@ -231,8 +241,9 @@ def losses(made, truth, taught, rule, aside, depth_held):
         on = by_object(truth["labels"], valid) * body
         parts |= {"on object": aside * average(F.binary_cross_entropy_with_logits(made["on_object"], body.float(), reduction="none"), valid),
                   "where": aside * average((made["where"] - truth["where"]).norm(dim=-1), on),
-                  "own size": aside * average((made["own_size"] - truth["own_size"]).abs(), on),
-                  "grouping": aside * torch.stack([grouping(*one) for one in zip(made["log_depth"].detach() if depth_held else made["log_depth"], *[made[k] for k in ("on_object", "where", "own_size")], truth["rays"], truth["labels"], valid)]).mean()}
+                  "own size": aside * average((made["own_size"] - truth["own_size"]).abs(), on)}
+    if "grouping" in taught:
+        parts["grouping"] = aside * torch.stack([grouping(*one) for one in zip(made["log_depth"].detach() if depth_held else made["log_depth"], *[made[k] for k in ("on_object", "where", "own_size")], truth["rays"], truth["labels"], valid)]).mean()
     return parts
 
 
@@ -287,7 +298,7 @@ def train(args):
     if args.heart:
         images = val = type(val)(val.images[::len(val) // args.heart][:args.heart])
     torch.manual_seed(args.seed)
-    model = OneImage.from_pretrained("microsoft/moge-2-vits-normal").knowing(args.way).cuda()
+    model = OneImage.started(args.start).knowing(args.way).cuda()
     rule = moge_rule()
     kind = lambda name: "new" if name.startswith("objects_head.") else "encoder" if ".backbone." in name else "heads"
     rates = {"new": args.new_lr} if args.frozen else {"heads": args.lr, "encoder": args.lr / 10, "new": args.new_lr}
@@ -338,7 +349,7 @@ def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="command", required=True)
     t = sub.add_parser("train"); t.add_argument("--way", choices=WAYS, required=True); t.add_argument("--seed", type=int, default=0); t.add_argument("--data", choices=GROUPS, default="rooms"); t.add_argument("--heart", type=int, help="learn this many images by heart: trained and scored on the same ones"); t.add_argument("--steps", type=int, default=4000)
-    t.add_argument("--batch", type=int, default=8, help="images at once"); t.add_argument("--times", type=int, default=4, help="batches added up for one step: MoGe asks for at least 32 images a step"); t.add_argument("--lr", type=float, default=1e-5, help="the most MoGe allows its heads when fine-tuned; its encoder learns at a tenth"); t.add_argument("--new-lr", type=float, default=5e-4, help="the object head, which starts from nothing"); t.add_argument("--frozen", action="store_true", help="MoGe stays as it is, only the object head learns"); t.add_argument("--aside", type=float, default=0.1, help="how much the object or shape losses count beside depth's"); t.add_argument("--depth-held", action="store_true", help="the grouping loss teaches the object head only, never the depth directly"); t.add_argument("--every", type=int, default=500); t.add_argument("--out", type=Path, required=True)
+    t.add_argument("--batch", type=int, default=8, help="images at once"); t.add_argument("--times", type=int, default=4, help="batches added up for one step: MoGe asks for at least 32 images a step"); t.add_argument("--lr", type=float, default=1e-5, help="the most MoGe allows its heads when fine-tuned; its encoder learns at a tenth"); t.add_argument("--new-lr", type=float, default=5e-4, help="the object head, which starts from nothing"); t.add_argument("--start", choices=("moge", "dino"), default="moge", help="MoGe's weights, or its network with only DINOv2's encoder learnt"); t.add_argument("--frozen", action="store_true", help="MoGe stays as it is, only the object head learns"); t.add_argument("--aside", type=float, default=0.1, help="how much the object or shape losses count beside depth's"); t.add_argument("--depth-held", action="store_true", help="the grouping loss teaches the object head only, never the depth directly"); t.add_argument("--every", type=int, default=500); t.add_argument("--out", type=Path, required=True)
     c = sub.add_parser("compare"); c.add_argument("scores", nargs=2, type=Path); c.add_argument("--redrawn", action="store_true", help="the second one's redrawn depth")
     args = p.parse_args()
     {"train": train, "compare": compared}[args.command](args)
