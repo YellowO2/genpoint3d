@@ -48,10 +48,10 @@ class OneBrain(Pi4Extended):
         return torch.stack(depths), torch.stack(tags), self.camera(notes, positions), self.scale(notes[:, 5:], positions[:, 5:], 1)[0]
 
 
-def clip(name, ts):
+def clip(name, given, ts):
     read = lambda kind: np.load(MOVI / f"{name}.{kind}384.npy", mmap_mode="r")
-    return {"start": read("pi4enc")[:], "depth": read("depth")[ts].astype(np.float32), "labels": read("labels")[ts].astype(np.int64),
-            "world_to_camera": np.load(MOVI / f"{name}.camera.npz")["extrinsics"].astype(np.float32)}
+    return {"start": read("pi4enc")[given], "depth": read("depth")[ts].astype(np.float32), "labels": read("labels")[ts].astype(np.int64),
+            "world_to_camera": np.load(MOVI / f"{name}.camera.npz")["extrinsics"][given].astype(np.float32)}
 
 
 def on_gpu(b):
@@ -123,7 +123,7 @@ def borders(depth):
 def measured(model, names):
     model.eval(); scores = []
     for name in names:
-        b = on_gpu(clip(name, np.arange(24)))
+        b = on_gpu(clip(name, np.arange(24), np.arange(24)))
         log_depth, tags, poses, scale = model(b["start"], np.arange(24))
         depth, turn, move = depth_and_camera_errors(log_depth, poses, b)
         off = log_depth - b["depth"].log(); off = (off - off[b["depth"] > 0].median()).abs()
@@ -158,16 +158,16 @@ def train(args):
     print(len(clips), "train clips,", len(val), "val clips", flush=True)
     print(shown("step 0 val", measured(model, val)), flush=True)
     order = [n for _ in range(args.steps * args.batch // len(clips) + 1) for n in rng.permutation(clips)]
-    picks = [np.sort(rng.choice(24, args.frames, replace=False)) for _ in order]
+    picks = [(np.sort(rng.choice(24, args.given, replace=False)), np.sort(rng.choice(args.given, args.frames, replace=False))) for _ in order]
     recent, began = [], time.time()
     with ThreadPoolExecutor(4) as pool:
         for step in range(1, args.steps + 1):
             now = range((step - 1) * args.batch, step * args.batch)
             if step == 1:
-                coming = [pool.submit(clip, order[i], picks[i]) for i in now]
-            loaded, coming = coming, [pool.submit(clip, order[i + args.batch], picks[i + args.batch]) for i in now if i + args.batch < len(order)]
+                coming = [pool.submit(clip, order[i], picks[i][0], picks[i][0][picks[i][1]]) for i in now]
+            loaded, coming = coming, [pool.submit(clip, order[j], picks[j][0], picks[j][0][picks[j][1]]) for j in (i + args.batch for i in now) if j < len(order)]
             for i, one in zip(now, loaded):
-                terms = losses(model, on_gpu(one.result()), picks[i], args.way)
+                terms = losses(model, on_gpu(one.result()), picks[i][1], args.way)
                 (terms.sum() / args.batch).backward(); recent.append(terms.detach())
             nn.utils.clip_grad_norm_(kept, 1.0); nn.utils.clip_grad_norm_(model.tags.parameters(), 1.0)
             optimiser.step(); schedule.step(); optimiser.zero_grad()
@@ -183,7 +183,7 @@ def train(args):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--way", choices=("both", "depth"), required=True); p.add_argument("--clips", nargs="+"); p.add_argument("--val", nargs="+"); p.add_argument("--count", type=int)
-    p.add_argument("--steps", type=int, required=True); p.add_argument("--batch", type=int, default=1); p.add_argument("--frames", type=int, default=6)
+    p.add_argument("--steps", type=int, required=True); p.add_argument("--batch", type=int, default=1); p.add_argument("--given", type=int, default=12, help="frames of the clip the brain sees in a step"); p.add_argument("--frames", type=int, default=6, help="of those, the frames whose maps are corrected")
     p.add_argument("--lr", type=float, default=1.5e-5); p.add_argument("--new-lr", type=float, default=2e-4); p.add_argument("--decay", action="store_true")
     p.add_argument("--show", type=int, default=25); p.add_argument("--every", type=int, default=250); p.add_argument("--seed", type=int, default=0); p.add_argument("--init", type=Path); p.add_argument("--out", type=Path, required=True)
     train(p.parse_args())
