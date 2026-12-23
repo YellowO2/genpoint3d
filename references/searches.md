@@ -1275,3 +1275,11 @@ How: references/ first (EoMT, VidEoMT, YOLO26, Mask2Former, Entity3R), web searc
 Found: one recipe in the fast ones: about 640 px, 100 to 300 queries from the top-scoring picture tokens, one map resized to 1/4, a small convolution, a dot. Nothing special for edges. A larger picture is what lifts small objects. The query count can be set from the summed token scores (BUTR).
 Not found: exactly one slot per group already found, in 2D; any of these with masks and several hundred objects per picture; a light picture branch at a larger size beside a small brain, tested apart from a second full encoder.
 Not checked: GTR's code; IPFormer beyond its proposal table (3D completion, thing PQ 1.76 to 2.09 with proposals from the picture); SegFS 2607.00124, RAQG 2310.15725, CLUSTSEG 2305.02187, SGIFormer 2407.11564 beyond search results; nothing was run.
+
+## 24 Dec 2026: stuff beside things, and small against big, in the map's loss
+
+Question: do the leaders teach trees, houses, road and sky with the same loss as cars, by kind only, left out, or weighted; how do small things keep their weight?
+How: references/ first (Mask2Former, EoMT, VidEoMT, DVIS-DAQ, IGGT4D, Entity3R, FAST3DIS, EPS3D), web searches, TeX of MaX-DeepLab, PanSt3R, Pano3D, Contrastive Lift, Lovasz panoptic; code of kMaX, deeplab2 and Panoptic-DeepLab; our own one_brain.py.
+Found: with queries, the same loss, averaged per mask. With tags, either stuff is left out and named by a kind per pixel, or pixels are drawn by one over their mask's area. Table in kmax/summary.md.
+Not found: the area sampling tested on and off; stuff in against out of a tag loss in a 2025 or 2026 video paper.
+Not checked: CIAE 2009.13342 beyond search results; nothing was run.
