@@ -181,7 +181,8 @@ def train(args):
         model.load_state_dict(torch.load(args.init, map_location="cuda"))
     model.requires_grad_(not args.tags_only); model.tags.requires_grad_(True)
     kept = [p for n, p in model.named_parameters() if p.requires_grad and not n.startswith("tags.")]
-    optimiser = torch.optim.AdamW([{"params": model.tags.parameters(), "lr": args.new_lr}] + ([{"params": kept, "lr": args.lr}] if kept else []), weight_decay=0 if args.clips else 0.05)
+    new = list(model.tags.parameters())
+    optimiser = torch.optim.AdamW([{"params": [p for p in some if (p.ndim > 1) == wide], "lr": lr, "weight_decay": 0.05 if wide and not args.clips else 0} for some, lr in ((new, args.new_lr), (kept, args.lr)) for wide in (True, False) if some])
     warmup = max(1, args.steps // 20)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda s: min(1, (s + 1) / warmup) * (0.5 * (1 + np.cos(np.pi * s / args.steps)) if args.decay else 1))
     clips = args.clips or [n for n in sorted(p.name.split(".")[0] for p in MOVI.glob("*.pi4enc384.npy")) if n not in VAL][:args.count]
@@ -204,7 +205,7 @@ def train(args):
             for i, one in zip(now, loaded):
                 terms = losses(model, on_gpu(one.result()), picks[i][1])
                 (terms.sum() / args.batch).backward(); recent.append(terms.detach())
-            nn.utils.clip_grad_norm_(kept, 1.0) if kept else None; nn.utils.clip_grad_norm_(model.tags.parameters(), 1.0)
+            nn.utils.clip_grad_norm_(kept, 1.0) if kept else None; nn.utils.clip_grad_norm_(new, 1.0)
             optimiser.step(); schedule.step(); optimiser.zero_grad()
             if step % args.show == 0:
                 print(f"step {step}: " + ", ".join(f"{n} {v:.4f}" for n, v in zip(TERMS, torch.stack(recent).mean(0).tolist())) + f" ({(time.time() - began) / step:.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True)
