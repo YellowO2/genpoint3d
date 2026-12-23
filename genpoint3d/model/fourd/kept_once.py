@@ -42,9 +42,9 @@ def biggest(piece):
 
 
 # box: draw the pieces kept in one frame into another, by walking along each pixel's ray
-def drawn_from(near, kept, thick, focal, middle, turn, shift, rays):
+def drawn_from(near, kept, thick, focal, middle, turn, shift, rays, sharper=1):
     height, width = kept.shape
-    steps = torch.linspace(1 / NEAREST, 1 / FARTHEST, SAMPLES, device=rays.device)
+    steps = torch.linspace(1 / NEAREST, 1 / FARTHEST, sharper * SAMPLES, device=rays.device)
     directions = F.pad(rays, (0, 1), value=1.0) @ turn.T
     near, kept = near.flatten(), kept.flatten()
     at = lambda r, c: (r.clamp(0, height - 1) * width + c.clamp(0, width - 1)).long()
@@ -72,9 +72,9 @@ def drawn_from(near, kept, thick, focal, middle, turn, shift, rays):
         solid = away[:, 1:] - 1 / surface[:, 1:].clamp_min(1e-6) < thick[owner[:, 1:].clamp_min(0)] + (away[:, 1:] - away[:, :-1]).abs()
         return gap, owner, (gap[:, 1:] >= 0) & (gap[:, :-1] < 0) & same & smooth_there, (gap[:, 1:] >= 0) & ~(same & smooth_there) & solid
 
-    _, _, crossed, entered = met(torch.arange(SAMPLES, device=rays.device)[None], False)
+    _, _, crossed, entered = met(torch.arange(sharper * SAMPLES, device=rays.device)[None], False)
     hit, first = (crossed | entered).any(1), (crossed | entered).float().argmax(1, keepdim=True)
-    window = (first + torch.arange(-AROUND, AROUND + 2, device=rays.device)).clamp(0, SAMPLES - 1)
+    window = (first + torch.arange(-sharper * AROUND, sharper * AROUND + 2, device=rays.device)).clamp(0, sharper * SAMPLES - 1)
     gap, owner, crossed, entered = met(window, True)
     found, k = (crossed | entered).any(1), (crossed | entered).float().argmax(1, keepdim=True)
     before, after = gap.gather(1, k)[:, 0], gap.gather(1, k + 1)[:, 0]
@@ -146,7 +146,7 @@ def sheets(depth, world, piece, owner, rays, cameras, wider, filled):
     return [(near, kept), (more_near, more_kept)], focal, middle
 
 
-def drawn(kept_sheets, thick, focal, middle, rays, cameras, into=None):
+def drawn(kept_sheets, thick, focal, middle, rays, cameras, into=None, sharper=1):
     T, _, height, width = rays.shape
     into = range(T) if into is None else into
     front, whose = torch.full((len(into), height, width), torch.inf, device=rays.device), torch.full((len(into), height, width), -1, device=rays.device)
@@ -155,7 +155,7 @@ def drawn(kept_sheets, thick, focal, middle, rays, cameras, into=None):
             for place, t in enumerate(into):
                 turn = cameras[f, :3, :3] @ cameras[t, :3, :3].T
                 shift = cameras[f, :3, 3] - turn @ cameras[t, :3, 3]
-                made, name = zip(*[drawn_from(near[f], kept[f], thick, focal[f], middle[f], turn, shift, some) for some in rays[t].flatten(1).T.split(32768)])
+                made, name = zip(*[drawn_from(near[f], kept[f], thick, focal[f], middle[f], turn, shift, some, sharper) for some in rays[t].flatten(1).T.split(32768 // sharper)])
                 made, name = torch.cat(made).reshape(height, width), torch.cat(name).reshape(height, width)
                 nearer = made < front[place]
                 front[place], whose[place] = torch.where(nearer, made, front[place]), torch.where(nearer, name, whose[place])

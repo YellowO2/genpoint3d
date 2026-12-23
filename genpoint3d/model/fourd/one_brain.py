@@ -59,8 +59,8 @@ class OneBrain(Pi4Extended):
         return torch.stack(rays), torch.stack(depths), notes[ts, 5:], torch.stack(tags), self.camera(notes, positions), self.scale(notes[:, 5:], positions[:, 5:], 1)[0]
 
 
-def true_rays(K, hw, size):
-    y, x = np.meshgrid(*[copied_from(small, full) for small, full in zip(size, hw)], indexing="ij")
+def true_rays(K, hw, size, first=0):
+    y, x = np.meshgrid(*[copied_from(small, full) + first for small, full in zip(size, hw)], indexing="ij")
     spread = lambda v: v[:, None, None]
     return np.stack([(x - spread(K[:, 0, 2])) / spread(K[:, 0, 0]), (y - spread(K[:, 1, 2])) / spread(K[:, 1, 1])], 1).astype(np.float32)
 
@@ -76,7 +76,7 @@ def street_clip(name, given, ts):
     read = lambda kind: np.load(STREET / f"{name}.{kind}.npy", mmap_mode="r")
     saved, depth, middle = np.load(STREET / f"{name}.clip.npz"), read("depth")[ts], np.load(STREET / "middle.npz")
     return {"start": read("start")[given], "depth": depth, "labels": read("labels")[ts].astype(np.int64) + 1, "kinds": np.r_[0, saved["kinds"]], "meanings": np.pad((saved["meanings"] - middle["mean"]) / middle["spread"], ((1, 0), (0, 0))),
-            "rays": true_rays(np.repeat(saved["K"][None], len(ts), 0), saved["hw"], depth.shape[1:]), "world_to_camera": saved["world_to_camera"][given].astype(np.float32)}
+            "rays": true_rays(np.repeat(saved["K"][None], len(ts), 0), saved["hw"], depth.shape[1:], saved["hw"][0] // depth.shape[1] // 2), "world_to_camera": saved["world_to_camera"][given].astype(np.float32)}
 
 
 def clip(name, given, ts):

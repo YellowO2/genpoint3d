@@ -80,6 +80,9 @@ def saved_clip(pi4, dino, name):
     arrays = {"rgb": small, "depth": np.where(depth < FARTHEST, depth, 0).astype(np.float32), "labels": labels.reshape(full.shape)[middle].astype(np.int16), "start": start.half().cpu().numpy()}
     for kind, array in arrays.items():
         np.save(STREET / f"{name}.{kind}.npy", array)
+    every = np.s_[:, ::SHRINK // 2, ::SHRINK // 2]
+    sharp = np.stack([np.load(p)["data"] for p in files("depth", name)])[every]
+    np.savez(STREET / f"{name}.sharp.npz", depth=np.where(sharp < FARTHEST, sharp, 0).astype(np.float32), labels=labels.reshape(full.shape)[every].astype(np.int16))
     np.savez(STREET / f"{name}.clip.npz", K=intrinsics(name), world_to_camera=np.linalg.inv(camera_to_world(name)), hw=colours.shape[1:3], kinds=bodies // KIND, meanings=meanings(dino, name, full, bodies))
     print(name, len(bodies), "objects", flush=True)
 
