@@ -86,12 +86,17 @@ class OneShape(Pi4Extended):
         tokens = self.after(tokens.float())
         said = self.place(tokens[:, -1])
         clearest = share.reshape(len(poles), len(notes), -1).sum(2).argmax(1)
-        own = share.reshape(len(poles), len(notes), -1)[torch.arange(len(poles)), clearest]
-        towards = (own[..., None] * middle.flatten(1, 2)[clearest]).sum(1) / own.sum(1, keepdim=True)
-        ahead = torch.cat([towards[:, :2] + 0.1 * said[:, :2], torch.ones_like(towards[:, :1])], 1) * (MIDDLE_LOG + said[:, 2:3]).exp()
+        low, high = [torch.stack(end) for end in zip(*[outline(rays[t][b["labels"][t] == p]) for t, p in zip(clearest, poles)])]
+        ahead = ((low + high) / 2 + F.pad(0.1 * said[:, :2], (0, 1))) * (MIDDLE_LOG + said[:, 2:3]).exp()
         turn, shift = world_to_camera[clearest, :3, :3], world_to_camera[clearest, :3, 3]
         middles = torch.einsum("oji,oj->oi", turn, ahead - shift)
-        return seen_from(world_to_camera, middles, said[:, 3:].exp(), self.shape(tokens[:, :-1])) | {"ahead": ahead, "clearest": clearest, "middles": middles}
+        across = ((high - low) / 2)[:, [0, 1, 0]] * ahead[:, 2:]
+        boxes = (torch.einsum("oji,oj->oi", turn.abs(), across) + BESIDE) * said[:, 3:].exp()
+        return seen_from(world_to_camera, middles, boxes, self.shape(tokens[:, :-1])) | {"ahead": ahead, "clearest": clearest, "middles": middles}
+
+
+def outline(rays):
+    return rays.amin(0), rays.amax(0)
 
 
 def seen_from(world_to_camera, middles, boxes, fields):
