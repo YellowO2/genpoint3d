@@ -24,6 +24,7 @@ PATCH = 16
 MAP_CHANNELS, PICTURE_CHANNELS = (512, 256, 128, 64, 32), (32, 48, 96, 192)
 THIN, LONG = 5, 40
 LEAST = 50
+PLAIN = 0.3
 SPECK = 25
 PULL, PUSH, PULL_ACROSS, PUSH_ACROSS = 0.15, 1.1, 0.3, 1.0
 NEAREST = 5
@@ -167,17 +168,19 @@ def frame_parts(each, places, means, alike):
     logits = each @ means.T / SHARP
     made = logits.softmax(1)
     shared = torch.zeros(len(means), device=each.device).index_add(0, places, made.gather(1, places[:, None])[:, 0])
-    return F.cross_entropy(logits + np.log(SAME_KIND) * alike[places], places, reduction="sum"), shared, made.sum(0)
+    wrong = F.cross_entropy(logits + np.log(SAME_KIND) * alike[places], places, reduction="none")
+    return torch.zeros(len(means), device=each.device).index_add(0, places, wrong), shared, made.sum(0)
 
 
+# every object weighs the same however big it is, and a little of the plain mean over the pixels keeps the big ones whole
 def map_loss(tags, labels, kinds):
-    bodies, places = labels.flatten().unique(return_inverse=True)
+    bodies, places, counts = labels.flatten().unique(return_inverse=True, return_counts=True)
     each = tags.transpose(0, 1).flatten(1).T
     means = F.normalize(torch.zeros(len(bodies), WHICH, device=tags.device).index_add(0, places, each), dim=1)
     alike = (kinds[bodies][:, None] == kinds[bodies]) & ~torch.eye(len(bodies), dtype=torch.bool, device=tags.device)
     parts = [checkpoint(frame_parts, *one, means, alike, use_reentrant=False) for one in zip(each.chunk(len(tags)), places.chunk(len(tags)))]
     wrong, shared, made = [sum(one) for one in zip(*parts)]
-    return wrong / len(places) + (1 - (2 * shared + 1) / (made + torch.bincount(places, minlength=len(bodies)) + 1)).mean()
+    return (wrong / counts)[counts >= LEAST].mean() + PLAIN * wrong.sum() / len(places) + (1 - (2 * shared + 1) / (made + counts + 1)).mean()
 
 
 def gathered_notes(notes, names):
@@ -322,8 +325,9 @@ def train(args):
         assert not told.unexpected_keys and all(k.startswith("picture.") for k in told.missing_keys), told
     model.requires_grad_(not args.map_only); [one.requires_grad_(True) for one in (model.map, model.picture, model.kind)]
     kept = [p for n, p in model.named_parameters() if p.requires_grad and not n.startswith(("map.", "picture.", "kind."))]
-    new = [*model.map.parameters(), *model.picture.parameters(), *model.kind.parameters()]
-    optimiser = torch.optim.AdamW([{"params": [p for p in some if (p.ndim > 1) == wide], "lr": lr, "weight_decay": 0.05 if wide and not args.clips else 0} for some, lr in ((new, args.new_lr), (kept, args.lr)) for wide in (True, False) if some])
+    readers, picture = [*model.map.parameters(), *model.kind.parameters()], [*model.picture.parameters()]
+    new = readers + picture
+    optimiser = torch.optim.AdamW([{"params": [p for p in some if (p.ndim > 1) == wide], "lr": lr, "weight_decay": 0.05 if wide and not args.clips else 0} for some, lr in ((readers, args.new_lr), (picture, 5 * args.new_lr), (kept, args.lr)) for wide in (True, False) if some])
     warmup = max(1, args.steps // 20)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda s: min(1, (s + 1) / warmup) * (0.5 * (1 + np.cos(np.pi * s / args.steps)) if args.decay else 1))
     streets = FIRST_STREETS + sorted({p.name.split(".")[0] for folder, some in ((STREET, "*.clip.npz"), (STREET_MANY, "scene_*.npz")) for p in folder.glob(some)} - {*FIRST_STREETS, *STREET_VAL})
