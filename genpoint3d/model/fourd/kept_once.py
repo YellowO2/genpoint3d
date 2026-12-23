@@ -1,22 +1,16 @@
 # box: every object is kept once, on the pixels of the frame where it looks biggest (too big ones cut into tiles), and drawn from there into every frame
-import argparse
-
 import numpy as np
 import torch
 import torch.nn.functional as F
-
-from genpoint3d.model.fourd.data import STREET
-from genpoint3d.model.fourd.one_brain import on_gpu, street_clip
 
 SAMPLES = 768
 NEAREST, FARTHEST = 1.0, 1000.0
 THICK = 0.5
 CLOSED = 2
 BEHIND = 1.02
-MOVERS = (0, 1, 2, 4, 5, 6, 7, 13, 14, 22, 36, 47)
+ROOM = 3
 AROUND = 4
 SAME_SURFACE = 0.1
-REASONS = ("out of view there", "hidden there by another", "hidden there by itself", "seen there")
 
 
 def points_in_world(depth, rays, cameras):
@@ -112,7 +106,7 @@ def closed(near, name, seen):
 
 
 # box: each piece's own sheet, wider than the picture: what its frame sees, then what only other frames see (past the edge, or behind something)
-def sheets(depth, world, piece, owner, rays, cameras, wider, filled):
+def sheets(depth, world, piece, owner, rays, homes, wider):
     T, height, width = piece.shape
     pad = [int(wider * n) for n in (height, width)]
     size = (height + 2 * pad[0], width + 2 * pad[1])
@@ -125,11 +119,9 @@ def sheets(depth, world, piece, owner, rays, cameras, wider, filled):
     clear_to = torch.full_like(near, torch.inf)
     clear_to[inner] = torch.where(depth > 0, 1 / depth.clamp_min(1e-3), 0) * BEHIND
     near[inner], kept[inner] = torch.where(mine, 1 / depth.clamp_min(1e-3), 0), torch.where(mine, piece, -1)
-    if not filled:
-        return [(near, kept)], focal, middle
     others = (piece >= 0) & ~mine
     name, home = piece[others], owner[piece[others]]
-    seen = torch.einsum("nij,nj->ni", cameras[home, :3, :3], world[others]) + cameras[home, :3, 3]
+    seen = torch.einsum("nij,nj->ni", homes[name, :3, :3], world[others]) + homes[name, :3, 3]
     ahead = seen[:, 2] > 0.1
     name, home, seen = name[ahead], home[ahead], seen[ahead]
     column, row = (seen[:, :2] / seen[:, 2:] * focal[home] + middle[home]).round().long().unbind(1)
@@ -146,93 +138,43 @@ def sheets(depth, world, piece, owner, rays, cameras, wider, filled):
     return [(near, kept), (more_near, more_kept)], focal, middle
 
 
-def drawn(kept_sheets, thick, focal, middle, rays, cameras, into=None, sharper=1):
-    T, _, height, width = rays.shape
-    into = range(T) if into is None else into
-    front, whose = torch.full((len(into), height, width), torch.inf, device=rays.device), torch.full((len(into), height, width), -1, device=rays.device)
+# box: put every sticker where it is in each frame (still ones together, each moving thing with its own move) and draw it, the nearest surface wins
+def drawn(kept_sheets, thick, focal, middle, rays, cameras, whose, moves, into, sharper):
+    _, _, height, width = rays.shape
+    front = torch.full((len(into), height * width), torch.inf, device=rays.device)
+    movers = whose[(moves[whose] != torch.eye(4, device=rays.device)).flatten(1).any(1)].unique()
+    still = ~torch.isin(whose, movers)
+    lens_of = lambda t: ((torch.tensor([width - 1, height - 1], device=rays.device) / (rays[t, :, -1, -1] - rays[t, :, 0, 0])), rays[t, :, 0, 0])
+
+    def put(near, kept, f, home, seen_from, place, pixels):
+        back = home @ torch.linalg.inv(seen_from)
+        made = [drawn_from(near, kept, thick, focal[f], middle[f], back[:3, :3], back[:3, 3], some, sharper)[0] for some in rays[into[place]].flatten(1).T[pixels].split(32768 // sharper)]
+        front[place, pixels] = torch.minimum(front[place, pixels], torch.cat(made))
+
+    every = torch.arange(height * width, device=rays.device)
     for near, kept in kept_sheets:
-        for f in range(T):
+        for f in range(len(near)):
+            there = kept[f] >= 0
+            stays = torch.where(there & still[kept[f].clamp_min(0)], kept[f], -1)
             for place, t in enumerate(into):
-                turn = cameras[f, :3, :3] @ cameras[t, :3, :3].T
-                shift = cameras[f, :3, 3] - turn @ cameras[t, :3, 3]
-                made, name = zip(*[drawn_from(near[f], kept[f], thick, focal[f], middle[f], turn, shift, some, sharper) for some in rays[t].flatten(1).T.split(32768 // sharper)])
-                made, name = torch.cat(made).reshape(height, width), torch.cat(name).reshape(height, width)
-                nearer = made < front[place]
-                front[place], whose[place] = torch.where(nearer, made, front[place]), torch.where(nearer, name, whose[place])
-    return front, whose
-
-
-# an object moves when its own points, put where its biggest frame should see them, are not there
-def moving(b, world, valid):
-    objects, places = b["labels"].unique(return_inverse=True)
-    whole = torch.where(valid, places, -1)
-    owner = biggest(whole)
-    why = reason(world, b["depth"], whole, owner, b["world_to_camera"], b["rays"])
-    away = valid & (owner[places] != torch.arange(len(places), device=places.device)[:, None, None])
-    agrees = right_there(world, b["depth"], whole, owner, b["world_to_camera"], b["rays"])
-    share = lambda m: torch.bincount(places[m], minlength=len(objects))
-    share_right, enough = share(away & agrees) / share(away & (why > 0)).clamp_min(1), share(away & (why > 0)) >= 50
-    can = torch.isin(b["kinds"][objects], torch.tensor(MOVERS, device=places.device))
-    return (can & enough & (share_right < 0.85))[places] & valid
-
-
-# why a pixel can be missing: could its surface be seen at all in the frame its piece was kept from?
-def seen_at_home(world, depth, piece, owner, cameras, rays):
-    T, height, width = piece.shape
-    there = owner[piece.clamp_min(0)]
-    seen = torch.einsum("thwij,thwj->thwi", cameras[there][..., :3, :3], world) + cameras[there][..., :3, 3]
-    focal, middle = lens(rays)
-    column, row = (seen[..., :2] / seen[..., 2:].clamp_min(1e-6) * focal[there] + middle[there]).round().long().unbind(-1)
-    out = (seen[..., 2] < 0.1) | (column < 0) | (column >= width) | (row < 0) | (row >= height)
-    row, column = row.clamp(0, height - 1), column.clamp(0, width - 1)
-    return out, piece[there, row, column] == piece, depth[there, row, column] / seen[..., 2].clamp_min(1e-6)
-
-
-def reason(*known):
-    out, same, ratio = seen_at_home(*known)
-    return torch.where(out, 0, torch.where(~same, 1, torch.where(ratio < 0.95, 2, 3)))
-
-
-def right_there(*known):
-    out, same, ratio = seen_at_home(*known)
-    return ~out & same & ((ratio - 1).abs() < 0.03)
-
-
-# the most this way of keeping things can reach: every true value put in, every frame drawn back
-@torch.no_grad()
-def main():
-    p = argparse.ArgumentParser()
-    p.add_argument("--clips", nargs="+", default=sorted(f.name.split(".")[0] for f in STREET.glob("*.clip.npz")))
-    p.add_argument("--tiles", type=float, nargs="+", default=[4, 8, 16, 1e6]); p.add_argument("--wider", type=float, default=0.5); p.add_argument("--filled", type=int, nargs="+", default=[0, 1]); p.add_argument("--picture"); p.add_argument("--given", type=int, default=6)
-    args = p.parse_args()
-    given = np.linspace(0, 19, args.given).round().astype(int)
-    for name in args.clips:
-        b = on_gpu(street_clip(name, given, given))
-        valid, cameras = b["depth"] > 0, b["world_to_camera"]
-        world, kinds = points_in_world(b["depth"], b["rays"], cameras), b["kinds"][b["labels"]]
-        moved = (torch.linalg.inv(cameras)[-1, :3, 3] - torch.linalg.inv(cameras)[0, :3, 3]).norm().item()
-        runs = moving(b, world, valid)
-        print(f"{name}: {runs.sum() / valid.sum():.3f} of the pixels are on moving things, kinds {b['kinds'][b['labels'][runs].unique()].unique().tolist()}, left out")
-        valid = valid & ~runs
-        for tile, filled in [(tile, filled) for tile in args.tiles for filled in args.filled]:
-            piece = pieces(b["labels"], world, valid, tile)
-            owner = biggest(piece)
-            kept, focal, middle = sheets(b["depth"], world, piece, owner, b["rays"], cameras, args.wider if filled else 0, filled)
-            made, whose = drawn(kept, thickness(b["depth"], piece, owner, focal), focal, middle, b["rays"], cameras)
-            off = (made.log() - b["depth"].clamp_min(1e-3).log()).abs()
-            around = F.unfold(torch.where(valid, b["depth"], 0)[:, None], 3, padding=1).reshape(len(piece), 9, *piece.shape[1:]).clamp_min(1e-3).log()
-            by_one = ((made.clamp(1e-3, 1e6).log()[:, None] - around).abs().amin(1) < 0.05)[valid].float().mean().item()
-            home = (owner[piece.clamp_min(0)] == torch.arange(len(piece), device=piece.device)[:, None, None]) & valid
-            away = valid & ~home
-            right = lambda m, bar: (off[m] < bar).float().mean().item()
-            print(f"{name} {tuple(valid.shape)} camera {moved:.0f} m, tile {tile:g}, {'sheets filled in' if filled else 'one frame only'}: {len(owner)} pieces, {(torch.bincount(piece[valid]) < 100).sum().item()} under 100 px; within 5% all {right(valid, 0.05):.3f}, own frame {right(home, 0.05):.3f}, other frames {right(away, 0.05):.3f} (within 2% {right(away, 0.02):.3f}); all if one pixel off is fine {by_one:.3f}; nothing drawn {(made[away] == torch.inf).float().mean():.3f}, too near {((made.log() - b['depth'].clamp_min(1e-3).log())[away] < -0.05).float().mean():.3f}", flush=True)
-            why = reason(world, b["depth"], piece, owner, cameras, b["rays"])
-            print("  other frames, share and right:", ", ".join(f"{r} {((why == i) & away).sum() / away.sum():.3f} {right((why == i) & away, 0.05):.2f}" for i, r in enumerate(REASONS)), flush=True)
-        if args.picture:
-            np.savez(args.picture, rgb=np.load(STREET / f"{name}.rgb.npy")[given], made=made.cpu(), true=b["depth"].cpu(), valid=valid.cpu(), kinds=kinds.cpu(), away=away.cpu())
-        bad = [(k.item(), (away & (kinds == k)).sum().item() / away.sum().item(), right(away & (kinds == k), 0.05)) for k in kinds[away].unique()]
-        print("  kind, share, right:", ", ".join(f"{k} {s:.3f} {r:.2f}" for k, s, r in sorted(bad, key=lambda x: -x[1] * (1 - x[2]))[:10]), flush=True)
-
-
-if __name__ == "__main__":
-    main()
+                put(near[f], stays, f, cameras[f], cameras[t], place, every)
+            for body in whose[kept[f][there].unique()].unique():
+                if body not in movers:
+                    continue
+                mine = there & (whose[kept[f].clamp_min(0)] == body)
+                row, column = mine.nonzero(as_tuple=True)
+                points = F.pad((torch.stack([column, row], 1) - middle[f]) / focal[f], (0, 1), value=1.0) / near[f][mine][:, None]
+                for place, t in enumerate(into):
+                    home, seen_from = cameras[f] @ moves[body, f], cameras[t] @ moves[body, t]
+                    go = seen_from @ torch.linalg.inv(home)
+                    seen = points @ go[:3, :3].T + go[:3, 3]
+                    seen = seen[seen[:, 2] > 0.1]
+                    if not len(seen):
+                        continue
+                    scale, first = lens_of(t)
+                    spot = (seen[:, :2] / seen[:, 2:] - first) * scale
+                    low, high = (spot.amin(0) - ROOM).floor().long().tolist(), (spot.amax(0) + ROOM).ceil().long().tolist()
+                    inside = (every % width >= low[0]) & (every % width <= high[0]) & (every // width >= low[1]) & (every // width <= high[1])
+                    if inside.any():
+                        put(near[f], torch.where(mine, kept[f], -1), f, home, seen_from, place, inside.nonzero()[:, 0])
+    return front.reshape(len(into), height, width)
