@@ -64,6 +64,9 @@ class OneImage(MoGeModel):
                 weight.zero_(); bias.zero_()
                 weight[:, 0], bias[:, 0], bias[:, 1] = last.weight[2], last.bias[2] + torch.linspace(-SPREAD, SPREAD, depths) * (depths > 1), np.log(SPREAD)
         self.enable_gradient_checkpointing(); self.enable_mixed_precision()
+        for head in ("objects_head", "several_head"):
+            if hasattr(self, head):
+                getattr(self, head).enable_gradient_checkpointing()
         return self
 
     def forward(self, image, rays, focal):
