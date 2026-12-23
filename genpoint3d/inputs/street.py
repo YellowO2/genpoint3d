@@ -10,12 +10,12 @@ from pi4 import Pi4
 from transformers import AutoModel
 
 from genpoint3d.inputs.pi4_tokens import pi4_encoded
+from genpoint3d.inputs.street_fetch import KIND, intrinsics_in, objects_in, poses_in
 from genpoint3d.model.fourd.data import STREET
 
 RAW = Path.home() / "data/realdrivesim/clips"
 SHRINK = 4
 FARTHEST = 1000
-KIND = 2 ** 24
 MEAN, DEVIATION = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
 
 
@@ -24,21 +24,11 @@ def files(kind, name):
 
 
 def camera_to_world(name):
-    scene = json.loads(next((RAW / "scene_metadata" / name).glob("scene_*.json")).read_text())
-    images = sorted((d["datum"]["image"] for d in scene["data"] if "image" in d["datum"]), key=lambda i: i["filename"])
-    poses = np.tile(np.eye(4), (len(images), 1, 1))
-    for pose, image in zip(poses, images):
-        q, t = image["pose"]["rotation"], image["pose"]["translation"]
-        w, x, y, z = np.array([q["qw"], q["qx"], q["qy"], q["qz"]]) / np.linalg.norm([q["qw"], q["qx"], q["qy"], q["qz"]])
-        pose[:3, :3] = [[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)], [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)], [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]]
-        pose[:3, 3] = t["x"], t["y"], t["z"]
-    return poses
+    return poses_in(json.loads(next((RAW / "scene_metadata" / name).glob("scene_*.json")).read_text()))
 
 
 def intrinsics(name):
-    saved = json.loads(next((RAW / "calibration" / name).glob("*.json")).read_text())
-    K = saved["intrinsics"][saved["names"].index("CS_FRONT")]
-    return np.array([[K["fx"], 0, K["cx"]], [0, K["fy"], K["cy"]], [0, 0, 1]])
+    return intrinsics_in(json.loads(next((RAW / "calibration" / name).glob("*.json")).read_text()))
 
 
 def picture(path):
@@ -46,8 +36,7 @@ def picture(path):
 
 
 def objects(name, f):
-    kind, which = [cv2.imread(str(files(k, name)[f]), cv2.IMREAD_UNCHANGED).astype(np.int64) for k in ("semantic_segmentation_2d", "instance_segmentation_2d")]
-    return kind[..., 2] * KIND + which[..., 2] + 256 * which[..., 1] + 65536 * which[..., 0]
+    return objects_in(*[cv2.imread(str(files(k, name)[f]), cv2.IMREAD_UNCHANGED) for k in ("semantic_segmentation_2d", "instance_segmentation_2d")])
 
 
 @torch.inference_mode()
