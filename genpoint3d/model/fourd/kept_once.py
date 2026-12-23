@@ -11,6 +11,7 @@ BEHIND = 1.02
 ROOM = 3
 AROUND = 4
 SAME_SURFACE = 0.1
+CRUMB = 80
 
 
 def points_in_world(depth, rays, cameras):
@@ -18,7 +19,7 @@ def points_in_world(depth, rays, cameras):
     return torch.einsum("tji,thwj->thwi", cameras[:, :3, :3], seen - cameras[:, None, None, :3, 3])
 
 
-# box: cut what is too big into tiles
+# box: cut what is too big into tiles; a crumb of a tile is left out
 def pieces(labels, world, valid, tile):
     objects = labels.flatten().unique(return_inverse=True)[1]
     count, points, there = objects.max() + 1, world.flatten(0, 2), valid.flatten()
@@ -26,7 +27,10 @@ def pieces(labels, world, valid, tile):
     big = (ends[1] - ends[0]).amax(1) > tile
     cell = torch.where(big[objects][:, None], (points / tile).floor(), 0).long()
     made = torch.cat([objects[:, None], cell], 1).unique(dim=0, return_inverse=True)[1].reshape(labels.shape)
-    return torch.where(valid, made, -1)
+    counts, of = torch.bincount(made[valid], minlength=made.max() + 1), torch.zeros(made.max() + 1, dtype=torch.long, device=made.device).scatter_(0, made.flatten(), objects)
+    largest = torch.zeros_like(counts).scatter_reduce(0, of, counts, "amax")[of]
+    kept = (counts >= CRUMB) | (counts == largest) & (counts > 0)
+    return torch.where(valid & kept[made], (kept.cumsum(0) - 1)[made], -1)
 
 
 # box: which frame shows each piece biggest

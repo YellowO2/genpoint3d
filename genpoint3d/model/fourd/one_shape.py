@@ -153,7 +153,7 @@ def laid_out(b):
     world = torch.einsum("thwij,thwj->thwi", back[..., :3, :3], points_in_world(depth, rays, cameras)) + back[..., :3, 3]
     piece = pieces(b["sharp_labels"], world, depth > 0, TILE)
     owner = biggest(piece)
-    b["whose"] = torch.zeros(len(owner), dtype=torch.long, device=depth.device).scatter_(0, piece[depth > 0], b["sharp_labels"][depth > 0])
+    b["whose"] = torch.zeros(len(owner), dtype=torch.long, device=depth.device).scatter_(0, piece[piece >= 0], b["sharp_labels"][piece >= 0])
     homes = cameras[owner] @ b["moves"][b["whose"], owner]
     layers, focal, middle = sheets(depth, world, piece, owner, rays, homes, WIDER)
     near, kept = [torch.stack(one) for one in zip(*layers)]
