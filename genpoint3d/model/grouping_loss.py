@@ -9,7 +9,6 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from scipy.optimize import linear_sum_assignment
-from torch.utils.checkpoint import checkpoint
 from genpoint3d.model import one_brain
 from genpoint3d.model.data import STREET_MANY
 from genpoint3d.model.one_brain import ALIKE, LEAST, MANY_FRAMES, PATCH, STREET_VAL, STREETS_UNSEEN, WHICH, OneBrain, clip, gathered, map_loss, on_gpu, overlap, roughly, source, tag_loss
@@ -58,8 +57,7 @@ def grouping_loss(tags, labels):
 
 
 def tags_of(brain, notes, pictures):
-    one = lambda note, picture: brain.tags(BLOCKS.feature_pyramid(note[None], *picture.shape[1:], 5), picture[None])[0]
-    return torch.stack([checkpoint(one, note, picture, use_reentrant=False) for note, picture in zip(notes, pictures)])
+    return torch.cat([brain.tags(BLOCKS.feature_pyramid(note[None], *picture.shape[1:], 5), picture[None]) for note, picture in zip(notes, pictures)])
 
 
 def frames_of(name):
