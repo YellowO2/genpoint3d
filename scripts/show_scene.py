@@ -4,16 +4,16 @@ import struct
 from pathlib import Path
 
 import numpy as np
+import torch
 from scipy.spatial.transform import Rotation
 
-from genpoint3d.data.clips import load, split
-from genpoint3d.model.fourd.data import COLOURED
+from genpoint3d.model.fourd.kept_once import points_in_world
+from genpoint3d.model.fourd.one_brain import ROAD
+from genpoint3d.model.fourd.one_shape import SHARPER, moments, prepared
+from genpoint3d.model.fourd.world import ground
 
 FPS = 12
-TRUE_ALPHA = 0.3
-Z_UP_TO_Y_UP = [-0.5 ** 0.5, 0.0, 0.0, 0.5 ** 0.5]
-CORNERS = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float)
-BOX_FACES = np.array([[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1], [2, 3, 7], [2, 7, 6], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]])
+JUMP = 1.08
 
 
 class Gltf:
@@ -73,50 +73,50 @@ class Gltf:
         path.write_bytes(struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(text) + 8 + len(blob)) + struct.pack("<II", len(text), 0x4E4F534A) + text + struct.pack("<II", len(blob), 0x004E4942) + blob)
 
 
-def mesh_of(shapes, clip, asset):
-    folder = shapes / clip
-    if folder.is_dir():
-        ages = sorted(int(f.name) for f in folder.iterdir() if f.is_dir())
-        folder = folder / str(ages[-1]) if ages else folder
-    return np.load((folder if folder.is_dir() else shapes) / f"{asset}.npz")
+# a grid of pixels as one sheet, cut where the thing changes or the depth jumps; it reaches one pixel into the pieces another frame shows, so no seam is left
+def sheet(where, depth, name, mine, picture):
+    height, width = depth.shape
+    index = np.arange(height * width).reshape(height, width)
+    corners = np.stack([index[:-1, :-1], index[1:, :-1], index[:-1, 1:], index[1:, 1:]], -1).reshape(-1, 4)
+    far, own = depth.ravel()[corners], name.ravel()[corners]
+    whole = (own == own[:, :1]).all(1) & mine.ravel()[corners].any(1) & (far.max(1) < JUMP * far.min(1))
+    faces = np.concatenate([corners[whole][:, [0, 1, 2]], corners[whole][:, [2, 1, 3]]])
+    used, faces = np.unique(faces, return_inverse=True)
+    return where.reshape(-1, 3)[used], faces.reshape(-1, 3), picture.reshape(-1, 3)[used]
 
 
-def placed(gltf, mesh, scale, turn):
-    normals = mesh["normals"] @ turn.T if "normals" in mesh else None
-    return gltf.shape(mesh["vertices"] * scale @ turn.T, mesh["faces"], mesh["colours"], normals)
-
-
+# box: what our model made of a clip: every thing from the frame it looks biggest in, the still ones once, the ones that move carried by their moves
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--data", type=Path, required=True)
-    p.add_argument("--cache", type=Path, required=True)
-    p.add_argument("--stage1", type=Path, required=True, help="one reference's folder of stage 1's output, e.g. .../memory50/refined")
-    p.add_argument("--clip", required=True)
-    p.add_argument("--shapes", type=Path, default=COLOURED, help="the meshes stage 1 ran with, as its --shapes")
-    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--clips", type=Path, required=True, help="what the brain said, as one_shape.py saves it"); p.add_argument("--clip", required=True); p.add_argument("--given", type=int, default=6); p.add_argument("--farthest", type=float, default=60); p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
-    clip, _ = load(next(path for path in split(args.data, "val") if path.name == args.clip), "true", "tracking")
-    found = np.load(args.stage1 / f"{args.clip}.npz")
-    meshes = np.load(args.cache / f"{args.clip}.meshes.npz")
-    true_poses = np.linalg.inv(clip.world_to_cam[0]) @ np.load(args.cache / f"{args.clip}.poses.npy").astype(np.float64)
-    T = true_poses.shape[1]
+    b = prepared(args.clips, args.clip, args.given)
+    home = torch.linalg.inv(b["world_to_camera"][0])
+    depth, pictures = b["rest"].exp(), ((b["picture"].permute(0, 2, 3, 1) + 1) * 127.5).cpu().numpy()
+    world = points_in_world(depth, b["rays"], b["world_to_camera"]).cpu().numpy().astype(np.float64)
+    pieces, owner = b["pieces"][:, 1::SHARPER, 1::SHARPER], b["owner"]
+    names, moves, depth, kinds = b["labels"].cpu().numpy(), b["fitted"].cpu().numpy().astype(np.float64), depth.cpu().numpy(), b["kinds"].cpu().numpy()
+    ground_points = world[(kinds[names] == ROAD) & (depth < 30)] if (kinds == ROAD).any() else world[(names == np.bincount(names.ravel()).argmax()) & (depth < 30)]
+    up, _ = ground(ground_points[::20], home[:3, 3].cpu().numpy(), 4)
     gltf = Gltf()
-    gltf.doc["nodes"].append({"name": "world (z up)", "rotation": Z_UP_TO_Y_UP, "children": []})
-    times = gltf.accessor(np.arange(T, dtype=np.float32) / FPS, "SCALAR")
-    ours, truth = gltf.material(1.0), gltf.material(TRUE_ALPHA)
-    shown = set()
-    for k, (body, start) in enumerate(zip(found["bodies"], found["starts"])):
-        asset, scale, turn = meshes["asset"][body - 1], float(meshes["scale"][body - 1]), meshes["turn"][body - 1]
-        gltf.node(f"ours/{k} {asset}", *placed(gltf, mesh_of(args.shapes, args.clip, asset), scale, turn), ours, found["poses"][k] @ true_poses[body - 1, start], times)
-        if body not in shown:
-            gltf.node(f"true/{asset}", *placed(gltf, mesh_of(COLOURED, args.clip, asset), scale, turn), truth, true_poses[body - 1], times)
-            shown.add(body)
-    for k, (middle, axes, size) in enumerate(zip(found["box_middle"], found["box_axes"], found["box_size"])):
-        gltf.node(f"static/flat {k}", *gltf.shape(middle + (CORNERS * size / 2) @ axes.T, BOX_FACES, np.full((8, 3), 150)), ours, None, times)
-    if len(found["rest_faces"]):
-        gltf.node("static/rest", *gltf.shape(found["rest_vertices"], found["rest_faces"], found["rest_colours"]), ours, None, times)
+    gltf.doc["nodes"].append({"name": "world", "rotation": Rotation.align_vectors([[0, 1, 0]], up[None])[0].as_quat().tolist(), "children": []})
+    times = gltf.accessor((moments(args.clip, args.given) / FPS).astype(np.float32), "SCALAR")
+    paint, moved = gltf.material(1.0), set(np.flatnonzero(np.abs(moves - np.eye(4)).max((1, 2, 3)) > 1e-4))
+    mine = ((pieces >= 0) & (owner[pieces.clamp_min(0)] == torch.arange(args.given, device=owner.device)[:, None, None])).cpu().numpy() & (depth < args.farthest)
+    eye, ahead = home[:3, 3].cpu().numpy(), home[:3, 2].cpu().numpy()
+    for name, spot in (("eye", eye - 3 * ahead + 2 * up), ("target", eye + 15 * ahead)):
+        gltf.doc["nodes"][0]["children"].append(len(gltf.doc["nodes"])); gltf.doc["nodes"].append({"name": name, "translation": spot.tolist()})
+    for t in range(args.given):
+        still = ~np.isin(names[t], list(moved))
+        gltf.node(f"static/frame {t}", *gltf.shape(*sheet(world[t], depth[t], ~still, mine[t] & still, pictures[t])), paint, None, times)
+        for body in moved & set(np.unique(names[t][mine[t]])):
+            vertices, faces, colours = sheet(world[t], depth[t], names[t], mine[t] & (names[t] == body), pictures[t])
+            if len(faces):
+                middle, back = np.eye(4), moves[body] @ np.linalg.inv(moves[body, t])
+                middle[:3, 3] = vertices.mean(0)
+                gltf.node(f"ours/{body}", *gltf.shape(vertices - middle[:3, 3], faces, colours), paint, back @ middle, times)
     gltf.saved(args.out)
-    print(f"{args.out}: {len(found['bodies'])} objects found, {len(found['box_size'])} flat static pieces, {len(found['rest_faces'])} faces of the rest, {len(shown)} true bodies, {T} frames at {FPS} fps, {len(gltf.blob) / 2 ** 20:.1f} MB")
+    print(f"{args.out}: {len(moved)} things move, {len(gltf.blob) / 2 ** 20:.1f} MB")
 
 
 if __name__ == "__main__":

@@ -68,6 +68,11 @@ function opened(buffer) {
     const centre = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()).length();
     controls.target.copy(centre);
     camera.position.copy(centre).add(new THREE.Vector3(0.6, 0.5, 0.8).multiplyScalar(size));
+    const eye = model.getObjectByName('eye');
+    if (eye) {
+      eye.getWorldPosition(camera.position);
+      model.getObjectByName('target').getWorldPosition(controls.target);
+    }
     show('true/', document.getElementById('truth').checked);
     show('ours/', document.getElementById('ours').checked);
     document.getElementById('drop').style.display = 'none';
@@ -91,7 +96,7 @@ renderer.setAnimationLoop(() => {
   const delta = timer.getDelta();
   if (mixer) {
     if (playing) time = (time + delta) % (duration + 0.5);
-    mixer.setTime(Math.min(time, duration));
+    mixer.setTime(Math.min(time, duration - 1e-4));
     slider.value = Math.round(Math.min(time, duration) * FPS);
     document.getElementById('frame').textContent = `frame ${slider.value}`;
   }
