@@ -24,7 +24,6 @@ PATCH = 16
 MAP_CHANNELS, PICTURE_CHANNELS = (512, 256, 128, 64, 32), (32, 48, 96, 192)
 THIN, LONG = 5, 40
 LEAST = 50
-SOLID = 0.3
 PLAIN = 0.3
 SPECK = 25
 PULL, PUSH, PULL_ACROSS, PUSH_ACROSS = 0.15, 1.1, 0.3, 1.0
@@ -151,30 +150,18 @@ def on_gpu(b):
     return {k: torch.from_numpy(np.ascontiguousarray(v)).cuda() for k, v in b.items()}
 
 
-# box: the things each pixel may be: its own, and on an outline also those it touches, so that it need not answer something in between; a thing that is mostly outline (a wire, a thin pole) keeps its own pixels
-def may_be(labels):
-    T, H, W = labels.shape
-    rows, columns = [torch.arange(n + 2, device=labels.device).sub(1).clamp(0, n - 1) for n in (H, W)]
-    padded = labels[:, rows][:, :, columns]
-    around = torch.stack([padded[:, y:y + H, x:x + W] for y in range(3) for x in range(3)])
-    edge = (around != labels).any(0)
-    places, counts = labels.unique(return_inverse=True, return_counts=True)[1:]
-    solid = torch.bincount(places[~edge], minlength=len(counts)) >= SOLID * counts
-    return torch.where(edge & solid[places] & (around > 0), around, labels)
-
-
-def middles(tags, labels, sure):
+def middles(tags, labels):
     bodies, places, counts = labels.flatten().unique(return_inverse=True, return_counts=True)
     summed = torch.zeros(len(bodies), WHICH, device=tags.device).index_add(0, places, tags.flatten(1).T)
     means = F.normalize(summed, dim=1)
     spread = (tags.flatten(1).T - means[places]).square().sum(1).add(1e-8).sqrt()
-    pulled = torch.zeros(len(bodies), device=tags.device).index_add(0, places, (spread - PULL).relu() * sure.flatten()) / counts
+    pulled = torch.zeros(len(bodies), device=tags.device).index_add(0, places, (spread - PULL).relu()) / counts
     enough = counts >= LEAST
     return means[enough], bodies[enough], pulled[enough].mean()
 
 
 def tag_loss(tags, labels):
-    means, bodies, pulled = zip(*[middles(*one) for one in zip(tags, labels, (may_be(labels) == labels).all(0))])
+    means, bodies, pulled = zip(*[middles(*one) for one in zip(tags, labels)])
     pushed = []
     for mine in means:
         if len(mine) > 1:
@@ -187,22 +174,21 @@ def tag_loss(tags, labels):
 
 
 # one frame's part of the map loss, made again on the way back so that only one frame's table is held at a time
-def frame_parts(each, places, sides, means, alike):
+def frame_parts(each, places, means, alike):
     logits = each @ means.T / SHARP
     made = logits.softmax(1)
     shared = torch.zeros(len(means), device=each.device).index_add(0, places, made.gather(1, places[:, None])[:, 0])
-    others = torch.ones_like(logits, dtype=torch.bool).scatter(1, sides.T, False)
-    wrong = (logits + np.log(SAME_KIND) * alike[places]).logsumexp(1) - logits.masked_fill(others, -torch.inf).logsumexp(1)
+    wrong = F.cross_entropy(logits + np.log(SAME_KIND) * alike[places], places, reduction="none")
     return torch.zeros(len(means), device=each.device).index_add(0, places, wrong), shared, made.sum(0)
 
 
 # every object weighs the same however big it is, and a little of the plain mean over the pixels keeps the big ones whole
 def map_loss(tags, labels, kinds):
     bodies, places, counts = labels.flatten().unique(return_inverse=True, return_counts=True)
-    each, sides = tags.transpose(0, 1).flatten(1).T, torch.searchsorted(bodies, may_be(labels)).flatten(2)
+    each = tags.transpose(0, 1).flatten(1).T
     means = F.normalize(torch.zeros(len(bodies), WHICH, device=tags.device).index_add(0, places, each), dim=1)
     alike = (kinds[bodies][:, None] == kinds[bodies]) & ~torch.eye(len(bodies), dtype=torch.bool, device=tags.device)
-    parts = [checkpoint(frame_parts, *one, means, alike, use_reentrant=False) for one in zip(each.chunk(len(tags)), places.chunk(len(tags)), sides.unbind(1))]
+    parts = [checkpoint(frame_parts, *one, means, alike, use_reentrant=False) for one in zip(each.chunk(len(tags)), places.chunk(len(tags)))]
     wrong, shared, made = [sum(one) for one in zip(*parts)]
     return (wrong / counts)[counts >= LEAST].mean() + PLAIN * wrong.sum() / len(places) + (1 - (2 * shared + 1) / (made + counts + 1)).mean()
 
