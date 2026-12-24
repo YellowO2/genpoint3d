@@ -27,6 +27,11 @@ class Matches(nn.Module):
         self.motion, self.tracker = DECODER.MotionDecoder(), TRACKING.Tracker()
         self.motion.load_state_dict(part(weights, "motion_decoder.")); self.tracker.load_state_dict(part(weights, "tracker."))
 
+    # box: Pi4's motion model: one note for each patch of each frame
+    def notes(self, start, geometry, pictures):
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            return self.motion(start.float(), geometry, BLOCKS.patch_positions(len(start), *[n // PATCH for n in pictures.shape[2:]], start.device), 1, len(start))[:, 5:].float()
+
     # box: from each frame asked, where its pixels are in every frame, and whether they are seen there
     def forward(self, start, notes, pictures, asked):
         T, (height, width) = len(start), pictures.shape[2:]
@@ -37,6 +42,20 @@ class Matches(nn.Module):
             motion = self.motion(start.float(), notes, positions, 1, T)[:, 5:]
             found = [self.tracker(motion, images[None], torch.tensor([t], device=start.device))[:2] for t in asked]
         return torch.stack([xy[0, :, ::EVERY, ::EVERY] for xy, _ in found]), torch.stack([seen[0, :, ::EVERY, ::EVERY].sigmoid() for _, seen in found])
+
+    # box: the flow map: how far each pixel moves to the next frame (the last frame: to the one before), and whether it is seen there
+    def flow(self, start, notes, pictures):
+        T, (height, width) = len(start), pictures.shape[2:]
+        positions = BLOCKS.patch_positions(T, height // PATCH, width // PATCH, start.device)
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            motion = self.tracker.proj(self.motion(start.float(), notes, positions, 1, T)[:, 5:].float())
+            coarse = torch.cat([self.tracker.motion_features(BLOCKS.feature_pyramid(one, height, width, 4))[0] for one in motion.split(1)])
+            looks = self.tracker.rgb_encoder((pictures + 1) / 2)
+            features = self.tracker.head.fmap_conv(torch.cat([coarse.to(looks.dtype), looks], 1))
+            pairs = torch.tensor([[t, t + 1 if t + 1 < T else t - 1] for t in range(T)])
+            there, seen, _ = self.tracker.head(features[pairs].cpu())
+        row, column = torch.meshgrid(*[torch.arange(n, device=start.device) for n in (height, width)], indexing="ij")
+        return torch.cat([(there[:, 1].float() - torch.stack([column, row], -1)).permute(0, 3, 1, 2), seen[:, 1:].float().sigmoid()], 1)
 
 
 def rigid(a, b, weight):
