@@ -284,7 +284,7 @@ def val_report(model, features, looks, rgb, labels, flows):
 
 
 def train(train_names, val_names, steps, out, init):
-    from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI
+    from genpoint3d.model.data import KUBRIC_VAL, MOVI
     features, looks, rgb, labels, flows = loaded(MOVI, train_names)
     val = loaded(KUBRIC_VAL, val_names)
     model = Finder(features[0].shape[-1], features[0].shape[1]).cuda()
@@ -312,7 +312,7 @@ def train(train_names, val_names, steps, out, init):
 
 
 def main():
-    from genpoint3d.model.fourd.data import movi_clips
+    from genpoint3d.model.data import movi_clips
     p = argparse.ArgumentParser()
     p.add_argument("--clips", type=int, default=300)
     p.add_argument("--steps", type=int, default=4000)

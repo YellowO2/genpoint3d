@@ -37,5 +37,5 @@ $ROOT/venvs/pi4/bin/python -m genpoint3d.inputs.street --starts $CACHE/street_pa
 echo "$(ls $CACHE/street_many | wc -l) streets of 4037, $(ls $DATA/truth | wc -l) with depth of 1000, $(ls $CACHE/movi_f384 | grep -c pi4enc384) MOVi clips of 3300"
 FROM="--init $ROOT/start_brain.pt"
 test -f $OUT/resume.pt && FROM="--resume $OUT/resume.pt"
-$ROOT/venvs/fyp/bin/python -m genpoint3d.model.fourd.one_brain --streets --movi-every 4 --given 6 --frames 6 --batch 4 --lr 5e-6 --new-lr 2e-4 --decay --steps $STEPS --every $((STEPS < 250 ? STEPS : 250)) --show $((STEPS < 25 ? 1 : 25)) $FROM --out $OUT
+$ROOT/venvs/fyp/bin/python -m genpoint3d.model.one_brain --streets --movi-every 4 --given 6 --frames 6 --batch 4 --lr 5e-6 --new-lr 2e-4 --decay --steps $STEPS --every $((STEPS < 250 ? STEPS : 250)) --show $((STEPS < 25 ? 1 : 25)) $FROM --out $OUT
 echo "=== DONE ==="

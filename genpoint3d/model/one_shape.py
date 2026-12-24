@@ -11,10 +11,10 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
-from genpoint3d.model.fourd.data import MOVI, STREET, STREET_MANY, STREET_SMALL, STREET_TRUTH
-from genpoint3d.model.fourd.kept_once import CRUMB, NEAR, biggest, drawn, lens, pieces, points_in_world, sheets, thickness, unmissed
-from genpoint3d.model.fourd.matches import EVERY, Matches, fitted_moves
-from genpoint3d.model.fourd.one_brain import BLOCKS, MOVI_FRAMES, PATCH, MANY_FRAMES, STREETS_UNSEEN, VAL, OneBrain, borders, centred, gathered, gathered_notes, many_clip, movi_clip, on_gpu, true_rays, unpainted
+from genpoint3d.model.data import MOVI, STREET, STREET_MANY, STREET_SMALL, STREET_TRUTH
+from genpoint3d.model.kept_once import CRUMB, NEAR, biggest, drawn, lens, pieces, points_in_world, sheets, thickness, unmissed
+from genpoint3d.model.matches import EVERY, Matches, fitted_moves
+from genpoint3d.model.one_brain import BLOCKS, MOVI_FRAMES, PATCH, MANY_FRAMES, STREETS_UNSEEN, VAL, OneBrain, borders, centred, gathered, gathered_notes, many_clip, movi_clip, on_gpu, true_rays, unpainted
 
 POLE, SKY, BUILDING, CAR = 38, 29, 3, 5
 COULD_MOVE = (1, 2, 4, 5, 6, 7, 13, 14, 22, 35, 36, 47, 104)

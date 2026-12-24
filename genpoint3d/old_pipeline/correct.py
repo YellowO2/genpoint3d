@@ -15,7 +15,7 @@ from scipy.spatial.distance import pdist
 from learning.models.refine_network import RefineNet
 from learning.models.score_network import ScoreNetMultiPair
 from genpoint3d.inputs.surface import texture, true_mesh
-from genpoint3d.model.fourd.data import COLOURED
+from genpoint3d.model.data import COLOURED
 
 GSO = Path.home() / "scratch" / "gso"
 WEIGHTS = Path.home() / "foundationpose_src" / "FoundationPose" / "weights"
@@ -194,7 +194,7 @@ def made(asset):
 
 def main():
     from multiprocessing import Pool
-    from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI
+    from genpoint3d.model.data import KUBRIC_VAL, MOVI
     assets = sorted({str(a) for folder in (MOVI, KUBRIC_VAL) for f in folder.glob("*.meshes.npz") for a in np.load(f)["asset"]})
     print(len(assets), "assets", flush=True)
     with Pool(30) as pool:

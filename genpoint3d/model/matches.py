@@ -7,8 +7,8 @@ import torch.nn.functional as F
 from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file
 
-from genpoint3d.model.fourd.kept_once import lens, points_in_world
-from genpoint3d.model.fourd.pi4_layers import BLOCKS, part
+from genpoint3d.model.kept_once import lens, points_in_world
+from genpoint3d.model.pi4_layers import BLOCKS, part
 
 DECODER, TRACKING = importlib.import_module("pi4_parts.decoder"), importlib.import_module("pi4_parts.heads.tracking")
 PATCH = 16

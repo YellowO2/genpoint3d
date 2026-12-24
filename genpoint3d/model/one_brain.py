@@ -13,8 +13,8 @@ from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file
 from scipy.optimize import linear_sum_assignment
 from torch.utils.checkpoint import checkpoint
-from genpoint3d.model.fourd.data import MOVI, STREET, STREET_MANY, STREET_SMALL, STREET_TRUTH, copied_from
-from genpoint3d.model.fourd.pi4_layers import BLOCKS, SIZE, STEPS, Pi4Extended, depth_and_camera_errors, part, turn_error
+from genpoint3d.model.data import MOVI, STREET, STREET_MANY, STREET_SMALL, STREET_TRUTH, copied_from
+from genpoint3d.model.pi4_layers import BLOCKS, SIZE, STEPS, Pi4Extended, depth_and_camera_errors, part, turn_error
 
 METRIC = importlib.import_module("pi4_parts.heads.metric")
 WHICH = 32
@@ -35,7 +35,7 @@ PASS = 0.98
 SHARP = 0.1
 VAL = [f"f{i:06d}" for i in range(980, 1000)]
 FIRST_STREETS = ["scene_000809", "scene_002052", "scene_001789", "scene_003155", "scene_002133"]
-STREETS_UNSEEN = (Path(__file__).parents[2] / "data/splits/street_unseen.txt").read_text().split()
+STREETS_UNSEEN = (Path(__file__).parents[1] / "data/splits/street_unseen.txt").read_text().split()
 STREET_VAL = STREETS_UNSEEN[:30]
 MOVI_FRAMES, STREET_FRAMES, MANY_FRAMES = 24, 20, 6
 CROWDED = 500

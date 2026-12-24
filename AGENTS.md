@@ -62,7 +62,7 @@ Use the verifier before something important and on a change that matters, giving
 ```
 genpoint3d/data/      — the train/val/test splits and loading the clips (shared, fixed)
 genpoint3d/evaluate/  — the metric, the standard test (shared, fixed)
-genpoint3d/model/fourd/ — version 10, what we have now: pi4_layers (Pi4 from its published weights), one_brain (Pi4 and our map), one_shape and kept_once (the stickers, how they are kept and drawn), matches (their moves from Pi4's matched points), world (the scene played on in MuJoCo), data (where the clips are); and shapes, which only version 4's build uses. Versions 5, 7 and 8 are deleted; the git tag version-10 has them
+genpoint3d/model/ — version 10, what we have now: pi4_layers (Pi4 from its published weights), one_brain (Pi4 and our map), one_shape and kept_once (the stickers, how they are kept and drawn), matches (their moves from Pi4's matched points), world (the scene played on in MuJoCo), data (where the clips are); and shapes, which only version 4's build uses. Versions 5, 7 and 8 are deleted; the git tag version-10 has them
 genpoint3d/old_pipeline/ — version 4 (find, correct, build, predict, stage 1), what we build on next (drawing 5); its parts move into the new model one by one, with the user reviewing, and the folder goes once the new model scores as well
 genpoint3d/external/  — other people's models we compare with: TAPIP3D, and 3D-Fixer fine-tuned by us (external/fixer)
 genpoint3d/inputs/    — making the inputs and the training data

@@ -8,7 +8,7 @@ from PIL import Image
 from pi4 import Pi4
 from pi4.models.layers import patch_positions
 
-from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI, movi_clips, pi4_size
+from genpoint3d.model.data import KUBRIC_VAL, MOVI, movi_clips, pi4_size
 
 MAX_SIZE = 384
 LAST_STEPS = 4

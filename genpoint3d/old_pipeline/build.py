@@ -11,8 +11,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from genpoint3d.data.clips import split
-from genpoint3d.model.fourd.data import COLOURED, KUBRIC_VAL, movi_clips
-from genpoint3d.model.fourd.shapes import CUBES, FINE, TRUNCATION, Clip, cube_box, depth_field, inner_labels, prefix, seen_points, skinned
+from genpoint3d.model.data import COLOURED, KUBRIC_VAL, movi_clips
+from genpoint3d.model.shapes import CUBES, FINE, TRUNCATION, Clip, cube_box, depth_field, inner_labels, prefix, seen_points, skinned
 
 OBJECT_CUBES = Path.home() / "scratch" / "cache" / "object_cubes"
 FOLDERS = {"true": CUBES, "first_sight": OBJECT_CUBES}

@@ -15,7 +15,7 @@ import trimesh
 from genpoint3d.data.clips import keep_settings, load, split
 from genpoint3d.evaluate.score import score, transform
 from genpoint3d.old_pipeline.finder import OUT, OVERLAP, Find, SavedFlows, saved_flow
-from genpoint3d.model.fourd.data import COLOURED, pi4_size
+from genpoint3d.model.data import COLOURED, pi4_size
 from genpoint3d.old_pipeline.correct import Correct
 from genpoint3d.old_pipeline.predict import MEMORY, POINTS, WIDTH, Predict
 from genpoint3d.old_pipeline.static import ground, static_scene

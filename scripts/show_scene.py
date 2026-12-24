@@ -7,10 +7,10 @@ import numpy as np
 import torch
 from scipy.spatial.transform import Rotation
 
-from genpoint3d.model.fourd.kept_once import points_in_world
-from genpoint3d.model.fourd.one_brain import ROAD
-from genpoint3d.model.fourd.one_shape import SHARPER, moments, prepared
-from genpoint3d.model.fourd.world import ground
+from genpoint3d.model.kept_once import points_in_world
+from genpoint3d.model.one_brain import ROAD
+from genpoint3d.model.one_shape import SHARPER, moments, prepared
+from genpoint3d.model.world import ground
 
 FPS = 12
 JUMP = 1.08

@@ -11,7 +11,7 @@ from pi4.models.layers import feature_pyramid
 
 from genpoint3d.old_pipeline.finder import OUT
 from genpoint3d.inputs.pi4_tokens import motion_saved, pi4_input, pi4_motion, written
-from genpoint3d.model.fourd.data import KUBRIC_VAL, MOVI, movi_clips
+from genpoint3d.model.data import KUBRIC_VAL, MOVI, movi_clips
 
 
 @torch.inference_mode()

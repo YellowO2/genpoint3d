@@ -9,7 +9,7 @@ from scipy.spatial.transform import Rotation
 
 from genpoint3d.data.clips import load, split
 from genpoint3d.old_pipeline.correct import REFINE_CROP, Correct, frame, steps
-from genpoint3d.model.fourd.data import COLOURED, KUBRIC_VAL, MOVI
+from genpoint3d.model.data import COLOURED, KUBRIC_VAL, MOVI
 
 BATCH = 16
 NOISE_DEG, NOISE_RADII = 2.0, 0.02

@@ -12,7 +12,7 @@ from transformers import AutoModel
 
 from genpoint3d.inputs.pi4_tokens import pi4_encoded
 from genpoint3d.inputs.street_fetch import KIND, boxes_in, intrinsics_in, objects_in, poses_in
-from genpoint3d.model.fourd.data import STREET, STREET_MANY, STREET_SMALL
+from genpoint3d.model.data import STREET, STREET_MANY, STREET_SMALL
 
 RAW = Path.home() / "data/realdrivesim/clips"
 SHRINK = 4

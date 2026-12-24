@@ -15,7 +15,7 @@ from skimage.measure import marching_cubes
 
 from genpoint3d.data.clips import load
 from genpoint3d.evaluate.shape.score import score, surface
-from genpoint3d.model.fourd.data import COLOURED, KUBRIC_VAL, MOVI, SCRATCH, copied_from
+from genpoint3d.model.data import COLOURED, KUBRIC_VAL, MOVI, SCRATCH, copied_from
 
 CUBES = SCRATCH / "cache" / "gso_cubes"
 TRUNCATION = 3.0
