@@ -326,16 +326,15 @@ def losses(stickers, there, b):
                         PIXEL_COUNTS * off_in_every_frame(far, b["moves"], b)])
 
 
-# how far, on average, the places of each thing's sticker are from where they truly are, in every frame
+# how far, on average, the places of each thing's sticker are from where they truly are, carried from its own frame into every frame
 def moves_off(moves, b):
     s = b["sheet"]
-    whose = b["whose"][s["piece"][s["sure"]]]
-    start = torch.linalg.inv(b["moves"][whose, b["owner"][s["piece"][s["sure"]]]])
-    places = torch.einsum("nij,nj->ni", start[:, :3, :3], in_the_world(s["true"], s["sure"], s)) + start[:, :3, 3]
-    count, off = len(b["moves"]), []
+    piece = s["piece"][s["sure"]]
+    whose, places = b["whose"][piece], F.pad(in_the_world(s["true"], s["sure"], s), (0, 1), value=1.0)
+    count, (said, true), off = len(b["moves"]), [onward(one, b) for one in (moves, b["moves"])], []
     for t in range(moves.shape[1]):
-        put = [torch.einsum("nij,nj->ni", one[whose, t, :3, :3], places) + one[whose, t, :3, 3] for one in (moves, b["moves"])]
-        off.append(summed((put[0] - put[1]).norm(dim=1), whose, count) / torch.bincount(whose, minlength=count))
+        apart = torch.einsum("nij,nj->ni", (said - true)[piece, t, :3], places).norm(dim=1)
+        off.append(summed(apart, whose, count) / torch.bincount(whose, minlength=count))
     return torch.where(b["moves_known"], torch.stack(off, 1), torch.nan)[b["bodies"]]
 
 

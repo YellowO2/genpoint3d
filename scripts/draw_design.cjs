@@ -51,7 +51,7 @@ const nodes = [
       stack('look', 'learns', 'thinks', [learns('o4', 'norm + linear', 'its notes'), learns('o9', '+ linear', 'where it looks'), loop('×3', [attention('o5', 'self-attention', 'its tokens'), attention('o6', 'cross-attention', 'its notes, all frames'), learns('o7', 'MLP')])], PART),
       fresh(stack('shape', 'learns', 'its depth, per patch', [rule('p3', "start: the reader's depth"), learns('h2', '+ norm + linear', 'nearer or farther')], PART)),
       fresh(stack('there', 'learns', 'the filled part', [learns('h1', 'norm + linear', 'there or not')], PART)),
-      fresh(stack('gone', 'frozen', 'where it is, per frame', [rule('w1', 'its own matches', 'lifted by the depth'), rule('w2', 'one rigid move', 'most matches agree'), rule('w3', 'still?', 'they fit without a move'), rule('w4', 'hidden?', 'as in the nearest frame')], PART))] },
+      fresh(stack('gone', 'frozen', 'where it is, per frame', [rule('w1', 'its own matches', 'lifted by the depth'), rule('w2', 'one rigid move', 'most matches agree'), rule('w3', 'still?', 'they fit without a move'), rule('w4', 'hidden?', 'keeps its speed')], PART))] },
     stack('kind', 'learns', 'kind reader', [rule('k1', 'average', 'its own notes'), learns('k2', 'linear')], READER)),
   ...column(7, result('one', 'the stickers', '', 'vs true depth, every frame'), result('went', 'its moves', 'from the first frame it is seen'), result('what', 'what it is', '', 'vs original DINOv3')),
   ...column(8, { ...box('rule')('draw', 'draw it back', 'a pixel shows its own object'), height: 150 }),

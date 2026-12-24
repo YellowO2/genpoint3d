@@ -16,6 +16,7 @@ MEAN, DEVIATION = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
 EVERY = 2
 SEEN, OFF, STILL = 0.5, 0.03, 2.0
 MATCHES, TRIES, LEAST = 256, 64, 6
+SIDEWAYS, ALONG, SPEEDS_UP = 0.02, 0.05, 0.3
 
 
 class Matches(nn.Module):
@@ -56,7 +57,27 @@ def robust(a, b, good, away):
     return rigid(a, b, agree[torch.arange(len(a), device=a.device), best].float())
 
 
-# box: one rigid move for each thing that could move, in every frame, counted from the first frame it is seen; where it is hidden, its nearest seen frame's
+# box: while a thing is hidden it keeps its speed: the smoothest path through where it was fitted, a far fit trusted less, most of all in how far away it is
+def smoothed(path, known, eyes):
+    count, T = path.shape[:2]
+    ray = path - eyes
+    away = ray.norm(dim=-1, keepdim=True).clamp_min(0.1)
+    along = (ray / away)[..., None] @ (ray / away)[..., None, :]
+    eye = torch.eye(3, device=path.device)
+    sure = (along / ALONG ** 2 + (eye - along) / SIDEWAYS ** 2) / away[..., None] ** 2 * known[..., None, None]
+    bend = torch.zeros(T, T, device=path.device)
+    for t in range(1, T - 1):
+        turn = torch.zeros(T, device=path.device); turn[t - 1:t + 2] = torch.tensor([1.0, -2.0, 1.0], device=path.device)
+        bend += turn[:, None] * turn / SPEEDS_UP ** 2
+    system = torch.einsum("st,ij->sitj", bend, eye).expand(count, T, 3, T, 3).clone()
+    moment = torch.arange(T, device=path.device)
+    system[:, moment, :, moment] += sure.transpose(0, 1)
+    lone = known.sum(1) < 2
+    made = torch.linalg.solve(system.reshape(count, 3 * T, 3 * T).double() + 1e-6 * torch.eye(3 * T, device=path.device), torch.einsum("ntij,ntj->nti", sure, path).reshape(count, 3 * T).double()).float().reshape(count, T, 3)
+    return torch.where(lone[:, None, None], path, made)
+
+
+# box: one rigid move for each thing that could move, in every frame, counted from the first frame it is seen; where it is hidden, it goes on as it went
 def fitted_moves(b, depth, names, bodies, asked, xy, seen):
     T, height, width = depth.shape
     world, (focal, middle), device = points_in_world(depth, b["rays"], b["world_to_camera"]), lens(b["rays"]), depth.device
@@ -88,5 +109,8 @@ def fitted_moves(b, depth, names, bodies, asked, xy, seen):
     nearest = ((moment[:, None] - moment).abs() + 1000 * ~known[:, None]).argmin(2)
     moves = moves.gather(1, nearest[..., None, None].expand(-1, -1, 4, 4))
     first = known.int().argmax(1)
+    heart = a.mean(1)
+    path = torch.einsum("ntij,nj->nti", moves[..., :3, :3], heart) + moves[..., :3, 3]
+    moves[..., :3, 3] += torch.where(known[..., None], 0, smoothed(path, known, torch.linalg.inv(b["world_to_camera"])[:, :3, 3]) - path)
     moves = moves @ torch.linalg.inv(moves[torch.arange(len(bodies), device=device), first])[:, None]
     return moves, known, torch.where(known, apart, 0).amax(1) > STILL
