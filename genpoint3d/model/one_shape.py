@@ -14,7 +14,7 @@ from genpoint3d.model.data import MOVI, STREET, STREET_MANY, STREET_SMALL, STREE
 from genpoint3d.model.kept_once import NEAR, biggest, drawn, lens, pieces, points_in_world, sheets, thickness, unmissed
 from genpoint3d.model.grouping_loss import FLOW_SCALE
 from genpoint3d.model.matches import EVERY, Matches, fitted_moves
-from genpoint3d.model.object_reader import FIRST, SKY, Objects, formatted, summed
+from genpoint3d.model.object_reader import FIRST, SKY, Objects, formatted, moves_said, summed
 from genpoint3d.model.pi4_layers import every_move, turn_error
 from genpoint3d.model.one_brain import BLOCKS, MOVI_FRAMES, PATCH, MANY_FRAMES, STREETS_UNSEEN, VAL, OneBrain, borders, centred, gathered, gathered_notes, many_clip, movi_clip, on_gpu, true_rays, unpainted
 
@@ -430,12 +430,13 @@ def measured(model, folder, names, flow=None):
         true = torch.where(valid, b["depth"], 1).log()
         big, seen, moving = f["big"][at][:, None], f["seen"][at], b["moving"][b["bodies"]][:, None]
         ours, rule = moves_off(settled(moves, centre, f["bodies"]), cameras, b), b["ruled"]
+        started = moves_off(b["moves"].clone().index_copy(0, f["bodies"], moves_said(f["path"], torch.eye(3, device="cuda").expand(*f["path"].shape, 3), f["seen"].int().argmax(1))), cameras, b)
         centres_off = (torch.einsum("tij,ntj->nti", cameras[:, :3, :3], centre) + cameras[:, :3, 3] - b["centres"][f["bodies"]]).norm(dim=-1)
         movers = (b["moving"][f["bodies"]] & f["big"])[:, None]
         strays = (centre - centre[:, :1]).norm(dim=-1).amax(1)[f["big"] & ~b["boxed"][f["bodies"]]]
         movers_said = lambda which: 100 * ((goes > 0) == b["moving"][f["bodies"]])[which & f["big"] & b["moves_known"][f["bodies"]].any(1)].float()
         close = lambda off, where: 100 * (off[where].abs() < 0.05).float().mean().item()
-        rows.append({"movers seen": ours[moving & big & seen], "by the old rule": rule[moving & big & seen], "movers hidden": ours[moving & big & ~seen], "hidden by the old rule": rule[moving & big & ~seen], "still": ours[~moving & big & seen], "still by the old rule": rule[~moving & big & seen], "centres seen": centres_off[movers & f["seen"]], "centres hidden": centres_off[movers & ~f["seen"]], "no box, strays": strays, "movers said to move %": movers_said(b["moving"][f["bodies"]]).mean().item(), "still said to stand %": movers_said(~b["moving"][f["bodies"]]).mean().item(),
+        rows.append({"movers seen": ours[moving & big & seen], "seen, start alone": started[moving & big & seen], "hidden, start alone": started[moving & big & ~seen], "by the old rule": rule[moving & big & seen], "movers hidden": ours[moving & big & ~seen], "hidden by the old rule": rule[moving & big & ~seen], "still": ours[~moving & big & seen], "still by the old rule": rule[~moving & big & seen], "centres seen": centres_off[movers & f["seen"]], "centres hidden": centres_off[movers & ~f["seen"]], "no box, strays": strays, "switch of movers": goes.sigmoid()[movers[:, 0]], "switch of still": goes.sigmoid()[f["big"] & ~movers[:, 0]], "movers said to move %": movers_said(b["moving"][f["bodies"]]).mean().item(), "still said to stand %": movers_said(~b["moving"][f["bodies"]]).mean().item(),
                      "depth %": close(depth - true, valid), "before %": close(b["before"] - true, valid), "on movers %": close(depth - true, b["on_mover"]), "lens %": 100 * abs((lens(b["rays"])[0] / b["true_lens"][0]).mean().item() - 1), "camera off m": moves_off(b["moves"], cameras, b)[~moving & big & seen], "before on movers %": close(b["before"] - true, b["on_mover"]), "stickers %": close(stickers - s["true"], s["sure"])} | {f"loss {n}": v for n, v in zip(TERMS, losses(stickers, moves, centre, depth, rays, poses, goes, b).tolist())})
     model.train()
     middle = lambda k: torch.cat([row[k].flatten() for row in rows]).nanmedian().item() if torch.is_tensor(rows[0][k]) else np.nanmean([row[k] for row in rows])
@@ -515,7 +516,6 @@ def main():
     if args.init:
         told = model.load_state_dict({k: v for k, v in torch.load(args.init, map_location="cuda").items() if k in model.state_dict()}, strict=False); print("new:", told.missing_keys, flush=True)
     optimiser = learner(model, args.lr, 0 if args.clips else 0.05)
-    print("step 0 judged:", measured(model, folder, judged, args.flow), flush=True)
     warming = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda done: min(1, (done + 1) / WARMUP) * (1 if args.clips else 0.5 * (1 + np.cos(np.pi * done / args.steps))))
     began, said, readers = time.time(), [], ThreadPoolExecutor(AHEAD)
     read = lambda: readers.submit(from_light, folder, rng.choice(saved()), model, args.flow)
