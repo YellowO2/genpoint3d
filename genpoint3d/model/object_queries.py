@@ -22,7 +22,7 @@ SOURCE = Path.home() / "src"
 QUERIES, WIDTH, LAYERS, POINTS = 200, 256, 9, 12544
 WEIGHTS = {"loss_ce": 2, "loss_mask": 5, "loss_dice": 5}
 SURE, KEPT = 0.8, 0.8
-SURE_START = 2
+INSIDE, OUTSIDE = 6, -10
 
 
 def official(name):
@@ -58,21 +58,26 @@ def rule_groups(reader, notes, pictures):
         middle = torch.stack([(own * one[:, None]).sum((0, 2, 3)) / weight for one in (t, y, x)], 1)
         said = torch.cat([middles, middle, weight.log()[:, None] / 10, (share > 0).float().T], 1)
         blank = QUERIES - len(biggest)
-        return F.pad(said, (0, 0, 0, blank)), F.pad(2 * SURE_START * own - SURE_START, (0, 0, 0, 0, 0, blank), value=-SURE_START)
+        return F.pad(said, (0, 0, 0, blank)), F.pad(OUTSIDE + (INSIDE - OUTSIDE) * own, (0, 0, 0, 0, 0, blank), value=OUTSIDE)
 
 
 class Given(nn.Module):
     weight = None
 
 
-# box: the decoder's masks are the group a query starts as plus what it learns
-class Mending(nn.Module):
-    def __init__(self, learned):
-        super().__init__()
-        self.learned = learned
+# box: Mask2Former's video decoder; the masks it says are the groups its queries start as plus what it learns
+def mending_decoder():
+    whole = official("mask2former_video.modeling.transformer_decoder.video_mask2former_transformer_decoder").VideoMultiScaleMaskedTransformerDecoder
 
-    def forward(self, notes):
-        return torch.cat([self.learned(notes), torch.eye(QUERIES, device=notes.device, dtype=notes.dtype)[None].expand(len(notes), -1, -1)], 2)
+    class Mending(whole):
+        def forward_prediction_heads(self, output, mask_features, attn_mask_target_size):
+            decoder_output = self.decoder_norm(output).transpose(0, 1)
+            outputs_mask = torch.einsum("bqc,btchw->bqthw", self.mask_embed(decoder_output), mask_features) + self.own
+            seen = F.interpolate(outputs_mask.detach().flatten(0, 1), size=attn_mask_target_size, mode="bilinear", align_corners=False).unflatten(0, outputs_mask.shape[:2])
+            attn_mask = (seen.sigmoid().flatten(2).unsqueeze(1).repeat(1, self.num_heads, 1, 1).flatten(0, 1) < 0.5).bool()
+            return self.class_embed(decoder_output), outputs_mask, attn_mask
+
+    return Mending(WIDTH, True, num_classes=1, hidden_dim=WIDTH, num_queries=QUERIES, nheads=8, dim_feedforward=2048, dec_layers=LAYERS, pre_norm=False, mask_dim=WIDTH, enforce_input_project=False, num_frames=MANY_FRAMES)
 
 
 class ObjectQueries(nn.Module):
@@ -84,15 +89,14 @@ class ObjectQueries(nn.Module):
         self.pixels = nn.Conv2d(MAP_CHANNELS[3], WIDTH, 1)
         nn.init.zeros_(self.pixels.weight); nn.init.zeros_(self.pixels.bias)
         self.start, self.place = [nn.Linear(WHICH + 4 + MANY_FRAMES, WIDTH) for _ in range(2)]
-        decoder = official("mask2former_video.modeling.transformer_decoder.video_mask2former_transformer_decoder").VideoMultiScaleMaskedTransformerDecoder
-        self.decoder = decoder(WIDTH, True, num_classes=1, hidden_dim=WIDTH, num_queries=QUERIES, nheads=8, dim_feedforward=2048, dec_layers=LAYERS, pre_norm=False, mask_dim=WIDTH, enforce_input_project=False, num_frames=MANY_FRAMES)
-        self.decoder.query_feat, self.decoder.query_embed, self.decoder.mask_embed = Given(), Given(), Mending(self.decoder.mask_embed)
+        self.decoder = mending_decoder()
+        self.decoder.query_feat, self.decoder.query_embed = Given(), Given()
 
     def start_from(self, file):
         with open(file, "rb") as f:
             saved = OnlyArrays(f, encoding="latin1").load()["model"]
         ours = self.decoder.state_dict()
-        given = {k: torch.from_numpy(np.asarray(v)) for k, v in ((k.removeprefix("sem_seg_head.predictor.").replace("mask_embed.", "mask_embed.learned."), v) for k, v in saved.items() if k.startswith("sem_seg_head.predictor."))}
+        given = {k: torch.from_numpy(np.asarray(v)) for k, v in ((k.removeprefix("sem_seg_head.predictor."), v) for k, v in saved.items() if k.startswith("sem_seg_head.predictor."))}
         taken = {k: v for k, v in given.items() if k in ours and v.shape == ours[k].shape}
         assert set(ours) - set(taken) == {"class_embed.weight", "class_embed.bias"}, set(ours) - set(taken)
         self.decoder.load_state_dict(ours | taken)
@@ -100,13 +104,14 @@ class ObjectQueries(nn.Module):
 
     def forward(self, notes, pictures):
         said, own = rule_groups(self.rule[0], notes, pictures)
+        self.decoder.own = own.transpose(0, 1)[None].to(torch.bfloat16)
         self.decoder.query_feat.weight, self.decoder.query_embed.weight = self.start(said), self.place(said)
         pyramid = BLOCKS.feature_pyramid(notes, *pictures.shape[2:], 4)
         made = self.map.res_blocks[0](self.map.input_blocks[0](pyramid[0].float()))
         layers = [made]
         for finer, place, mix, where, seen in zip(self.map.resamplers[:3], self.map.input_blocks[1:4], self.map.res_blocks[1:4], pyramid[1:], self.picture(pictures)):
             layers.append(mix(finer(layers[-1]) + place(where.float()) + seen))
-        return self.decoder([scale(one) for scale, one in zip(self.scales, (F.avg_pool2d(made, 2), made, layers[1]))], torch.cat([self.pixels(layers[3]), own], 1))
+        return self.decoder([scale(one) for scale, one in zip(self.scales, (F.avg_pool2d(made, 2), made, layers[1]))], self.pixels(layers[3]))
 
 
 # box: a query that says it is an object, and keeps most of what it claims once each pixel has picked one, is an object; each pixel then goes to the one of these that claims it most (Mask2Former's panoptic merge, with no pixel left out)
