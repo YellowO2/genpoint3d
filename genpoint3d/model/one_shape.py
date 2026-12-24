@@ -16,7 +16,7 @@ from genpoint3d.model.data import MOVI, STREET, STREET_MANY, STREET_SMALL, STREE
 from genpoint3d.model.kept_once import NEAR, biggest, drawn, lens, pieces, points_in_world, sheets, thickness, unmissed
 from genpoint3d.model.grouping_loss import FLOW_SCALE
 from genpoint3d.model.matches import EVERY, Matches, fitted_moves
-from genpoint3d.model.object_reader import FIRST, SKY, Objects, covered, formatted, moves_said, summed
+from genpoint3d.model.object_reader import FIRST, SKY, Objects, formatted, moves_said, summed
 from genpoint3d.model.pi4_layers import every_move, turn_error
 from genpoint3d.model.one_brain import BLOCKS, MOVI_FRAMES, PATCH, MANY_FRAMES, STREETS_UNSEEN, VAL, OneBrain, borders, centred, gathered, gathered_notes, many_clip, movi_clip, on_gpu, true_rays, unpainted
 
@@ -550,7 +550,7 @@ def save_all(brain, names, given, folder):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--clips", nargs="+", help="learn only these, scored on them too"); p.add_argument("--learn", type=Path, help="a list of the streets to learn"); p.add_argument("--judge", type=Path, help="a list of the streets to score"); p.add_argument("--folder", type=Path, help="what the brain said of each clip"); p.add_argument("--save", action="store_true", help="only save what the brain says; a run beside this one learns from what is saved so far"); p.add_argument("--brain", type=Path, required=True); p.add_argument("--map", type=Path, help="grouping_loss.py's model.pt, Find as it is used now"); p.add_argument("--init", type=Path); p.add_argument("--flow", action="store_true", help="the object reader reads the flow map to every frame in place of the motion notes"); p.add_argument("--matched", action="store_true", help="the paths start from Pi4's matched points in place of the depth"); p.add_argument("--covered", action="store_true", help="with --places: things are covered up in some frames in learning"); p.add_argument("--places", action="store_true", help="only the object reader and the position head learn, all else is held as --init has it"); p.add_argument("--movi", type=int, default=0, help="learn from this many MOVi clips in place of the streets, scored on 10 more"); p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--clips", nargs="+", help="learn only these, scored on them too"); p.add_argument("--learn", type=Path, help="a list of the streets to learn"); p.add_argument("--judge", type=Path, help="a list of the streets to score"); p.add_argument("--folder", type=Path, help="what the brain said of each clip"); p.add_argument("--save", action="store_true", help="only save what the brain says; a run beside this one learns from what is saved so far"); p.add_argument("--brain", type=Path, required=True); p.add_argument("--map", type=Path, help="grouping_loss.py's model.pt, Find as it is used now"); p.add_argument("--init", type=Path); p.add_argument("--flow", action="store_true", help="the object reader reads the flow map to every frame in place of the motion notes"); p.add_argument("--matched", action="store_true", help="the paths start from Pi4's matched points in place of the depth"); p.add_argument("--places", action="store_true", help="only the object reader and the position head learn, all else is held as --init has it"); p.add_argument("--movi", type=int, default=0, help="learn from this many MOVi clips in place of the streets, scored on 10 more"); p.add_argument("--out", type=Path, required=True)
     p.add_argument("--steps", type=int, default=2000); p.add_argument("--every", type=int, default=250); p.add_argument("--given", type=int, default=6); p.add_argument("--scored", type=int, nargs="+", default=[1, 4]); p.add_argument("--lr", type=float, default=3e-4); p.add_argument("--seed", type=int, default=0)
     args = p.parse_args()
     torch.manual_seed(args.seed); rng = np.random.default_rng(args.seed); args.out.mkdir(parents=True, exist_ok=True)
@@ -582,8 +582,6 @@ def main():
     for step in range(1, args.steps + 1):
         for _ in range(TOGETHER if args.places else 1):
             b = waiting.popleft().result(); waiting.append(read())
-            if args.covered:
-                b["formatted"] = covered(b["formatted"])
             terms = places_off(*model.placed(b)[:3], b) if args.places else losses(*model(b), b)
             assert terms.isfinite().all(), dict(zip(TERMS, terms.tolist()))
             (terms.sum() / (TOGETHER if args.places else 1)).backward(); said.append(terms.detach())
@@ -597,7 +595,8 @@ def main():
             print(f"step {step}, {len(saved)} streets, judged:", measured(average.module, folder, judged, args.out / f"judged_{step}.pt"), flush=True)
             if not args.clips:
                 print(f"step {step} learned:", measured(average.module, folder, shown, args.out / f"learned_{step}.pt"), flush=True)
-    print("drawn:", look(average.module, folder, judged, args.given, args.scored, args.out / "drawn.npz"), flush=True)
+    if not args.places:
+        print("drawn:", look(average.module, folder, judged, args.given, args.scored, args.out / "drawn.npz"), flush=True)
 
 
 if __name__ == "__main__":

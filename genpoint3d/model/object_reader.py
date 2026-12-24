@@ -19,7 +19,6 @@ LEAST = 50
 FIRST = 5
 FLOW = 3 * 6 * (PATCH // EVERY) ** 2
 REACH = 0.1
-COVERED = 0.5
 GENTLY = 0.1
 HINT_HIDDEN = 0.1
 
@@ -78,16 +77,6 @@ def started(f):
     middle = (f["seen_middle"] * pixels[..., None]).sum(1) / pixels.sum(1, keepdim=True)
     trust = torch.where(f["trust"].any(1, keepdim=True), f["trust"], pixels)
     return f | dict(seen=pixels > 0, path=calm(f["places"], trust, f["eyes"]), middle=middle, reach=(REACH * (middle[:, None] - f["eyes"]).norm(dim=-1).mean(1)).clamp_min(SMALLEST), place=(f["point"] - middle[f["whose"]]) / f["size"][f["whose"], None])
-
-
-# in learning, half of the objects are covered up in some of the frames they are seen in, never in all, and still have to say where they are
-def covered(f):
-    shown, device = f["pixels"] > 0, f["pixels"].device
-    drawn = torch.rand(shown.shape, device=device).masked_fill(~shown, 2)
-    left = 1 + (torch.rand(len(shown), device=device) * shown.sum(1)).long()
-    hidden = shown & (drawn.argsort(1).argsort(1) >= left[:, None]) & (torch.rand(len(shown), 1, device=device) < COVERED)
-    stays = ~hidden[f["whose"], f["frame"]]
-    return started(f | {k: f[k][stays] for k in ("cutouts", "whose", "note", "frame", "point", "view", "share")} | {k: f[k] * ~hidden for k in ("pixels", "trust")})
 
 
 # where Pi4's matches put the middle of each thing that could move, in every frame with enough of them, counted from where it is seen in the first of those
