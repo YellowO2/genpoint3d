@@ -179,19 +179,22 @@ def matched(brain, matches, name, given):
     return dict(zip(("matched", "matched_seen"), [one.half().cpu() for one in matches(b["start"], whole, b["picture"], range(given))]))
 
 
-# with a folder of flow maps, each patch's motion is its piece of the flow map to the next frame in place of Pi4's motion note
+# when the object reader reads flow, each patch's motion is its piece of the flow map to every frame, from Pi4's matches, in place of Pi4's motion note
 def said_of(folder, name, flow):
     said = put_on(torch.load(folder / f"{name}.pt"), "cuda")
     if flow:
-        moved = torch.from_numpy(np.load(flow / f"{name}.npy")).cuda().float() * torch.tensor(FLOW_SCALE, device="cuda")[:, None, None]
-        said["motion"] = F.unfold(moved, PATCH, stride=PATCH).mT
+        found = put_on(torch.load(folder / f"{name}.matches.pt"), "cuda")
+        height, width = found["matched_seen"].shape[2:]
+        row, column = torch.meshgrid(torch.arange(height, device="cuda") * EVERY, torch.arange(width, device="cuda") * EVERY, indexing="ij")
+        moved = torch.cat([(found["matched"].float() - torch.stack([column, row], -1)) * FLOW_SCALE[0], found["matched_seen"][..., None].float()], -1)
+        said["motion"] = F.unfold(moved.permute(0, 1, 4, 2, 3).flatten(1, 2), PATCH // EVERY, stride=PATCH // EVERY).mT
     return said
 
 
 # what the brain said, laid out as stickers, with the truth only to learn and to score; one scale for the whole clip comes from the truth, as in the test, on its depth and its camera alike
 @torch.no_grad()
-def prepared(folder, name, given, model, flow=None):
-    said = said_of(folder, name, flow)
+def prepared(folder, name, given, model):
+    said = said_of(folder, name, model.flow)
     b = (movi if name.startswith("f") else street)(name, moments(name, given))
     b["true_labels"], b["true_kinds"] = b["labels"], b["kinds"]
     b["true_cameras"] = b["world_to_camera"]
@@ -232,8 +235,8 @@ def kept_light(b):
 
 
 @torch.no_grad()
-def from_light(folder, name, model, flow=None):
-    b, said = put_on(torch.load(folder / f"{name}.light.pt"), "cuda"), said_of(folder, name, flow)
+def from_light(folder, name, model):
+    b, said = put_on(torch.load(folder / f"{name}.light.pt"), "cuda"), said_of(folder, name, model.flow)
     b |= {k: said[k] for k in ("notes", "motion", "first")}
     b["labels"], b["true_labels"], b["true_lens"] = b["labels"].long(), b["true_labels"].long(), [one.cuda() for one in b["true_lens"]]
     size = b["depth"].shape[1:]
@@ -251,9 +254,9 @@ def from_light(folder, name, model, flow=None):
 
 # all that the object reader and the position head need of a street, made once while the depth and the camera are held
 @torch.no_grad()
-def only_places(kept, folder, name, model, flow):
+def only_places(kept, folder, name, model):
     if not (kept / f"{name}.pt").exists():
-        b, making = from_light(folder, name, model, flow), kept / f"{name}.{threading.get_ident()}.making"
+        b, making = from_light(folder, name, model), kept / f"{name}.{threading.get_ident()}.making"
         torch.save({k: b[k].half().cpu() if k in ("notes", "motion") else b[k].cpu() for k in PLACED} | {"formatted": put_on(b["formatted"], "cpu")}, making); making.rename(kept / f"{name}.pt")
     b = put_on(torch.load(kept / f"{name}.pt"), "cuda")
     return b | {"formatted": put_on(b["formatted"], "cuda")}
@@ -469,11 +472,11 @@ def right(log_depth, b, poles):
 
 # how far off everything is, without drawing: metres for the moves and the centres (the middle one), percent for the depths
 @torch.no_grad()
-def measured(model, folder, names, flow=None):
+def measured(model, folder, names):
     model.eval()
     rows = []
     for name in names:
-        b = from_light(folder, name, model, flow)
+        b = from_light(folder, name, model)
         s, f, (stickers, moves, centre, depth, rays, poses, goes) = b["sheet"], b["formatted"], model(b)
         at, cameras, valid = torch.searchsorted(f["bodies"], b["bodies"]), b["world_to_camera"], b["depth"] > 0
         true = torch.where(valid, b["depth"], 1).log()
@@ -495,11 +498,11 @@ def measured(model, folder, names, flow=None):
 
 
 @torch.no_grad()
-def look(model, folder, names, given, frames, path, flow, true=False):
+def look(model, folder, names, given, frames, path, true=False):
     model.eval()
     rows, saved = {"stickers": [], "pixel by pixel": []}, {}
     for i, name in enumerate(names):
-        b = prepared(folder, name, given, model, flow)
+        b = prepared(folder, name, given, model)
         if true:
             b["world_to_camera"] = b["true_cameras"]
         s, (stickers, moves, centre, *_) = b["sheet"], model(b)
@@ -545,7 +548,7 @@ def save_all(brain, names, given, folder):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--clips", nargs="+", help="learn only these, scored on them too"); p.add_argument("--folder", type=Path, help="what the brain said of each clip"); p.add_argument("--save", action="store_true", help="only save what the brain says; a run beside this one learns from what is saved so far"); p.add_argument("--brain", type=Path, required=True); p.add_argument("--map", type=Path, help="grouping_loss.py's model.pt, Find as it is used now"); p.add_argument("--init", type=Path); p.add_argument("--flow", type=Path, help="grouping_loss.py's folder of flow maps, read by the object reader in place of the motion notes"); p.add_argument("--matched", action="store_true", help="the paths start from Pi4's matched points in place of the depth"); p.add_argument("--places", action="store_true", help="only the object reader and the position head learn, all else is held as --init has it"); p.add_argument("--movi", type=int, default=0, help="learn from this many MOVi clips in place of the streets, scored on 10 more"); p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--clips", nargs="+", help="learn only these, scored on them too"); p.add_argument("--learn", type=Path, help="a list of the streets to learn"); p.add_argument("--folder", type=Path, help="what the brain said of each clip"); p.add_argument("--save", action="store_true", help="only save what the brain says; a run beside this one learns from what is saved so far"); p.add_argument("--brain", type=Path, required=True); p.add_argument("--map", type=Path, help="grouping_loss.py's model.pt, Find as it is used now"); p.add_argument("--init", type=Path); p.add_argument("--flow", action="store_true", help="the object reader reads the flow map to every frame in place of the motion notes"); p.add_argument("--matched", action="store_true", help="the paths start from Pi4's matched points in place of the depth"); p.add_argument("--places", action="store_true", help="only the object reader and the position head learn, all else is held as --init has it"); p.add_argument("--movi", type=int, default=0, help="learn from this many MOVi clips in place of the streets, scored on 10 more"); p.add_argument("--out", type=Path, required=True)
     p.add_argument("--steps", type=int, default=2000); p.add_argument("--every", type=int, default=250); p.add_argument("--given", type=int, default=6); p.add_argument("--scored", type=int, nargs="+", default=[1, 4]); p.add_argument("--lr", type=float, default=3e-4); p.add_argument("--seed", type=int, default=0)
     args = p.parse_args()
     torch.manual_seed(args.seed); rng = np.random.default_rng(args.seed); args.out.mkdir(parents=True, exist_ok=True)
@@ -560,17 +563,19 @@ def main():
     if args.save:
         kept = torch.load(args.map, map_location="cpu"); brain.map.load_state_dict(kept["map"]); brain.picture.load_state_dict(kept["picture"])
         return save_all(brain.cuda(), [*judged, *rng.permutation(learned)], args.given, folder)
-    model = as_pi4(brain, bool(args.flow), args.matched)
+    model = as_pi4(brain, args.flow, args.matched)
     del brain
-    saved = lambda: [name for name in learned if (folder / f"{name}.light.pt").exists() and (not args.matched or (folder / f"{name}.matches.pt").exists()) and (not args.flow or (args.flow / f"{name}.npy").exists())]
+    if args.learn:
+        learned = args.learn.read_text().split()
+    saved = [name for name in learned if (folder / f"{name}.light.pt").exists() and (not (args.matched or args.flow) or (folder / f"{name}.matches.pt").exists())]
     if args.init:
         told = model.load_state_dict({k: v for k, v in torch.load(args.init, map_location="cuda").items() if k in model.state_dict()}, strict=False); print("new:", told.missing_keys, flush=True)
     optimiser, average = learner(model, args.lr, 0 if args.clips else 0.05), AveragedModel(model, multi_avg_fn=get_ema_multi_avg_fn(AVERAGED))
     warming = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda done: min(1, (done + 1) / WARMUP) * (1 if args.clips else 0.5 * (1 + np.cos(np.pi * done / args.steps))))
-    shown = saved()[:5]
+    shown = saved[:5]
     began, said, readers = time.time(), [], ThreadPoolExecutor(AHEAD)
     kept = args.out / "places"; kept.mkdir(exist_ok=True)
-    read = lambda: readers.submit(only_places, kept, folder, rng.choice(saved()), model, args.flow) if args.places else readers.submit(from_light, folder, rng.choice(saved()), model, args.flow)
+    read = lambda: readers.submit(only_places, kept, folder, rng.choice(saved), model) if args.places else readers.submit(from_light, folder, rng.choice(saved), model)
     waiting = deque(read() for _ in range(AHEAD))
     for step in range(1, args.steps + 1):
         for _ in range(TOGETHER if args.places else 1):
@@ -585,10 +590,10 @@ def main():
             print(f"step {step}: " + ", ".join(f"{n} {v:.4f}" for n, v in zip(PLACES if args.places else TERMS, torch.stack(said).mean(0).tolist())) + f" ({(time.time() - began) / step:.1f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True); said = []
         if step in EARLY or step % args.every == 0:
             torch.save(average.module.state_dict(), args.out / "model.pt")
-            print(f"step {step}, {len(saved())} streets, judged:", measured(average.module, folder, judged, args.flow), flush=True)
+            print(f"step {step}, {len(saved)} streets, judged:", measured(average.module, folder, judged), flush=True)
             if not args.clips:
-                print(f"step {step} learned:", measured(average.module, folder, shown, args.flow), flush=True)
-    print("drawn:", look(average.module, folder, judged, args.given, args.scored, args.out / "drawn.npz", args.flow), flush=True)
+                print(f"step {step} learned:", measured(average.module, folder, shown), flush=True)
+    print("drawn:", look(average.module, folder, judged, args.given, args.scored, args.out / "drawn.npz"), flush=True)
 
 
 if __name__ == "__main__":

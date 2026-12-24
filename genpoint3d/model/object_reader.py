@@ -5,7 +5,7 @@ import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
 from genpoint3d.model.kept_once import points_in_world
-from genpoint3d.model.matches import PATCH
+from genpoint3d.model.matches import EVERY, PATCH
 from genpoint3d.model.pi4_layers import BLOCKS, CAMERA
 
 SKY = 29
@@ -17,7 +17,7 @@ FARTHER, ASIDE, SPEED, SPEEDS_UP = 0.04, 0.01, 1.5, 0.2
 BIG = 200
 LEAST = 50
 FIRST = 5
-FLOW = 3 * PATCH ** 2
+FLOW = 3 * 6 * (PATCH // EVERY) ** 2
 REACH = 0.1
 GENTLY = 0.1
 HINT_HIDDEN = 0.1
@@ -207,7 +207,7 @@ def moves_said(centre, turn, first):
 class Objects(nn.Module):
     def __init__(self, flow=False, matched=False):
         super().__init__()
-        self.matched = matched
+        self.flow, self.matched = flow, matched
         self.depth, self.camera, self.reader, self.position, self.sticker = DepthMap(), Camera(), ObjectReader(flow), PositionHead(), StickerHead()
 
     def placed(self, b):
