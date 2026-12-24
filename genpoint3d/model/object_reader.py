@@ -134,17 +134,17 @@ def turned(six):
     return torch.stack([first, second, torch.linalg.cross(first, second)], -1)
 
 
-# box: Position head: from the whole object's note and each frame's note, its centre and turn in every frame, the hidden ones too; it starts from the middle of what is seen of it and goes straight on while hidden, or from standing still
+# box: Position head: from the whole object's note and each frame's note, its centre and turn in every frame, the hidden ones too; whether it moves at all is an answer of its own, from the whole object's note; what moves starts from the middle of what is seen of it and goes straight on while hidden, what does not starts from standing still
 class PositionHead(nn.Module):
     def __init__(self):
         super().__init__()
-        self.say = small_start(10)
+        self.say, self.moves = small_start(9), nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, WIDTH), nn.GELU(), nn.Linear(WIDTH, 1))
 
     def forward(self, whole, frames, f):
         said = self.say(torch.cat([whole[:, None].expand_as(frames), frames], -1))
-        follows = said[..., 9].mean(1).sigmoid()[:, None, None]
-        centre = f["middle"][:, None] + follows * (f["path"] - f["middle"][:, None]) + said[..., :3] * f["reach"][:, None, None]
-        return centre, turned(said[..., 3:9])
+        goes = self.moves(whole)[:, 0]
+        centre = f["middle"][:, None] + goes.detach().sigmoid()[:, None, None] * (f["path"] - f["middle"][:, None]) + said[..., :3] * f["reach"][:, None, None]
+        return centre, turned(said[..., 3:]), goes
 
 
 # box: Sticker head: from the whole object's note and each patch's note, how much nearer or farther each pixel of that patch of its surface is than the depth map says
@@ -196,7 +196,7 @@ class Objects(nn.Module):
     def forward(self, b):
         f, s = b["formatted"], b["sheet"]
         whole, frames, patches = self.reader(b["notes"], b["motion"], f)
-        centre, turn = self.position(whole, frames, f)
+        centre, turn, goes = self.position(whole, frames, f)
         moves = torch.eye(4, device=centre.device).repeat(len(b["kinds"]), len(b["notes"]), 1, 1).index_copy(0, f["bodies"], moves_said(centre, turn, f["seen"].int().argmax(1)))
         depth, rays = self.depth(b["notes"], b["rest"].shape[1:])
         depth = depth - b["shift"]
@@ -204,4 +204,4 @@ class Objects(nn.Module):
         poses = torch.cat([poses[:, :3, :3], poses[:, :3, 3:] * (-b["shift"]).exp()], 2)
         poses = torch.cat([poses, poses.new_tensor([[[0, 0, 0, 1.0]]]).expand(len(poses), -1, -1)], 1)
         start = torch.where(s["first"], depth[s["pixel"]], s["start"])
-        return start - self.sticker(whole, patches, f)[s["cutout"], s["inside"]] * s["first"], moves, centre, depth, rays, poses
+        return start - self.sticker(whole, patches, f)[s["cutout"], s["inside"]] * s["first"], moves, centre, depth, rays, poses, goes
