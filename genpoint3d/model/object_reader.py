@@ -13,7 +13,7 @@ WIDTH, HEADS, ROUNDS, WAVES = 256, 8, 4, 6
 AT_ONCE = 4096
 SMALLEST = 0.1
 NEARBY = 10
-DOUBT = 1
+FARTHER, ASIDE, SPEED, SPEEDS_UP = 0.04, 0.01, 1.5, 0.2
 BIG = 200
 LEAST = 50
 FIRST = 5
@@ -64,17 +64,21 @@ def formatted(b):
     middle = (seen_middle * pixels[..., None]).sum(1) / pixels.sum(1, keepdim=True)
     size = medians((world[t, row, column] - seen_middle[whose, frame][which]).norm(dim=1, keepdim=True), whose[which], count)[:, 0].clamp_min(SMALLEST)
     reach = (REACH * (middle[:, None] - eyes).norm(dim=-1).mean(1)).clamp_min(SMALLEST)
-    return dict(cutouts=cutouts, spots=spots, bodies=bodies, whose=whose, note=note, frame=frame, count=count, seen=pixels > 0, big=pixels.amax(1) >= BIG, path=straight_on(seen_middle, middle, pixels), middle=middle, size=size, reach=reach,
+    return dict(cutouts=cutouts, spots=spots, bodies=bodies, whose=whose, note=note, frame=frame, count=count, seen=pixels > 0, big=pixels.amax(1) >= BIG, path=calm(seen_middle, pixels, eyes), middle=middle, size=size, reach=reach,
                 place=(point - middle[whose]) / size[whose, None], view=F.normalize(point - eyes[frame], dim=1), share=many / PATCH ** 2)
 
 
-# where an object is not seen, it goes on from the nearest frame it is seen in, as fast as it went on average, slower when it was seen for a short while only
-def straight_on(seen_middle, middle, pixels):
-    moment = torch.arange(pixels.shape[1], device=pixels.device, dtype=torch.float32)
-    late = moment - (pixels * moment).sum(1, keepdim=True) / pixels.sum(1, keepdim=True)
-    speed = (pixels[..., None] * late[..., None] * (seen_middle - middle[:, None])).sum(1) / (pixels * (late.square() + DOUBT)).sum(1, keepdim=True)
-    nearest = ((moment[:, None] - moment).abs() + 1000 * (pixels == 0)[:, None]).argmin(2)
-    return seen_middle.gather(1, nearest[..., None].expand(-1, -1, 3)) + speed[:, None] * (moment - nearest)[..., None]
+# the calmest path through where an object is seen: how far away it is said to be is trusted less than where it is in the picture, a frame that shows little of it less, and it neither jumps nor races, so while hidden it goes on as it went
+def calm(seen_middle, pixels, eyes):
+    count, T = pixels.shape
+    ray = seen_middle - eyes
+    away = ray.norm(dim=-1).clamp_min(1)[..., None, None]
+    along, eye = (ray[..., None] @ ray[..., None, :]) / away ** 2, torch.eye(3, device=pixels.device)
+    trust = (along / FARTHER ** 2 + (eye - along) / ASIDE ** 2) / away ** 2 * (pixels / pixels.amax(1, keepdim=True))[..., None, None]
+    speed = torch.eye(T, device=pixels.device).diff(dim=0)
+    stiff = speed.T @ speed / SPEED ** 2 + speed.diff(dim=0).T @ speed.diff(dim=0) / SPEEDS_UP ** 2
+    system = torch.einsum("st,ij->sitj", stiff, eye) + torch.einsum("nsij,st->nsitj", trust, torch.eye(T, device=pixels.device))
+    return torch.linalg.solve(system.reshape(count, 3 * T, 3 * T).double(), (trust @ seen_middle[..., None]).reshape(count, 3 * T).double()).float().reshape(count, T, 3)
 
 
 # box: Look and Think: every note of an object looks at every other note of it, then updates itself
@@ -134,7 +138,7 @@ def turned(six):
     return torch.stack([first, second, torch.linalg.cross(first, second)], -1)
 
 
-# box: Position head: from the whole object's note and each frame's note, its centre and turn in every frame, the hidden ones too; whether it moves at all is an answer of its own, from the whole object's note; what moves starts from the middle of what is seen of it and goes straight on while hidden, what does not starts from standing still
+# box: Position head: from the whole object's note and each frame's note, its centre and turn in every frame, the hidden ones too; whether it moves at all is an answer of its own, from the whole object's note; what moves starts from the calmest path through where it is seen, what does not starts from standing still
 class PositionHead(nn.Module):
     def __init__(self):
         super().__init__()
