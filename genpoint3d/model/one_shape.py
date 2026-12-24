@@ -12,7 +12,7 @@ import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
 from genpoint3d.model.data import MOVI, STREET, STREET_MANY, STREET_SMALL, STREET_TRUTH
-from genpoint3d.model.kept_once import CRUMB, NEAR, biggest, drawn, lens, pieces, points_in_world, sheets, thickness, unmissed
+from genpoint3d.model.kept_once import NEAR, biggest, drawn, lens, pieces, points_in_world, sheets, thickness, unmissed
 from genpoint3d.model.matches import EVERY, Matches, fitted_moves
 from genpoint3d.model.one_brain import BLOCKS, MOVI_FRAMES, PATCH, MANY_FRAMES, STREETS_UNSEEN, VAL, OneBrain, borders, centred, gathered, gathered_notes, many_clip, movi_clip, on_gpu, true_rays, unpainted
 
@@ -162,7 +162,7 @@ def laid_out(b):
 
 # where each thing has gone since the first frame it is seen, from its true box; still things have not moved; where a thing that could move and has no box went is not known
 def moves(b):
-    T, inverse = len(b["true_cameras"]), torch.linalg.inv
+    inverse = torch.linalg.inv
     placed = inverse(b["true_cameras"])[None] @ b["boxes"]
     seen = torch.stack([torch.bincount(one[z > 0], minlength=len(placed)) for one, z in zip(b["sharp_labels"], b["sharp_depth"])])
     first = placed[torch.arange(len(placed), device=placed.device), ((seen.T > 0) & placed.isfinite().flatten(2).all(-1)).int().argmax(1)]

@@ -61,7 +61,6 @@ def robust(a, b, good, away):
 # the move is moved on until the thing lands on its matches in the picture, which are surer than its depth, while keeping to its depth
 def landed(moves, a, spot, seen_far, good, cameras, focal, middle):
     pose, many = cameras @ moves, good.sum(-1, keepdim=True).clamp_min(1)
-    start = pose
     for _ in range(ROUNDS):
         there = torch.einsum("...ij,...nj->...ni", pose[..., :3, :3], a) + pose[..., None, :3, 3]
         x, y, z = there[..., 0], there[..., 1], there[..., 2].clamp_min(0.1)
@@ -108,7 +107,7 @@ def fitted_moves(b, depth, names, bodies, asked, xy, seen):
     T, height, width = depth.shape
     world, (focal, middle), device = points_in_world(depth, b["rays"], b["world_to_camera"]), lens(b["rays"]), depth.device
     small = names[:, ::EVERY, ::EVERY]
-    moves, known, stays = torch.eye(4, device=device).repeat(len(bodies), T, 1, 1), torch.zeros(len(bodies), T, dtype=torch.bool, device=device), torch.zeros(len(bodies), T, device=device)
+    moves, known = torch.eye(4, device=device).repeat(len(bodies), T, 1, 1), torch.zeros(len(bodies), T, dtype=torch.bool, device=device)
     picked = torch.zeros(len(bodies), MATCHES, 3, dtype=torch.long, device=device)
     for i, body in enumerate(bodies.tolist()):
         mine = small[asked] == body
