@@ -40,12 +40,15 @@ class Round(nn.Module):
         self.think = nn.Sequential(nn.Linear(WIDTH, 4 * WIDTH), nn.GELU(), nn.Linear(4 * WIDTH, WIDTH))
         self.norms = nn.ModuleList(nn.LayerNorm(WIDTH) for _ in range(3))
         self.claim = nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, WIDTH), nn.GELU(), nn.Linear(WIDTH, WHICH + 2))
-        nn.init.zeros_(self.claim[-1].weight); nn.init.zeros_(self.claim[-1].bias)
+        for last in (self.look.out_proj, self.talk.out_proj, self.think[-1], self.claim[-1]):
+            nn.init.zeros_(last.weight); nn.init.zeros_(last.bias)
 
     def forward(self, notes, spots, patches, elsewhere):
-        notes = self.norms[0](notes + self.look(notes + spots, patches, patches, attn_mask=elsewhere, need_weights=False)[0])
-        notes = self.norms[1](notes + self.talk(notes + spots, notes + spots, notes, need_weights=False)[0])
-        notes = self.norms[2](notes + self.think(notes))
+        mine = self.norms[0](notes)
+        notes = notes + self.look(mine + spots, patches, patches, attn_mask=elsewhere, need_weights=False)[0]
+        mine = self.norms[1](notes)
+        notes = notes + self.talk(mine + spots, mine + spots, mine, need_weights=False)[0]
+        notes = notes + self.think(self.norms[2](notes))
         return notes, self.claim(notes[0])
 
 
