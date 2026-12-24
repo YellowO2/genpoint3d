@@ -154,15 +154,16 @@ class StickerHead(nn.Module):
         return GENTLY * self.say(torch.cat([whole[f["whose"]], patches], -1))
 
 
-# box: Depth map: Pi4's own depth head, which goes on learning; it reads the frozen brain's geometry notes, one frame at a time
+# box: Depth map: Pi4's own depth head, which goes on learning; it reads the frozen brain's geometry notes, one frame at a time, and says every pixel's direction and depth
 class DepthMap(nn.Module):
     def __init__(self):
         super().__init__()
         self.head = BLOCKS.ConvPyramid((512, 256, 128, 64, 32), 3)
 
     def forward(self, geometry, size):
-        read = lambda one: self.head(BLOCKS.feature_pyramid(one[None].float(), *size, 5))[0][0, 2]
-        return torch.stack([checkpoint(read, one, use_reentrant=False) for one in geometry])
+        read = lambda one: self.head(BLOCKS.feature_pyramid(one[None].float(), *size, 5))[0][0]
+        made = torch.stack([checkpoint(read, one, use_reentrant=False) for one in geometry])
+        return made[:, 2], made[:, :2]
 
 
 # box: Camera: Pi4's own camera head, which goes on learning; it reads all the notes of the frozen brain and says where the camera stood in every frame
@@ -193,9 +194,10 @@ class Objects(nn.Module):
         whole, frames, patches = self.reader(b["notes"], b["motion"], f)
         centre, turn = self.position(whole, frames, f)
         moves = torch.eye(4, device=centre.device).repeat(len(b["kinds"]), len(b["notes"]), 1, 1).index_copy(0, f["bodies"], moves_said(centre, turn, f["seen"].int().argmax(1)))
-        depth = self.depth(b["notes"], b["rest"].shape[1:]) - b["shift"]
+        depth, rays = self.depth(b["notes"], b["rest"].shape[1:])
+        depth = depth - b["shift"]
         poses = self.camera(b["first"], b["notes"], b["rest"].shape[1:])
         poses = torch.cat([poses[:, :3, :3], poses[:, :3, 3:] * (-b["shift"]).exp()], 2)
         poses = torch.cat([poses, poses.new_tensor([[[0, 0, 0, 1.0]]]).expand(len(poses), -1, -1)], 1)
         start = torch.where(s["first"], depth[s["pixel"]], s["start"])
-        return start - self.sticker(whole, patches, f)[s["cutout"], s["inside"]] * s["first"], moves, centre, depth, poses
+        return start - self.sticker(whole, patches, f)[s["cutout"], s["inside"]] * s["first"], moves, centre, depth, rays, poses

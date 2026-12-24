@@ -10,7 +10,7 @@ import torch
 from save import FARTHEST, save_depth
 
 HOME = Path.home()
-SMALL, TRUTH, OURS, DA3 = HOME / "data/realdrivesim/small", HOME / "data/realdrivesim/truth", HOME / "outputs/one_brain/own_camera/clips", HOME / "kept"
+SMALL, TRUTH, OURS, DA3 = HOME / "data/realdrivesim/small", HOME / "data/realdrivesim/truth", HOME / "outputs/one_brain/two_streets", HOME / "kept"
 SIZE = 256, 512
 SEEN = 252, 504
 MEAN, DEVIATION = np.float32([0.485, 0.456, 0.406]), np.float32([0.229, 0.224, 0.225])
