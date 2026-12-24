@@ -33,6 +33,7 @@ FARTHEST_OFF, PIXEL_COUNTS, NEAREST = 10, 0.05, 5
 AHEAD = 3
 JUDGED = 10
 DEPTH_LR = 0.3
+EARLY = 200, 500
 TERMS = ("depth", "stickers", "centre", "turn", "in every frame")
 
 
@@ -454,12 +455,13 @@ def main():
         terms = losses(*model(b), b)
         assert terms.isfinite().all(), dict(zip(TERMS, terms.tolist()))
         terms.sum().backward(); said.append(terms.detach())
-        nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        for part in (model.depth, model.reader, model.position, model.sticker):
+            nn.utils.clip_grad_norm_(part.parameters(), 1.0)
         optimiser.step(); warming.step(); optimiser.zero_grad()
         if step % 50 == 0:
             print(f"step {step}: " + ", ".join(f"{n} {v:.4f}" for n, v in zip(TERMS, torch.stack(said).mean(0).tolist())) + f" ({(time.time() - began) / step:.1f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True); said = []
-        if step % args.every == 0:
-            print(f"step {step} judged:", measured(model, folder, judged, args.given), flush=True)
+        if step in EARLY or step % args.every == 0:
+            print(f"step {step}, {len(saved())} streets, judged:", measured(model, folder, judged, args.given), flush=True)
             if not args.clips:
                 print(f"step {step} learned:", measured(model, folder, saved()[:5], args.given), flush=True)
             torch.save(model.state_dict(), args.out / "model.pt")
