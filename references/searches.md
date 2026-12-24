@@ -1283,3 +1283,11 @@ How: references/ first (Mask2Former, EoMT, VidEoMT, DVIS-DAQ, IGGT4D, Entity3R, 
 Found: with queries, the same loss, averaged per mask. With tags, either stuff is left out and named by a kind per pixel, or pixels are drawn by one over their mask's area. Table in kmax/summary.md.
 Not found: the area sampling tested on and off; stuff in against out of a tag loss in a 2025 or 2026 video paper.
 Not checked: CIAE 2009.13342 beyond search results; nothing was run.
+
+## 24 Dec 2026: how others stop a third group at an edge, and one object torn inside
+
+Question: what in the loss, upsampling or grouping stops in-between tags from forming their own group; what do the leaders share that keeps one object whole; which of it works with a frozen brain?
+How: references/ first (Entity3R, SegVGGT, PanSt3R, FAST3DIS, IGGT4D, UNITE, MDA), 4 web searches, TeX of UniC-Lift, GARField, Recurrent Pixel Embedding by search; our own rows in results.tsv. Cut short when asked to hand back.
+Found: queries with one-to-one matching, in every 2026 leader read that dropped grouping. Tags against queries is measured once (Entity3R). Edges in tag models: outline triplets (UniC-Lift), leftovers to the nearest group (GARField). Numbers in uniclift/summary.md.
+Not found: a paper that measures in-between tags forming their own group; a score for one object torn inside.
+Not checked: SAPA 2209.12866, object-aware embedding 2004.09821, InstaScene 2507.08416, OpenSplat3D 2506.07697, Vision Banana 2604.20329 (downloaded, not read); the seed maps of SpatialEmbeddings and EmbedSeg for this question; learned merging of pieces; the upsamplers; nothing was run.

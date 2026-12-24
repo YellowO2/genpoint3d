@@ -880,6 +880,9 @@ All of them side by side in mindi/summary.md. None scores thin things.
 | Panoptic-DeepLab | 2019-11 | middle heatmap plus offsets | code read | small objects weighted in the class loss only | github bowenc0221/panoptic-deeplab, spatial_emb/ |
 | WildDet3D | 2026-04 | prompt to a 3D box, log depth and log size | TeX read; training code out | per box, not voting | 2604.08626, spatial_emb/ |
 | Boxer | 2026-04 | 2D box to a 3D box | TeX and code read; inference only | per box, not voting | 2604.05212, spatial_emb/ |
+| UniC-Lift | 2025-12 | tags on Gaussians, triplets drawn at outlines: PQ 83.7 to 89.0 | TeX read by search; fitted per scene | how others treat unsure tags at edges | 2512.24763, uniclift/ |
+| GARField | 2024-01 | groups by HDBSCAN, edge leftovers go to the nearest group in space | one section read | no number for it | 2401.09419, uniclift/ |
+| Recurrent Pixel Embedding | 2017-12 | mean-shift grouping inside training | one section read | the grouping loss idea, older | 1712.08273, uniclift/ |
 
 ### Depth through a plane or an object, losses for local shape (23 Dec 2026)
 
