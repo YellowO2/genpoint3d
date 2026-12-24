@@ -35,7 +35,7 @@ FARTHEST_OFF, PIXEL_COUNTS, NEAREST = 10, 0.05, 5
 AHEAD = 3
 JUDGED = 10
 TRAINED_LR = 0.1
-LIGHT = "kinds", "bodies", "on_mover", "ruled", "whose", "owner", "moves", "moves_known", "moving", "centres", "true_cameras", "depth", "before", "shift"
+LIGHT = "boxed", "kinds", "bodies", "on_mover", "ruled", "whose", "owner", "moves", "moves_known", "moving", "centres", "true_cameras", "depth", "before", "shift"
 EARLY = 50, 200, 500
 TERMS = ("depth", "lens", "camera", "stickers", "centre", "turn", "in every frame")
 
@@ -284,7 +284,7 @@ def grouped(b, names, kinds):
     whose = torch.bincount((names * count + b["true_labels"]).flatten(), minlength=(int(names.max()) + 1) * count).reshape(-1, count).argmax(1)
     b["labels"], b["sharp_labels"] = names, names.repeat_interleave(SHARPER, 1).repeat_interleave(SHARPER, 2)
     b["boxes"], b["centres"], b["true_kinds_of_map"], b["kinds"] = b["boxes"][whose], b["centres"][whose], b["true_kinds"], b["true_kinds"][whose] if kinds is None else kinds
-    b["true_kinds"] = b["true_kinds"][whose]
+    b["true_kinds"], b["boxed"] = b["true_kinds"][whose], b["boxes"].isfinite().flatten(2).all(2).any(1)
 
 
 def shift_to_metres(rest, b):
@@ -333,7 +333,7 @@ def off_in_every_frame(far, moves, b):
     return (spot(said, focal, middle) - truly).norm(dim=-1).clamp_max(FARTHEST_OFF)[seen].mean()
 
 
-# box: the losses: the depth and the direction of every pixel; how the camera turned and moved between every two frames; every reasonably big object the same, what moves and what stands still half each: each sticker's distance, the centre and the turn in every frame, hidden ones too, and where all of it lands in the picture
+# box: the losses: the depth and the direction of every pixel; how the camera turned and moved between every two frames; every reasonably big object the same, what moves and what stands still half each: each sticker's distance, the centre and the turn in every frame, hidden ones too (of a thing without a true box nobody knows the whole, so it is only asked to stand still), and where all of it lands in the picture
 def losses(stickers, moves, centre, depth, rays, poses, b):
     s, f = b["sheet"], b["formatted"]
     first, of = s["sure"], b["whose"][s["piece"]]
@@ -351,7 +351,9 @@ def losses(stickers, moves, centre, depth, rays, poses, b):
     wrong = depth - torch.where(valid, b["depth"], 1).log()
     gone, truly_gone = every_move(poses)[:, :3, 3], every_move(torch.linalg.inv(b["true_cameras"]))[:, :3, 3]
     camera = turn_error(poses, b["true_cameras"]) + (gone - truly_gone).norm(dim=-1).mean() / b["depth"][valid].median()
-    return torch.stack([wrong[valid].abs().mean() + each_object(wrong, b["true_labels"], valid), (rays - b["true_rays"]).abs().mean(), camera, apart[first].mean() + each_piece(apart[first], of[first], COUNTS), each(((before - truly).norm(dim=-1) / truly.norm(dim=-1).clamp_min(NEAREST)).log1p()),
+    stood = (centre - centre[here, start][:, None]).norm(dim=-1)
+    off = torch.where(b["boxed"][f["bodies"]][:, None], (before - truly).norm(dim=-1), stood) / truly.norm(dim=-1).clamp_min(NEAREST)
+    return torch.stack([wrong[valid].abs().mean() + each_object(wrong, b["true_labels"], valid), (rays - b["true_rays"]).abs().mean(), camera, apart[first].mean() + each_piece(apart[first], of[first], COUNTS), each(off.log1p()),
                         0.3 * each((turn - true_turn).flatten(2).norm(dim=-1)), PIXEL_COUNTS * off_in_every_frame(stickers, moves, b)])
 
 
@@ -426,8 +428,9 @@ def measured(model, folder, names, flow=None):
         ours, rule = moves_off(settled(moves, centre, f["bodies"]), cameras, b), b["ruled"]
         centres_off = (torch.einsum("tij,ntj->nti", cameras[:, :3, :3], centre) + cameras[:, :3, 3] - b["centres"][f["bodies"]]).norm(dim=-1)
         movers = (b["moving"][f["bodies"]] & f["big"])[:, None]
+        strays = (centre - centre[:, :1]).norm(dim=-1).amax(1)[f["big"] & ~b["boxed"][f["bodies"]]]
         close = lambda off, where: 100 * (off[where].abs() < 0.05).float().mean().item()
-        rows.append({"movers seen": ours[moving & big & seen], "by the old rule": rule[moving & big & seen], "movers hidden": ours[moving & big & ~seen], "hidden by the old rule": rule[moving & big & ~seen], "still": ours[~moving & big & seen], "still by the old rule": rule[~moving & big & seen], "centres seen": centres_off[movers & f["seen"]], "centres hidden": centres_off[movers & ~f["seen"]],
+        rows.append({"movers seen": ours[moving & big & seen], "by the old rule": rule[moving & big & seen], "movers hidden": ours[moving & big & ~seen], "hidden by the old rule": rule[moving & big & ~seen], "still": ours[~moving & big & seen], "still by the old rule": rule[~moving & big & seen], "centres seen": centres_off[movers & f["seen"]], "centres hidden": centres_off[movers & ~f["seen"]], "no box, strays": strays,
                      "depth %": close(depth - true, valid), "before %": close(b["before"] - true, valid), "on movers %": close(depth - true, b["on_mover"]), "lens %": 100 * abs((lens(b["rays"])[0] / b["true_lens"][0]).mean().item() - 1), "camera off m": moves_off(b["moves"], cameras, b)[~moving & big & seen], "before on movers %": close(b["before"] - true, b["on_mover"]), "stickers %": close(stickers - s["true"], s["sure"])} | {f"loss {n}": v for n, v in zip(TERMS, losses(stickers, moves, centre, depth, rays, poses, b).tolist())})
     model.train()
     middle = lambda k: torch.cat([row[k].flatten() for row in rows]).nanmedian().item() if torch.is_tensor(rows[0][k]) else np.nanmean([row[k] for row in rows])

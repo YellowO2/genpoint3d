@@ -12,6 +12,8 @@ SKY = 29
 WIDTH, HEADS, ROUNDS, WAVES = 256, 8, 4, 6
 AT_ONCE = 4096
 SMALLEST = 0.1
+NEARBY = 10
+DOUBT = 1
 BIG = 200
 LEAST = 50
 FIRST = 5
@@ -66,11 +68,11 @@ def formatted(b):
                 place=(point - middle[whose]) / size[whose, None], view=F.normalize(point - eyes[frame], dim=1), share=many / PATCH ** 2)
 
 
-# where an object is not seen, it goes on from the nearest frame it is seen in, as fast as it went on average
+# where an object is not seen, it goes on from the nearest frame it is seen in, as fast as it went on average, slower when it was seen for a short while only
 def straight_on(seen_middle, middle, pixels):
     moment = torch.arange(pixels.shape[1], device=pixels.device, dtype=torch.float32)
     late = moment - (pixels * moment).sum(1, keepdim=True) / pixels.sum(1, keepdim=True)
-    speed = (pixels[..., None] * late[..., None] * (seen_middle - middle[:, None])).sum(1) / (pixels * late.square()).sum(1, keepdim=True).clamp_min(1)
+    speed = (pixels[..., None] * late[..., None] * (seen_middle - middle[:, None])).sum(1) / (pixels * (late.square() + DOUBT)).sum(1, keepdim=True)
     nearest = ((moment[:, None] - moment).abs() + 1000 * (pixels == 0)[:, None]).argmin(2)
     return seen_middle.gather(1, nearest[..., None].expand(-1, -1, 3)) + speed[:, None] * (moment - nearest)[..., None]
 
@@ -92,7 +94,7 @@ class ObjectReader(nn.Module):
         super().__init__()
         self.geometry, self.motion = nn.Sequential(nn.LayerNorm(1024), nn.Linear(1024, WIDTH)), nn.Linear(FLOW, WIDTH) if flow else nn.Sequential(nn.LayerNorm(1024), nn.Linear(1024, WIDTH))
         self.place, self.view, self.moment = nn.Linear(3 * 2 * WAVES, WIDTH), nn.Linear(4 * 2 * WAVES, WIDTH), nn.Linear(2 * WAVES, WIDTH)
-        self.whole, self.frame, self.unseen, self.size = nn.Parameter(torch.randn(WIDTH) * 0.02), nn.Parameter(torch.randn(WIDTH) * 0.02), nn.Parameter(torch.randn(WIDTH) * 0.02), nn.Linear(2 * 2 * WAVES, WIDTH)
+        self.whole, self.frame, self.unseen, self.size = nn.Parameter(torch.randn(WIDTH) * 0.02), nn.Parameter(torch.randn(WIDTH) * 0.02), nn.Parameter(torch.randn(WIDTH) * 0.02), nn.Linear(5 * 2 * WAVES, WIDTH)
         self.rounds = nn.ModuleList(Round() for _ in range(ROUNDS))
 
     def forward(self, geometry, motion, f):
@@ -103,7 +105,7 @@ class ObjectReader(nn.Module):
         patches = patches + self.place(waves(f["place"].asinh())) * hint[f["whose"], None]
         gone = ((f["path"] - f["middle"][:, None]) / f["reach"][:, None, None]).asinh()
         frames = self.frame + moments + self.place(waves(gone)) * hint[:, None, None] + self.unseen * ~f["seen"][..., None]
-        whole = self.whole + self.size(waves(torch.stack([f["size"], f["reach"]], 1).log()))
+        whole = self.whole + self.size(waves(torch.cat([torch.stack([f["size"], f["reach"]], 1).log(), (f["middle"] / NEARBY).asinh()], 1)))
         objects = torch.arange(count, device=geometry.device)
         owner, order = torch.cat([objects, objects.repeat_interleave(T), f["whose"]]).sort(stable=True)
         notes = torch.cat([whole, frames.flatten(0, 1), patches])[order]
