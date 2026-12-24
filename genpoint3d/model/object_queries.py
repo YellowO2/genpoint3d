@@ -163,7 +163,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--map", type=Path, required=True, help="one_brain.py's weights"); p.add_argument("--reader", type=Path, required=True, help="grouping_loss.py's map reader to start from"); p.add_argument("--coco", type=Path, required=True, help="Mask2Former's COCO weights, as its video recipe starts from")
     p.add_argument("--clips", nargs="+", help="learn these by heart"); p.add_argument("--streets", type=int, default=1200); p.add_argument("--steps", type=int, required=True); p.add_argument("--batch", type=int, default=4); p.add_argument("--every", type=int, default=200); p.add_argument("--lr", type=float, default=1e-4)
-    p.add_argument("--folder", type=Path, default=Path.home() / "outputs/one_brain/brain_notes"); p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--folder", type=Path, default=Path.home() / "outputs/one_brain/brain_notes"); p.add_argument("--resume", type=Path, help="continue this run from its resume.pt"); p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     torch.manual_seed(0); rng = np.random.default_rng(0)
     brain = OneBrain().cuda(); brain.load_state_dict(torch.load(args.map, map_location="cuda"))
@@ -179,8 +179,11 @@ def main():
     schedule = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda s: min(1, (s + 1) / 10) * (1 if args.clips else (1 - s / args.steps) ** 0.9))
     args.out.mkdir(parents=True, exist_ok=True)
     order = [n for _ in range(args.steps * args.batch // len(names) + 1) for n in rng.permutation(names)][:args.steps * args.batch]
-    if not args.clips:
-        print("step 0 val:\n" + measured(model, STREET_VAL, args.folder), flush=True)
+    done = 0
+    if args.resume:
+        saved = torch.load(args.resume, map_location="cpu"); done = saved["step"]
+        model.load_state_dict(saved["model"]); optimiser.load_state_dict(saved["optimiser"]); schedule.load_state_dict(saved["schedule"])
+    order = order[done * args.batch:]
     recent, began = [], time.time()
     with ThreadPoolExecutor(4) as pool:
         coming = [pool.submit(loaded, n, args.folder) for n in order[:6]]
@@ -194,16 +197,17 @@ def main():
             assert recent[-1].isfinite().all(), name
             if (i + 1) % args.batch:
                 continue
-            step = (i + 1) // args.batch
+            step = done + (i + 1) // args.batch
             nn.utils.clip_grad_norm_(learning, 0.01)
             optimiser.step(); schedule.step(); optimiser.zero_grad()
             if step % 25 == 0:
-                print(f"step {step}: object or not, pixels, dice of the last layer", *[f"{v:.4f}" for v in torch.stack(recent).mean(0).tolist()], f"({(time.time() - began) / step:.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True); recent = []
+                print(f"step {step}: object or not, pixels, dice of the last layer", *[f"{v:.4f}" for v in torch.stack(recent).mean(0).tolist()], f"({(time.time() - began) / (step - done):.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True); recent = []
             if step % args.every == 0:
                 if not args.clips:
                     print(f"step {step} val:\n" + measured(model, STREET_VAL, args.folder), flush=True)
                 print(f"step {step} learned:\n" + measured(model, names[:15], args.folder), flush=True)
                 torch.save(model.state_dict(), args.out / f"step{step}.pt")
+                torch.save({"model": model.state_dict(), "optimiser": optimiser.state_dict(), "schedule": schedule.state_dict(), "step": step}, args.out / "resume.pt")
 
 
 if __name__ == "__main__":
