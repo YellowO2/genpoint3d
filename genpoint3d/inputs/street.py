@@ -103,28 +103,29 @@ def small_clip(pi4, dino, path):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--small", action="store_true", help="prepare every clip street_fetch has brought so far")
+    p.add_argument("--small", action="store_true", help="prepare the clips street_fetch has brought so far, or those of --clips")
     p.add_argument("--most", type=int, help="of those, only this many")
     p.add_argument("--boxes", action="store_true", help="save the true boxes of the clips that have them")
-    p.add_argument("--clips", nargs="+", default=sorted(f.name for f in (RAW / "rgb").iterdir()))
+    p.add_argument("--clips", nargs="+")
     args = p.parse_args()
     STREET.mkdir(parents=True, exist_ok=True)
+    raw = args.clips or sorted(f.name for f in (RAW / "rgb").iterdir())
     if args.boxes:
-        for name in args.clips:
+        for name in raw:
             saved_boxes(name)
         return
     pi4 = Pi4.from_pretrained("yyfz233/Pi4").cuda()
     dino = AutoModel.from_pretrained("facebook/dinov3-vitl16-pretrain-lvd1689m").cuda().eval()
     if args.small:
         STREET_MANY.mkdir(parents=True, exist_ok=True)
-        waiting = [f for f in sorted(STREET_SMALL.glob("*.npz")) if not f.name.endswith(".making.npz") and not (STREET_MANY / f.name).exists()]
+        waiting = [f for f in sorted(STREET_SMALL.glob("*.npz")) if not f.name.endswith(".making.npz") and (not args.clips or f.stem in args.clips) and not (STREET_MANY / f.name).exists()]
         waiting = waiting[::max(1, len(waiting) // args.most)][:args.most] if args.most else waiting
         began = time.time()
         for f in waiting:
             small_clip(pi4, dino, f)
         print(len(waiting), "clips prepared in", round(time.time() - began), "s", flush=True)
         return
-    for name in args.clips:
+    for name in raw:
         if not (STREET / f"{name}.clip.npz").exists():
             saved_clip(pi4, dino, name)
     if (STREET / "middle.npz").exists():
