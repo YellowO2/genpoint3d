@@ -1,4 +1,4 @@
-# box: our scene in the physics engine: the ground, the still things near it, and one free body for each thing that could move
+# box: our scene in the physics engine: the ground, and one free body for each thing that could move
 import mujoco
 import numpy as np
 import open3d as o3d
