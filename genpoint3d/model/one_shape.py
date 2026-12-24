@@ -343,7 +343,8 @@ def losses(stickers, moves, centre, depth, rays, poses, b):
     here = torch.arange(len(start), device=start.device)
     known = known & known[here, start][:, None]
     before = torch.einsum("tij,ntj->nti", cameras[:, :3, :3], centre) + cameras[:, :3, 3]
-    truly, moving = b["centres"][f["bodies"]], b["moving"][f["bodies"]][:, None]
+    boxed, moving = [b[k][f["bodies"]][:, None] for k in ("boxed", "moving")]
+    truly = torch.where(boxed[..., None], b["centres"][f["bodies"]], before.detach())
     each = lambda off: sum(off[known & some].sum() / (known & some).sum().clamp_min(1) for some in (moving, ~moving)) / 2
     turn = cameras[:, :3, :3] @ moves[f["bodies"]][..., :3, :3] @ cameras[start, :3, :3].mT[:, None]
     true_turn = true_cameras[:, :3, :3] @ (true_moves @ torch.linalg.inv(true_moves[here, start])[:, None])[..., :3, :3] @ true_cameras[start, :3, :3].mT[:, None]
@@ -352,7 +353,7 @@ def losses(stickers, moves, centre, depth, rays, poses, b):
     gone, truly_gone = every_move(poses)[:, :3, 3], every_move(torch.linalg.inv(b["true_cameras"]))[:, :3, 3]
     camera = turn_error(poses, b["true_cameras"]) + (gone - truly_gone).norm(dim=-1).mean() / b["depth"][valid].median()
     stood = (centre - centre[here, start][:, None]).norm(dim=-1)
-    off = torch.where(b["boxed"][f["bodies"]][:, None], (before - truly).norm(dim=-1), stood) / truly.norm(dim=-1).clamp_min(NEAREST)
+    off = torch.where(boxed, (before - truly).norm(dim=-1), stood) / truly.norm(dim=-1).clamp_min(NEAREST)
     return torch.stack([wrong[valid].abs().mean() + each_object(wrong, b["true_labels"], valid), (rays - b["true_rays"]).abs().mean(), camera, apart[first].mean() + each_piece(apart[first], of[first], COUNTS), each(off.log1p()),
                         0.3 * each((turn - true_turn).flatten(2).norm(dim=-1)), PIXEL_COUNTS * off_in_every_frame(stickers, moves, b)])
 
