@@ -250,7 +250,9 @@ def gathered(tags):
             if mine.sum() < SPECK:
                 break
             found.append(middle); left = left[~mine]
-    return (each @ torch.stack(found).T).argmax(1).reshape(len(tags), *tags.shape[2:]) if found else torch.zeros(len(tags), *tags.shape[2:], dtype=torch.long, device=tags.device)
+    if not found:
+        return torch.zeros(len(tags), *tags.shape[2:], dtype=torch.long, device=tags.device)
+    return torch.cat([(some @ torch.stack(found).T).argmax(1) for some in each.chunk(len(tags))]).reshape(len(tags), *tags.shape[2:])
 
 
 def overlap(names, labels):
