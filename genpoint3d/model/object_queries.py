@@ -1,4 +1,4 @@
-# box: a test of the map: the slots group the tags in place of the grouping rule; Mask2Former's own video decoder, matcher and loss, each slot looks at the tags and answers with one tag or says it is nothing, and every pixel goes to the slot most like its own tag; the brain and the tags are frozen
+# box: a test of the map: the slots group the tags in place of the grouping rule; Mask2Former's own video decoder, matcher and loss, each slot looks at the tags and answers with one tag or says it is nothing, and every pixel goes to the slot most like its own tag; the brain is frozen, the tags too unless --tags-learn
 import argparse
 import importlib
 import pickle
@@ -43,7 +43,7 @@ class OnlyArrays(pickle.Unpickler):
 class ObjectQueries(nn.Module):
     def __init__(self, brain):
         super().__init__()
-        self.reader = [brain]
+        self.reader, self.map, self.picture = [brain], brain.map, brain.picture
         self.scales = nn.ModuleList(nn.Sequential(nn.Conv2d(WHICH, WIDTH, 1), nn.GroupNorm(32, WIDTH)) for _ in COARSER)
         decoder = official("mask2former_video.modeling.transformer_decoder.video_mask2former_transformer_decoder").VideoMultiScaleMaskedTransformerDecoder
         self.decoder = decoder(WIDTH, True, num_classes=1, hidden_dim=WIDTH, num_queries=QUERIES, nheads=8, dim_feedforward=2048, dec_layers=LAYERS, pre_norm=False, mask_dim=WHICH + 1, enforce_input_project=False, num_frames=MANY_FRAMES)
@@ -59,7 +59,7 @@ class ObjectQueries(nn.Module):
         self.decoder.load_state_dict(ours | taken)
 
     def forward(self, notes, pictures):
-        with torch.no_grad(), torch.autocast("cuda", enabled=False):
+        with torch.autocast("cuda", enabled=False):
             tags = tags_of(self.reader[0], notes, pictures)
             pixels = F.pad(tags * WHICH ** 0.5, (0, 0, 0, 0, 0, 1), value=1)
         out = self.decoder([scale(F.avg_pool2d(tags, size)) for scale, size in zip(self.scales, COARSER)], F.avg_pool2d(pixels, 2))
@@ -123,6 +123,7 @@ def measured(model, names, folder):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--map", type=Path, required=True, help="one_brain.py's weights"); p.add_argument("--reader", type=Path, required=True, help="grouping_loss.py's map reader to start from"); p.add_argument("--coco", type=Path, required=True, help="Mask2Former's COCO weights, as its video recipe starts from")
+    p.add_argument("--tags-learn", action="store_true"); p.add_argument("--init", type=Path, help="start from the weights of an earlier run")
     p.add_argument("--clips", nargs="+", help="learn these by heart"); p.add_argument("--streets", type=int, default=1200); p.add_argument("--steps", type=int, required=True); p.add_argument("--batch", type=int, default=4); p.add_argument("--every", type=int, default=200); p.add_argument("--lr", type=float, default=1e-4)
     p.add_argument("--folder", type=Path, default=Path.home() / "outputs/one_brain/brain_notes"); p.add_argument("--resume", type=Path, help="continue this run from its resume.pt"); p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
@@ -130,8 +131,11 @@ def main():
     brain = OneBrain().cuda(); brain.load_state_dict(torch.load(args.map, map_location="cuda"))
     trained = torch.load(args.reader, map_location="cuda"); brain.map.load_state_dict(trained["map"]); brain.picture.load_state_dict(trained["picture"])
     names = args.clips or [str(n) for n in rng.permutation(sorted({q.stem for q in STREET_MANY.glob("scene_*.npz")} - {*STREETS_UNSEEN}))[:args.streets]]
-    brain.requires_grad_(False); save_notes(brain, [*names, *STREET_VAL], args.folder)
-    model = ObjectQueries(brain).cuda(); model.start_from(args.coco); torch.cuda.empty_cache()
+    brain.requires_grad_(False); brain.map.requires_grad_(args.tags_learn); brain.picture.requires_grad_(args.tags_learn); save_notes(brain, [*names, *STREET_VAL], args.folder)
+    model = ObjectQueries(brain).cuda(); model.start_from(args.coco)
+    if args.init:
+        model.load_state_dict(torch.load(args.init, map_location="cuda"))
+    torch.cuda.empty_cache()
     matcher = official("mask2former_video.modeling.matcher").VideoHungarianMatcher(WEIGHTS["loss_ce"], WEIGHTS["loss_mask"], WEIGHTS["loss_dice"], POINTS)
     criterion = official("mask2former_video.modeling.criterion").VideoSetCriterion(1, matcher, WEIGHTS, 0.1, ["labels", "masks"], POINTS, 3.0, 0.75).cuda()
     learning = [q for q in model.parameters() if q.requires_grad]
