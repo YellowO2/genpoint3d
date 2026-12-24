@@ -40,11 +40,12 @@ const nodes = [
   ...column(3, result('notes', 'the notes'), stack('eyes', 'learns', 'picture layers', [loop('×4', [learns('q1', 'CNN ×2', 'half as fine, after the first'), learns('q2', '1×1 conv')])])),
   ...column(4,
     stack('map', 'learns', 'map reader', [...finer('m', '32 numbers'), rule('m4', 'group same numbers')], READER),
-    stack('depth', 'frozen', 'depth reader', still('d', 'depth'), READER),
+    stack('depth', 'frozen', 'depth reader', [...still('d', 'depth + rays'), rule('d4', 'one lens', 'straightest through the rays')], READER),
+    fresh(stack('camera', 'frozen', 'camera reader', [frozen('c1', 'linear'), loop('×2', [attention('c2', 'self-attention', 'a frame'), frozen('c3', 'MLP')]), frozen('c4', 'linear + MLP ×2'), rule('c5', 'average', 'the patches'), frozen('c6', 'MLP + linear', '12 numbers'), rule('c8', 'nearest rotation')], READER)),
     stack('scale', 'frozen', 'scale reader', [frozen('s1', '1 blank token'), loop('×2', [attention('s2', 'cross-attention', 'the notes'), frozen('s3', 'MLP')]), frozen('s4', 'linear', '1 number')], READER),
     fresh(stack('motion', 'frozen', "Pi4's motion part", [loop('×8', [attention('n1', 'self-attention', 'a frame'), frozen('n2', 'MLP'), attention('n3', 'self-attention', 'all frames'), frozen('n4', 'MLP')]), attention('n5', 'self-attention', 'a frame'), frozen('n6', 'MLP')], READER)),
     fresh(stack('match', 'frozen', 'point matcher', [frozen('t1', 'CNN', 'the notes + the picture'), loop('×5', [rule('t2', 'look where it points now'), attention('t3', 'self-attention', 'a frame, all frames'), frozen('t4', 'CNN', 'point better')])], READER))),
-  ...column(5, result('which', 'which object', '', 'vs true masks'), result('rest', 'depth, pixel by pixel'), result('size', 'the real size', 'set by the truth, for now'), result('pairs', 'the same point', 'in every other frame'), result('cam', 'the true camera', 'for now')),
+  ...column(5, result('which', 'which object', '', 'vs true masks'), result('rest', 'depth, pixel by pixel'), result('size', 'the real size'), result('pairs', 'the same point', 'in every other frame'), result('cam', 'the camera')),
   ...column(6,
     { id: 'object', name: 'object decoder: every thing is one sticker', layoutOptions: { 'elk.padding': '[top=52,left=14,bottom=16,right=14]' }, children: [
       fresh(stack('own', 'frozen', 'cut the stickers', [rule('o1', 'could it move?', 'one sticker'), rule('o8', 'still?', '8 m tiles, bigger far away'), rule('o2', 'pick its biggest frame'), rule('o0', 'fill from other frames', 'still ones'), rule('o3', 'one token per patch')], PART)),
@@ -58,9 +59,9 @@ const nodes = [
   ...column(9, result('out', 'depth map', '', 'vs true depth')),
 ]
 to('video', 'e1', 'q1'); to('q2', 'm2'); to('e4', 'g0'); to('g7', 'notes')
-to('notes', 'm1', 'k1', 'd1', 's2', 'n1', 'o4'); to('n6', 't1'); to('video', 't1'); to('t4', 'pairs')
+to('notes', 'm1', 'k1', 'd1', 'c1', 's2', 'n1', 'o4'); to('n6', 't1'); to('video', 't1'); to('t4', 'pairs')
 to('m4', 'which'); to('which', 'k1', 'o1', 'w1'); to('k2', 'what'); to('what', 'o1')
-to('d3', 'rest'); to('cam', 'o9', 'w1'); to('s4', 'size')
+to('d3', 'rest'); to('d4', 'cam'); to('c8', 'cam'); to('size', 'cam'); to('cam', 'o9', 'w1'); to('s4', 'size')
 to('o3', 'o4'); to('o7', 'h2', 'h1'); to('pairs', 'w1'); to('w4', 'went'); to('went', 'draw'); to('which', 'draw'); to('rest', 'p3', 'w1'); to('size', 'p3'); to('h2', 'one'); to('h1', 'one')
 for (const part of ['one', 'cam']) to(part, 'draw')
 to('draw', 'out')
