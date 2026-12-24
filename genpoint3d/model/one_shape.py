@@ -35,8 +35,8 @@ FARTHEST_OFF, PIXEL_COUNTS, NEAREST = 10, 0.05, 5
 AHEAD = 3
 JUDGED = 10
 TRAINED_LR = 0.3
-LIGHT = "kinds", "whose", "owner", "moves", "moves_known", "moving", "centres", "true_cameras", "depth", "shift"
-EARLY = 200, 500
+LIGHT = "kinds", "bodies", "on_mover", "ruled", "whose", "owner", "moves", "moves_known", "moving", "centres", "true_cameras", "depth", "before", "shift"
+EARLY = 50, 200, 500
 TERMS = ("depth", "lens", "camera", "stickers", "centre", "turn", "in every frame")
 
 
@@ -78,7 +78,7 @@ def by_rule(b):
     shown = torch.bincount(b["labels"][:, ::EVERY, ::EVERY].flatten(), minlength=len(b["kinds"]))
     could = b["bodies"][torch.isin(b["kinds"][b["bodies"]], torch.tensor(COULD_MOVE, device=depth.device)) & (shown[b["bodies"]] > 0)]
     fitted = torch.eye(4, device=depth.device).expand_as(b["moves"]).clone()
-    if "matched" in b and len(could):
+    if len(could):
         said, _, gone = fitted_moves(b, depth.exp(), b["labels"], could, torch.arange(T, device=depth.device), b["matched"], b["matched_seen"])
         fitted[could] = torch.where(gone[:, None, None, None], said, fitted[could])
     return fitted
@@ -208,6 +208,7 @@ def as_said_now(b, model):
 @torch.no_grad()
 def kept_light(b):
     s = b["sheet"]
+    b["ruled"] = moves_off(by_rule(b), b["world_to_camera"], b) if "matched" in b else torch.full((len(b["bodies"]), b["moves"].shape[1]), torch.nan)
     _, home, row, column = [one[s["sure"]] for one in s["place"]]
     sheet = dict(piece=s["piece"][s["sure"]].int(), cutout=s["cutout"][s["sure"]].int(), inside=s["inside"][s["sure"]].byte(), home=home.byte(), row=row.short(), column=column.short(), truly=s["truly"][s["sure"]])
     return {k: b[k].clone().cpu() for k in LIGHT} | {"labels": b["labels"].short().cpu(), "true_labels": b["true_labels"].short().cpu(), "true_lens": [one.cpu() for one in b["true_lens"]],
@@ -413,16 +414,16 @@ def right(log_depth, b, poles):
 
 # how far off everything is, without drawing: metres for the moves and the centres (the middle one), percent for the depths
 @torch.no_grad()
-def measured(model, folder, names, given, flow=None):
+def measured(model, folder, names, flow=None):
     model.eval()
     rows = []
     for name in names:
-        b = prepared(folder, name, given, model, flow)
+        b = from_light(folder, name, model, flow)
         s, f, (stickers, moves, centre, depth, rays, poses) = b["sheet"], b["formatted"], model(b)
         at, cameras, valid = torch.searchsorted(f["bodies"], b["bodies"]), b["world_to_camera"], b["depth"] > 0
         true = torch.where(valid, b["depth"], 1).log()
         big, seen, moving = f["big"][at][:, None], f["seen"][at], b["moving"][b["bodies"]][:, None]
-        ours, rule = moves_off(settled(moves, centre, f["bodies"]), cameras, b), moves_off(by_rule(b), cameras, b)
+        ours, rule = moves_off(settled(moves, centre, f["bodies"]), cameras, b), b["ruled"]
         centres_off = (torch.einsum("tij,ntj->nti", cameras[:, :3, :3], centre) + cameras[:, :3, 3] - b["centres"][f["bodies"]]).norm(dim=-1)
         movers = (b["moving"][f["bodies"]] & f["big"])[:, None]
         close = lambda off, where: 100 * (off[where].abs() < 0.05).float().mean().item()
@@ -478,7 +479,8 @@ def save_all(brain, names, judged, given, folder):
     for name in names:
         if not (folder / f"{name}.light.pt").exists():
             making = folder / f"{name}.making"
-            torch.save(seen_by_brain(brain, matches, meanings, name, given, name in judged), making); making.rename(folder / f"{name}.pt")
+            if not (folder / f"{name}.pt").exists():
+                torch.save(seen_by_brain(brain, matches, meanings, name, given, name in judged), making); making.rename(folder / f"{name}.pt")
             torch.save(kept_light(prepared(folder, name, given, model)), making); making.rename(folder / f"{name}.light.pt"); print(name, flush=True)
 
 
@@ -505,7 +507,7 @@ def main():
     if args.init:
         told = model.load_state_dict({k: v for k, v in torch.load(args.init, map_location="cuda").items() if k in model.state_dict()}, strict=False); print("new:", told.missing_keys, flush=True)
     optimiser = learner(model, args.lr, 0 if args.clips else 0.05)
-    print("step 0 judged:", measured(model, folder, judged, args.given, args.flow), flush=True)
+    print("step 0 judged:", measured(model, folder, judged, args.flow), flush=True)
     warming = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda done: min(1, (done + 1) / WARMUP) * (1 if args.clips else 0.5 * (1 + np.cos(np.pi * done / args.steps))))
     began, said, readers = time.time(), [], ThreadPoolExecutor(AHEAD)
     read = lambda: readers.submit(from_light, folder, rng.choice(saved()), model, args.flow)
@@ -521,10 +523,10 @@ def main():
         if step % 50 == 0:
             print(f"step {step}: " + ", ".join(f"{n} {v:.4f}" for n, v in zip(TERMS, torch.stack(said).mean(0).tolist())) + f" ({(time.time() - began) / step:.1f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True); said = []
         if step in EARLY or step % args.every == 0:
-            print(f"step {step}, {len(saved())} streets, judged:", measured(model, folder, judged, args.given, args.flow), flush=True)
-            if not args.clips:
-                print(f"step {step} learned:", measured(model, folder, saved()[:5], args.given, args.flow), flush=True)
             torch.save(model.state_dict(), args.out / "model.pt")
+            print(f"step {step}, {len(saved())} streets, judged:", measured(model, folder, judged, args.flow), flush=True)
+            if not args.clips:
+                print(f"step {step} learned:", measured(model, folder, saved()[:5], args.flow), flush=True)
     print("drawn:", look(model, folder, judged, args.given, args.scored, args.out / "drawn.npz", args.flow), flush=True)
 
 
