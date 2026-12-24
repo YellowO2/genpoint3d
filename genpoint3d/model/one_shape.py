@@ -42,7 +42,8 @@ EARLY = 50, 200, 500
 PLACES = "centre", "turn", "moves or not", "steady centre"
 TERMS = "depth", "lens", "camera", "stickers", "in every frame", *PLACES
 PLACED = "kinds", "boxed", "moves", "moves_known", "moving", "centres", "true_cameras", "world_to_camera", "notes", "motion"
-TOGETHER = 4
+DEPTHS = "depth", "on movers", "lens"
+TOGETHER, LOOKED_AT = 4, 2
 
 
 # every place on every sticker: which piece, which token, where on it, and its true depth; what is laid out where comes from the model's own depth and kinds, the truth is only what to learn
@@ -262,6 +263,15 @@ def only_places(kept, folder, name, model):
     return b | {"formatted": put_on(b["formatted"], "cuda")}
 
 
+# all that the depth head needs of a street: it reads one frame at a time, and frames of one street are much alike, so only a few of them
+def only_depth(folder, name, seed):
+    said, light = torch.load(folder / f"{name}.pt", mmap=True), torch.load(folder / f"{name}.light.pt", mmap=True)
+    some = np.random.default_rng(seed).permutation(len(light["depth"]))[:LOOKED_AT]
+    b = {k: one[some].cuda() for k, one in (("notes", said["notes"]), ("depth", light["depth"]), ("true_labels", light["true_labels"]), ("on_mover", light["on_mover"]))}
+    b["true_rays"] = rays_through(*[one[some].cuda() for one in light["true_lens"]], b["depth"].shape[1:])
+    return b | {"true_labels": b["true_labels"].long(), "shift": light["shift"].cuda()}
+
+
 # the fit is slow and hardly changes while the depth and the camera learn, so it is made once
 def fitted_once(folder, name, b):
     b = b | put_on(torch.load(folder / f"{name}.matches.pt"), "cuda")
@@ -403,14 +413,21 @@ def places_off(moves, centre, goes, b):
                         0.3 * half_each(F.binary_cross_entropy_with_logits(goes, moving[:, 0].float(), reduction="none")[:, None], sure[:, None]), STEADY_COUNTS * drift[went].sum() / went.sum().clamp_min(1)])
 
 
+# box: the losses of the depth head: every pixel and every object the same, what moves once more, and the direction of every pixel
+def depth_off(depth, rays, b):
+    valid, mover = b["depth"] > 0, b["on_mover"]
+    wrong = depth - torch.where(valid, b["depth"], 1).log()
+    return torch.stack([wrong[valid].abs().mean() + each_object(wrong, b["true_labels"], valid), (wrong.abs() * mover).sum() / mover.sum().clamp_min(1), (rays - b["true_rays"]).abs().mean()])
+
+
 # box: all the losses: the depth and the direction of every pixel; how the camera turned and moved between every two frames; each sticker's distance, and where all of it lands in the picture; and those of the positions
 def losses(stickers, moves, centre, depth, rays, poses, goes, b):
     first, of = b["sheet"]["sure"], b["whose"][b["sheet"]["piece"]]
     apart, valid = (stickers - b["sheet"]["true"]).abs(), b["depth"] > 0
-    wrong = depth - torch.where(valid, b["depth"], 1).log()
+    plain, _, lens_off = depth_off(depth, rays, b)
     gone, truly_gone = every_move(poses)[:, :3, 3], every_move(torch.linalg.inv(b["true_cameras"]))[:, :3, 3]
     camera = turn_error(poses, b["true_cameras"]) + (gone - truly_gone).norm(dim=-1).mean() / b["depth"][valid].median()
-    return torch.cat([torch.stack([wrong[valid].abs().mean() + each_object(wrong, b["true_labels"], valid), (rays - b["true_rays"]).abs().mean(), camera, apart[first].mean() + each_piece(apart[first], of[first], COUNTS), PIXEL_COUNTS * off_in_every_frame(stickers, moves, b)]), places_off(moves, centre, goes, b)])
+    return torch.cat([torch.stack([plain, lens_off, camera, apart[first].mean() + each_piece(apart[first], of[first], COUNTS), PIXEL_COUNTS * off_in_every_frame(stickers, moves, b)]), places_off(moves, centre, goes, b)])
 
 
 # how far, on average, the places of each thing's sticker are from where they truly are, carried by its move and the camera's from its own frame into every frame
@@ -550,7 +567,7 @@ def save_all(brain, names, given, folder):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--clips", nargs="+", help="learn only these, scored on them too"); p.add_argument("--learn", type=Path, help="a list of the streets to learn"); p.add_argument("--judge", type=Path, help="a list of the streets to score"); p.add_argument("--folder", type=Path, help="what the brain said of each clip"); p.add_argument("--save", action="store_true", help="only save what the brain says; a run beside this one learns from what is saved so far"); p.add_argument("--brain", type=Path, required=True); p.add_argument("--map", type=Path, help="grouping_loss.py's model.pt, Find as it is used now"); p.add_argument("--init", type=Path); p.add_argument("--flow", action="store_true", help="the object reader reads the flow map to every frame in place of the motion notes"); p.add_argument("--matched", action="store_true", help="the paths start from Pi4's matched points in place of the depth"); p.add_argument("--places", action="store_true", help="only the object reader and the position head learn, all else is held as --init has it"); p.add_argument("--movi", type=int, default=0, help="learn from this many MOVi clips in place of the streets, scored on 10 more"); p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--clips", nargs="+", help="learn only these, scored on them too"); p.add_argument("--learn", type=Path, help="a list of the streets to learn"); p.add_argument("--judge", type=Path, help="a list of the streets to score"); p.add_argument("--folder", type=Path, help="what the brain said of each clip"); p.add_argument("--save", action="store_true", help="only save what the brain says; a run beside this one learns from what is saved so far"); p.add_argument("--brain", type=Path, required=True); p.add_argument("--map", type=Path, help="grouping_loss.py's model.pt, Find as it is used now"); p.add_argument("--init", type=Path); p.add_argument("--flow", action="store_true", help="the object reader reads the flow map to every frame in place of the motion notes"); p.add_argument("--matched", action="store_true", help="the paths start from Pi4's matched points in place of the depth"); p.add_argument("--places", action="store_true", help="only the object reader and the position head learn, all else is held as --init has it"); p.add_argument("--depth", action="store_true", help="only the depth head learns, all else is held as --init has it"); p.add_argument("--movi", type=int, default=0, help="learn from this many MOVi clips in place of the streets, scored on 10 more"); p.add_argument("--out", type=Path, required=True)
     p.add_argument("--steps", type=int, default=2000); p.add_argument("--every", type=int, default=250); p.add_argument("--given", type=int, default=6); p.add_argument("--scored", type=int, nargs="+", default=[1, 4]); p.add_argument("--lr", type=float, default=3e-4); p.add_argument("--seed", type=int, default=0)
     args = p.parse_args()
     torch.manual_seed(args.seed); rng = np.random.default_rng(args.seed); args.out.mkdir(parents=True, exist_ok=True)
@@ -577,25 +594,37 @@ def main():
     shown = saved[:5]
     began, said, readers = time.time(), [], ThreadPoolExecutor(AHEAD)
     kept = args.out / "places"; kept.mkdir(exist_ok=True)
-    read = lambda: readers.submit(only_places, kept, folder, rng.choice(saved), model) if args.places else readers.submit(from_light, folder, rng.choice(saved), model)
+    alone = args.places or args.depth
+    names, together = PLACES if args.places else DEPTHS if args.depth else TERMS, TOGETHER if alone else 1
+
+    def read():
+        name = rng.choice(saved)
+        return readers.submit(only_places, kept, folder, name, model) if args.places else readers.submit(only_depth, folder, name, rng.integers(2 ** 31)) if args.depth else readers.submit(from_light, folder, name, model)
+
+    def off(b):
+        if args.depth:
+            depth, rays = model.depth(b["notes"], b["depth"].shape[1:])
+            return depth_off(depth - b["shift"], rays, b)
+        return places_off(*model.placed(b)[:3], b) if args.places else losses(*model(b), b)
+
     waiting = deque(read() for _ in range(AHEAD))
     for step in range(1, args.steps + 1):
-        for _ in range(TOGETHER if args.places else 1):
+        for _ in range(together):
             b = waiting.popleft().result(); waiting.append(read())
-            terms = places_off(*model.placed(b)[:3], b) if args.places else losses(*model(b), b)
-            assert terms.isfinite().all(), dict(zip(TERMS, terms.tolist()))
-            (terms.sum() / (TOGETHER if args.places else 1)).backward(); said.append(terms.detach())
+            terms = off(b)
+            assert terms.isfinite().all(), dict(zip(names, terms.tolist()))
+            (terms.sum() / together).backward(); said.append(terms.detach())
         for part in (model.depth, model.camera, model.reader, model.position, model.sticker):
             nn.utils.clip_grad_norm_(part.parameters(), 1.0)
         optimiser.step(); warming.step(); optimiser.zero_grad(); average.update_parameters(model)
         if step % 50 == 0:
-            print(f"step {step}: " + ", ".join(f"{n} {v:.4f}" for n, v in zip(PLACES if args.places else TERMS, torch.stack(said).mean(0).tolist())) + f" ({(time.time() - began) / step:.1f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True); said = []
+            print(f"step {step}: " + ", ".join(f"{n} {v:.4f}" for n, v in zip(names, torch.stack(said).mean(0).tolist())) + f" ({(time.time() - began) / step:.1f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True); said = []
         if step in EARLY or step % args.every == 0:
             torch.save(average.module.state_dict(), args.out / f"step{step}.pt")
             print(f"step {step}, {len(saved)} streets, judged:", measured(average.module, folder, judged, args.out / f"judged_{step}.pt"), flush=True)
             if not args.clips:
                 print(f"step {step} learned:", measured(average.module, folder, shown, args.out / f"learned_{step}.pt"), flush=True)
-    if not args.places:
+    if not alone:
         print("drawn:", look(average.module, folder, judged, args.given, args.scored, args.out / "drawn.npz"), flush=True)
 
 
