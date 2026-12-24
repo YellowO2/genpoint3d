@@ -12,6 +12,7 @@ import torch.nn.functional as F
 
 from genpoint3d.model.data import MOVI, STREET, STREET_MANY, STREET_SMALL, STREET_TRUTH
 from genpoint3d.model.kept_once import NEAR, biggest, drawn, lens, pieces, points_in_world, sheets, thickness, unmissed
+from genpoint3d.model.grouping_loss import FLOW_SCALE
 from genpoint3d.model.matches import EVERY, Matches, fitted_moves
 from genpoint3d.model.object_reader import FIRST, SKY, Objects, formatted, summed
 from genpoint3d.model.pi4_layers import every_move, turn_error
@@ -165,10 +166,19 @@ def seen_by_brain(brain, matches, meanings, name, given, scored):
     return said
 
 
+# with a folder of flow maps, each patch's motion is its piece of the flow map to the next frame in place of Pi4's motion note
+def said_of(folder, name, flow):
+    said = put_on(torch.load(folder / f"{name}.pt"), "cuda")
+    if flow:
+        moved = torch.from_numpy(np.load(flow / f"{name}.npy")).cuda().float() * torch.tensor(FLOW_SCALE, device="cuda")[:, None, None]
+        said["motion"] = F.unfold(moved, PATCH, stride=PATCH).mT
+    return said
+
+
 # what the brain said, laid out as stickers, with the truth only to learn and to score; one scale for the whole clip comes from the truth, as in the test, on its depth and its camera alike
 @torch.no_grad()
-def prepared(folder, name, given, model):
-    said = put_on(torch.load(folder / f"{name}.pt"), "cuda")
+def prepared(folder, name, given, model, flow=None):
+    said = said_of(folder, name, flow)
     b = (movi if name.startswith("f") else street)(name, moments(name, given))
     b["true_labels"], b["true_kinds"] = b["labels"], b["kinds"]
     b["true_cameras"] = b["world_to_camera"]
@@ -205,8 +215,8 @@ def kept_light(b):
 
 
 @torch.no_grad()
-def from_light(folder, name, model):
-    b, said = put_on(torch.load(folder / f"{name}.light.pt"), "cuda"), put_on(torch.load(folder / f"{name}.pt"), "cuda")
+def from_light(folder, name, model, flow=None):
+    b, said = put_on(torch.load(folder / f"{name}.light.pt"), "cuda"), said_of(folder, name, flow)
     b |= {k: said[k] for k in ("notes", "motion", "first")}
     b["labels"], b["true_labels"], b["true_lens"] = b["labels"].long(), b["true_labels"].long(), [one.cuda() for one in b["true_lens"]]
     size = b["depth"].shape[1:]
@@ -403,11 +413,11 @@ def right(log_depth, b, poles):
 
 # how far off everything is, without drawing: metres for the moves and the centres (the middle one), percent for the depths
 @torch.no_grad()
-def measured(model, folder, names, given):
+def measured(model, folder, names, given, flow=None):
     model.eval()
     rows = []
     for name in names:
-        b = prepared(folder, name, given, model)
+        b = prepared(folder, name, given, model, flow)
         s, f, (stickers, moves, centre, depth, rays, poses) = b["sheet"], b["formatted"], model(b)
         at, cameras, valid = torch.searchsorted(f["bodies"], b["bodies"]), b["world_to_camera"], b["depth"] > 0
         true = torch.where(valid, b["depth"], 1).log()
@@ -424,11 +434,11 @@ def measured(model, folder, names, given):
 
 
 @torch.no_grad()
-def look(model, folder, names, given, frames, path, true=False):
+def look(model, folder, names, given, frames, path, flow, true=False):
     model.eval()
     rows, saved = {"stickers": [], "pixel by pixel": []}, {}
     for i, name in enumerate(names):
-        b = prepared(folder, name, given, model)
+        b = prepared(folder, name, given, model, flow)
         if true:
             b["world_to_camera"] = b["true_cameras"]
         s, (stickers, moves, centre, *_) = b["sheet"], model(b)
@@ -456,8 +466,8 @@ def learner(model, lr, decay):
     return torch.optim.AdamW([{"params": [p for p in ours if (p.ndim > 1) == wide], "weight_decay": decay if wide else 0} for wide in (True, False)] + [{"params": [*model.depth.parameters(), *model.camera.parameters()], "lr": TRAINED_LR * lr, "weight_decay": 0}], lr=lr)
 
 
-def as_pi4(brain):
-    model = Objects().cuda()
+def as_pi4(brain, flow=False):
+    model = Objects(flow).cuda()
     model.depth.head.load_state_dict(brain.depth.state_dict()); model.camera.head.load_state_dict(brain.camera.state_dict())
     return model
 
@@ -474,7 +484,7 @@ def save_all(brain, names, judged, given, folder):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--clips", nargs="+", help="learn only these, scored on them too"); p.add_argument("--folder", type=Path, help="what the brain said of each clip"); p.add_argument("--save", action="store_true", help="only save what the brain says; a run beside this one learns from what is saved so far"); p.add_argument("--brain", type=Path, required=True); p.add_argument("--map", type=Path, help="grouping_loss.py's model.pt, Find as it is used now"); p.add_argument("--init", type=Path); p.add_argument("--movi", type=int, default=0, help="learn from this many MOVi clips in place of the streets, scored on 10 more"); p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--clips", nargs="+", help="learn only these, scored on them too"); p.add_argument("--folder", type=Path, help="what the brain said of each clip"); p.add_argument("--save", action="store_true", help="only save what the brain says; a run beside this one learns from what is saved so far"); p.add_argument("--brain", type=Path, required=True); p.add_argument("--map", type=Path, help="grouping_loss.py's model.pt, Find as it is used now"); p.add_argument("--init", type=Path); p.add_argument("--flow", type=Path, help="grouping_loss.py's folder of flow maps, read by the object reader in place of the motion notes"); p.add_argument("--movi", type=int, default=0, help="learn from this many MOVi clips in place of the streets, scored on 10 more"); p.add_argument("--out", type=Path, required=True)
     p.add_argument("--steps", type=int, default=2000); p.add_argument("--every", type=int, default=250); p.add_argument("--given", type=int, default=6); p.add_argument("--scored", type=int, nargs="+", default=[1, 4]); p.add_argument("--lr", type=float, default=3e-4); p.add_argument("--seed", type=int, default=0)
     args = p.parse_args()
     torch.manual_seed(args.seed); rng = np.random.default_rng(args.seed); args.out.mkdir(parents=True, exist_ok=True)
@@ -489,16 +499,16 @@ def main():
     if args.save:
         kept = torch.load(args.map, map_location="cpu"); brain.map.load_state_dict(kept["map"]); brain.picture.load_state_dict(kept["picture"])
         return save_all(brain.cuda(), [*judged, *rng.permutation(learned)], judged, args.given, folder)
-    model = as_pi4(brain)
+    model = as_pi4(brain, bool(args.flow))
     del brain
-    saved = lambda: [name for name in learned if (folder / f"{name}.light.pt").exists()]
+    saved = lambda: [name for name in learned if (folder / f"{name}.light.pt").exists() and (not args.flow or (args.flow / f"{name}.npy").exists())]
     if args.init:
         told = model.load_state_dict({k: v for k, v in torch.load(args.init, map_location="cuda").items() if k in model.state_dict()}, strict=False); print("new:", told.missing_keys, flush=True)
     optimiser = learner(model, args.lr, 0 if args.clips else 0.05)
-    print("step 0 judged:", measured(model, folder, judged, args.given), flush=True)
+    print("step 0 judged:", measured(model, folder, judged, args.given, args.flow), flush=True)
     warming = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda done: min(1, (done + 1) / WARMUP) * (1 if args.clips else 0.5 * (1 + np.cos(np.pi * done / args.steps))))
     began, said, readers = time.time(), [], ThreadPoolExecutor(AHEAD)
-    read = lambda: readers.submit(from_light, folder, rng.choice(saved()), model)
+    read = lambda: readers.submit(from_light, folder, rng.choice(saved()), model, args.flow)
     waiting = deque(read() for _ in range(AHEAD))
     for step in range(1, args.steps + 1):
         b = waiting.popleft().result(); waiting.append(read())
@@ -511,11 +521,11 @@ def main():
         if step % 50 == 0:
             print(f"step {step}: " + ", ".join(f"{n} {v:.4f}" for n, v in zip(TERMS, torch.stack(said).mean(0).tolist())) + f" ({(time.time() - began) / step:.1f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True); said = []
         if step in EARLY or step % args.every == 0:
-            print(f"step {step}, {len(saved())} streets, judged:", measured(model, folder, judged, args.given), flush=True)
+            print(f"step {step}, {len(saved())} streets, judged:", measured(model, folder, judged, args.given, args.flow), flush=True)
             if not args.clips:
-                print(f"step {step} learned:", measured(model, folder, saved()[:5], args.given), flush=True)
+                print(f"step {step} learned:", measured(model, folder, saved()[:5], args.given, args.flow), flush=True)
             torch.save(model.state_dict(), args.out / "model.pt")
-    print("drawn:", look(model, folder, judged, args.given, args.scored, args.out / "drawn.npz"), flush=True)
+    print("drawn:", look(model, folder, judged, args.given, args.scored, args.out / "drawn.npz", args.flow), flush=True)
 
 
 if __name__ == "__main__":

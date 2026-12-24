@@ -15,6 +15,7 @@ SMALLEST = 0.1
 BIG = 200
 LEAST = 50
 FIRST = 5
+FLOW = 3 * PATCH ** 2
 REACH = 0.1
 GENTLY = 0.1
 HINT_HIDDEN = 0.1
@@ -87,9 +88,9 @@ class Round(nn.Module):
 
 # box: Object reader: joins each patch's geometry, motion, place, view and frame number into one note, and gives back one note for the whole object, one for each frame and one for each patch
 class ObjectReader(nn.Module):
-    def __init__(self):
+    def __init__(self, flow):
         super().__init__()
-        self.geometry, self.motion = [nn.Sequential(nn.LayerNorm(1024), nn.Linear(1024, WIDTH)) for _ in range(2)]
+        self.geometry, self.motion = nn.Sequential(nn.LayerNorm(1024), nn.Linear(1024, WIDTH)), nn.Linear(FLOW, WIDTH) if flow else nn.Sequential(nn.LayerNorm(1024), nn.Linear(1024, WIDTH))
         self.place, self.view, self.moment = nn.Linear(3 * 2 * WAVES, WIDTH), nn.Linear(4 * 2 * WAVES, WIDTH), nn.Linear(2 * WAVES, WIDTH)
         self.whole, self.frame, self.unseen, self.size = nn.Parameter(torch.randn(WIDTH) * 0.02), nn.Parameter(torch.randn(WIDTH) * 0.02), nn.Parameter(torch.randn(WIDTH) * 0.02), nn.Linear(2 * 2 * WAVES, WIDTH)
         self.rounds = nn.ModuleList(Round() for _ in range(ROUNDS))
@@ -185,9 +186,9 @@ def moves_said(centre, turn, first):
 
 
 class Objects(nn.Module):
-    def __init__(self):
+    def __init__(self, flow=False):
         super().__init__()
-        self.depth, self.camera, self.reader, self.position, self.sticker = DepthMap(), Camera(), ObjectReader(), PositionHead(), StickerHead()
+        self.depth, self.camera, self.reader, self.position, self.sticker = DepthMap(), Camera(), ObjectReader(flow), PositionHead(), StickerHead()
 
     def forward(self, b):
         f, s = b["formatted"], b["sheet"]
