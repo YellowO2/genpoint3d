@@ -42,9 +42,9 @@ class Round(nn.Module):
         self.claim = nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, WIDTH), nn.GELU(), nn.Linear(WIDTH, WHICH + 2))
         nn.init.zeros_(self.claim[-1].weight); nn.init.zeros_(self.claim[-1].bias)
 
-    def forward(self, notes, patches, elsewhere):
-        notes = self.norms[0](notes + self.look(notes, patches, patches, attn_mask=elsewhere, need_weights=False)[0])
-        notes = self.norms[1](notes + self.talk(notes, notes, notes, need_weights=False)[0])
+    def forward(self, notes, spots, patches, elsewhere):
+        notes = self.norms[0](notes + self.look(notes + spots, patches, patches, attn_mask=elsewhere, need_weights=False)[0])
+        notes = self.norms[1](notes + self.talk(notes + spots, notes + spots, notes, need_weights=False)[0])
         notes = self.norms[2](notes + self.think(notes))
         return notes, self.claim(notes[0])
 
@@ -65,17 +65,19 @@ class ObjectNotes(nn.Module):
     def forward(self, brain_notes, tags):
         T, _, H, W = tags.shape
         height, width = H // PATCH, W // PATCH
-        patches = self.patch(brain_notes.flatten(0, 1)) + self.placed(T, height, width, tags.device)
+        places = self.placed(T, height, width, tags.device)
+        patches = self.patch(brain_notes.flatten(0, 1)) + places
         spots = spread_out(tags.detach(), NOTES)
         t, y, x = spots // (H * W), spots % (H * W) // W, spots % W
         middle, lean, real = tags[t, :, y, x], tags.new_zeros(NOTES), tags.new_zeros(NOTES)
-        notes = (self.start(middle) + patches[(t * height + y // PATCH) * width + x // PATCH])[None]
+        own = (t * height + y // PATCH) * width + x // PATCH
+        notes = (self.start(middle) + patches[own])[None]
         said = [(middle, lean, real)]
         for one in self.rounds:
             with torch.no_grad():
                 claimed = torch.stack([F.avg_pool2d(claims(frame[None, :, ::4, ::4], middle, lean).softmax(0).reshape(NOTES, 1, H // 4, W // 4), PATCH // 4)[:, 0] for frame in tags], 1).flatten(1) > 0.1
                 elsewhere = ~claimed & claimed.any(1, keepdim=True)
-            notes, step = one(notes, patches[None], elsewhere)
+            notes, step = one(notes, places[own][None], patches[None], elsewhere)
             middle, lean = F.normalize(middle + step[:, :WHICH], dim=1), lean + step[:, WHICH]
             said.append((middle, lean, step[:, WHICH + 1]))
         return said
@@ -155,7 +157,7 @@ def measured(brain, model, names, folder, rule=None):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--map", type=Path, required=True, help="one_brain.py's weights the map starts from"); p.add_argument("--clips", nargs="+", help="learn these by heart"); p.add_argument("--streets", type=int, default=100); p.add_argument("--steps", type=int, required=True); p.add_argument("--every", type=int, default=300)
-    p.add_argument("--lr", type=float, default=2e-4); p.add_argument("--map-lr", type=float, default=2e-5); p.add_argument("--folder", type=Path, default=Path.home() / "outputs/one_brain/brain_notes"); p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--lr", type=float, default=2e-4); p.add_argument("--map-lr", type=float, default=2e-5, help="0: the tags stay as they are, made once for each street"); p.add_argument("--folder", type=Path, default=Path.home() / "outputs/one_brain/brain_notes"); p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     torch.manual_seed(0); rng = np.random.default_rng(0)
     brain = OneBrain().cuda(); brain.load_state_dict(torch.load(args.map, map_location="cuda"))
@@ -171,22 +173,31 @@ def main():
     by_rule = lambda step: [print(f"step {step} val, the rule at {alike}:", measured(brain, model, val, args.folder, alike), flush=True) for alike in (0.8, 0.75)]
     by_rule(0)
     order = [names[i] for _ in range(args.steps // len(names) + 1) for i in rng.permutation(len(names))][:args.steps]
-    recent, began = [], time.time()
+    recent, kept, began = [], {}, time.time()
     with ThreadPoolExecutor(4) as pool:
         coming = [pool.submit(loaded, n, args.folder) for n in order[:4]]
         for step in range(1, args.steps + 1):
             b = on_gpu(coming.pop(0).result())
             if step + 3 < len(order):
                 coming.append(pool.submit(loaded, order[step + 3], args.folder))
-            tags = tags_of(brain, b["notes"], b["picture"])
+            name = order[step - 1]
+            if args.map_lr:
+                tags = tags_of(brain, b["notes"], b["picture"])
+            else:
+                if name not in kept:
+                    with torch.no_grad():
+                        kept[name] = tags_of(brain, b["notes"], b["picture"]).half().cpu()
+                tags = kept[name].cuda().float()
             said = model(b["notes"], tags)
             down, across = rng.integers(0, 2, 2)
             known = (labels := b["labels"][:, down::2, across::2].flatten()) > 0
             some = tags[:, :, down::2, across::2].transpose(0, 1).flatten(1)[:, known][None]
             places, counts = labels[known].unique(return_inverse=True, return_counts=True)[1:]
             given = matched(some, places, counts, *said[-1])
-            loss = sum(checkpoint(claim_loss, some, places, counts, *given, *one, use_reentrant=False) for one in said) / len(said) + tag_loss(tags, b["labels"]) + map_loss(tags, b["labels"], b["kinds"])
-            assert loss.isfinite(), order[step - 1]
+            loss = sum(checkpoint(claim_loss, some, places, counts, *given, *one, use_reentrant=False) for one in said) / len(said)
+            if args.map_lr:
+                loss = loss + tag_loss(tags, b["labels"]) + map_loss(tags, b["labels"], b["kinds"])
+            assert loss.isfinite(), name
             loss.backward()
             nn.utils.clip_grad_norm_([*model.parameters(), *reader], 1.0)
             optimiser.step(); schedule.step(); optimiser.zero_grad(); recent.append(loss.detach())
