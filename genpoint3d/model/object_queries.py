@@ -154,7 +154,7 @@ def main():
                 if not args.clips:
                     print(f"step {step} val:\n" + measured(model, STREET_VAL, args.folder), flush=True)
                 print(f"step {step} learned:\n" + measured(model, names[:15], args.folder), flush=True)
-                torch.save(model.state_dict(), args.out / "model.pt")
+                torch.save(model.state_dict(), args.out / f"step{step}.pt")
 
 
 if __name__ == "__main__":
