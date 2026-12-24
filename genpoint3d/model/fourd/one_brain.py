@@ -282,8 +282,9 @@ def roughly(names, labels, kinds):
         right = ((its & grown(mine)).sum() + (mine & grown(its)).sum()) / 2
         seen = [made[t][mine[t]].mode().values for t in range(len(mine)) if mine[t].sum() >= 20]
         found = (right / (its.sum() + mine.sum() - right) > 0.5).item()
-        judged.append([found if wanted[body] else np.nan, found, (shared[:, body] > 0.15 * mine.sum()).sum() > 1, (shared[best] > 0.3 * mine.sum()).sum() > 1, (torch.stack(seen) == torch.stack(seen).mode().values).float().mean() if len(seen) > 1 else 1.0])
-    return torch.tensor(judged, dtype=torch.float).nanmean(0).tolist() if judged else [np.nan] * 5
+        split, merged = [(one > share * mine.sum()).sum() > 1 for one, share in ((shared[:, body], 0.15), (shared[best], 0.3))]
+        judged.append([found if wanted[body] else np.nan, split if wanted[body] else np.nan, merged if wanted[body] else np.nan, found, split, merged, (torch.stack(seen) == torch.stack(seen).mode().values).float().mean() if len(seen) > 1 else 1.0])
+    return torch.tensor(judged, dtype=torch.float).nanmean(0).tolist() if judged else [np.nan] * 7
 
 
 def borders(depth):
@@ -343,7 +344,7 @@ def measured(model, names, moments=None):
     return np.array(scores)
 
 
-NAMES = ("depth", "on objects", "at object borders", "camera turn deg", "camera move", "rays", "size", "thin objects bend", "IoU moving", "IoU still", "what it is, right", "objects over the clip, IoU", "cars, people, poles found", "found", "split", "merged", "keeps its name")
+NAMES = ("depth", "on objects", "at object borders", "camera turn deg", "camera move", "rays", "size", "thin objects bend", "IoU moving", "IoU still", "what it is, right", "objects over the clip, IoU", "cars, people, poles found", "cars, people, poles split", "cars, people, poles merged", "found", "split", "merged", "keeps its name")
 
 
 def shown(tag, scores):
