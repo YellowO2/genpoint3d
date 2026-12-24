@@ -13,6 +13,7 @@ Code at ~/genpoint3d, synced from the Mac with rsync; run python from there. Ven
 
 ## NSCC
 
+- When NSCC is back (packed 24 Dec 2026): copy omen:~/nscc (streets.tar 6 GB, streets.sha256, start_brain.pt) to ~/scratch, then scripts/unfreeze.pbs, whose first job checks what is missing, makes the streets' starts again (0.2 s a clip) and tries 3 steps. MOVi's cache (183 GB) is not packed: see if it is still in ~/scratch/cache/movi_f384.
 - Repo: ~/scratch/genpoint3d; each run's checkpoints and scores in outputs/<run>/ there. Venv: `source ~/scratch/venvs/fyp/bin/activate` after the python module. All 11,000 raw Kubric clips are about 143 GB (13 MB, 49 files a clip; 7.3 MB cached).
 - nscc2 (ysong018, project personal-ysong018): repo ~/scratch/genpoint3d (rsynced from the Mac, no yhuang01 data readable), venv ~/scratch/venvs/fyp; scripts/*.pbs still say personal-yhuang01 and yhuang01 paths, so qsub there with `-P personal-ysong018 -o /home/users/ntu/ysong018/<name>.log`.
 - scripts/nscc.sh runs one command there like the shared one, plus `scripts/nscc.sh pull` pulls the repo and `scripts/nscc.sh logs` copies every run's training curve into runs/.

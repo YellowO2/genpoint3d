@@ -13,7 +13,7 @@ from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file
 from scipy.optimize import linear_sum_assignment
 from torch.utils.checkpoint import checkpoint
-from genpoint3d.model.fourd.data import MOVI, STREET, STREET_MANY, STREET_SMALL, copied_from
+from genpoint3d.model.fourd.data import MOVI, STREET, STREET_MANY, STREET_SMALL, STREET_TRUTH, copied_from
 from genpoint3d.model.fourd.pi4_layers import BLOCKS, SIZE, STEPS, Pi4Extended, depth_and_camera_errors, part, turn_error
 
 METRIC = importlib.import_module("pi4_parts.heads.metric")
@@ -133,12 +133,14 @@ def many_clip(name, given, ts):
     labels = unpainted(saved["labels"][ts].astype(np.int64) + 1, np.r_[0, saved["kinds"]])
     with np.load(STREET_SMALL / f"{name}.npz") as small:
         rgb = np.stack([cv2.cvtColor(cv2.resize(cv2.imdecode(small[f"rgb{t}"], cv2.IMREAD_COLOR), labels.shape[:0:-1], interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB) for t in ts])
-    return {"start": saved["start"][given], "picture": as_picture(rgb), "labels": labels, "kinds": np.r_[0, saved["kinds"]], "meanings": centred(saved["meanings"]),
+    truth = STREET_TRUTH / f"{name}.npz"
+    depth = {"depth": np.load(truth)["depth"][ts][:, 1::2, 1::2].astype(np.float32)} if truth.exists() else {}
+    return depth | {"start": saved["start"][given], "picture": as_picture(rgb), "labels": labels, "kinds": np.r_[0, saved["kinds"]], "meanings": centred(saved["meanings"]),
             "rays": true_rays(np.repeat(saved["K"][None], len(ts), 0), saved["hw"], labels.shape[1:], saved["hw"][0] // labels.shape[1] // 2), "world_to_camera": saved["world_to_camera"][given].astype(np.float32)}
 
 
 def source(name):
-    return (movi_clip, MOVI_FRAMES) if name.startswith("f") else (street_clip, STREET_FRAMES) if (STREET / f"{name}.clip.npz").exists() else (many_clip, MANY_FRAMES)
+    return (movi_clip, MOVI_FRAMES) if name.startswith("f") else (street_clip, STREET_FRAMES) if (STREET / f"{name}.start.npy").exists() else (many_clip, MANY_FRAMES)
 
 
 def clip(name, given, ts):
@@ -214,7 +216,7 @@ def edge_loss(log_depth, true):
     return sum((off.diff(dim=side)[valid.narrow(side, 1, valid.shape[side] - 1) & valid.narrow(side, 0, valid.shape[side] - 1)]).abs().mean() for side in (1, 2))
 
 
-# a clip teaches only what it has the truth of: the many streets have no depth, MOVi has no kinds
+# a clip teaches only what it has the truth of: some streets have no depth, MOVi has no kinds
 def losses(model, b, ts):
     rays, log_depth, notes, tags, poses, scale = model(b["start"], ts, b["picture"], keep=len(b["start"]) <= MANY_FRAMES and b["labels"].max() < CROWDED)
     terms = {"rays": (rays - b["rays"]).abs().mean(), "tags": tag_loss(tags, b["labels"]), "map": map_loss(tags, b["labels"], b.get("kinds", torch.arange(int(b["labels"].max()) + 1, device=tags.device)))}
@@ -328,7 +330,7 @@ def depth_scores(b, rays, log_depth, poses, scale):
     return [depth.item(), off[things].mean().item(), off[borders(b["depth"])].mean().item(), np.degrees(turn.item()), move.item(), (rays - b["rays"]).abs().mean().item(), abs((scale.log() + (log_depth - b["depth"].log())[b["depth"] > 0].median()).item()), thin_bend(signed, b["depth"], b["labels"])]
 
 
-# the many streets have no true depth
+# some streets have no true depth
 @torch.no_grad()
 def measured(model, names, moments=None):
     model.eval(); scores = []
@@ -367,7 +369,7 @@ def train(args):
     optimiser = torch.optim.AdamW([{"params": [p for p in some if (p.ndim > 1) == wide], "lr": lr, "weight_decay": 0.05 if wide and not args.clips else 0} for some, lr in ((readers, args.new_lr), (picture, 5 * args.new_lr), (kept, args.lr)) for wide in (True, False) if some])
     warmup = max(1, args.steps // 20)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda s: min(1, (s + 1) / warmup) * (0.5 * (1 + np.cos(np.pi * s / args.steps)) if args.decay else 1))
-    streets = FIRST_STREETS + sorted({p.name.split(".")[0] for folder, some in ((STREET, "*.clip.npz"), (STREET_MANY, "scene_*.npz")) for p in folder.glob(some)} - {*FIRST_STREETS, *STREETS_UNSEEN})
+    streets = FIRST_STREETS + sorted({p.name.split(".")[0] for folder, some in ((STREET, "*.start.npy"), (STREET_MANY, "scene_*.npz")) for p in folder.glob(some)} - {*FIRST_STREETS, *STREETS_UNSEEN})
     movis = [n for n in sorted(p.name.split(".")[0] for p in MOVI.glob("*.pi4enc384.npy")) if n not in VAL][:args.count]
     clips = args.clips or (streets if args.streets else movis)
     val = args.val or args.clips or (STREET_VAL if args.streets else VAL)
@@ -385,7 +387,7 @@ def train(args):
     order = shuffled(clips, args.steps * args.batch)
     if args.movi_every:
         order[::args.movi_every] = shuffled(movis, len(order[::args.movi_every]))
-        with_depth = [n for n in streets if (STREET / f"{n}.clip.npz").exists()]
+        with_depth = [n for n in streets if (STREET / f"{n}.start.npy").exists() or (STREET_TRUTH / f"{n}.npz").exists()]
         order[1::2 * args.movi_every] = shuffled(with_depth, len(order[1::2 * args.movi_every]))
     taught = streets[5:15] if args.streets else clips[::max(1, len(clips) // 5)][:5]
     if not args.resume:

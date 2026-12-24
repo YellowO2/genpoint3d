@@ -262,7 +262,7 @@ def movi(name, given):
 def street(name, given):
     b = on_gpu(many_clip(name, given, given))
     with np.load(STREET_SMALL / f"{name}.npz") as small, np.load(STREET_TRUTH / f"{name}.npz") as truth:
-        b["sharp_depth"] = torch.from_numpy(truth["depth"][given]).cuda()
+        b["sharp_depth"] = torch.from_numpy(truth["depth"][given]).float().cuda()
         b["sharp_labels"] = torch.from_numpy(unpainted(small["labels"][given].astype(np.int64) + 1, np.r_[0, small["kinds"]])).cuda()
         b["sharp_rays"] = torch.from_numpy(true_rays(np.repeat(small["K"][None], len(given), 0), small["hw"], b["sharp_depth"].shape[1:])).cuda()
         b["boxes"] = F.pad(torch.from_numpy(truth["poses"][:, given]).float().cuda(), (0, 0, 0, 0, 0, 0, 1, 0), value=torch.nan)

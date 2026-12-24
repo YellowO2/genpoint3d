@@ -87,18 +87,35 @@ def saved_boxes(name):
 
 
 # a clip from street_fetch: what the brain starts from and the truth of its map, no depth
+def colours_of(saved):
+    return np.stack([cv2.cvtColor(cv2.imdecode(saved[f"rgb{i}"], cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB) for i in range(len(saved["frames"]))])
+
+
 @torch.inference_mode()
+def started(pi4, colours):
+    small = np.stack([cv2.resize(c, (c.shape[1] // 2, c.shape[0] // 2), interpolation=cv2.INTER_AREA) for c in colours])
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        return pi4_encoded(pi4, torch.from_numpy(small).cuda().permute(0, 3, 1, 2)[None].float() / 255)["pi4enc"].half().cpu().numpy()
+
+
 def small_clip(pi4, dino, path):
     saved = np.load(path)
-    colours = np.stack([cv2.cvtColor(cv2.imdecode(saved[f"rgb{i}"], cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB) for i in range(len(saved["frames"]))])
-    small = np.stack([cv2.resize(c, (c.shape[1] // 2, c.shape[0] // 2), interpolation=cv2.INTER_AREA) for c in colours])
+    colours = colours_of(saved)
     labels, kinds = saved["labels"], saved["kinds"]
-    with torch.autocast("cuda", dtype=torch.bfloat16):
-        start = pi4_encoded(pi4, torch.from_numpy(small).cuda().permute(0, 3, 1, 2)[None].float() / 255)["pi4enc"]
     said = meanings(dino, colours, labels, np.arange(len(kinds)))
     making = STREET_MANY / f".{path.name}"
-    np.savez(making, start=start.half().cpu().numpy(), labels=labels[:, 1::2, 1::2], kinds=kinds, meanings=said, K=saved["K"], hw=saved["hw"], world_to_camera=saved["world_to_camera"])
+    np.savez(making, start=started(pi4, colours), labels=labels[:, 1::2, 1::2], kinds=kinds, meanings=said, K=saved["K"], hw=saved["hw"], world_to_camera=saved["world_to_camera"])
     making.rename(STREET_MANY / path.name)
+
+
+# on another machine: the clips come without what the brain starts from, which is made again there
+def add_starts(pi4, packed):
+    STREET_MANY.mkdir(parents=True, exist_ok=True)
+    for f in sorted(packed.glob("scene_*.npz")):
+        if not (STREET_MANY / f.name).exists():
+            making = STREET_MANY / f".{f.name}"
+            np.savez(making, start=started(pi4, colours_of(np.load(STREET_SMALL / f.name))), **np.load(f))
+            making.rename(STREET_MANY / f.name)
 
 
 def main():
@@ -106,15 +123,17 @@ def main():
     p.add_argument("--small", action="store_true", help="prepare the clips street_fetch has brought so far, or those of --clips")
     p.add_argument("--most", type=int, help="of those, only this many")
     p.add_argument("--boxes", action="store_true", help="save the true boxes of the clips that have them")
-    p.add_argument("--clips", nargs="+")
+    p.add_argument("--clips", nargs="+"); p.add_argument("--starts", type=Path, help="a folder of prepared clips without their starts: make those")
     args = p.parse_args()
     STREET.mkdir(parents=True, exist_ok=True)
-    raw = args.clips or sorted(f.name for f in (RAW / "rgb").iterdir())
+    raw = args.clips or (sorted(f.name for f in (RAW / "rgb").iterdir()) if RAW.exists() else [])
     if args.boxes:
         for name in raw:
             saved_boxes(name)
         return
     pi4 = Pi4.from_pretrained("yyfz233/Pi4").cuda()
+    if args.starts:
+        return add_starts(pi4, args.starts)
     dino = AutoModel.from_pretrained("facebook/dinov3-vitl16-pretrain-lvd1689m").cuda().eval()
     if args.small:
         STREET_MANY.mkdir(parents=True, exist_ok=True)

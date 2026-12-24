@@ -1,0 +1,41 @@
+#!/bin/bash
+# The brain, the map and the depth learn together (one_brain.py), from the packed streets.
+# First a check that says what is missing and tries 3 steps:
+#
+#   qsub -l walltime=00:30:00 scripts/unfreeze.pbs
+#   qsub -v STEPS=6000,NAME=unfrozen scripts/unfreeze.pbs
+#
+# Sent again with the same NAME it goes on from where it stopped. Needs in ~/scratch, from
+# omen:~/nscc: streets.tar, streets.sha256, start_brain.pt.
+#
+#PBS -N unfreeze
+#PBS -l select=1:ncpus=16:ngpus=1:mem=64gb
+#PBS -l walltime=12:00:00
+#PBS -q normal
+#PBS -P personal-yhuang01
+#PBS -j oe
+
+set -euo pipefail
+ROOT=$HOME/scratch; DATA=$ROOT/data/realdrivesim; CACHE=$ROOT/cache; NAME=${NAME:-unfreeze_check}; STEPS=${STEPS:-3}
+OUT=$ROOT/genpoint3d/outputs/$NAME
+cd $ROOT/genpoint3d
+exec > >(tee -a $ROOT/$NAME.live.log) 2>&1
+module load python/3.11.7-gcc11 cuda/12.2.2
+for needed in venvs/fyp/bin/python venvs/pi4/bin/python start_brain.pt streets.tar streets.sha256; do
+  test -e $ROOT/$needed || { echo "MISSING $ROOT/$needed"; exit 1; }
+done
+if [ ! -f $CACHE/street_packed/unpacked ]; then
+  (cd $ROOT && sha256sum -c streets.sha256)
+  mkdir -p $DATA $CACHE/street_packed
+  test -e $HOME/data || ln -s $ROOT/data $HOME/data
+  tar xf $ROOT/streets.tar -C $CACHE/street_packed
+  mv $CACHE/street_packed/small $CACHE/street_packed/truth $DATA/
+  mv $CACHE/street_packed/street512 $CACHE/
+  touch $CACHE/street_packed/unpacked
+fi
+$ROOT/venvs/pi4/bin/python -m genpoint3d.inputs.street --starts $CACHE/street_packed/many
+echo "$(ls $CACHE/street_many | wc -l) streets of 4037, $(ls $DATA/truth | wc -l) with depth of 1000, $(ls $CACHE/movi_f384 | grep -c pi4enc384) MOVi clips of 3300"
+FROM="--init $ROOT/start_brain.pt"
+test -f $OUT/resume.pt && FROM="--resume $OUT/resume.pt"
+$ROOT/venvs/fyp/bin/python -m genpoint3d.model.fourd.one_brain --streets --movi-every 4 --given 6 --frames 6 --batch 4 --lr 5e-6 --new-lr 2e-4 --decay --steps $STEPS --every $((STEPS < 250 ? STEPS : 250)) --show $((STEPS < 25 ? 1 : 25)) $FROM --out $OUT
+echo "=== DONE ==="
