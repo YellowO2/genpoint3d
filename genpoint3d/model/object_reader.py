@@ -167,14 +167,15 @@ class DepthMap(nn.Module):
         return made[:, 2], made[:, :2]
 
 
-# box: Camera: Pi4's own camera head, which goes on learning; it reads all the notes of the frozen brain and says where the camera stood in every frame
+# box: Camera: Pi4's own camera head, which goes on learning; it reads all the notes of the frozen brain and says where the camera stood in every frame, seen from the first
 class Camera(nn.Module):
     def __init__(self):
         super().__init__()
         self.head = CAMERA.CameraHead()
 
     def forward(self, first, geometry, size):
-        return self.head(torch.cat([first, geometry], 1).float(), BLOCKS.patch_positions(len(first), *[n // PATCH for n in size], first.device))
+        poses = self.head(torch.cat([first, geometry], 1).float(), BLOCKS.patch_positions(len(first), *[n // PATCH for n in size], first.device))
+        return torch.linalg.inv(poses[0]) @ poses
 
 
 # from the first frame it is seen in to every frame
