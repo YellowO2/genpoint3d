@@ -1,34 +1,40 @@
-# what our model made of a clip, saved for view.py: every thing from the frame it looks biggest in, the ones that move carried by their moves (runs on omen, in fyp, from the repo's folder)
+# our model's output, saved for view.py: every thing's sticker as the model makes it, carried by its moves; what no pixel of its own frame shows is painted orange (runs on omen, in fyp, from the repo's folder)
 import argparse
 from pathlib import Path
 
 import numpy as np
 import torch
-from genpoint3d.model.kept_once import points_in_world
-from genpoint3d.model.one_shape import SHARPER, prepared
+from genpoint3d.model.one_shape import SHARPER, WIDER, OneShape, before_its_camera, onward, own_scale, prepared
 from save import FARTHEST, save
 
+ORANGE = 235, 130, 40
 
+
+@torch.no_grad()
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--clips", type=Path, required=True, help="what the brain said, as one_shape.py saves it"); p.add_argument("--clip", required=True); p.add_argument("--given", type=int, default=6); p.add_argument("--out", type=Path, default=Path.home() / "outputs/show")
+    p.add_argument("--clip", required=True); p.add_argument("--clips", type=Path, default=Path.home() / "outputs/one_brain/own_camera/clips", help="what the brain said, as one_shape.py saves it"); p.add_argument("--stickers", type=Path, default=Path.home() / "outputs/one_brain/stickers_streets/model.pt"); p.add_argument("--given", type=int, default=6); p.add_argument("--out", type=Path, default=Path.home() / "outputs/show")
     args = p.parse_args()
+    model = OneShape().cuda().eval()
+    model.load_state_dict(torch.load(args.stickers, map_location="cuda"))
     b = prepared(args.clips, args.clip, args.given)
-    depth, pictures = b["rest"].exp(), ((b["picture"].permute(0, 2, 3, 1) + 1) * 127.5).byte()
-    pieces, frames = b["pieces"][:, 1::SHARPER, 1::SHARPER], torch.arange(args.given, device="cuda")
-    mine = (pieces >= 0) & (b["owner"][pieces.clamp_min(0)] == frames[:, None, None]) & (depth < FARTHEST)
-    came, things, moves = mine.nonzero()[:, 0], b["labels"][mine], b["fitted"].double()
-    first, world = b["world_to_camera"][0].double(), points_in_world(depth, b["rays"], b["world_to_camera"])[mine].double()
-    points = []
-    for t in frames:
-        carried = first @ moves[things, t] @ torch.linalg.inv(moves[things, came])
-        points.append((torch.einsum("nij,nj->ni", carried[:, :3, :3], world) + carried[:, :3, 3]).cpu().numpy())
+    s, (far, there) = b["sheet"], model(b)
+    far = far - own_scale(far, s)
+    kept = (there > 0) & (far.exp() < FARTHEST)
+    pictures = ((b["picture"].permute(0, 2, 3, 1) + 1) * 127.5).byte()
+    height, width = pictures.shape[1:3]
+    _, home, row, column = s["place"]
+    in_picture = [((one - int(WIDER * SHARPER * n)) // SHARPER).clamp(0, n - 1) for one, n in ((row, height), (column, width))]
+    colours = torch.where(s["first"][:, None], pictures[home, in_picture[0], in_picture[1]], torch.tensor(ORANGE, dtype=torch.uint8, device="cuda"))[kept].cpu().numpy()
+    cameras = b["world_to_camera"]
+    into = cameras[0] @ onward(b["fitted"], b) @ torch.linalg.inv(cameras[b["owner"]])[:, None]
+    piece, places = s["piece"][kept], before_its_camera(far, kept, s)
+    points = [(torch.einsum("nij,nj->ni", into[piece, t, :3, :3], places) + into[piece, t, :3, 3]).cpu().numpy() for t in range(args.given)]
     corner, next_one = b["rays"][0, :, 0, 0].tolist(), b["rays"][0, :, 1, 1].tolist()
-    fx, fy = [1 / (far - near) for near, far in zip(corner, next_one)]
+    fx, fy = [1 / (far_one - near_one) for near_one, far_one in zip(corner, next_one)]
     K = np.array([[fx, 0, 0.5 - corner[0] * fx], [0, fy, 0.5 - corner[1] * fy], [0, 0, 1]])
-    cameras = (first @ torch.linalg.inv(b["world_to_camera"].double())).cpu().numpy()
-    save(args.out / args.clip / "ours.npz", points, [pictures[mine].cpu().numpy()] * args.given, cameras, K, pictures.cpu().numpy())
-    print(f"{args.clip}: {len(world)} points, {int((moves - torch.eye(4, device='cuda')).abs().amax((1, 2, 3)).gt(1e-4).sum())} things move")
+    save(args.out / args.clip / "ours.npz", points, [colours] * args.given, (cameras[0] @ torch.linalg.inv(cameras)).cpu().numpy(), K, pictures.cpu().numpy())
+    print(f"{args.clip}: {len(places)} points on {s['count']} stickers, {(~s['first'][kept]).float().mean():.0%} of them filled in")
 
 
 if __name__ == "__main__":
