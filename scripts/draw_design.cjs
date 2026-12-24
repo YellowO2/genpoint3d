@@ -27,6 +27,8 @@ function stack(id, colour, name, layers, least = 0) {
   return { id, colour, name, width, height, placed, frames }
 }
 const to = (from, ...ends) => ends.forEach(end => edges.push({ id: `e${edges.length}`, from, end, sources: [`${from}:out`], targets: [`${from}>${end}`] }))
+const still = (id, last) => [frozen(`${id}1`, '1×1 conv + CNN ×2'), loop('×4', [frozen(`${id}2`, 'CNN ×3', 'twice as fine')]), frozen(`${id}3`, '1×1 conv', last)]
+const fresh = n => ({ ...n, fresh: true })
 const finer = (id, last) => [learns(`${id}1`, '1×1 conv + CNN ×2'), loop('×4', [learns(`${id}2`, 'CNN ×3', 'twice as fine')]), learns(`${id}3`, '1×1 conv', last)]
 const column = (level, ...parts) => parts.map(p => { p.level = level; return p })
 const READER = 306, PART = 250
@@ -34,31 +36,33 @@ const READER = 306, PART = 250
 const nodes = [
   ...column(0, result('video', 'video')),
   ...column(1, stack('encoder', 'frozen', 'DINOv3 encoder', [frozen('e1', 'linear', '16 px patch'), loop('×18', [attention('e2', 'self-attention', 'a frame'), frozen('e3', 'MLP')]), frozen('e4', 'linear')])),
-  ...column(2, stack('geometry', 'learns', 'geometry decoder', [rule('g0', 'pick 12 frames'), frozen('g1', '+ 5 blank tokens'), loop('×16', [attention('g2', 'self-attention', 'a frame'), learns('g3', 'MLP'), attention('g4', 'self-attention', 'all frames'), learns('g5', 'MLP')]), attention('g6', 'self-attention', 'a frame'), learns('g7', 'MLP')])),
+  ...column(2, stack('geometry', 'frozen', 'geometry decoder', [rule('g0', 'pick 6 frames'), frozen('g1', '+ 5 blank tokens'), loop('×16', [attention('g2', 'self-attention', 'a frame'), frozen('g3', 'MLP'), attention('g4', 'self-attention', 'all frames'), frozen('g5', 'MLP')]), attention('g6', 'self-attention', 'a frame'), frozen('g7', 'MLP')])),
   ...column(3, result('notes', 'the notes'), stack('eyes', 'learns', 'picture layers', [loop('×4', [learns('q1', 'CNN ×2', 'half as fine, after the first'), learns('q2', '1×1 conv')])])),
   ...column(4,
     stack('map', 'learns', 'map reader', [...finer('m', '32 numbers'), rule('m4', 'group same numbers')], READER),
-    stack('depth', 'learns', 'depth reader', finer('d', 'depth'), READER),
-    stack('camera', 'learns', 'camera reader', [learns('c1', 'linear'), loop('×2', [attention('c2', 'self-attention', 'a frame'), learns('c3', 'MLP')]), learns('c4', 'linear + MLP ×2'), rule('c5', 'average', 'the patches'), learns('c6', 'MLP + linear', '12 numbers'), rule('c8', 'nearest rotation')], READER),
-    stack('scale', 'learns', 'scale reader', [learns('s1', '1 blank token'), loop('×2', [attention('s2', 'cross-attention', 'the notes'), learns('s3', 'MLP')]), learns('s4', 'linear', '1 number')], READER)),
-  ...column(5, result('which', 'which object', '', 'vs true masks'), result('rest', 'depth, pixel by pixel', '', 'vs true depth'), result('cam', 'the camera', '', 'vs true camera'), result('size', 'the real size', '', 'vs true size')),
+    stack('depth', 'frozen', 'depth reader', still('d', 'depth'), READER),
+    stack('scale', 'frozen', 'scale reader', [frozen('s1', '1 blank token'), loop('×2', [attention('s2', 'cross-attention', 'the notes'), frozen('s3', 'MLP')]), frozen('s4', 'linear', '1 number')], READER),
+    fresh(stack('motion', 'frozen', "Pi4's motion part", [loop('×8', [attention('n1', 'self-attention', 'a frame'), frozen('n2', 'MLP'), attention('n3', 'self-attention', 'all frames'), frozen('n4', 'MLP')]), attention('n5', 'self-attention', 'a frame'), frozen('n6', 'MLP')], READER)),
+    fresh(stack('match', 'frozen', 'point matcher', [frozen('t1', 'CNN', 'the notes + the picture'), loop('×5', [rule('t2', 'look where it points now'), attention('t3', 'self-attention', 'a frame, all frames'), frozen('t4', 'CNN', 'point better')])], READER))),
+  ...column(5, result('which', 'which object', '', 'vs true masks'), result('rest', 'depth, pixel by pixel'), result('size', 'the real size', 'set by the truth, for now'), result('pairs', 'the same point', 'in every other frame'), result('cam', 'the true camera', 'for now')),
   ...column(6,
     { id: 'object', name: 'object decoder: every thing is one sticker', layoutOptions: { 'elk.padding': '[top=52,left=14,bottom=16,right=14]' }, children: [
-      stack('own', 'learns', 'cut the stickers', [rule('o1', 'cut big ones into tiles'), rule('o2', 'pick its biggest frame'), rule('o3', 'one token per patch')], PART),
-      stack('look', 'learns', 'thinks', [learns('o4', 'norm + linear', 'its notes'), learns('o9', '+ linear', 'where it looks'), loop('×3', [attention('o5', 'self-attention', 'its tokens'), attention('o6', 'cross-attention', 'all frames'), learns('o7', 'MLP')])], PART),
-      stack('shape', 'learns', 'its depth, per pixel', [rule('p3', 'flat sheet', 'its pixels'), learns('h2', '+ norm + linear', 'nearer or farther'), learns('h1', '+ norm + linear', 'bumps')], PART),
-      stack('gone', 'learns', 'where it is, per frame', [rule('w1', 'average', 'its tokens'), learns('w2', '+ the frame number'), loop('×2', [attention('w3', 'self-attention', 'its frames'), attention('w4', 'cross-attention', 'its notes'), learns('w5', 'MLP')]), learns('w6', 'norm + linear', '6 numbers + moves?')], PART)] },
+      fresh(stack('own', 'frozen', 'cut the stickers', [rule('o1', 'could it move?', 'one sticker'), rule('o8', 'still?', '8 m tiles, bigger far away'), rule('o2', 'pick its biggest frame'), rule('o0', 'fill from other frames', 'still ones'), rule('o3', 'one token per patch')], PART)),
+      stack('look', 'learns', 'thinks', [learns('o4', 'norm + linear', 'its notes'), learns('o9', '+ linear', 'where it looks'), loop('×3', [attention('o5', 'self-attention', 'its tokens'), attention('o6', 'cross-attention', 'its notes, all frames'), learns('o7', 'MLP')])], PART),
+      fresh(stack('shape', 'learns', 'its depth, per patch', [rule('p3', "start: the reader's depth"), learns('h2', '+ norm + linear', 'nearer or farther')], PART)),
+      fresh(stack('there', 'learns', 'the filled part', [learns('h1', 'norm + linear', 'there or not')], PART)),
+      fresh(stack('gone', 'frozen', 'where it is, per frame', [rule('w1', 'its own matches', 'lifted by the depth'), rule('w2', 'one rigid move', 'most matches agree'), rule('w3', 'still?', 'they fit without a move'), rule('w4', 'hidden?', 'as in the nearest frame')], PART))] },
     stack('kind', 'learns', 'kind reader', [rule('k1', 'average', 'its own notes'), learns('k2', 'linear')], READER)),
-  ...column(7, result('one', 'the stickers', '', 'vs true depth, every frame'), result('went', 'its moves', 'from the first frame it is seen', 'vs true moves'), result('what', 'what it is', '', 'vs original DINOv3')),
+  ...column(7, result('one', 'the stickers', '', 'vs true depth, every frame'), result('went', 'its moves', 'from the first frame it is seen'), result('what', 'what it is', '', 'vs original DINOv3')),
   ...column(8, { ...box('rule')('draw', 'draw it back', 'a pixel shows its own object'), height: 150 }),
   ...column(9, result('out', 'depth map', '', 'vs true depth')),
 ]
 to('video', 'e1', 'q1'); to('q2', 'm2'); to('e4', 'g0'); to('g7', 'notes')
-to('notes', 'm1', 'k1', 'd1', 'c1', 's2', 'o4')
-to('m4', 'which'); to('which', 'k1', 'o1'); to('k2', 'what')
-to('d3', 'rest'); to('c8', 'cam'); to('cam', 'o9'); to('s4', 'size')
-to('o3', 'o4'); to('o7', 'h2', 'w1'); to('o9', 'w4'); to('w6', 'went'); to('went', 'draw'); to('which', 'draw'); to('rest', 'p3'); to('h1', 'one')
-for (const part of ['one', 'rest', 'cam', 'size']) to(part, 'draw')
+to('notes', 'm1', 'k1', 'd1', 's2', 'n1', 'o4'); to('n6', 't1'); to('video', 't1'); to('t4', 'pairs')
+to('m4', 'which'); to('which', 'k1', 'o1', 'w1'); to('k2', 'what'); to('what', 'o1')
+to('d3', 'rest'); to('cam', 'o9', 'w1'); to('s4', 'size')
+to('o3', 'o4'); to('o7', 'h2', 'h1'); to('pairs', 'w1'); to('w4', 'went'); to('went', 'draw'); to('which', 'draw'); to('rest', 'p3', 'w1'); to('size', 'p3'); to('h2', 'one'); to('h1', 'one')
+for (const part of ['one', 'cam']) to(part, 'draw')
 to('draw', 'out')
 
 const port = (id, x, y, side) => ({ id, x, y, width: 0, height: 0, layoutOptions: { 'elk.port.side': side } })
@@ -66,7 +70,7 @@ function withPorts(n) {
   if (n.children) return n.children.forEach(withPorts)
   n.ports = (n.placed || [{ ...n, y: 0 }]).flatMap(p => {
     const coming = edges.filter(e => e.end === p.id), leaving = edges.some(e => e.from === p.id)
-    const order = { depth: 0, rest: 0, size: 1, one: 2, where: 3, cam: 4 }
+    const order = { rest: 0, size: 1, one: 2, where: 3, cam: 4 }
     coming.sort((a, b) => (order[a.from] ?? 0) - (order[b.from] ?? 0))
     return [...coming.map((e, i) => port(e.targets[0], 0, p.y + p.height * (i + 1) / (coming.length + 1), 'WEST')), ...(leaving ? [port(`${p.id}:out`, n.width, p.y + p.height / 2, 'EAST')] : [])]
   })
@@ -91,7 +95,7 @@ function drawn(n) {
   if (n.kind) return layer(n)
   if (n.children) return rect(n, GROUPS.object, 3, 14) + text(n.x + 24, n.y + 34, n.name, 21, 700, '#101418', 'start') + n.children.map(drawn).join('')
   const around = n.frames.map(f => rect(f, ['none', '#101418'], 1.5, 10) + text(f.x + f.width + 6, f.y + f.height / 2 + 6, f.times, 17, 700, '#101418', 'start')).join('')
-  return rect(n, GROUPS[n.colour], 1.5, 12) + `<g transform="translate(${n.x} ${n.y})">${text(n.width / 2, 28, n.name, 18, 700, '#101418')}${around}${n.placed.map(layer).join('')}</g>`
+  return rect(n, n.fresh ? [GROUPS[n.colour][0], '#d1123f'] : GROUPS[n.colour], n.fresh ? 4 : 1.5, 12) + `<g transform="translate(${n.x} ${n.y})">${text(n.width / 2, 28, n.name, 18, 700, '#101418')}${around}${n.placed.map(layer).join('')}</g>`
 }
 const INKS = { notes: '#101418', rest: '#c2570c', which: '#8a3ffc', cam: '#0f73c9' }
 function line(e) {
@@ -106,7 +110,7 @@ const tip = ink => `<marker id="tip-${ink.slice(1)}" viewBox="0 0 10 10" refX="9
 async function main() {
   const made = await new ELK().layout({ id: 'root', layoutOptions: options, children: nodes, edges })
   const boxes = made.children.map(drawn).join('\n'), lines = made.edges.map(line).join('\n')
-  const key = [['learns', 'learns'], ['attention', 'attention'], ['rule', 'a fixed rule'], ['frozen', 'frozen'], ['result', 'what comes out']].map(([kind, said], i) => `<rect x="${i * 170}" y="62" width="24" height="18" rx="4" fill="${COLOURS[kind][0]}" stroke="${COLOURS[kind][1]}"/>${text(i * 170 + 32, 77, said, 16, 400, 'currentColor', 'start')}`).join('') + text(870, 77, 'red: compared with the truth, every mistake corrects the brain too', 16, 700, '#d1123f', 'start')
+  const key = [['learns', 'learns'], ['attention', 'attention'], ['rule', 'a fixed rule'], ['frozen', 'frozen'], ['result', 'what comes out']].map(([kind, said], i) => `<rect x="${i * 170}" y="62" width="24" height="18" rx="4" fill="${COLOURS[kind][0]}" stroke="${COLOURS[kind][1]}"/>${text(i * 170 + 32, 77, said, 16, 400, 'currentColor', 'start')}`).join('') + text(870, 77, 'red words: compared with the truth. Red outline: changed on 24 Dec', 16, 700, '#d1123f', 'start')
   const page = 2260, scale = Math.min(1.4, page / made.width), side = (page - made.width * scale) / 2, height = Math.ceil(made.height * scale + 110)
   const drawing = `<g transform="translate(20 4756)">\n<defs>${[...Object.values(INKS), '#5a646d'].map(tip).join('')}</defs>\n${text(0, 34, '6. One brain, and one shape per object', 32, 700, 'currentColor', 'start')}${key}\n<g transform="translate(${side} 100) scale(${scale})">\n<rect width="${made.width}" height="${made.height}" fill="#fff" rx="14"/>\n${boxes}\n${lines}\n</g>\n</g>\n`
   const page_file = process.argv[2], old = fs.readFileSync(page_file, 'utf8')
