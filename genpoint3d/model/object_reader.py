@@ -19,6 +19,7 @@ LEAST = 50
 FIRST = 5
 FLOW = 3 * 6 * (PATCH // EVERY) ** 2
 REACH = 0.1
+COVERED = 0.5
 GENTLY = 0.1
 HINT_HIDDEN = 0.1
 
@@ -44,6 +45,10 @@ def waves(x):
 
 # box: Formatter: Find's map cuts every object out of every frame; each patch of it is put where it is in the world, by the depth and the camera
 def formatted(b):
+    return started(cut_out(b))
+
+
+def cut_out(b):
     labels, cameras = b["labels"], b["world_to_camera"]
     T, height, width = labels.shape
     across = width // PATCH
@@ -61,12 +66,28 @@ def formatted(b):
     pixels = summed(many.float(), in_frame, count * T).reshape(count, T)
     pixels = pixels * (pixels >= pixels.amax(1, keepdim=True).clamp_max(LEAST))
     seen_middle = medians(world[t, row, column], in_frame[which], count * T).reshape(count, T, 3)
-    middle = (seen_middle * pixels[..., None]).sum(1) / pixels.sum(1, keepdim=True)
-    places, trust = matched_places(b, bodies, seen_middle, pixels) if "fit" in b else (seen_middle, pixels)
     size = medians((world[t, row, column] - seen_middle[whose, frame][which]).norm(dim=1, keepdim=True), whose[which], count)[:, 0].clamp_min(SMALLEST)
-    reach = (REACH * (middle[:, None] - eyes).norm(dim=-1).mean(1)).clamp_min(SMALLEST)
-    return dict(cutouts=cutouts, spots=spots, bodies=bodies, whose=whose, note=note, frame=frame, count=count, seen=pixels > 0, big=pixels.amax(1) >= BIG, path=calm(places, trust, eyes), middle=middle, size=size, reach=reach,
-                place=(point - middle[whose]) / size[whose, None], view=F.normalize(point - eyes[frame], dim=1), share=many / PATCH ** 2)
+    places, trust = matched_places(b, bodies, seen_middle, pixels) if "fit" in b else (seen_middle, pixels)
+    return dict(cutouts=cutouts, spots=spots, bodies=bodies, whose=whose, note=note, frame=frame, count=count, size=size, point=point, pixels=pixels, seen_middle=seen_middle, places=places, trust=trust, eyes=eyes, big=pixels.amax(1) >= BIG,
+                view=F.normalize(point - eyes[frame], dim=1), share=many / PATCH ** 2)
+
+
+# where every object starts: the middle of all that is seen of it, and the calmest path through it
+def started(f):
+    pixels = f["pixels"]
+    middle = (f["seen_middle"] * pixels[..., None]).sum(1) / pixels.sum(1, keepdim=True)
+    trust = torch.where(f["trust"].any(1, keepdim=True), f["trust"], pixels)
+    return f | dict(seen=pixels > 0, path=calm(f["places"], trust, f["eyes"]), middle=middle, reach=(REACH * (middle[:, None] - f["eyes"]).norm(dim=-1).mean(1)).clamp_min(SMALLEST), place=(f["point"] - middle[f["whose"]]) / f["size"][f["whose"], None])
+
+
+# in learning, half of the objects are covered up in some of the frames they are seen in, never in all, and still have to say where they are
+def covered(f):
+    shown, device = f["pixels"] > 0, f["pixels"].device
+    drawn = torch.rand(shown.shape, device=device).masked_fill(~shown, 2)
+    left = 1 + (torch.rand(len(shown), device=device) * shown.sum(1)).long()
+    hidden = shown & (drawn.argsort(1).argsort(1) >= left[:, None]) & (torch.rand(len(shown), 1, device=device) < COVERED)
+    stays = ~hidden[f["whose"], f["frame"]]
+    return started(f | {k: f[k][stays] for k in ("cutouts", "whose", "note", "frame", "point", "view", "share")} | {k: f[k] * ~hidden for k in ("pixels", "trust")})
 
 
 # where Pi4's matches put the middle of each thing that could move, in every frame with enough of them, counted from where it is seen in the first of those

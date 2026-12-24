@@ -16,7 +16,7 @@ from genpoint3d.model.data import MOVI, STREET, STREET_MANY, STREET_SMALL, STREE
 from genpoint3d.model.kept_once import NEAR, biggest, drawn, lens, pieces, points_in_world, sheets, thickness, unmissed
 from genpoint3d.model.grouping_loss import FLOW_SCALE
 from genpoint3d.model.matches import EVERY, Matches, fitted_moves
-from genpoint3d.model.object_reader import FIRST, SKY, Objects, formatted, moves_said, summed
+from genpoint3d.model.object_reader import FIRST, SKY, Objects, covered, formatted, moves_said, summed
 from genpoint3d.model.pi4_layers import every_move, turn_error
 from genpoint3d.model.one_brain import BLOCKS, MOVI_FRAMES, PATCH, MANY_FRAMES, STREETS_UNSEEN, VAL, OneBrain, borders, centred, gathered, gathered_notes, many_clip, movi_clip, on_gpu, true_rays, unpainted
 
@@ -472,7 +472,7 @@ def right(log_depth, b, poles):
 
 # how far off everything is, without drawing: metres for the moves and the centres (the middle one), percent for the depths
 @torch.no_grad()
-def measured(model, folder, names):
+def measured(model, folder, names, path):
     model.eval()
     rows = []
     for name in names:
@@ -490,9 +490,11 @@ def measured(model, folder, names):
         same, changing, there = same_and_changing(depth - true, valid, b)
         there = there & b["moving"][:, None]
         close = lambda off, where: 100 * (off[where].abs() < 0.05).float().mean().item()
-        rows.append({"movers seen": ours[moving & big & seen], "seen, start alone": started[moving & big & seen], "hidden, start alone": started[moving & big & ~seen], "by the old rule": rule[moving & big & seen], "movers hidden": ours[moving & big & ~seen], "hidden by the old rule": rule[moving & big & ~seen], "still": ours[~moving & big & seen], "still by the old rule": rule[~moving & big & seen], "centres seen": centres_off[movers & f["seen"]], "centres hidden": centres_off[movers & ~f["seen"]], "no box, strays": strays, "switch of movers": goes.sigmoid()[movers[:, 0]], "switch of still": goes.sigmoid()[f["big"] & ~movers[:, 0]], "movers said to move %": movers_said(b["moving"][f["bodies"]]).mean().item(), "still said to stand %": movers_said(~b["moving"][f["bodies"]]).mean().item(),
+        moment = torch.arange(seen.shape[1], device=seen.device)
+        since = ((moment[:, None] - moment).abs() + 1000 * ~seen[:, None]).amin(2)
+        rows.append({"movers seen": ours[moving & big & seen], "seen, start alone": started[moving & big & seen], "hidden, start alone": started[moving & big & ~seen], "by the old rule": rule[moving & big & seen], "movers hidden": ours[moving & big & ~seen], "hidden by the old rule": rule[moving & big & ~seen], "frames from seen": since[moving & big & ~seen].float(), "still": ours[~moving & big & seen], "still by the old rule": rule[~moving & big & seen], "centres seen": centres_off[movers & f["seen"]], "centres hidden": centres_off[movers & ~f["seen"]], "no box, strays": strays, "switch of movers": goes.sigmoid()[movers[:, 0]], "switch of still": goes.sigmoid()[f["big"] & ~movers[:, 0]], "movers said to move %": movers_said(b["moving"][f["bodies"]]).mean().item(), "still said to stand %": movers_said(~b["moving"][f["bodies"]]).mean().item(),
                      "depth %": close(depth - true, valid), "before %": close(b["before"] - true, valid), "movers same %": 100 * same[there.any(1)], "movers changing %": 100 * changing[there], "on movers %": close(depth - true, b["on_mover"]), "lens %": 100 * abs((lens(b["rays"])[0] / b["true_lens"][0]).mean().item() - 1), "camera off m": moves_off(b["moves"], cameras, b)[~moving & big & seen], "before on movers %": close(b["before"] - true, b["on_mover"]), "stickers %": close(stickers - s["true"], s["sure"])} | {f"loss {n}": v for n, v in zip(TERMS, losses(stickers, moves, centre, depth, rays, poses, goes, b).tolist())})
-    model.train()
+    model.train(); torch.save(dict(zip(names, rows)), path)
     middle = lambda k: torch.cat([row[k].flatten() for row in rows]).nanmedian().item() if torch.is_tensor(rows[0][k]) else np.nanmean([row[k] for row in rows])
     return ", ".join(f"{k} {middle(k):.3f}" if k.startswith("loss") else f"{k} {middle(k):.2f}" for k in rows[0])
 
@@ -548,7 +550,7 @@ def save_all(brain, names, given, folder):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--clips", nargs="+", help="learn only these, scored on them too"); p.add_argument("--learn", type=Path, help="a list of the streets to learn"); p.add_argument("--folder", type=Path, help="what the brain said of each clip"); p.add_argument("--save", action="store_true", help="only save what the brain says; a run beside this one learns from what is saved so far"); p.add_argument("--brain", type=Path, required=True); p.add_argument("--map", type=Path, help="grouping_loss.py's model.pt, Find as it is used now"); p.add_argument("--init", type=Path); p.add_argument("--flow", action="store_true", help="the object reader reads the flow map to every frame in place of the motion notes"); p.add_argument("--matched", action="store_true", help="the paths start from Pi4's matched points in place of the depth"); p.add_argument("--places", action="store_true", help="only the object reader and the position head learn, all else is held as --init has it"); p.add_argument("--movi", type=int, default=0, help="learn from this many MOVi clips in place of the streets, scored on 10 more"); p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--clips", nargs="+", help="learn only these, scored on them too"); p.add_argument("--learn", type=Path, help="a list of the streets to learn"); p.add_argument("--judge", type=Path, help="a list of the streets to score"); p.add_argument("--folder", type=Path, help="what the brain said of each clip"); p.add_argument("--save", action="store_true", help="only save what the brain says; a run beside this one learns from what is saved so far"); p.add_argument("--brain", type=Path, required=True); p.add_argument("--map", type=Path, help="grouping_loss.py's model.pt, Find as it is used now"); p.add_argument("--init", type=Path); p.add_argument("--flow", action="store_true", help="the object reader reads the flow map to every frame in place of the motion notes"); p.add_argument("--matched", action="store_true", help="the paths start from Pi4's matched points in place of the depth"); p.add_argument("--covered", action="store_true", help="with --places: things are covered up in some frames in learning"); p.add_argument("--places", action="store_true", help="only the object reader and the position head learn, all else is held as --init has it"); p.add_argument("--movi", type=int, default=0, help="learn from this many MOVi clips in place of the streets, scored on 10 more"); p.add_argument("--out", type=Path, required=True)
     p.add_argument("--steps", type=int, default=2000); p.add_argument("--every", type=int, default=250); p.add_argument("--given", type=int, default=6); p.add_argument("--scored", type=int, nargs="+", default=[1, 4]); p.add_argument("--lr", type=float, default=3e-4); p.add_argument("--seed", type=int, default=0)
     args = p.parse_args()
     torch.manual_seed(args.seed); rng = np.random.default_rng(args.seed); args.out.mkdir(parents=True, exist_ok=True)
@@ -566,7 +568,7 @@ def main():
     model = as_pi4(brain, args.flow, args.matched)
     del brain
     if args.learn:
-        learned = args.learn.read_text().split()
+        learned, judged = [one.read_text().split() for one in (args.learn, args.judge)]
     saved = [name for name in learned if (folder / f"{name}.light.pt").exists() and (not (args.matched or args.flow) or (folder / f"{name}.matches.pt").exists())]
     if args.init:
         told = model.load_state_dict({k: v for k, v in torch.load(args.init, map_location="cuda").items() if k in model.state_dict()}, strict=False); print("new:", told.missing_keys, flush=True)
@@ -580,6 +582,8 @@ def main():
     for step in range(1, args.steps + 1):
         for _ in range(TOGETHER if args.places else 1):
             b = waiting.popleft().result(); waiting.append(read())
+            if args.covered:
+                b["formatted"] = covered(b["formatted"])
             terms = places_off(*model.placed(b)[:3], b) if args.places else losses(*model(b), b)
             assert terms.isfinite().all(), dict(zip(TERMS, terms.tolist()))
             (terms.sum() / (TOGETHER if args.places else 1)).backward(); said.append(terms.detach())
@@ -590,9 +594,9 @@ def main():
             print(f"step {step}: " + ", ".join(f"{n} {v:.4f}" for n, v in zip(PLACES if args.places else TERMS, torch.stack(said).mean(0).tolist())) + f" ({(time.time() - began) / step:.1f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True); said = []
         if step in EARLY or step % args.every == 0:
             torch.save(average.module.state_dict(), args.out / "model.pt")
-            print(f"step {step}, {len(saved)} streets, judged:", measured(average.module, folder, judged), flush=True)
+            print(f"step {step}, {len(saved)} streets, judged:", measured(average.module, folder, judged, args.out / f"judged_{step}.pt"), flush=True)
             if not args.clips:
-                print(f"step {step} learned:", measured(average.module, folder, shown), flush=True)
+                print(f"step {step} learned:", measured(average.module, folder, shown, args.out / f"learned_{step}.pt"), flush=True)
     print("drawn:", look(average.module, folder, judged, args.given, args.scored, args.out / "drawn.npz"), flush=True)
 
 
