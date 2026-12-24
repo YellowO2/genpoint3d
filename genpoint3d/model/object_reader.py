@@ -227,13 +227,16 @@ class Objects(nn.Module):
         moves = torch.eye(4, device=centre.device).repeat(len(b["kinds"]), len(b["notes"]), 1, 1).index_copy(0, f["bodies"], moves_said(centre, turn, f["seen"].int().argmax(1)))
         return moves, centre, goes, whole, patches
 
+    def made(self, b, depth):
+        s, (moves, centre, goes, whole, patches) = b["sheet"], self.placed(b)
+        start = torch.where(s["first"], depth[s["pixel"]], s["start"])
+        return start - self.sticker(whole, patches, b["formatted"])[s["cutout"], s["inside"]] * s["first"], moves, centre, goes
+
     def forward(self, b):
-        f, s = b["formatted"], b["sheet"]
-        moves, centre, goes, whole, patches = self.placed(b)
         depth, rays = self.depth(b["notes"], b["rest"].shape[1:])
         depth = depth - b["shift"]
         poses = self.camera(b["first"], b["notes"], b["rest"].shape[1:])
         poses = torch.cat([poses[:, :3, :3], poses[:, :3, 3:] * (-b["shift"]).exp()], 2)
         poses = torch.cat([poses, poses.new_tensor([[[0, 0, 0, 1.0]]]).expand(len(poses), -1, -1)], 1)
-        start = torch.where(s["first"], depth[s["pixel"]], s["start"])
-        return start - self.sticker(whole, patches, f)[s["cutout"], s["inside"]] * s["first"], moves, centre, depth, rays, poses, goes
+        stickers, moves, centre, goes = self.made(b, depth)
+        return stickers, moves, centre, depth, rays, poses, goes
