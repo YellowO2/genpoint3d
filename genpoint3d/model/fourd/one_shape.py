@@ -1,6 +1,8 @@
 # box: one brain, and every object made once, on the pixels of the frame where it looks biggest (kept_once.py), drawn from there into every frame
 import argparse
 import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -10,7 +12,7 @@ import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
 from genpoint3d.model.fourd.data import MOVI, STREET
-from genpoint3d.model.fourd.kept_once import NEAR, biggest, drawn, lens, pieces, points_in_world, sheets, thickness, unmissed
+from genpoint3d.model.fourd.kept_once import CRUMB, NEAR, biggest, drawn, lens, pieces, points_in_world, sheets, thickness, unmissed
 from genpoint3d.model.fourd.one_brain import MOVI_FRAMES, PATCH, STREET_FRAMES, STREETS_UNSEEN, VAL, OneBrain, borders, centred, gathered, gathered_notes, movi_clip, on_gpu, street_clip, true_rays, unpainted
 
 POLE, SKY, BUILDING, CAR = 38, 29, 3, 5
@@ -34,6 +36,7 @@ GENTLY = 0.1
 FARTHEST_OFF, PIXEL_COUNTS = 10, 0.05
 POINTS = 32
 AT_ONCE = 4096
+AHEAD = 3
 TERMS = ("stickers", "their unseen parts", "there or not", "in every frame", "moves", "moves or not")
 
 
@@ -72,7 +75,7 @@ class OneShape(nn.Module):
         self.looks = nn.ModuleList(Look() for _ in range(ROUNDS))
         self.far = nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, 1))
         self.there = nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, FINE ** 2))
-        self.when, self.follows, self.gone = nn.Embedding(24, WIDTH), nn.ModuleList(Look() for _ in range(2)), nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, 7))
+        self.when, self.seen_at, self.follows, self.gone = nn.Embedding(24, WIDTH), nn.Linear(6 * 2 * WAVES, WIDTH), nn.ModuleList(Look() for _ in range(2)), nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, 7))
         for last in (self.far[-1], self.gone[-1], self.there[-1]):
             nn.init.zeros_(last.weight); nn.init.zeros_(last.bias)
         nn.init.ones_(self.there[-1].bias)
@@ -89,18 +92,18 @@ class OneShape(nn.Module):
         far = s["start"] - GENTLY * self.far(tokens)[s["token"], 0]
         return far, self.followed(tokens, memory, s, b) | dict(there=torch.where(s["first"], torch.inf, self.there(tokens)[s["token"], s["place"][2] % FINE * FINE + s["place"][3] % FINE]))
 
-    # box: where each object is in every frame, from its own notes there: a still one says it has not moved
+    # box: where each object is in every frame: it starts from the middle of its own pixels there, and its own notes, each with its place in the world, correct that; a still one says it has not moved
     def followed(self, tokens, memory, s, b):
         T, bodies = len(b["world_to_camera"]), b["bodies"]
         whose, noted = [torch.searchsorted(bodies, b["whose"][s[kind]]) for kind in ("token_piece", "note_piece")]
         self_of = summed(tokens, whose, len(bodies)) / torch.bincount(whose, minlength=len(bodies))[:, None]
-        asked = (self_of[:, None] + self.when.weight[:T]).flatten(0, 1)
+        asked = (self_of[:, None] + self.when.weight[:T] + self.seen_at(waves(F.pad(b["followed"], (0, 3))))).flatten(0, 1)
         body = torch.arange(len(bodies), device=asked.device).repeat_interleave(T)
-        memory = memory + self.when(s["note"] // s["patches"])
+        memory = memory + self.when(s["note"] // s["patches"]) + self.seen_at(waves(s["note_place"]))
         for look in self.follows:
             asked = looked(look, asked, memory, body, noted)
         said = self.gone(asked.float()).reshape(len(bodies), T, 7)
-        return dict(shift=GENTLY * said[..., :3], turn=GENTLY * said[..., 3:6], moving=said[..., 6].mean(1))
+        return dict(shift=b["followed"] + GENTLY * said[..., :3], turn=GENTLY * said[..., 3:6], moving=said[..., 6].mean(1))
 
 
 def turned(v):
@@ -177,7 +180,31 @@ def laid_out(b):
     b["sheet"]["sure"] = (in_layer & b["sheet"]["known"]).nonzero()[:, 0]
     b["sheet"]["chance"] = 1 / torch.bincount(name[b["sheet"]["sure"]], minlength=count)[name[b["sheet"]["sure"]]]
     b["bodies"] = b["whose"][b["sheet"]["token_piece"]].unique()
+    centre, distance = middles_of_things(world, b["sharp_labels"], piece >= 0, (guess * (piece >= 0)), torch.isin(b["kinds"], torch.tensor(COULD_MOVE, device=depth.device)))
+    b["followed"] = ((centre - centre[:, :1]) / distance[:, None, None])[b["bodies"]]
+    owned = b["whose"][note_piece]
+    place = summed(world[t, r, c], which, len(seen_pairs)) / many[:, None]
+    b["sheet"]["note_place"] = torch.cat([(place - centre[owned, 0]) / distance[owned, None], (place - centre[owned, frame]) / distance[owned, None]], 1).clamp(-3, 3)
     return b
+
+
+# the middle of what the model sees of each thing in every frame, the nearest seen frame's where it is hidden, counted from the first; what cannot move stays at one middle
+def middles_of_things(world, labels, seen, away, could):
+    T, count = len(world), len(could)
+    names = (labels * T + torch.arange(T, device=labels.device)[:, None, None])[seen]
+    points, many = world[seen], torch.bincount(names, minlength=count * T)
+    begins, found = many.cumsum(0) - many, torch.zeros(count * T, 3, device=world.device)
+    for axis in range(3):
+        order = points[:, axis].argsort()
+        order = order[names[order].argsort(stable=True)]
+        found[:, axis] = points[order, axis][(begins + many // 2).clamp_max(len(order) - 1)]
+    found, enough = found.reshape(count, T, 3), many.reshape(count, T) >= CRUMB
+    enough = torch.where(enough.any(1, keepdim=True), enough, many.reshape(count, T) == many.reshape(count, T).amax(1, keepdim=True))
+    moment = torch.arange(T, device=world.device)
+    nearest = ((moment[:, None] - moment).abs() + 1000 * ~enough[:, None]).argmin(2)
+    found = found.gather(1, nearest[..., None].expand(-1, -1, 3))
+    distance = summed(away[seen], labels[seen], count) / many.reshape(count, T).sum(1).clamp_min(1)
+    return torch.where(could[:, None, None], found, found[:, :1]), distance.clamp_min(0.1)
 
 
 # where each thing has gone since the first frame it is seen, from its true box; still things have not moved; where a thing that could move and has no box went is not known
@@ -220,14 +247,14 @@ def seen_by_brains(pi4, brain, meanings, name, given):
     return dict(notes=plain.half().cpu(), rest=(log_depth + scale.log()).cpu(), names=names.short().cpu(), kinds=None if name.startswith("f") else named(brain, meanings, notes, names).cpu())
 
 
-# what the brains said, laid out as stickers, with the truth to learn and to score
+# what the brains said, laid out as stickers, with the truth to learn and to score; one scale for the whole clip comes from the truth, as in the test, so that the depth and the given camera agree
 @torch.no_grad()
 def prepared(folder, name, given):
     said = put_on(torch.load(folder / f"{name}.pt"), "cuda")
     b = (movi if name.startswith("f") else street)(name, moments(name, given))
     b["true_labels"], b["true_kinds"] = b["labels"], b["kinds"]
     b["on_mover"], b["poles"] = moves(b)[2][b["labels"]] & (b["depth"] > 0), poles_of(b)
-    b["notes"], b["rest"] = said["notes"], said["rest"]
+    b["notes"], b["rest"] = said["notes"], said["rest"] - shift_to_metres(said["rest"], b)
     grouped(b, said["names"].long(), said["kinds"])
     laid_out(b)
     return b
@@ -464,9 +491,11 @@ def main():
     print("true values in:", look(model, folder, judged, args.given, args.scored, args.out / "true.npz", True), flush=True)
     print("step 0 judged:", look(model, folder, judged, args.given, args.scored, args.out / "step0.npz"), flush=True)
     warming = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda done: min(1, (done + 1) / WARMUP) * (1 if args.clips else 0.5 * (1 + np.cos(np.pi * done / args.steps))))
-    began, said = time.time(), []
+    began, said, readers = time.time(), [], ThreadPoolExecutor(AHEAD)
+    read = lambda: readers.submit(prepared, folder, rng.choice(learned), args.given)
+    waiting = deque(read() for _ in range(AHEAD))
     for step in range(1, args.steps + 1):
-        b = prepared(folder, rng.choice(learned), args.given)
+        b = waiting.popleft().result(); waiting.append(read())
         terms = losses(*model(b), b)
         assert terms.isfinite().all(), dict(zip(TERMS, terms.tolist()))
         terms.sum().backward(); said.append(terms.detach())
