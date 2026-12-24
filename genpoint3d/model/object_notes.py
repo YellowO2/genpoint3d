@@ -16,14 +16,14 @@ from genpoint3d.model.one_brain import LEAST, MANY_FRAMES, PATCH, SHARP, STREET_
 from genpoint3d.model.pi4_layers import BLOCKS
 
 NOTES, WIDTH, ROUNDS = 200, 256, 4
-NAMES = ("cars, people, poles found", "torn", "glued", "all found", "torn", "glued", "keeps its name", "IoU", "objects said", "objects there")
+NAMES = ("cars, people, poles found", "cars, people, poles torn", "cars, people, poles glued", "all found", "all torn", "all glued", "keeps its name", "IoU", "objects said", "objects there")
 
 
-# box: where the notes start: spots inside things, each as unlike the ones before it as can be
+# box: where the notes start: spots inside things, each as unlike the ones before it as can be; other spots at every step, so that no spot is learnt by heart
 @torch.no_grad()
-def spread_out(tags, count):
+def spread_out(tags, count, seed):
     inside = (alike_neighbours(tags) >= 4).nonzero()[:, 0]
-    dice = torch.Generator(tags.device).manual_seed(0)
+    dice = torch.Generator(tags.device).manual_seed(seed)
     inside = inside[torch.randperm(len(inside), generator=dice, device=tags.device)[:20000]]
     each = tags.transpose(0, 1).flatten(1).T[inside]
     picks, nearest = [0], each @ each[0]
@@ -62,12 +62,12 @@ class ObjectNotes(nn.Module):
         waves = torch.stack([t, y, x], -1).flatten(0, 2)[..., None] * 2 ** torch.arange(8, device=device) * np.pi
         return self.place(torch.cat([waves.sin(), waves.cos()], -1).flatten(1))
 
-    def forward(self, brain_notes, tags):
+    def forward(self, brain_notes, tags, seed=0):
         T, _, H, W = tags.shape
         height, width = H // PATCH, W // PATCH
         places = self.placed(T, height, width, tags.device)
         patches = self.patch(brain_notes.flatten(0, 1)) + places
-        spots = spread_out(tags.detach(), NOTES)
+        spots = spread_out(tags.detach(), NOTES, seed)
         t, y, x = spots // (H * W), spots % (H * W) // W, spots % W
         middle, lean, real = tags[t, :, y, x], tags.new_zeros(NOTES), tags.new_zeros(NOTES)
         own = (t * height + y // PATCH) * width + x // PATCH
@@ -188,7 +188,7 @@ def main():
                     with torch.no_grad():
                         kept[name] = tags_of(brain, b["notes"], b["picture"]).half().cpu()
                 tags = kept[name].cuda().float()
-            said = model(b["notes"], tags)
+            said = model(b["notes"], tags, seed=step)
             down, across = rng.integers(0, 2, 2)
             known = (labels := b["labels"][:, down::2, across::2].flatten()) > 0
             some = tags[:, :, down::2, across::2].transpose(0, 1).flatten(1)[:, known][None]
