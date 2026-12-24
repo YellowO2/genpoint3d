@@ -428,12 +428,16 @@ def objects_off(stickers, moves, centre, goes, b):
     return torch.cat([torch.stack([apart.mean() + each_piece(apart, of[first], COUNTS), PIXEL_COUNTS * off_in_every_frame(stickers, moves, b)]), places_off(moves, centre, goes, b)])
 
 
+# box: the loss of the camera: how it turned and moved between every two frames
+def camera_off(poses, b):
+    gone, truly_gone = every_move(poses)[:, :3, 3], every_move(torch.linalg.inv(b["true_cameras"]))[:, :3, 3]
+    return turn_error(poses, b["true_cameras"]) + (gone - truly_gone).norm(dim=-1).mean() / b["depth"][b["depth"] > 0].median()
+
+
 # box: all the losses: the depth and the direction of every pixel; how the camera turned and moved between every two frames; and those of the objects
 def losses(stickers, moves, centre, depth, rays, poses, goes, b):
     plain, _, lens_off = depth_off(depth, rays, b)
-    gone, truly_gone = every_move(poses)[:, :3, 3], every_move(torch.linalg.inv(b["true_cameras"]))[:, :3, 3]
-    camera = turn_error(poses, b["true_cameras"]) + (gone - truly_gone).norm(dim=-1).mean() / b["depth"][b["depth"] > 0].median()
-    return torch.cat([torch.stack([plain, lens_off, camera]), objects_off(stickers, moves, centre, goes, b)])
+    return torch.cat([torch.stack([plain, lens_off, camera_off(poses, b)]), objects_off(stickers, moves, centre, goes, b)])
 
 
 # how far, on average, the places of each thing's sticker are from where they truly are, carried by its move and the camera's from its own frame into every frame

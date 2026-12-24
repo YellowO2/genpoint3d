@@ -173,18 +173,14 @@ class PositionHead(nn.Module):
         return centre, turned(said[..., 3:]), goes
 
 
-# box: Sticker head: from the whole object's note and each patch's note, how much nearer or farther each pixel of that patch of its surface is than the depth map says; and, from the notes of all the patches on a sticker, how much nearer or farther the whole sticker is
+# box: Sticker head: from the whole object's note and each patch's note, how much nearer or farther each pixel of that patch of its surface is than the depth map says
 class StickerHead(nn.Module):
     def __init__(self):
         super().__init__()
-        self.say, self.stands = small_start(PATCH ** 2), small_start(1)
+        self.say = small_start(PATCH ** 2)
 
-    def forward(self, whole, patches, f, s):
-        shape = self.say(torch.cat([whole[f["whose"]], patches], -1))[s["cutout"], s["inside"]]
-        both, many = (s["piece"] * len(patches) + s["cutout"])[s["first"]].unique(return_counts=True)
-        piece, patch = both // len(patches), both % len(patches)
-        notes = summed(torch.cat([whole[f["whose"][patch]], patches[patch]], -1) * many[:, None], piece, s["count"]) / summed(many.float(), piece, s["count"]).clamp_min(1)[:, None]
-        return GENTLY * (shape * s["first"] + self.stands(notes)[s["piece"], 0])
+    def forward(self, whole, patches, f):
+        return GENTLY * self.say(torch.cat([whole[f["whose"]], patches], -1))
 
 
 # box: Depth map: Pi4's own depth head, which goes on learning; it reads the frozen brain's geometry notes, one frame at a time, and says every pixel's direction and depth
@@ -234,7 +230,7 @@ class Objects(nn.Module):
     def made(self, b, depth):
         s, (moves, centre, goes, whole, patches) = b["sheet"], self.placed(b)
         start = torch.where(s["first"], depth[s["pixel"]], s["start"])
-        return start - self.sticker(whole, patches, b["formatted"], s), moves, centre, goes
+        return start - self.sticker(whole, patches, b["formatted"])[s["cutout"], s["inside"]] * s["first"], moves, centre, goes
 
     def forward(self, b):
         depth, rays = self.depth(b["notes"], b["rest"].shape[1:])
