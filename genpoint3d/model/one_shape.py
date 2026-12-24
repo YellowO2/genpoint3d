@@ -534,6 +534,7 @@ def main():
         told = model.load_state_dict({k: v for k, v in torch.load(args.init, map_location="cuda").items() if k in model.state_dict()}, strict=False); print("new:", told.missing_keys, flush=True)
     optimiser = learner(model, args.lr, 0 if args.clips else 0.05)
     warming = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda done: min(1, (done + 1) / WARMUP) * (1 if args.clips else 0.5 * (1 + np.cos(np.pi * done / args.steps))))
+    shown = saved()[:5]
     began, said, readers = time.time(), [], ThreadPoolExecutor(AHEAD)
     read = lambda: readers.submit(from_light, folder, rng.choice(saved()), model, args.flow)
     waiting = deque(read() for _ in range(AHEAD))
@@ -551,7 +552,7 @@ def main():
             torch.save(model.state_dict(), args.out / "model.pt")
             print(f"step {step}, {len(saved())} streets, judged:", measured(model, folder, judged, args.flow), flush=True)
             if not args.clips:
-                print(f"step {step} learned:", measured(model, folder, saved()[:5], args.flow), flush=True)
+                print(f"step {step} learned:", measured(model, folder, shown, args.flow), flush=True)
     print("drawn:", look(model, folder, judged, args.given, args.scored, args.out / "drawn.npz", args.flow), flush=True)
 
 
