@@ -268,7 +268,7 @@ def overlap(names, labels):
     return all_bodies[wanted].cpu().numpy(), found
 
 
-# objects that take 200 pixels or more in a frame, forgiving one pixel along every outline: found, in two pieces or more, sharing a name with another, keeping one name over the frames
+# objects that take 200 pixels or more in a frame, forgiving one pixel along every outline in all of these: found, in two pieces or more, sharing a name with another, keeping one name over the frames
 def roughly(names, labels, kinds):
     grown = lambda mask: F.max_pool2d(mask[:, None].float(), 3, 1, 1)[:, 0] > 0
     made, bodies = [one.unique(return_inverse=True)[1] for one in (names, labels)]
@@ -280,10 +280,11 @@ def roughly(names, labels, kinds):
     for body in (biggest >= 200).nonzero()[:, 0].tolist():
         best = shared[:, body].argmax()
         mine, its = bodies == body, made == best
-        right = ((its & grown(mine)).sum() + (mine & grown(its)).sum()) / 2
+        near_mine, near_its = grown(mine), grown(its)
+        right = ((its & near_mine).sum() + (mine & near_its).sum()) / 2
         seen = [made[t][mine[t]].mode().values for t in range(len(mine)) if mine[t].sum() >= 20]
         found = (right / (its.sum() + mine.sum() - right) > 0.5).item()
-        split, merged = [(one > share * mine.sum()).sum() > 1 for one, share in ((shared[:, body], 0.15), (shared[best], 0.3))]
+        split, merged = [(torch.bincount(one) > share * mine.sum()).any().item() for one, share in ((made[mine & ~near_its], 0.15), (bodies[its & ~near_mine], 0.3))]
         judged.append([found if wanted[body] else np.nan, split if wanted[body] else np.nan, merged if wanted[body] else np.nan, found, split, merged, (torch.stack(seen) == torch.stack(seen).mode().values).float().mean() if len(seen) > 1 else 1.0])
     return torch.tensor(judged, dtype=torch.float).nanmean(0).tolist() if judged else [np.nan] * 7
 

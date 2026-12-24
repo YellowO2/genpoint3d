@@ -15,7 +15,7 @@ from genpoint3d.model.one_brain import ALIKE, LEAST, MANY_FRAMES, PATCH, STREET_
 from genpoint3d.model.pi4_layers import BLOCKS
 
 ROOM = 0.1
-NAMES = ("cars, people, poles found", "cars, people, poles torn", "cars, people, poles glued", "all found", "all torn", "all glued", "keeps its name", "IoU", "objects said", "objects there")
+NAMES = ("cars, people, poles found", "cars, people, poles torn", "cars, people, poles glued", "all found", "all torn", "all glued", "keeps its name", "IoU", "groups said", "groups that are a thing", "things there")
 
 
 def average(each, places, count):
@@ -56,6 +56,12 @@ def grouping_loss(tags, labels):
     return (summed / torch.bincount(places[wrong], minlength=len(counts)).clamp(min=LEAST)).sum() / (counts >= LEAST).sum()
 
 
+# box: one street's scores; a group of LEAST pixels or more that overlaps no one thing by half is a fake one
+def scored(groups, b):
+    ious = overlap(groups.flatten(), b["labels"].flatten())[1]
+    return [*roughly(groups, b["labels"], b["kinds"]), ious.mean(), (groups.unique(return_counts=True)[1] >= LEAST).sum().item(), (ious > 0.5).sum(), len(ious)]
+
+
 def tags_of(brain, notes, pictures):
     return torch.cat([brain.tags(BLOCKS.feature_pyramid(note[None], *picture.shape[1:], 5), picture[None]) for note, picture in zip(notes, pictures)])
 
@@ -89,7 +95,7 @@ def measured(brain, names, folder, alike):
     for name in names:
         b = on_gpu(loaded(name, folder))
         groups = gathered(tags_of(brain, b["notes"], b["picture"]))
-        scores.append([*roughly(groups, b["labels"], b["kinds"]), overlap(groups.flatten(), b["labels"].flatten())[1].mean(), len(groups.unique()), (b["labels"].unique(return_counts=True)[1] >= LEAST).sum().item()])
+        scores.append(scored(groups, b))
     one_brain.ALIKE = ALIKE
     return ", ".join(f"{n} {v:.3f}" for n, v in zip(NAMES, np.nanmean(np.array(scores), 0)))
 

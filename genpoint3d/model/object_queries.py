@@ -14,8 +14,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 from genpoint3d.model.data import STREET_MANY
-from genpoint3d.model.grouping_loss import NAMES, loaded, save_notes, tags_of
-from genpoint3d.model.one_brain import LEAST, MANY_FRAMES, STREET_VAL, STREETS_UNSEEN, WHICH, OneBrain, on_gpu, overlap, roughly
+from genpoint3d.model.grouping_loss import NAMES, loaded, save_notes, scored, tags_of
+from genpoint3d.model.one_brain import LEAST, MANY_FRAMES, STREET_VAL, STREETS_UNSEEN, WHICH, OneBrain, on_gpu, overlap
 
 SOURCE = Path.home() / "src"
 QUERIES, WIDTH, LAYERS, POINTS = 200, 256, 9, 12544
@@ -116,7 +116,7 @@ def measured(model, names, folder):
             ious = overlap(groups.flatten(), b["labels"].flatten())[1]
             if sure == SURE:
                 sizes.append(np.stack([views, ious > 0.5], 1))
-            some.append([*roughly(groups, b["labels"], b["kinds"]), ious.mean(), len(groups.unique()), (b["labels"].unique(return_counts=True)[1] >= LEAST).sum().item()])
+            some.append(scored(groups, b))
     views, right = np.concatenate(sizes).T
     return "  over 0.5 IoU by biggest view, under 200, 1,000, 5,000 px and larger: " + ", ".join(f"{right[(views >= low) & (views < high)].mean():.3f}" for low, high in zip(SIZES, SIZES[1:])) + "\n" + "\n".join(f"  sure {sure}: " + ", ".join(f"{n} {v:.3f}" for n, v in zip(NAMES, np.nanmean(np.array(some), 0))) for sure, some in scores.items())
 
