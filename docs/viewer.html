@@ -18,6 +18,7 @@ html,body{margin:0;height:100%;font:14px system-ui,sans-serif;background:#f4f4f2
 <button id="play">pause</button>
 <input type="range" id="time" min="0" max="1" step="1" value="0">
 <span id="frame">frame 0</span>
+<label><input type="checkbox" id="points"> points</label>
 <label><input type="checkbox" id="truth" checked> true motion (see-through)</label>
 <label><input type="checkbox" id="ours" checked> ours</label>
 </div>
@@ -50,11 +51,24 @@ function show(prefix, on) {
   model?.traverse(o => { if (o.name.startsWith(prefix)) o.visible = on; });
 }
 
+const dot = new THREE.PointsMaterial({ size: 2.5, sizeAttenuation: false, vertexColors: true });
+
+function asPoints(on) {
+  model?.traverse(o => {
+    if (o.isPoints) o.visible = on;
+    if (o.isMesh) o.layers.set(on ? 1 : 0);
+  });
+}
+
 function opened(buffer) {
   new GLTFLoader().parse(buffer, '', gltf => {
     if (model) scene.remove(model);
     model = gltf.scene;
     model.traverse(o => { if (o.isMesh && o.material.transparent) o.material.depthWrite = false; });
+    const meshes = [];
+    model.traverse(o => { if (o.isMesh) meshes.push(o); });
+    meshes.forEach(o => o.add(new THREE.Points(o.geometry, dot)));
+    asPoints(document.getElementById('points').checked);
     scene.add(model);
     mixer = new THREE.AnimationMixer(model);
     const clip = gltf.animations[0];
@@ -88,6 +102,7 @@ if (src) fetch(src).then(r => r.arrayBuffer()).then(opened);
 
 document.getElementById('play').onclick = e => { playing = !playing; e.target.textContent = playing ? 'pause' : 'play'; };
 slider.oninput = () => { playing = false; document.getElementById('play').textContent = 'play'; time = slider.value / FPS; };
+document.getElementById('points').onchange = e => asPoints(e.target.checked);
 document.getElementById('truth').onchange = e => show('true/', e.target.checked);
 document.getElementById('ours').onchange = e => show('ours/', e.target.checked);
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
