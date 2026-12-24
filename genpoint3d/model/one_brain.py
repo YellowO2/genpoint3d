@@ -26,6 +26,7 @@ THIN, LONG = 5, 40
 LEAST = 50
 PLAIN = 0.3
 SPECK = 25
+SMALL = 75
 PULL, PUSH, PULL_ACROSS, PUSH_ACROSS = 0.15, 1.1, 0.3, 1.0
 NEAREST = 5
 ALIKE = 0.8
@@ -253,7 +254,10 @@ def gathered(tags):
             found.append(middle); left = left[~mine]
     if not found:
         return torch.zeros(len(tags), *tags.shape[2:], dtype=torch.long, device=tags.device)
-    return torch.cat([(some @ torch.stack(found).T).argmax(1) for some in each.chunk(len(tags))]).reshape(len(tags), *tags.shape[2:])
+    nearest = lambda middles: torch.stack([(some @ middles.T).argmax(1) for some in each.chunk(len(tags))])
+    found = torch.stack(found); names = nearest(found)
+    big = torch.stack([torch.bincount(one, minlength=len(found)) for one in names]).amax(0) >= SMALL
+    return (nearest(found[big]) if big.any() else names).reshape(len(tags), *tags.shape[2:])
 
 
 def overlap(names, labels):
