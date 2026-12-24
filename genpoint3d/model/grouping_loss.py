@@ -11,7 +11,7 @@ import torch.nn.functional as F
 from scipy.optimize import linear_sum_assignment
 from genpoint3d.model import one_brain
 from genpoint3d.model.data import STREET_MANY
-from genpoint3d.model.one_brain import ALIKE, LEAST, MANY_FRAMES, PATCH, STREET_VAL, STREETS_UNSEEN, WHICH, OneBrain, clip, gathered, map_loss, on_gpu, overlap, roughly, source, tag_loss
+from genpoint3d.model.one_brain import ALIKE, LEAST, MANY_FRAMES, PATCH, STREET_VAL, STREETS_UNSEEN, WHICH, OneBrain, clip, gathered, map_loss, may_be, on_gpu, overlap, roughly, source, tag_loss
 from genpoint3d.model.pi4_layers import BLOCKS
 
 ROOM = 0.1
@@ -20,11 +20,6 @@ NAMES = ("cars, people, poles found", "cars, people, poles torn", "cars, people,
 
 def average(each, places, count):
     return F.normalize(torch.zeros(count, WHICH, device=each.device).index_add(0, places, each), dim=1)
-
-
-def inside(labels):
-    padded = F.pad(labels[:, None].float(), (1, 1, 1, 1), mode="replicate")
-    return (F.max_pool2d(padded, 3, 1)[:, 0] == labels) & (-F.max_pool2d(-padded, 3, 1)[:, 0] == labels)
 
 
 # box: each true object owns the group that is mostly it, one group each; one that has none (glued into another) owns its own average tag
@@ -41,16 +36,17 @@ def owned(each, groups, places, counts):
     return owner, targets, group_middles
 
 
-# box: every pixel the rule put in the wrong group is pulled to its object's own group and pushed out of the group it was put in, past the rule's own line
+# box: every pixel the rule put in a group that is none of the things it may be is pulled to the nearest of their own groups and pushed out of the group it was put in, past the rule's own line
 def grouping_loss(tags, labels):
     groups = gathered(tags.detach()).unique(return_inverse=True)[1].flatten()
-    places, counts = labels.flatten().unique(return_inverse=True, return_counts=True)[1:]
+    bodies, places, counts = labels.flatten().unique(return_inverse=True, return_counts=True)
+    sides = torch.searchsorted(bodies, may_be(labels)).flatten(1)
     each = tags.transpose(0, 1).flatten(1).T
     owner, targets, group_middles = owned(each.detach(), groups, places, counts)
-    wrong = ((owner[places] != groups) & (labels.flatten() > 0) & inside(labels).flatten() & (counts[places] >= LEAST)).nonzero()[:, 0]
+    wrong = ((owner[sides] != groups).all(0) & (labels.flatten() > 0) & (counts[places] >= LEAST)).nonzero()[:, 0]
     if not len(wrong):
         return each.sum() * 0
-    own, given = [(each[wrong] * one).sum(1) for one in (targets[places[wrong]], group_middles[groups[wrong]])]
+    own, given = (each[wrong] * targets[sides[:, wrong]]).sum(2).amax(0), (each[wrong] * group_middles[groups[wrong]]).sum(1)
     missed = (ALIKE + ROOM - own).relu() + (given - ALIKE + ROOM).relu()
     summed = torch.zeros(len(counts), device=tags.device).index_add(0, places[wrong], missed)
     return (summed / torch.bincount(places[wrong], minlength=len(counts)).clamp(min=LEAST)).sum() / (counts >= LEAST).sum()
@@ -102,12 +98,14 @@ def measured(brain, names, folder, alike):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--map", type=Path, required=True, help="one_brain.py's weights the map starts from"); p.add_argument("--weight", type=float, required=True, help="of the grouping loss; 0 is the old loss alone"); p.add_argument("--streets", type=int, default=300)
+    p.add_argument("--map", type=Path, required=True, help="one_brain.py's weights the map starts from"); p.add_argument("--reader", type=Path, help="an earlier model.pt of this file to go on from"); p.add_argument("--weight", type=float, required=True, help="of the grouping loss; 0 is the old loss alone"); p.add_argument("--streets", type=int, default=300)
     p.add_argument("--steps", type=int, required=True); p.add_argument("--batch", type=int, default=4); p.add_argument("--every", type=int, default=100); p.add_argument("--lr", type=float, default=1e-4)
     p.add_argument("--folder", type=Path, default=Path.home() / "outputs/one_brain/brain_notes"); p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     torch.manual_seed(0); rng = np.random.default_rng(0)
     brain = OneBrain().cuda(); brain.load_state_dict(torch.load(args.map, map_location="cuda"))
+    if args.reader:
+        trained = torch.load(args.reader, map_location="cuda"); brain.map.load_state_dict(trained["map"]); brain.picture.load_state_dict(trained["picture"])
     names = [str(n) for n in rng.permutation(sorted({q.stem for q in STREET_MANY.glob("scene_*.npz")} - {*STREETS_UNSEEN}))[:args.streets]]
     save_notes(brain, [*names, *STREET_VAL], args.folder)
     brain.requires_grad_(False); reader = [*brain.map.requires_grad_(True).parameters()]; picture = [*brain.picture.requires_grad_(True).parameters()]
