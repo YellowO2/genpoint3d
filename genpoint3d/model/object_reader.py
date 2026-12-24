@@ -6,18 +6,31 @@ from torch.utils.checkpoint import checkpoint
 
 from genpoint3d.model.kept_once import points_in_world
 from genpoint3d.model.matches import PATCH
+from genpoint3d.model.pi4_layers import BLOCKS
 
 SKY = 29
 WIDTH, HEADS, ROUNDS, WAVES = 256, 8, 4, 6
 AT_ONCE = 4096
 SMALLEST = 0.1
 BIG = 200
+LEAST = 50
+REACH = 0.1
 GENTLY = 0.1
 HINT_HIDDEN = 0.1
 
 
 def summed(values, names, count):
     return torch.zeros(count, *values.shape[1:], device=values.device).index_add(0, names, values)
+
+
+def medians(values, names, count):
+    many = torch.bincount(names, minlength=count)
+    at = (many.cumsum(0) - many + many // 2).clamp_max(len(names) - 1)
+    said = []
+    for one in values.T:
+        order = one.argsort()
+        said.append(one[order[names[order].argsort(stable=True)]][at])
+    return torch.stack(said, 1)
 
 
 def waves(x):
@@ -39,17 +52,25 @@ def formatted(b):
     bodies, whose = (cutouts // spots).unique(return_inverse=True)
     note = cutouts % spots
     frame, count = note // (spots // T), len(bodies)
-    point = summed(world[t, row, column], which, len(cutouts)) / many[:, None]
+    point = medians(world[t, row, column], which, len(cutouts))
     in_frame = whose * T + frame
     pixels = summed(many.float(), in_frame, count * T).reshape(count, T)
-    seen_middle = (summed(point * many[:, None], in_frame, count * T) / pixels.flatten()[:, None].clamp_min(1)).reshape(count, T, 3)
-    moment = torch.arange(T, device=labels.device)
-    nearest = ((moment[:, None] - moment).abs() + 1000 * (pixels == 0)[:, None]).argmin(2)
-    seen_middle = seen_middle.gather(1, nearest[..., None].expand(-1, -1, 3))
+    pixels = pixels * (pixels >= pixels.amax(1, keepdim=True).clamp_max(LEAST))
+    seen_middle = medians(world[t, row, column], in_frame[which], count * T).reshape(count, T, 3)
     middle = (seen_middle * pixels[..., None]).sum(1) / pixels.sum(1, keepdim=True)
-    size = (summed((point - seen_middle[whose, frame]).square().sum(1) * many, whose, count) / pixels.sum(1)).sqrt().clamp_min(SMALLEST)
-    return dict(cutouts=cutouts, spots=spots, bodies=bodies, whose=whose, note=note, frame=frame, count=count, seen=pixels > 0, big=pixels.amax(1) >= BIG, seen_middle=seen_middle, middle=middle, size=size,
+    size = medians((world[t, row, column] - seen_middle[whose, frame][which]).norm(dim=1, keepdim=True), whose[which], count)[:, 0].clamp_min(SMALLEST)
+    reach = (REACH * (middle[:, None] - eyes).norm(dim=-1).mean(1)).clamp_min(SMALLEST)
+    return dict(cutouts=cutouts, spots=spots, bodies=bodies, whose=whose, note=note, frame=frame, count=count, seen=pixels > 0, big=pixels.amax(1) >= BIG, path=straight_on(seen_middle, middle, pixels), middle=middle, size=size, reach=reach,
                 place=(point - middle[whose]) / size[whose, None], view=F.normalize(point - eyes[frame], dim=1), share=many / PATCH ** 2)
+
+
+# where an object is not seen, it goes on from the nearest frame it is seen in, as fast as it went on average
+def straight_on(seen_middle, middle, pixels):
+    moment = torch.arange(pixels.shape[1], device=pixels.device, dtype=torch.float32)
+    late = moment - (pixels * moment).sum(1, keepdim=True) / pixels.sum(1, keepdim=True)
+    speed = (pixels[..., None] * late[..., None] * (seen_middle - middle[:, None])).sum(1) / (pixels * late.square()).sum(1, keepdim=True).clamp_min(1)
+    nearest = ((moment[:, None] - moment).abs() + 1000 * (pixels == 0)[:, None]).argmin(2)
+    return seen_middle.gather(1, nearest[..., None].expand(-1, -1, 3)) + speed[:, None] * (moment - nearest)[..., None]
 
 
 # box: Look and Think: every note of an object looks at every other note of it, then updates itself
@@ -69,7 +90,7 @@ class ObjectReader(nn.Module):
         super().__init__()
         self.geometry, self.motion = [nn.Sequential(nn.LayerNorm(1024), nn.Linear(1024, WIDTH)) for _ in range(2)]
         self.place, self.view, self.moment = nn.Linear(3 * 2 * WAVES, WIDTH), nn.Linear(4 * 2 * WAVES, WIDTH), nn.Linear(2 * WAVES, WIDTH)
-        self.whole, self.frame, self.unseen, self.size = nn.Parameter(torch.randn(WIDTH) * 0.02), nn.Parameter(torch.randn(WIDTH) * 0.02), nn.Parameter(torch.randn(WIDTH) * 0.02), nn.Linear(2 * WAVES, WIDTH)
+        self.whole, self.frame, self.unseen, self.size = nn.Parameter(torch.randn(WIDTH) * 0.02), nn.Parameter(torch.randn(WIDTH) * 0.02), nn.Parameter(torch.randn(WIDTH) * 0.02), nn.Linear(2 * 2 * WAVES, WIDTH)
         self.rounds = nn.ModuleList(Round() for _ in range(ROUNDS))
 
     def forward(self, geometry, motion, f):
@@ -77,10 +98,10 @@ class ObjectReader(nn.Module):
         hint = torch.rand(count, device=geometry.device) >= HINT_HIDDEN if self.training else torch.ones(count, dtype=torch.bool, device=geometry.device)
         moments = self.moment(waves(torch.arange(T, device=geometry.device)[:, None] / T))
         patches = self.geometry(geometry.flatten(0, 1)[f["note"]].float()) + self.motion(motion.flatten(0, 1)[f["note"]].float()) + self.view(waves(torch.cat([f["view"], f["share"][:, None]], 1))) + moments[f["frame"]]
-        patches = patches + self.place(waves(f["place"])) * hint[f["whose"], None]
-        gone = (f["seen_middle"] - f["middle"][:, None]) / f["size"][:, None, None]
+        patches = patches + self.place(waves(f["place"].asinh())) * hint[f["whose"], None]
+        gone = ((f["path"] - f["middle"][:, None]) / f["reach"][:, None, None]).asinh()
         frames = self.frame + moments + self.place(waves(gone)) * hint[:, None, None] + self.unseen * ~f["seen"][..., None]
-        whole = self.whole + self.size(waves(f["size"].log()[:, None]))
+        whole = self.whole + self.size(waves(torch.stack([f["size"], f["reach"]], 1).log()))
         objects = torch.arange(count, device=geometry.device)
         owner, order = torch.cat([objects, objects.repeat_interleave(T), f["whose"]]).sort(stable=True)
         notes = torch.cat([whole, frames.flatten(0, 1), patches])[order]
@@ -109,7 +130,7 @@ def turned(six):
     return torch.stack([first, second, torch.linalg.cross(first, second)], -1)
 
 
-# box: Position head: from the whole object's note and each frame's note, its centre and turn in every frame, the hidden ones too; it starts from the middle of what is seen of it, or from standing still
+# box: Position head: from the whole object's note and each frame's note, its centre and turn in every frame, the hidden ones too; it starts from the middle of what is seen of it and goes straight on while hidden, or from standing still
 class PositionHead(nn.Module):
     def __init__(self):
         super().__init__()
@@ -118,18 +139,29 @@ class PositionHead(nn.Module):
     def forward(self, whole, frames, f):
         said = self.say(torch.cat([whole[:, None].expand_as(frames), frames], -1))
         follows = said[..., 9].mean(1).sigmoid()[:, None, None]
-        centre = f["middle"][:, None] + follows * (f["seen_middle"] - f["middle"][:, None]) + said[..., :3] * f["size"][:, None, None]
+        centre = f["middle"][:, None] + follows * (f["path"] - f["middle"][:, None]) + said[..., :3] * f["reach"][:, None, None]
         return centre, turned(said[..., 3:9])
 
 
-# box: Sticker head: from the whole object's note and each patch's note, how much nearer or farther that patch of its surface is than the depth map says
+# box: Sticker head: from the whole object's note and each patch's note, how much nearer or farther each pixel of that patch of its surface is than the depth map says
 class StickerHead(nn.Module):
     def __init__(self):
         super().__init__()
-        self.say = small_start(1)
+        self.say = small_start(PATCH ** 2)
 
     def forward(self, whole, patches, f):
-        return GENTLY * self.say(torch.cat([whole[f["whose"]], patches], -1))[:, 0]
+        return GENTLY * self.say(torch.cat([whole[f["whose"]], patches], -1))
+
+
+# box: Depth map: Pi4's own depth head, which goes on learning; it reads the frozen brain's geometry notes, one frame at a time
+class DepthMap(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.head = BLOCKS.ConvPyramid((512, 256, 128, 64, 32), 3)
+
+    def forward(self, geometry, size):
+        read = lambda one: self.head(BLOCKS.feature_pyramid(one[None].float(), *size, 5))[0][0, 2]
+        return torch.stack([checkpoint(read, one, use_reentrant=False) for one in geometry])
 
 
 # from the first frame it is seen in to every frame
@@ -143,11 +175,13 @@ def moves_said(centre, turn, first):
 class Objects(nn.Module):
     def __init__(self):
         super().__init__()
-        self.reader, self.position, self.sticker = ObjectReader(), PositionHead(), StickerHead()
+        self.depth, self.reader, self.position, self.sticker = DepthMap(), ObjectReader(), PositionHead(), StickerHead()
 
     def forward(self, b):
         f, s = b["formatted"], b["sheet"]
         whole, frames, patches = self.reader(b["notes"], b["motion"], f)
         centre, turn = self.position(whole, frames, f)
         moves = torch.eye(4, device=centre.device).repeat(len(b["kinds"]), len(b["notes"]), 1, 1).index_copy(0, f["bodies"], moves_said(centre, turn, f["seen"].int().argmax(1)))
-        return s["start"] - self.sticker(whole, patches, f)[s["cutout"]] * s["first"], moves, centre
+        depth = self.depth(b["notes"], b["rest"].shape[1:]) - b["shift"]
+        start = torch.where(s["first"], depth[s["pixel"]], s["start"])
+        return start - self.sticker(whole, patches, f)[s["cutout"], s["inside"]] * s["first"], moves, centre, depth

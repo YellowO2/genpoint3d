@@ -4,7 +4,8 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from genpoint3d.model.one_shape import SHARPER, WIDER, OneShape, before_its_camera, onward, own_scale, prepared
+from genpoint3d.model.one_shape import SHARPER, WIDER, before_its_camera, onward, prepared, settled
+from genpoint3d.model.object_reader import Objects
 from save import FARTHEST, save
 
 ORANGE = 235, 130, 40
@@ -13,21 +14,20 @@ ORANGE = 235, 130, 40
 @torch.no_grad()
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--clip", required=True); p.add_argument("--clips", type=Path, default=Path.home() / "outputs/one_brain/own_camera/clips", help="what the brain said, as one_shape.py saves it"); p.add_argument("--stickers", type=Path, default=Path.home() / "outputs/one_brain/stickers_streets/model.pt"); p.add_argument("--given", type=int, default=6); p.add_argument("--out", type=Path, default=Path.home() / "outputs/show")
+    p.add_argument("--clip", required=True); p.add_argument("--clips", type=Path, default=Path.home() / "scratch/merged_smoke/clips", help="what the brain said, as one_shape.py saves it"); p.add_argument("--stickers", type=Path, default=Path.home() / "outputs/one_brain/merged_by_heart_2/model.pt"); p.add_argument("--given", type=int, default=6); p.add_argument("--out", type=Path, default=Path.home() / "outputs/show")
     args = p.parse_args()
-    model = OneShape().cuda().eval()
+    model = Objects().cuda().eval()
     model.load_state_dict(torch.load(args.stickers, map_location="cuda"))
-    b = prepared(args.clips, args.clip, args.given)
-    s, (far, there) = b["sheet"], model(b)
-    far = far - own_scale(far, s)
-    kept = (there > 0) & (far.exp() < FARTHEST)
+    b = prepared(args.clips, args.clip, args.given, model)
+    s, (far, moves, centre, _) = b["sheet"], model(b)
+    moves, kept = settled(moves, centre, b["formatted"]["bodies"]), far.exp() < FARTHEST
     pictures = ((b["picture"].permute(0, 2, 3, 1) + 1) * 127.5).byte()
     height, width = pictures.shape[1:3]
     _, home, row, column = s["place"]
     in_picture = [((one - int(WIDER * SHARPER * n)) // SHARPER).clamp(0, n - 1) for one, n in ((row, height), (column, width))]
     colours = torch.where(s["first"][:, None], pictures[home, in_picture[0], in_picture[1]], torch.tensor(ORANGE, dtype=torch.uint8, device="cuda"))[kept].cpu().numpy()
     cameras = b["world_to_camera"]
-    into = cameras[0] @ onward(b["fitted"], b) @ torch.linalg.inv(cameras[b["owner"]])[:, None]
+    into = cameras[0] @ onward(moves, b) @ torch.linalg.inv(cameras[b["owner"]])[:, None]
     piece, places = s["piece"][kept], before_its_camera(far, kept, s)
     points = [(torch.einsum("nij,nj->ni", into[piece, t, :3, :3], places) + into[piece, t, :3, 3]).cpu().numpy() for t in range(args.given)]
     corner, next_one = b["rays"][0, :, 0, 0].tolist(), b["rays"][0, :, 1, 1].tolist()
