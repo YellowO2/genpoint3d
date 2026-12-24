@@ -1,4 +1,3 @@
-import zlib
 from pathlib import Path
 
 import numpy as np
@@ -24,7 +23,3 @@ def copied_from(size, full):
 def pi4_size(height, width, max_size):
     s = max_size / max(height, width)
     return max(16, round(width * s / 16) * 16), max(16, round(height * s / 16) * 16)
-
-
-def held_out(asset):
-    return zlib.crc32(asset.encode()) % 10 < 3

@@ -63,7 +63,6 @@ class Picture(nn.Module):
 class OneBrain(Pi4Extended):
     def __init__(self, learning=STEPS):
         super().__init__()
-        del self.layers
         self.learning = learning
         weights = load_file(hf_hub_download("yyfz233/Pi4", "model.safetensors"))
         self.scale = METRIC.MetricHead()
