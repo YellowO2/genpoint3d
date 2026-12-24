@@ -12,7 +12,7 @@ from scipy.optimize import linear_sum_assignment
 from torch.utils.checkpoint import checkpoint
 from genpoint3d.model import one_brain
 from genpoint3d.model.data import STREET_MANY
-from genpoint3d.model.one_brain import LEAST, MANY_FRAMES, PATCH, PLAIN, SHARP, STREET_VAL, STREETS_UNSEEN, WHICH, OneBrain, alike_neighbours, clip, gathered, on_gpu, overlap, roughly, source
+from genpoint3d.model.one_brain import LEAST, MANY_FRAMES, PATCH, SHARP, STREET_VAL, STREETS_UNSEEN, WHICH, OneBrain, alike_neighbours, clip, gathered, map_loss, on_gpu, overlap, roughly, source, tag_loss
 from genpoint3d.model.pi4_layers import BLOCKS
 
 NOTES, WIDTH, ROUNDS = 200, 256, 4
@@ -92,21 +92,26 @@ def answered(tags, middle, lean, real):
     return torch.stack([objects[claims(one[None], middle[objects], lean[objects]).argmax(0)].reshape(one.shape[1:]) for one in tags])
 
 
-# box: each true object is given to the one note that claims most of it, then every pixel of it must go to that note, every object weighing the same
-def claim_loss(tags, labels, middle, lean, real):
-    bodies, places, counts = labels.unique(return_inverse=True, return_counts=True)
+# box: each true object is given to the one note that, in the last round, claims most of it and says it is an object
+@torch.no_grad()
+def matched(tags, places, counts, middle, lean, real):
+    share = claims(tags, middle, lean).softmax(0)
+    shared = torch.zeros(NOTES, len(counts), device=tags.device).index_add(1, places, share)
+    alike = 2 * shared / (share.sum(1, keepdim=True) + counts)
+    return [torch.as_tensor(one, device=tags.device) for one in linear_sum_assignment(-(alike * real.sigmoid()[:, None]).cpu().numpy())]
+
+
+# box: after every round, each pixel must go to the note its object was given to, and only those notes may say they are an object (kMaX-DeepLab's parts and weights)
+def claim_loss(tags, places, counts, mine, theirs, middle, lean, real):
     logits = claims(tags, middle, lean)
     share = logits.softmax(0)
-    shared = torch.zeros(NOTES, len(bodies), device=tags.device).index_add(1, places, share)
-    dice = 2 * shared / (share.sum(1, keepdim=True) + counts)
-    mine, theirs = linear_sum_assignment(-dice.detach().cpu().numpy())
-    owner = torch.full((len(bodies),), -1, device=tags.device); owner[theirs] = torch.as_tensor(mine, device=tags.device)
+    owner = torch.full((len(counts),), -1, device=tags.device).index_put((theirs,), mine)
     taught = owner[places] >= 0
-    wrong = F.cross_entropy(logits.T[taught], owner[places][taught], reduction="none")
-    each = torch.zeros(len(bodies), device=tags.device).index_add(0, places[taught], wrong) / counts
-    enough = (counts >= LEAST // 4) & (owner >= 0)
-    took = torch.zeros_like(real).index_fill(0, torch.as_tensor(mine, device=tags.device), 1)
-    return each[enough].mean() + PLAIN * wrong.mean() + (1 - dice[mine, theirs]).mean() + F.binary_cross_entropy_with_logits(real, took)
+    wrong = F.cross_entropy(logits.T[taught], owner[places][taught])
+    shared = torch.zeros(len(counts), device=tags.device).index_add(0, places[taught], share.T[taught].gather(1, owner[places][taught][:, None])[:, 0])
+    dice = 1 - (2 * shared[theirs] + 1) / (share.sum(1)[mine] + counts[theirs] + 1)
+    took = torch.zeros_like(real).index_fill(0, mine, 1)
+    return 3 * dice.mean() + 0.3 * wrong + 3 * F.binary_cross_entropy_with_logits(real, took, weight=0.25 + 0.5 * took)
 
 
 def tags_of(brain, notes, pictures):
@@ -150,7 +155,7 @@ def measured(brain, model, names, folder, rule=None):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--map", type=Path, required=True, help="one_brain.py's weights the map starts from"); p.add_argument("--clips", nargs="+", help="learn these by heart"); p.add_argument("--streets", type=int, default=100); p.add_argument("--steps", type=int, required=True); p.add_argument("--every", type=int, default=300)
-    p.add_argument("--lr", type=float, default=2e-4); p.add_argument("--map-lr", type=float, default=5e-5); p.add_argument("--folder", type=Path, default=Path.home() / "outputs/one_brain/brain_notes"); p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--lr", type=float, default=2e-4); p.add_argument("--map-lr", type=float, default=2e-5); p.add_argument("--folder", type=Path, default=Path.home() / "outputs/one_brain/brain_notes"); p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     torch.manual_seed(0); rng = np.random.default_rng(0)
     brain = OneBrain().cuda(); brain.load_state_dict(torch.load(args.map, map_location="cuda"))
@@ -178,7 +183,9 @@ def main():
             down, across = rng.integers(0, 2, 2)
             known = (labels := b["labels"][:, down::2, across::2].flatten()) > 0
             some = tags[:, :, down::2, across::2].transpose(0, 1).flatten(1)[:, known][None]
-            loss = sum(checkpoint(claim_loss, some, labels[known], *one, use_reentrant=False) for one in said) / len(said)
+            places, counts = labels[known].unique(return_inverse=True, return_counts=True)[1:]
+            given = matched(some, places, counts, *said[-1])
+            loss = sum(checkpoint(claim_loss, some, places, counts, *given, *one, use_reentrant=False) for one in said) / len(said) + tag_loss(tags, b["labels"]) + map_loss(tags, b["labels"], b["kinds"])
             assert loss.isfinite(), order[step - 1]
             loss.backward()
             nn.utils.clip_grad_norm_([*model.parameters(), *reader], 1.0)
