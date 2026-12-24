@@ -1,5 +1,6 @@
 # box: the merged model's first version: the frozen brain, Find's map, the object reader and its two heads (object_reader.py); every object is made once, on the pixels of the frame where it looks biggest (kept_once.py), and put where it says it is in every frame
 import argparse
+import threading
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -9,6 +10,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 
 from genpoint3d.model.data import MOVI, STREET, STREET_MANY, STREET_SMALL, STREET_TRUTH
 from genpoint3d.model.kept_once import NEAR, biggest, drawn, lens, pieces, points_in_world, sheets, thickness, unmissed
@@ -34,10 +36,13 @@ COUNTS = 800
 FARTHEST_OFF, PIXEL_COUNTS, STEADY_COUNTS, NEAREST = 10, 0.05, 3, 5
 AHEAD = 3
 JUDGED = 10
-TRAINED_LR = 0.1
+TRAINED_LR, AVERAGED = 0.1, 0.99
 LIGHT = "boxed", "kinds", "bodies", "on_mover", "ruled", "whose", "owner", "moves", "moves_known", "moving", "centres", "true_cameras", "depth", "before", "shift"
 EARLY = 50, 200, 500
-TERMS = ("depth", "lens", "camera", "stickers", "centre", "turn", "in every frame", "moves or not", "steady centre")
+PLACES = "centre", "turn", "moves or not", "steady centre"
+TERMS = "depth", "lens", "camera", "stickers", "in every frame", *PLACES
+PLACED = "kinds", "boxed", "moves", "moves_known", "moving", "centres", "true_cameras", "world_to_camera", "notes", "motion"
+TOGETHER = 4
 
 
 # every place on every sticker: which piece, which token, where on it, and its true depth; what is laid out where comes from the model's own depth and kinds, the truth is only what to learn
@@ -72,14 +77,16 @@ def laid_out(b):
     return b
 
 
-# the old rule, to compare with: every thing's move fitted to Pi4's matched points
+# every thing's move fitted to Pi4's matched points: where the paths start (b["fit"]), and the old rule to compare with
 def by_rule(b):
     depth, T = b["rest"], len(b["rest"])
     shown = torch.bincount(b["labels"][:, ::EVERY, ::EVERY].flatten(), minlength=len(b["kinds"]))
-    could = b["bodies"][torch.isin(b["kinds"][b["bodies"]], torch.tensor(COULD_MOVE, device=depth.device)) & (shown[b["bodies"]] > 0)]
-    fitted = torch.eye(4, device=depth.device).expand_as(b["moves"]).clone()
+    could = (torch.isin(b["kinds"], torch.tensor(COULD_MOVE, device=depth.device)) & (shown > 0)).nonzero()[:, 0]
+    b["fit"] = dict(bodies=could, moves=torch.zeros(0, T, 4, 4, device=depth.device), known=torch.zeros(0, T, dtype=torch.bool, device=depth.device))
+    fitted = torch.eye(4, device=depth.device).repeat(len(b["kinds"]), T, 1, 1)
     if len(could):
-        said, _, gone = fitted_moves(b, depth.exp(), b["labels"], could, torch.arange(T, device=depth.device), b["matched"], b["matched_seen"])
+        said, known, gone = fitted_moves(b, depth.exp(), b["labels"], could, torch.arange(T, device=depth.device), b["matched"], b["matched_seen"])
+        b["fit"] |= dict(moves=said, known=known)
         fitted[could] = torch.where(gone[:, None, None, None], said, fitted[could])
     return fitted
 
@@ -198,6 +205,9 @@ def prepared(folder, name, given, model, flow=None):
     as_said_now(b, model)
     b |= put_on(torch.load(folder / f"{name}.matches.pt"), "cuda")
     grouped(b, said["names"].long(), said["kinds"])
+    b["by_rule"] = by_rule(b)
+    if not model.matched:
+        del b["fit"]
     laid_out(b)
     return b
 
@@ -214,7 +224,7 @@ def as_said_now(b, model):
 @torch.no_grad()
 def kept_light(b):
     s = b["sheet"]
-    b["ruled"] = moves_off(by_rule(b), b["world_to_camera"], b)
+    b["ruled"] = moves_off(b["by_rule"], b["world_to_camera"], b)
     _, home, row, column = [one[s["sure"]] for one in s["place"]]
     sheet = dict(piece=s["piece"][s["sure"]].int(), cutout=s["cutout"][s["sure"]].int(), inside=s["inside"][s["sure"]].byte(), home=home.byte(), row=row.short(), column=column.short(), truly=s["truly"][s["sure"]])
     return {k: b[k].clone().cpu() for k in LIGHT} | {"labels": b["labels"].short().cpu(), "true_labels": b["true_labels"].short().cpu(), "true_lens": [one.cpu() for one in b["true_lens"]],
@@ -229,12 +239,33 @@ def from_light(folder, name, model, flow=None):
     size = b["depth"].shape[1:]
     b["true_rays"] = rays_through(*b["true_lens"], size)
     as_said_now(b, model)
+    if model.matched:
+        b["fit"] = put_on(torch.load(folder / f"{name}.fit.pt"), "cuda") if (folder / f"{name}.fit.pt").exists() else fitted_once(folder, name, b)
     b["formatted"], s = formatted(b), put_on(b["sheet"], "cuda")
     home, row, column, piece = [s[k].long() for k in ("home", "row", "column", "piece")]
     every, pad, (focal, middle) = torch.arange(len(piece), device="cuda"), [int(WIDER * SHARPER * n) for n in size], lens(b["sharp_rays"])
     b["sheet"] = dict(count=b["count"], focal=focal, middle=middle + torch.tensor(pad[::-1], device="cuda"), piece=piece, cutout=s["cutout"].long(), inside=s["inside"].long(), first=torch.ones_like(every, dtype=torch.bool), pixel=(home, (row - pad[0]) // SHARPER, (column - pad[1]) // SHARPER), start=torch.zeros_like(s["truly"][:, 2]),
                                                    true=s["truly"][:, 2].log(), truly=s["truly"], place=(torch.zeros_like(home), home, row, column), sure=every, chance=1 / torch.bincount(piece, minlength=b["count"])[piece])
     return b
+
+
+# all that the object reader and the position head need of a street, made once while the depth and the camera are held
+@torch.no_grad()
+def only_places(kept, folder, name, model, flow):
+    if not (kept / f"{name}.pt").exists():
+        b, making = from_light(folder, name, model, flow), kept / f"{name}.{threading.get_ident()}.making"
+        torch.save({k: b[k].half().cpu() if k in ("notes", "motion") else b[k].cpu() for k in PLACED} | {"formatted": put_on(b["formatted"], "cpu")}, making); making.rename(kept / f"{name}.pt")
+    b = put_on(torch.load(kept / f"{name}.pt"), "cuda")
+    return b | {"formatted": put_on(b["formatted"], "cuda")}
+
+
+# the fit is slow and hardly changes while the depth and the camera learn, so it is made once
+def fitted_once(folder, name, b):
+    b = b | put_on(torch.load(folder / f"{name}.matches.pt"), "cuda")
+    by_rule(b)
+    making = folder / f"{name}.fit.{threading.get_ident()}.making"
+    torch.save(put_on(b["fit"], "cpu"), making); making.rename(folder / f"{name}.fit.pt")
+    return b["fit"]
 
 
 # a MOVi clip has no sharper truth than its pixels; its background stands still and every toy could move
@@ -349,36 +380,34 @@ def off_in_every_frame(far, moves, b):
     return (spot(said, focal, middle) - truly).norm(dim=-1).clamp_max(FARTHEST_OFF)[seen].mean()
 
 
-# box: the losses: the depth and the direction of every pixel; how the camera turned and moved between every two frames; every reasonably big object the same, what moves and what stands still half each: each sticker's distance, the centre and the turn in every frame, hidden ones too (of a thing without a true box nobody knows the whole, so it is only asked to stand still), where all of it lands in the picture, whether it moves at all, and that a mover is not said nearer in one frame and farther in the next
-def losses(stickers, moves, centre, depth, rays, poses, goes, b):
-    s, f = b["sheet"], b["formatted"]
-    first, of = s["sure"], b["whose"][s["piece"]]
-    apart = (stickers - s["true"]).abs()
-    known, start = (b["moves_known"][f["bodies"]] & f["big"][:, None]), f["seen"].int().argmax(1)
-    cameras, true_cameras, true_moves = b["world_to_camera"], b["true_cameras"], b["moves"][f["bodies"]]
+# box: the losses of the positions: every reasonably big object the same, what moves and what stands still half each: its centre and its turn in every frame, hidden ones too (of a thing without a true box nobody knows the whole, so it is only asked to stand still), whether it moves at all, and that a mover is not said nearer in one frame and farther in the next
+def places_off(moves, centre, goes, b):
+    f, cameras, true_cameras = b["formatted"], b["world_to_camera"], b["true_cameras"]
+    known, start, true_moves = (b["moves_known"][f["bodies"]] & f["big"][:, None]), f["seen"].int().argmax(1), b["moves"][f["bodies"]]
     here = torch.arange(len(start), device=start.device)
-    known = known & known[here, start][:, None]
+    sure, known = known.any(1), known & known[here, start][:, None]
     before = torch.einsum("tij,ntj->nti", cameras[:, :3, :3], centre) + cameras[:, :3, 3]
     boxed, moving = [b[k][f["bodies"]][:, None] for k in ("boxed", "moving")]
     truly = torch.where(boxed[..., None], b["centres"][f["bodies"]], before.detach())
-    each = lambda off: sum(off[known & some].sum() / (known & some).sum().clamp_min(1) for some in (moving, ~moving)) / 2
+    away = truly.norm(dim=-1).clamp_min(NEAREST)
+    half_each = lambda off, some: sum(off[some & which].sum() / (some & which).sum().clamp_min(1) for which in (moving, ~moving)) / 2
     turn = cameras[:, :3, :3] @ moves[f["bodies"]][..., :3, :3] @ cameras[start, :3, :3].mT[:, None]
     true_turn = true_cameras[:, :3, :3] @ (true_moves @ torch.linalg.inv(true_moves[here, start])[:, None])[..., :3, :3] @ true_cameras[start, :3, :3].mT[:, None]
-    valid = b["depth"] > 0
+    off = torch.where(boxed, (before - truly).norm(dim=-1), (centre - centre[here, start][:, None]).norm(dim=-1)) / away
+    drift, went = torch.einsum("tij,ntj->nti", torch.linalg.inv(cameras)[:, :3, :3], before - truly), known & moving
+    drift = (drift - (drift * went[..., None]).sum(1, keepdim=True) / went.sum(1).clamp_min(1)[:, None, None]).norm(dim=-1) / away
+    return torch.stack([half_each(off.log1p(), known), 0.3 * half_each((turn - true_turn).flatten(2).norm(dim=-1), known),
+                        0.3 * half_each(F.binary_cross_entropy_with_logits(goes, moving[:, 0].float(), reduction="none")[:, None], sure[:, None]), STEADY_COUNTS * drift[went].sum() / went.sum().clamp_min(1)])
+
+
+# box: all the losses: the depth and the direction of every pixel; how the camera turned and moved between every two frames; each sticker's distance, and where all of it lands in the picture; and those of the positions
+def losses(stickers, moves, centre, depth, rays, poses, goes, b):
+    first, of = b["sheet"]["sure"], b["whose"][b["sheet"]["piece"]]
+    apart, valid = (stickers - b["sheet"]["true"]).abs(), b["depth"] > 0
     wrong = depth - torch.where(valid, b["depth"], 1).log()
     gone, truly_gone = every_move(poses)[:, :3, 3], every_move(torch.linalg.inv(b["true_cameras"]))[:, :3, 3]
     camera = turn_error(poses, b["true_cameras"]) + (gone - truly_gone).norm(dim=-1).mean() / b["depth"][valid].median()
-    stood = (centre - centre[here, start][:, None]).norm(dim=-1)
-    off = torch.where(boxed, (before - truly).norm(dim=-1), stood) / truly.norm(dim=-1).clamp_min(NEAREST)
-    sure = b["moves_known"][f["bodies"]].any(1) & f["big"]
-    unsure = F.binary_cross_entropy_with_logits(goes, moving[:, 0].float(), reduction="none")
-    drift = torch.einsum("tij,ntj->nti", torch.linalg.inv(cameras)[:, :3, :3], before - truly)
-    went = known & moving
-    drift = (drift - (drift * went[..., None]).sum(1, keepdim=True) / went.sum(1).clamp_min(1)[:, None, None]).norm(dim=-1) / truly.norm(dim=-1).clamp_min(NEAREST)
-    return torch.stack([wrong[valid].abs().mean() + each_object(wrong, b["true_labels"], valid), (rays - b["true_rays"]).abs().mean(), camera, apart[first].mean() + each_piece(apart[first], of[first], COUNTS), each(off.log1p()),
-                        0.3 * each((turn - true_turn).flatten(2).norm(dim=-1)), PIXEL_COUNTS * off_in_every_frame(stickers, moves, b),
-                        0.3 * sum(unsure[sure & some].sum() / (sure & some).sum().clamp_min(1) for some in (moving[:, 0], ~moving[:, 0])) / 2,
-                        STEADY_COUNTS * drift[went].sum() / went.sum().clamp_min(1)])
+    return torch.cat([torch.stack([wrong[valid].abs().mean() + each_object(wrong, b["true_labels"], valid), (rays - b["true_rays"]).abs().mean(), camera, apart[first].mean() + each_piece(apart[first], of[first], COUNTS), PIXEL_COUNTS * off_in_every_frame(stickers, moves, b)]), places_off(moves, centre, goes, b)])
 
 
 # how far, on average, the places of each thing's sticker are from where they truly are, carried by its move and the camera's from its own frame into every frame
@@ -479,7 +508,7 @@ def look(model, folder, names, given, frames, path, flow, true=False):
         log_depth, missed, nothing = composed(stickers, s["known"] | (not true), moves, b, frames)
         some = {"depth": b["depth"][frames], "labels": b["true_labels"][frames], "on_mover": b["on_mover"][frames]}
         some["could_move"] = torch.isin(b["true_kinds_of_map"], torch.tensor(COULD_MOVE, device="cuda"))[some["labels"]] & (some["depth"] > 0)
-        off, rule, moving = moves_off(moves, cameras, b), moves_off(by_rule(b), b["world_to_camera"], b), b["moving"][b["bodies"]]
+        off, rule, moving = moves_off(moves, cameras, b), moves_off(b["by_rule"], b["world_to_camera"], b), b["moving"][b["bodies"]]
         seen = b["formatted"]["seen"][torch.searchsorted(b["formatted"]["bodies"], b["bodies"])] & b["formatted"]["big"][torch.searchsorted(b["formatted"]["bodies"], b["bodies"])][:, None]
         middle_off = lambda one, where: one[where & moving[:, None]].nanmedian().item()
         said_moving = (moves[b["bodies"]] - torch.eye(4, device="cuda")).abs().flatten(1).amax(1) > 1e-4
@@ -498,8 +527,8 @@ def learner(model, lr, decay):
     return torch.optim.AdamW([{"params": [p for p in ours if (p.ndim > 1) == wide], "weight_decay": decay if wide else 0} for wide in (True, False)] + [{"params": [*model.depth.parameters(), *model.camera.parameters()], "lr": TRAINED_LR * lr, "weight_decay": 0}], lr=lr)
 
 
-def as_pi4(brain, flow=False):
-    model = Objects(flow).cuda()
+def as_pi4(brain, flow=False, matched=False):
+    model = Objects(flow, matched).cuda()
     model.depth.head.load_state_dict(brain.depth.state_dict()); model.camera.head.load_state_dict(brain.camera.state_dict())
     return model
 
@@ -516,7 +545,7 @@ def save_all(brain, names, given, folder):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--clips", nargs="+", help="learn only these, scored on them too"); p.add_argument("--folder", type=Path, help="what the brain said of each clip"); p.add_argument("--save", action="store_true", help="only save what the brain says; a run beside this one learns from what is saved so far"); p.add_argument("--brain", type=Path, required=True); p.add_argument("--map", type=Path, help="grouping_loss.py's model.pt, Find as it is used now"); p.add_argument("--init", type=Path); p.add_argument("--flow", type=Path, help="grouping_loss.py's folder of flow maps, read by the object reader in place of the motion notes"); p.add_argument("--movi", type=int, default=0, help="learn from this many MOVi clips in place of the streets, scored on 10 more"); p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--clips", nargs="+", help="learn only these, scored on them too"); p.add_argument("--folder", type=Path, help="what the brain said of each clip"); p.add_argument("--save", action="store_true", help="only save what the brain says; a run beside this one learns from what is saved so far"); p.add_argument("--brain", type=Path, required=True); p.add_argument("--map", type=Path, help="grouping_loss.py's model.pt, Find as it is used now"); p.add_argument("--init", type=Path); p.add_argument("--flow", type=Path, help="grouping_loss.py's folder of flow maps, read by the object reader in place of the motion notes"); p.add_argument("--matched", action="store_true", help="the paths start from Pi4's matched points in place of the depth"); p.add_argument("--places", action="store_true", help="only the object reader and the position head learn, all else is held as --init has it"); p.add_argument("--movi", type=int, default=0, help="learn from this many MOVi clips in place of the streets, scored on 10 more"); p.add_argument("--out", type=Path, required=True)
     p.add_argument("--steps", type=int, default=2000); p.add_argument("--every", type=int, default=250); p.add_argument("--given", type=int, default=6); p.add_argument("--scored", type=int, nargs="+", default=[1, 4]); p.add_argument("--lr", type=float, default=3e-4); p.add_argument("--seed", type=int, default=0)
     args = p.parse_args()
     torch.manual_seed(args.seed); rng = np.random.default_rng(args.seed); args.out.mkdir(parents=True, exist_ok=True)
@@ -531,33 +560,35 @@ def main():
     if args.save:
         kept = torch.load(args.map, map_location="cpu"); brain.map.load_state_dict(kept["map"]); brain.picture.load_state_dict(kept["picture"])
         return save_all(brain.cuda(), [*judged, *rng.permutation(learned)], args.given, folder)
-    model = as_pi4(brain, bool(args.flow))
+    model = as_pi4(brain, bool(args.flow), args.matched)
     del brain
-    saved = lambda: [name for name in learned if (folder / f"{name}.light.pt").exists() and (not args.flow or (args.flow / f"{name}.npy").exists())]
+    saved = lambda: [name for name in learned if (folder / f"{name}.light.pt").exists() and (not args.matched or (folder / f"{name}.matches.pt").exists()) and (not args.flow or (args.flow / f"{name}.npy").exists())]
     if args.init:
         told = model.load_state_dict({k: v for k, v in torch.load(args.init, map_location="cuda").items() if k in model.state_dict()}, strict=False); print("new:", told.missing_keys, flush=True)
-    optimiser = learner(model, args.lr, 0 if args.clips else 0.05)
+    optimiser, average = learner(model, args.lr, 0 if args.clips else 0.05), AveragedModel(model, multi_avg_fn=get_ema_multi_avg_fn(AVERAGED))
     warming = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda done: min(1, (done + 1) / WARMUP) * (1 if args.clips else 0.5 * (1 + np.cos(np.pi * done / args.steps))))
     shown = saved()[:5]
     began, said, readers = time.time(), [], ThreadPoolExecutor(AHEAD)
-    read = lambda: readers.submit(from_light, folder, rng.choice(saved()), model, args.flow)
+    kept = args.out / "places"; kept.mkdir(exist_ok=True)
+    read = lambda: readers.submit(only_places, kept, folder, rng.choice(saved()), model, args.flow) if args.places else readers.submit(from_light, folder, rng.choice(saved()), model, args.flow)
     waiting = deque(read() for _ in range(AHEAD))
     for step in range(1, args.steps + 1):
-        b = waiting.popleft().result(); waiting.append(read())
-        terms = losses(*model(b), b)
-        assert terms.isfinite().all(), dict(zip(TERMS, terms.tolist()))
-        terms.sum().backward(); said.append(terms.detach())
+        for _ in range(TOGETHER if args.places else 1):
+            b = waiting.popleft().result(); waiting.append(read())
+            terms = places_off(*model.placed(b)[:3], b) if args.places else losses(*model(b), b)
+            assert terms.isfinite().all(), dict(zip(TERMS, terms.tolist()))
+            (terms.sum() / (TOGETHER if args.places else 1)).backward(); said.append(terms.detach())
         for part in (model.depth, model.camera, model.reader, model.position, model.sticker):
             nn.utils.clip_grad_norm_(part.parameters(), 1.0)
-        optimiser.step(); warming.step(); optimiser.zero_grad()
+        optimiser.step(); warming.step(); optimiser.zero_grad(); average.update_parameters(model)
         if step % 50 == 0:
-            print(f"step {step}: " + ", ".join(f"{n} {v:.4f}" for n, v in zip(TERMS, torch.stack(said).mean(0).tolist())) + f" ({(time.time() - began) / step:.1f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True); said = []
+            print(f"step {step}: " + ", ".join(f"{n} {v:.4f}" for n, v in zip(PLACES if args.places else TERMS, torch.stack(said).mean(0).tolist())) + f" ({(time.time() - began) / step:.1f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True); said = []
         if step in EARLY or step % args.every == 0:
-            torch.save(model.state_dict(), args.out / "model.pt")
-            print(f"step {step}, {len(saved())} streets, judged:", measured(model, folder, judged, args.flow), flush=True)
+            torch.save(average.module.state_dict(), args.out / "model.pt")
+            print(f"step {step}, {len(saved())} streets, judged:", measured(average.module, folder, judged, args.flow), flush=True)
             if not args.clips:
-                print(f"step {step} learned:", measured(model, folder, shown, args.flow), flush=True)
-    print("drawn:", look(model, folder, judged, args.given, args.scored, args.out / "drawn.npz", args.flow), flush=True)
+                print(f"step {step} learned:", measured(average.module, folder, shown, args.flow), flush=True)
+    print("drawn:", look(average.module, folder, judged, args.given, args.scored, args.out / "drawn.npz", args.flow), flush=True)
 
 
 if __name__ == "__main__":

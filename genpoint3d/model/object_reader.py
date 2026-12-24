@@ -10,7 +10,7 @@ from genpoint3d.model.pi4_layers import BLOCKS, CAMERA
 
 SKY = 29
 WIDTH, HEADS, ROUNDS, WAVES = 256, 8, 4, 6
-AT_ONCE = 4096
+AT_ONCE = 1024
 SMALLEST = 0.1
 NEARBY = 10
 FARTHER, ASIDE, SPEED, SPEEDS_UP = 0.04, 0.01, 1.5, 0.2
@@ -62,10 +62,22 @@ def formatted(b):
     pixels = pixels * (pixels >= pixels.amax(1, keepdim=True).clamp_max(LEAST))
     seen_middle = medians(world[t, row, column], in_frame[which], count * T).reshape(count, T, 3)
     middle = (seen_middle * pixels[..., None]).sum(1) / pixels.sum(1, keepdim=True)
+    places, trust = matched_places(b, bodies, seen_middle, pixels) if "fit" in b else (seen_middle, pixels)
     size = medians((world[t, row, column] - seen_middle[whose, frame][which]).norm(dim=1, keepdim=True), whose[which], count)[:, 0].clamp_min(SMALLEST)
     reach = (REACH * (middle[:, None] - eyes).norm(dim=-1).mean(1)).clamp_min(SMALLEST)
-    return dict(cutouts=cutouts, spots=spots, bodies=bodies, whose=whose, note=note, frame=frame, count=count, seen=pixels > 0, big=pixels.amax(1) >= BIG, path=calm(seen_middle, pixels, eyes), middle=middle, size=size, reach=reach,
+    return dict(cutouts=cutouts, spots=spots, bodies=bodies, whose=whose, note=note, frame=frame, count=count, seen=pixels > 0, big=pixels.amax(1) >= BIG, path=calm(places, trust, eyes), middle=middle, size=size, reach=reach,
                 place=(point - middle[whose]) / size[whose, None], view=F.normalize(point - eyes[frame], dim=1), share=many / PATCH ** 2)
+
+
+# where Pi4's matches put the middle of each thing that could move, in every frame with enough of them, counted from where it is seen in the first of those
+def matched_places(b, bodies, seen_middle, pixels):
+    fit, at = b["fit"], torch.searchsorted(bodies, b["fit"]["bodies"])
+    known = fit["known"] & (pixels[at] > 0)
+    first = known.int().argmax(1)
+    moves = fit["moves"] @ torch.linalg.inv(fit["moves"][torch.arange(len(at), device=at.device), first])[:, None]
+    places = torch.einsum("ntij,nj->nti", moves[..., :3, :3], seen_middle[at, first]) + moves[..., :3, 3]
+    some = known.any(1)
+    return seen_middle.index_copy(0, at[some], places[some]), pixels.index_copy(0, at[some], (pixels[at] * known)[some])
 
 
 # the calmest path through where an object is seen: how far away it is said to be is trusted less than where it is in the picture, a frame that shows little of it less, and it neither jumps nor races, so while hidden it goes on as it went
@@ -119,7 +131,7 @@ class ObjectReader(nn.Module):
         for one in part.unique_consecutive():
             some, mine = notes[part == one], owner[part == one]
             for look in self.rounds:
-                some = checkpoint(look, some, mine[:, None] != mine, use_reentrant=False)
+                some = look(some, mine[:, None] != mine)
             made.append(some)
         notes = torch.empty_like(notes).index_copy(0, order, torch.cat(made))
         return notes[:count], notes[count:count * (T + 1)].reshape(count, T, WIDTH), notes[count * (T + 1):]
@@ -193,15 +205,21 @@ def moves_said(centre, turn, first):
 
 
 class Objects(nn.Module):
-    def __init__(self, flow=False):
+    def __init__(self, flow=False, matched=False):
         super().__init__()
+        self.matched = matched
         self.depth, self.camera, self.reader, self.position, self.sticker = DepthMap(), Camera(), ObjectReader(flow), PositionHead(), StickerHead()
 
-    def forward(self, b):
-        f, s = b["formatted"], b["sheet"]
+    def placed(self, b):
+        f = b["formatted"]
         whole, frames, patches = self.reader(b["notes"], b["motion"], f)
         centre, turn, goes = self.position(whole, frames, f)
         moves = torch.eye(4, device=centre.device).repeat(len(b["kinds"]), len(b["notes"]), 1, 1).index_copy(0, f["bodies"], moves_said(centre, turn, f["seen"].int().argmax(1)))
+        return moves, centre, goes, whole, patches
+
+    def forward(self, b):
+        f, s = b["formatted"], b["sheet"]
+        moves, centre, goes, whole, patches = self.placed(b)
         depth, rays = self.depth(b["notes"], b["rest"].shape[1:])
         depth = depth - b["shift"]
         poses = self.camera(b["first"], b["notes"], b["rest"].shape[1:])
