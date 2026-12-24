@@ -12,7 +12,7 @@ For anything that has to be run to find something out. Reread this file before e
 1. Perfect answers, scored by the same code, give at least 0.98. If not, our code is wrong: fix it before training anything.
 2. An overfit takes the same videos and the same frames in every step, with no weight decay.
 3. At every score, look at how much of the gap to 1 has closed since the last one. If at that pace it will not reach 0.98 within the planned steps, stop at once and find the cause. Do not wait for it to end.
-4. No real training until the overfit reaches 0.98.
+4. No real training until the overfit reaches 0.98. Its output is also opened beside the truth with viewer/view.py, for the user to look at and judge what is wrong.
 5. No run starts without the speed agent's yes (scripts/run_gate.py blocks it). If it says no, do not start it: the user decides.
 
 ## 1. Before running
