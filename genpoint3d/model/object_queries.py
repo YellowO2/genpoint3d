@@ -12,6 +12,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint
 from genpoint3d.model.data import STREET_MANY
 from genpoint3d.model.grouping_loss import NAMES, loaded, save_notes, tags_of
 from genpoint3d.model.one_brain import LEAST, MANY_FRAMES, STREET_VAL, STREETS_UNSEEN, WHICH, OneBrain, on_gpu, overlap, roughly
@@ -60,7 +61,7 @@ class ObjectQueries(nn.Module):
 
     def forward(self, notes, pictures):
         with torch.autocast("cuda", enabled=False):
-            tags = tags_of(self.reader[0], notes, pictures)
+            tags = torch.cat([checkpoint(tags_of, self.reader[0], note, picture, use_reentrant=False) for note, picture in zip(notes.split(1), pictures.split(1))])
             pixels = F.pad(tags * WHICH ** 0.5, (0, 0, 0, 0, 0, 1), value=1)
         out = self.decoder([scale(F.avg_pool2d(tags, size)) for scale, size in zip(self.scales, COARSER)], F.avg_pool2d(pixels, 2))
         return out if torch.is_grad_enabled() else out | {"pred_masks": torch.einsum("bqc,tchw->bqthw", self.answers, pixels.to(self.answers.dtype))}
