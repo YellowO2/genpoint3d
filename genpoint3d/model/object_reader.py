@@ -6,7 +6,7 @@ from torch.utils.checkpoint import checkpoint
 
 from genpoint3d.model.kept_once import points_in_world
 from genpoint3d.model.matches import PATCH
-from genpoint3d.model.pi4_layers import BLOCKS
+from genpoint3d.model.pi4_layers import BLOCKS, CAMERA
 
 SKY = 29
 WIDTH, HEADS, ROUNDS, WAVES = 256, 8, 4, 6
@@ -14,6 +14,7 @@ AT_ONCE = 4096
 SMALLEST = 0.1
 BIG = 200
 LEAST = 50
+FIRST = 5
 REACH = 0.1
 GENTLY = 0.1
 HINT_HIDDEN = 0.1
@@ -164,6 +165,16 @@ class DepthMap(nn.Module):
         return torch.stack([checkpoint(read, one, use_reentrant=False) for one in geometry])
 
 
+# box: Camera: Pi4's own camera head, which goes on learning; it reads all the notes of the frozen brain and says where the camera stood in every frame
+class Camera(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.head = CAMERA.CameraHead()
+
+    def forward(self, first, geometry, size):
+        return self.head(torch.cat([first, geometry], 1).float(), BLOCKS.patch_positions(len(first), *[n // PATCH for n in size], first.device))
+
+
 # from the first frame it is seen in to every frame
 def moves_said(centre, turn, first):
     here = torch.arange(len(centre), device=centre.device)
@@ -175,7 +186,7 @@ def moves_said(centre, turn, first):
 class Objects(nn.Module):
     def __init__(self):
         super().__init__()
-        self.depth, self.reader, self.position, self.sticker = DepthMap(), ObjectReader(), PositionHead(), StickerHead()
+        self.depth, self.camera, self.reader, self.position, self.sticker = DepthMap(), Camera(), ObjectReader(), PositionHead(), StickerHead()
 
     def forward(self, b):
         f, s = b["formatted"], b["sheet"]
@@ -183,5 +194,8 @@ class Objects(nn.Module):
         centre, turn = self.position(whole, frames, f)
         moves = torch.eye(4, device=centre.device).repeat(len(b["kinds"]), len(b["notes"]), 1, 1).index_copy(0, f["bodies"], moves_said(centre, turn, f["seen"].int().argmax(1)))
         depth = self.depth(b["notes"], b["rest"].shape[1:]) - b["shift"]
+        poses = self.camera(b["first"], b["notes"], b["rest"].shape[1:])
+        poses = torch.cat([poses[:, :3, :3], poses[:, :3, 3:] * (-b["shift"]).exp()], 2)
+        poses = torch.cat([poses, poses.new_tensor([[[0, 0, 0, 1.0]]]).expand(len(poses), -1, -1)], 1)
         start = torch.where(s["first"], depth[s["pixel"]], s["start"])
-        return start - self.sticker(whole, patches, f)[s["cutout"], s["inside"]] * s["first"], moves, centre, depth
+        return start - self.sticker(whole, patches, f)[s["cutout"], s["inside"]] * s["first"], moves, centre, depth, poses

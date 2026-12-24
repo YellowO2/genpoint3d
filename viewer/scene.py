@@ -19,7 +19,7 @@ def main():
     model = Objects().cuda().eval()
     model.load_state_dict(torch.load(args.stickers, map_location="cuda"))
     b = prepared(args.clips, args.clip, args.given, model)
-    s, (far, moves, centre, _) = b["sheet"], model(b)
+    s, (far, moves, centre, *_) = b["sheet"], model(b)
     moves, kept = settled(moves, centre, b["formatted"]["bodies"]), far.exp() < FARTHEST
     pictures = ((b["picture"].permute(0, 2, 3, 1) + 1) * 127.5).byte()
     height, width = pictures.shape[1:3]

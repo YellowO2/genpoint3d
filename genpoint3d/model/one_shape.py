@@ -13,7 +13,8 @@ import torch.nn.functional as F
 from genpoint3d.model.data import MOVI, STREET, STREET_MANY, STREET_SMALL, STREET_TRUTH
 from genpoint3d.model.kept_once import NEAR, biggest, drawn, lens, pieces, points_in_world, sheets, thickness, unmissed
 from genpoint3d.model.matches import EVERY, Matches, fitted_moves
-from genpoint3d.model.object_reader import SKY, Objects, formatted, summed
+from genpoint3d.model.object_reader import FIRST, SKY, Objects, formatted, summed
+from genpoint3d.model.pi4_layers import every_move, turn_error
 from genpoint3d.model.one_brain import BLOCKS, MOVI_FRAMES, PATCH, MANY_FRAMES, STREETS_UNSEEN, VAL, OneBrain, borders, centred, gathered, gathered_notes, many_clip, movi_clip, on_gpu, true_rays, unpainted
 
 POLE, BUILDING, CAR = 38, 3, 5
@@ -32,9 +33,10 @@ COUNTS = 800
 FARTHEST_OFF, PIXEL_COUNTS, NEAREST = 10, 0.05, 5
 AHEAD = 3
 JUDGED = 10
-DEPTH_LR = 0.3
+TRAINED_LR = 0.3
+LIGHT = "kinds", "whose", "owner", "moves", "moves_known", "moving", "centres", "true_cameras", "depth", "shift"
 EARLY = 200, 500
-TERMS = ("depth", "stickers", "centre", "turn", "in every frame")
+TERMS = ("depth", "camera", "stickers", "centre", "turn", "in every frame")
 
 
 # every place on every sticker: which piece, which token, where on it, and its true depth; what is laid out where comes from the model's own depth and kinds, the truth is only what to learn
@@ -63,15 +65,22 @@ def laid_out(b):
     assert (f["cutouts"][cutout] == b["whose"][name] * f["spots"] + patch)[in_layer].all(), "a sticker's pixel is on no cutout of its object"
     b["sheet"] = dict(count=count, piece=name, cutout=cutout, inside=(row - pad[0]) % FINE // SHARPER * PATCH + (column - pad[1]) % FINE // SHARPER, first=in_layer, pixel=(home, *[torch.where(in_layer, (one - side) // SHARPER, 0) for one, side in ((row, pad[0]), (column, pad[1]))]), start=-near[layer, home, row, column].log(), true=-torch.where(true_kept == kept, true_near, near)[layer, home, row, column].log(), known=(true_kept == kept)[layer, home, row, column], place=(layer, home, row, column), shape=near.shape, focal=focal, middle=middle)
     b["sheet"]["sure"] = (in_layer & b["sheet"]["known"]).nonzero()[:, 0]
+    b["sheet"]["truly"] = F.pad(b["true_sharp_rays"][home, :, (row - pad[0]).clamp(0, height - 1), (column - pad[1]).clamp(0, width - 1)], (0, 1), value=1.0) * b["sheet"]["true"].exp()[:, None]
     b["sheet"]["chance"] = 1 / torch.bincount(name[b["sheet"]["sure"]], minlength=count)[name[b["sheet"]["sure"]]]
     b["bodies"] = b["whose"].unique()
+    return b
+
+
+# the old rule, to compare with: every thing's move fitted to Pi4's matched points
+def by_rule(b):
+    depth, T = b["rest"], len(b["rest"])
     shown = torch.bincount(b["labels"][:, ::EVERY, ::EVERY].flatten(), minlength=len(b["kinds"]))
     could = b["bodies"][torch.isin(b["kinds"][b["bodies"]], torch.tensor(COULD_MOVE, device=depth.device)) & (shown[b["bodies"]] > 0)]
-    b["fitted"] = torch.eye(4, device=depth.device).expand_as(b["moves"]).clone()
+    fitted = torch.eye(4, device=depth.device).expand_as(b["moves"]).clone()
     if "matched" in b and len(could):
-        said, _, gone = fitted_moves(b, b["rest"].exp(), b["labels"], could, torch.arange(T, device=depth.device), b["matched"], b["matched_seen"])
-        b["fitted"][could] = torch.where(gone[:, None, None, None], said, b["fitted"][could])
-    return b
+        said, _, gone = fitted_moves(b, depth.exp(), b["labels"], could, torch.arange(T, device=depth.device), b["matched"], b["matched_seen"])
+        fitted[could] = torch.where(gone[:, None, None, None], said, fitted[could])
+    return fitted
 
 
 # where each thing has gone since the first frame it is seen, from its true box; still things have not moved; where a thing that could move and has no box went is not known
@@ -144,6 +153,7 @@ def seen_by_brain(brain, matches, meanings, name, given, scored):
     names = gathered(tags).unique(return_inverse=True)[1]
     said = dict(notes=notes.half().cpu(), rest=(log_depth + scale.log()).cpu(), scale=scale.log().cpu(), names=names.short().cpu(), lens=lens_said(rays).cpu(), camera=torch.linalg.inv(at_scale(poses, scale)).cpu(), kinds=None if name.startswith("f") else named(brain, meanings, notes, names).cpu())
     whole = brain.geometry(b["start"].float(), BLOCKS.patch_positions(given, *[n // PATCH for n in b["picture"].shape[2:]], "cuda"))
+    said["first"] = whole[:, :FIRST].half().cpu()
     said["motion"] = matches.notes(b["start"], whole, b["picture"]).half().cpu()
     if scored:
         said["matched"], said["matched_seen"] = [one.half().cpu() for one in matches(b["start"], whole, b["picture"], range(given))]
@@ -162,13 +172,44 @@ def prepared(folder, name, given, model):
     shift = shift_to_metres(said["rest"], b)
     b["notes"], b["motion"], b["shift"] = said["notes"], said["motion"], shift - said["scale"]
     b["before"] = said["rest"] - shift
-    b["rest"] = model.depth(b["notes"], said["rest"].shape[1:]) - b["shift"]
-    b["true_sharp_rays"], b["true_rays"], size = b["sharp_rays"], b["rays"], b["depth"].shape[1:]
-    b["world_to_camera"] = at_scale(said["camera"], (-shift).exp())
+    b["true_sharp_rays"], b["true_lens"], size = b["sharp_rays"], lens(b["rays"]), b["depth"].shape[1:]
+    b["first"] = said["first"]
+    as_said_now(b, model)
     b["rays"], b["sharp_rays"] = [rays_of(said["lens"], size, given, sharper) for sharper in (1, SHARPER)]
     b |= {k: said[k] for k in ("matched", "matched_seen") if k in said}
     grouped(b, said["names"].long(), said["kinds"])
     laid_out(b)
+    return b
+
+
+# the depth map and the camera as the model's own heads say them now
+def as_said_now(b, model):
+    size = b["depth"].shape[1:]
+    b["rest"] = model.depth(b["notes"], size) - b["shift"]
+    b["world_to_camera"] = torch.linalg.inv(at_scale(model.camera(b["first"], b["notes"], size), (-b["shift"]).exp()))
+
+
+# what learning needs of a clip laid out by the depth it started with: which pixel belongs to which sticker hardly changes while the depth learns
+@torch.no_grad()
+def kept_light(b):
+    s = b["sheet"]
+    _, home, row, column = [one[s["sure"]] for one in s["place"]]
+    sheet = dict(piece=s["piece"][s["sure"]].int(), cutout=s["cutout"][s["sure"]].int(), inside=s["inside"][s["sure"]].byte(), home=home.byte(), row=row.short(), column=column.short(), truly=s["truly"][s["sure"]])
+    return {k: b[k].clone().cpu() for k in LIGHT} | {"labels": b["labels"].short().cpu(), "true_labels": b["true_labels"].short().cpu(), "lens": lens_said(b["rays"]).cpu(), "true_lens": [one.cpu() for one in b["true_lens"]],
+                                                     "sheet": {k: v.cpu() for k, v in sheet.items()}, "frame": dict(count=s["count"], focal=s["focal"].cpu(), middle=s["middle"].cpu())}
+
+
+@torch.no_grad()
+def from_light(folder, name, model):
+    b, said = put_on(torch.load(folder / f"{name}.light.pt"), "cuda"), put_on(torch.load(folder / f"{name}.pt"), "cuda")
+    b |= {k: said[k] for k in ("notes", "motion", "first")}
+    b["labels"], b["true_labels"], b["true_lens"], b["rays"] = b["labels"].long(), b["true_labels"].long(), [one.cuda() for one in b["true_lens"]], rays_of(b["lens"], b["depth"].shape[1:], len(b["depth"]))
+    as_said_now(b, model)
+    b["formatted"], s = formatted(b), put_on(b["sheet"], "cuda")
+    home, row, column, piece = [s[k].long() for k in ("home", "row", "column", "piece")]
+    every, pad = torch.arange(len(piece), device="cuda"), [int(WIDER * SHARPER * n) for n in b["depth"].shape[1:]]
+    b["sheet"] = put_on(b["frame"], "cuda") | dict(piece=piece, cutout=s["cutout"].long(), inside=s["inside"].long(), first=torch.ones_like(every, dtype=torch.bool), pixel=(home, (row - pad[0]) // SHARPER, (column - pad[1]) // SHARPER), start=torch.zeros_like(s["truly"][:, 2]),
+                                                   true=s["truly"][:, 2].log(), truly=s["truly"], place=(torch.zeros_like(home), home, row, column), sure=every, chance=1 / torch.bincount(piece, minlength=b["frame"]["count"])[piece])
     return b
 
 
@@ -259,30 +300,23 @@ def before_its_camera(far, some, s):
     return F.pad((torch.stack([column, row], 1) - s["middle"][home]) / s["focal"][home], (0, 1), value=1.0) * far[some].exp()[:, None]
 
 
-# the same pixels at their true distance, through the true lens
-def true_before_its_camera(some, s, b):
-    _, home, row, column = [one[some] for one in s["place"]]
-    pad = [int(WIDER * n) for n in b["sharp_depth"].shape[1:]]
-    return F.pad(b["true_sharp_rays"][home, :, row - pad[0], column - pad[1]], (0, 1), value=1.0) * s["true"][some].exp()[:, None]
-
-
 # box: every object put into every frame by the move and the camera the model says: how many pixels is it from where it truly is?
 def off_in_every_frame(far, moves, b):
     s, picture = b["sheet"], b["depth"].shape[1:]
     n = len(s["sure"])
     some = s["sure"][torch.cat([torch.randint(n, (CHECKED // 2,), device=far.device), torch.searchsorted(s["chance"].cumsum(0), torch.rand(CHECKED // 2, device=far.device) * s["chance"].sum()).clamp_max(n - 1)])]
-    piece, (focal, middle), (true_focal, true_middle) = s["piece"][some], lens(b["rays"]), lens(b["true_rays"])
+    piece, (focal, middle), (true_focal, true_middle) = s["piece"][some], lens(b["rays"]), b["true_lens"]
     put = lambda one, into: torch.einsum("ntij,nj->nti", into[piece][..., :3, :3], one) + into[piece][..., :3, 3]
     said = put(before_its_camera(far, some, s), into_cameras(moves, b["world_to_camera"], b))
-    true = put(true_before_its_camera(some, s, b), into_cameras(b["moves"], b["true_cameras"], b))
+    true = put(s["truly"][some], into_cameras(b["moves"], b["true_cameras"], b))
     spot = lambda one, focal, middle: one[..., :2] / one[..., 2:].clamp_min(0.5) * focal + middle
     truly = spot(true, true_focal, true_middle)
     seen = b["moves_known"][b["whose"][piece]] & (true[..., 2] > 1) & (truly >= 0).all(-1) & (truly < torch.tensor([picture[1], picture[0]], device=far.device)).all(-1)
     return (spot(said, focal, middle) - truly).norm(dim=-1).clamp_max(FARTHEST_OFF)[seen].mean()
 
 
-# box: the losses: the depth of every pixel; every reasonably big object the same, what moves and what stands still half each: each sticker's distance, the centre and the turn in every frame, hidden ones too, and where all of it lands in the picture
-def losses(stickers, moves, centre, depth, b):
+# box: the losses: the depth of every pixel; how the camera turned and moved between every two frames; every reasonably big object the same, what moves and what stands still half each: each sticker's distance, the centre and the turn in every frame, hidden ones too, and where all of it lands in the picture
+def losses(stickers, moves, centre, depth, poses, b):
     s, f = b["sheet"], b["formatted"]
     first, of = s["sure"], b["whose"][s["piece"]]
     apart = (stickers - s["true"]).abs()
@@ -297,14 +331,16 @@ def losses(stickers, moves, centre, depth, b):
     true_turn = true_cameras[:, :3, :3] @ (true_moves @ torch.linalg.inv(true_moves[here, start])[:, None])[..., :3, :3] @ true_cameras[start, :3, :3].mT[:, None]
     valid = b["depth"] > 0
     wrong = depth - torch.where(valid, b["depth"], 1).log()
-    return torch.stack([wrong[valid].abs().mean() + each_object(wrong, b["true_labels"], valid), apart[first].mean() + each_piece(apart[first], of[first], COUNTS), each(((before - truly).norm(dim=-1) / truly.norm(dim=-1).clamp_min(NEAREST)).log1p()),
+    gone, truly_gone = every_move(poses)[:, :3, 3], every_move(torch.linalg.inv(b["true_cameras"]))[:, :3, 3]
+    camera = turn_error(poses, b["true_cameras"]) + (gone - truly_gone).norm(dim=-1).mean() / b["depth"][valid].median()
+    return torch.stack([wrong[valid].abs().mean() + each_object(wrong, b["true_labels"], valid), camera, apart[first].mean() + each_piece(apart[first], of[first], COUNTS), each(((before - truly).norm(dim=-1) / truly.norm(dim=-1).clamp_min(NEAREST)).log1p()),
                         0.3 * each((turn - true_turn).flatten(2).norm(dim=-1)), PIXEL_COUNTS * off_in_every_frame(stickers, moves, b)])
 
 
 # how far, on average, the places of each thing's sticker are from where they truly are, carried by its move and the camera's from its own frame into every frame
 def moves_off(moves, cameras, b):
     s = b["sheet"]
-    piece, places = s["piece"][s["sure"]], F.pad(true_before_its_camera(s["sure"], s, b), (0, 1), value=1.0)
+    piece, places = s["piece"][s["sure"]], F.pad(s["truly"][s["sure"]], (0, 1), value=1.0)
     apart, whose, count = into_cameras(moves, cameras, b) - into_cameras(b["moves"], b["true_cameras"], b), b["whose"][piece], len(b["moves"])
     off = [summed(torch.einsum("nij,nj->ni", apart[piece, t, :3], places).norm(dim=1), whose, count) / torch.bincount(whose, minlength=count) for t in range(moves.shape[1])]
     return torch.where(b["moves_known"], torch.stack(off, 1), torch.nan)[b["bodies"]]
@@ -365,16 +401,16 @@ def measured(model, folder, names, given):
     rows = []
     for name in names:
         b = prepared(folder, name, given, model)
-        s, f, (stickers, moves, centre, depth) = b["sheet"], b["formatted"], model(b)
+        s, f, (stickers, moves, centre, depth, poses) = b["sheet"], b["formatted"], model(b)
         at, cameras, valid = torch.searchsorted(f["bodies"], b["bodies"]), b["world_to_camera"], b["depth"] > 0
         true = torch.where(valid, b["depth"], 1).log()
         big, seen, moving = f["big"][at][:, None], f["seen"][at], b["moving"][b["bodies"]][:, None]
-        ours, rule = moves_off(settled(moves, centre, f["bodies"]), cameras, b), moves_off(b["fitted"], cameras, b)
+        ours, rule = moves_off(settled(moves, centre, f["bodies"]), cameras, b), moves_off(by_rule(b), cameras, b)
         centres_off = (torch.einsum("tij,ntj->nti", cameras[:, :3, :3], centre) + cameras[:, :3, 3] - b["centres"][f["bodies"]]).norm(dim=-1)
         movers = (b["moving"][f["bodies"]] & f["big"])[:, None]
         close = lambda off, where: 100 * (off[where].abs() < 0.05).float().mean().item()
         rows.append({"movers seen": ours[moving & big & seen], "by the old rule": rule[moving & big & seen], "movers hidden": ours[moving & big & ~seen], "hidden by the old rule": rule[moving & big & ~seen], "still": ours[~moving & big & seen], "still by the old rule": rule[~moving & big & seen], "centres seen": centres_off[movers & f["seen"]], "centres hidden": centres_off[movers & ~f["seen"]],
-                     "depth %": close(depth - true, valid), "before %": close(b["before"] - true, valid), "on movers %": close(depth - true, b["on_mover"]), "before on movers %": close(b["before"] - true, b["on_mover"]), "stickers %": close(stickers - s["true"], s["sure"])} | {f"loss {n}": v for n, v in zip(TERMS, losses(stickers, moves, centre, depth, b).tolist())})
+                     "depth %": close(depth - true, valid), "before %": close(b["before"] - true, valid), "on movers %": close(depth - true, b["on_mover"]), "camera off m": moves_off(b["moves"], cameras, b)[~moving & big & seen], "before on movers %": close(b["before"] - true, b["on_mover"]), "stickers %": close(stickers - s["true"], s["sure"])} | {f"loss {n}": v for n, v in zip(TERMS, losses(stickers, moves, centre, depth, poses, b).tolist())})
     model.train()
     middle = lambda k: torch.cat([row[k].flatten() for row in rows]).nanmedian().item() if torch.is_tensor(rows[0][k]) else np.nanmean([row[k] for row in rows])
     return ", ".join(f"{k} {middle(k):.3f}" if k.startswith("loss") else f"{k} {middle(k):.2f}" for k in rows[0])
@@ -388,18 +424,18 @@ def look(model, folder, names, given, frames, path, true=False):
         b = prepared(folder, name, given, model)
         if true:
             b["world_to_camera"] = b["true_cameras"]
-        s, (stickers, moves, centre, _) = b["sheet"], model(b)
+        s, (stickers, moves, centre, *_) = b["sheet"], model(b)
         rest, cameras = b["rest"], b["true_cameras"] if true else b["world_to_camera"]
         stickers, moves = (s["true"], b["moves"]) if true else (stickers, settled(moves, centre, b["formatted"]["bodies"]))
         log_depth, missed, nothing = composed(stickers, s["known"] | (not true), moves, b, frames)
         some = {"depth": b["depth"][frames], "labels": b["true_labels"][frames], "on_mover": b["on_mover"][frames]}
         some["could_move"] = torch.isin(b["true_kinds_of_map"], torch.tensor(COULD_MOVE, device="cuda"))[some["labels"]] & (some["depth"] > 0)
-        off, by_rule, moving = moves_off(moves, cameras, b), moves_off(b["fitted"], b["world_to_camera"], b), b["moving"][b["bodies"]]
+        off, rule, moving = moves_off(moves, cameras, b), moves_off(by_rule(b), b["world_to_camera"], b), b["moving"][b["bodies"]]
         seen = b["formatted"]["seen"][torch.searchsorted(b["formatted"]["bodies"], b["bodies"])] & b["formatted"]["big"][torch.searchsorted(b["formatted"]["bodies"], b["bodies"])][:, None]
         middle_off = lambda one, where: one[where & moving[:, None]].nanmedian().item()
         said_moving = (moves[b["bodies"]] - torch.eye(4, device="cuda")).abs().flatten(1).amax(1) > 1e-4
         rows["stickers"].append(right(log_depth, some, b["poles"]) | {"missed first %": 100 * missed.float().mean().item(), "nothing drawn %": 100 * nothing.float().mean().item(), "off in every frame px": off_in_every_frame(stickers, moves, b).item(),
-                                                                       "seen movers off m": middle_off(off, seen), "by the old rule": middle_off(by_rule, seen), "hidden movers off m": middle_off(off, ~seen), "hidden by the old rule": middle_off(by_rule, ~seen), "moves or not right %": 100 * (said_moving == moving)[off.isfinite().any(1)].float().mean().item()})
+                                                                       "seen movers off m": middle_off(off, seen), "by the old rule": middle_off(rule, seen), "hidden movers off m": middle_off(off, ~seen), "hidden by the old rule": middle_off(rule, ~seen), "moves or not right %": 100 * (said_moving == moving)[off.isfinite().any(1)].float().mean().item()})
         rows["pixel by pixel"].append(right(rest[frames], some, b["poles"]))
         saved |= {f"{k}{i}": v.cpu().numpy() for k, v in (("stickers", log_depth), ("rest", rest[frames]), ("true", some["depth"]), ("labels", some["labels"]), ("rays", b["rays"][frames]))}
     np.savez(path, **saved)
@@ -407,18 +443,26 @@ def look(model, folder, names, given, frames, path, true=False):
     return "".join(f"\n  {how}: " + ", ".join(f"{k} {np.nanmean([r[k] for r in each]):.2f}" for k in each[0]) for how, each in rows.items())
 
 
-# the depth head comes trained, so it learns more gently than the new parts
+# the depth and camera heads come trained, so they learn more gently than the new parts
 def learner(model, lr, decay):
-    ours = [p for name, p in model.named_parameters() if not name.startswith("depth.")]
-    return torch.optim.AdamW([{"params": [p for p in ours if (p.ndim > 1) == wide], "weight_decay": decay if wide else 0} for wide in (True, False)] + [{"params": list(model.depth.parameters()), "lr": DEPTH_LR * lr, "weight_decay": 0}], lr=lr)
+    ours = [p for name, p in model.named_parameters() if not name.startswith(("depth.", "camera."))]
+    return torch.optim.AdamW([{"params": [p for p in ours if (p.ndim > 1) == wide], "weight_decay": decay if wide else 0} for wide in (True, False)] + [{"params": [*model.depth.parameters(), *model.camera.parameters()], "lr": TRAINED_LR * lr, "weight_decay": 0}], lr=lr)
+
+
+def as_pi4(brain):
+    model = Objects().cuda()
+    model.depth.head.load_state_dict(brain.depth.state_dict()); model.camera.head.load_state_dict(brain.camera.state_dict())
+    return model
 
 
 def save_all(brain, names, judged, given, folder):
+    model = as_pi4(brain)
     matches, meanings = Matches().cuda().eval(), kinds_of_streets()
     for name in names:
-        if not (folder / f"{name}.pt").exists():
+        if not (folder / f"{name}.light.pt").exists():
             making = folder / f"{name}.making"
-            torch.save(seen_by_brain(brain, matches, meanings, name, given, name in judged), making); making.rename(folder / f"{name}.pt"); print(name, flush=True)
+            torch.save(seen_by_brain(brain, matches, meanings, name, given, name in judged), making); making.rename(folder / f"{name}.pt")
+            torch.save(kept_light(prepared(folder, name, given, model)), making); making.rename(folder / f"{name}.light.pt"); print(name, flush=True)
 
 
 def main():
@@ -438,24 +482,23 @@ def main():
     if args.save:
         kept = torch.load(args.map, map_location="cpu"); brain.map.load_state_dict(kept["map"]); brain.picture.load_state_dict(kept["picture"])
         return save_all(brain.cuda(), [*judged, *rng.permutation(learned)], judged, args.given, folder)
-    model = Objects().cuda()
-    model.depth.head.load_state_dict(brain.depth.state_dict())
+    model = as_pi4(brain)
     del brain
-    saved = lambda: [name for name in learned if (folder / f"{name}.pt").exists()]
+    saved = lambda: [name for name in learned if (folder / f"{name}.light.pt").exists()]
     if args.init:
         told = model.load_state_dict({k: v for k, v in torch.load(args.init, map_location="cuda").items() if k in model.state_dict()}, strict=False); print("new:", told.missing_keys, flush=True)
     optimiser = learner(model, args.lr, 0 if args.clips else 0.05)
     print("step 0 judged:", measured(model, folder, judged, args.given), flush=True)
     warming = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda done: min(1, (done + 1) / WARMUP) * (1 if args.clips else 0.5 * (1 + np.cos(np.pi * done / args.steps))))
     began, said, readers = time.time(), [], ThreadPoolExecutor(AHEAD)
-    read = lambda: readers.submit(prepared, folder, rng.choice(saved()), args.given, model)
+    read = lambda: readers.submit(from_light, folder, rng.choice(saved()), model)
     waiting = deque(read() for _ in range(AHEAD))
     for step in range(1, args.steps + 1):
         b = waiting.popleft().result(); waiting.append(read())
         terms = losses(*model(b), b)
         assert terms.isfinite().all(), dict(zip(TERMS, terms.tolist()))
         terms.sum().backward(); said.append(terms.detach())
-        for part in (model.depth, model.reader, model.position, model.sticker):
+        for part in (model.depth, model.camera, model.reader, model.position, model.sticker):
             nn.utils.clip_grad_norm_(part.parameters(), 1.0)
         optimiser.step(); warming.step(); optimiser.zero_grad()
         if step % 50 == 0:
