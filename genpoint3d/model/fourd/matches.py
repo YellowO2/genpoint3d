@@ -16,6 +16,7 @@ MEAN, DEVIATION = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
 EVERY = 2
 SEEN, OFF, STILL = 0.5, 0.03, 2.0
 MATCHES, TRIES, LEAST = 256, 64, 6
+PIXEL, BENT, LOOKS, DEEP_LOOKS, ROUNDS = 0.5, 0.05, 20.0, 15.0, 8
 SIDEWAYS, ALONG, SPEEDS_UP = 0.02, 0.05, 0.3
 
 
@@ -55,6 +56,31 @@ def robust(a, b, good, away):
     agree = ((a[:, None] @ turn.mT + shift[:, :, None] - b[:, None]).norm(dim=-1) < OFF * away[:, None, None]) & good[:, None]
     best = agree.sum(2).argmax(1)
     return rigid(a, b, agree[torch.arange(len(a), device=a.device), best].float())
+
+
+# the move is moved on until the thing lands on its matches in the picture, which are surer than its depth, while keeping to its depth
+def landed(moves, a, spot, seen_far, good, cameras, focal, middle):
+    pose, many = cameras @ moves, good.sum(-1, keepdim=True).clamp_min(1)
+    start = pose
+    for _ in range(ROUNDS):
+        there = torch.einsum("...ij,...nj->...ni", pose[..., :3, :3], a) + pose[..., None, :3, 3]
+        x, y, z = there[..., 0], there[..., 1], there[..., 2].clamp_min(0.1)
+        heart = (there * good[..., None]).sum(-2, keepdim=True) / many[..., None]
+        arm = there - heart
+        none = torch.zeros_like(z)
+        turned = torch.stack([torch.stack([none, -arm[..., 2], arm[..., 1]], -1), torch.stack([arm[..., 2], none, -arm[..., 0]], -1), torch.stack([-arm[..., 1], arm[..., 0], none], -1)], -1)
+        shifts = torch.cat([turned, torch.eye(3, device=a.device).expand_as(turned)], -1)
+        off = torch.stack([(x / z * focal[..., 0] + middle[..., 0] - spot[..., 0]) / PIXEL, (y / z * focal[..., 1] + middle[..., 1] - spot[..., 1]) / PIXEL, (z / seen_far).log() / BENT], -1)
+        slope = torch.stack([focal[..., 0, None] / PIXEL * (shifts[..., 0, :] - (x / z)[..., None] * shifts[..., 2, :]) / z[..., None], focal[..., 1, None] / PIXEL * (shifts[..., 1, :] - (y / z)[..., None] * shifts[..., 2, :]) / z[..., None], shifts[..., 2, :] / z[..., None] / BENT], -2)
+        trust = good[..., None] / many[..., None] * torch.tensor([LOOKS, LOOKS, DEEP_LOOKS], device=a.device) / (1 + off.square())
+        system = torch.einsum("...nki,...nk,...nkj->...ij", slope, trust, slope) + torch.diag_embed(torch.tensor([10.0, 10.0, 10.0, 0.01, 0.01, 0.01], device=a.device))
+        step = -torch.linalg.solve(system.double(), torch.einsum("...nki,...nk,...nk->...i", slope, trust, off).double()).float()
+        turn = torch.linalg.matrix_exp(torch.stack([torch.stack([none[..., 0], -step[..., 2], step[..., 1]], -1), torch.stack([step[..., 2], none[..., 0], -step[..., 0]], -1), torch.stack([-step[..., 1], step[..., 0], none[..., 0]], -1)], -2))
+        new = pose.clone()
+        new[..., :3, :3] = turn @ pose[..., :3, :3]
+        new[..., :3, 3] = ((pose[..., None, :3, 3] - heart) @ turn.mT + heart)[..., 0, :] + step[..., 3:]
+        pose = torch.where((many >= LEAST)[..., None], new, pose)
+    return torch.linalg.inv(cameras) @ pose
 
 
 # box: while a thing is hidden it keeps its speed: the smoothest path through where it was fitted, a far fit trusted less, most of all in how far away it is
@@ -103,6 +129,7 @@ def fitted_moves(b, depth, names, bodies, asked, xy, seen):
     from_there = a[:, None].expand(-1, T, -1, -1)
     turn, shift = robust(from_there.flatten(0, 1), to.flatten(0, 1), good.flatten(0, 1), away.flatten())
     moves[..., :3, :3], moves[..., :3, 3] = turn.reshape(-1, T, 3, 3), shift.reshape(-1, T, 3)
+    moves = landed(moves, from_there, spot, depth[t, row, column], good, b["world_to_camera"][None].expand(len(bodies), -1, -1, -1), focal[None, :, None], middle[None, :, None])
     eye = torch.einsum("tij,ntkj->ntki", b["world_to_camera"][:, :3, :3], from_there) + b["world_to_camera"][:, None, :3, 3]
     apart = (eye[..., :2] / eye[..., 2:].clamp_min(0.1) * focal[:, None] + middle[:, None] - spot).norm(dim=-1).masked_fill(~good, torch.nan).nanmedian(2).values
     moment = torch.arange(T, device=device)
