@@ -591,7 +591,7 @@ def main():
         if step % 50 == 0:
             print(f"step {step}: " + ", ".join(f"{n} {v:.4f}" for n, v in zip(PLACES if args.places else TERMS, torch.stack(said).mean(0).tolist())) + f" ({(time.time() - began) / step:.1f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True); said = []
         if step in EARLY or step % args.every == 0:
-            torch.save(average.module.state_dict(), args.out / "model.pt")
+            torch.save(average.module.state_dict(), args.out / f"step{step}.pt")
             print(f"step {step}, {len(saved)} streets, judged:", measured(average.module, folder, judged, args.out / f"judged_{step}.pt"), flush=True)
             if not args.clips:
                 print(f"step {step} learned:", measured(average.module, folder, shown, args.out / f"learned_{step}.pt"), flush=True)
