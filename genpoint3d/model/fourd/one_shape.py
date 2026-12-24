@@ -79,6 +79,7 @@ class OneShape(nn.Module):
         for last in (self.far[-1], self.gone[-1], self.there[-1]):
             nn.init.zeros_(last.weight); nn.init.zeros_(last.bias)
         nn.init.ones_(self.there[-1].bias)
+        nn.init.ones_(self.gone[-1].bias[6:])
 
     # box: each sticker starts as what the depth reader said there, on its own pixels or from the frame that saw it; its own tokens move each patch of it nearer or farther
     def forward(self, b):
