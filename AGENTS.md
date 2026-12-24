@@ -63,12 +63,12 @@ Use the verifier before something important and on a change that matters, giving
 genpoint3d/data/      — the train/val/test splits and loading the clips (shared, fixed)
 genpoint3d/evaluate/  — the metric, the standard test (shared, fixed)
 genpoint3d/model/ — version 10, what we have now: pi4_layers (Pi4 from its published weights), one_brain (Pi4 and our map), one_shape and kept_once (the stickers, how they are kept and drawn), matches (their moves from Pi4's matched points), world (the scene played on in MuJoCo), data (where the clips are); and shapes, which only version 4's build uses. Versions 5, 7 and 8 are deleted; the git tag version-10 has them
-genpoint3d/old_pipeline/ — version 4 (find, correct, build, predict, stage 1), what we build on next (drawing 5); its parts move into the new model one by one, with the user reviewing, and the folder goes once the new model scores as well
+genpoint3d/old_pipeline/ — version 4 (find, correct, build, predict, stage 1), what we build on next (drawing 6); its parts move into the new model one by one, with the user reviewing, and the folder goes once the new model scores as well
 genpoint3d/external/  — other people's models we compare with: TAPIP3D, and 3D-Fixer fine-tuned by us (external/fixer)
 genpoint3d/inputs/    — making the inputs and the training data
 scripts/              — job scripts and downloads still in use
 docs/design.md        — the design
-docs/design.html      — the design as one page, five drawings in one simple style: 1 the old pipeline (version 4), 2 version 5, 3 version 7 and 4 version 8, tested on the laptop (their code is deleted), 5 the plan: one model with version 4's skills inside it (proposed, not built); the only design drawing, redrawn with every design change
+docs/design.html      — the design as one page, six drawings in one simple style: 1 the old pipeline (version 4), 2 version 5, 3 version 7 and 4 version 8, tested on the laptop (their code is deleted), 5 version 10, what we have now (checked against the code), 6 the plan: one model with version 4's skills inside it (proposed, not built); the only design drawing, redrawn with every design change
 docs/versions.html    — every version of the design we tried, how it did and why we left it; add one when the design changes
 docs/viewer.html      — the standard way to look at our output: plays a scene .glb in the browser (scripts/show_scene.py makes one on omen from what the brain said of a clip: the still things once, each moving thing carried by its moves, seen from the first camera; copies go to local/show/)
 docs/models.html      — the other models we build on or compare to, drawn the same way (Pi4, LaRI, DA3, Depth Pro 2, 3D-Fixer, MIDI-3D, 4DAnything, TRELLIS.2, DETR)

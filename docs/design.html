@@ -42,7 +42,7 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <main>
 <h1>The design</h1>
 <figure id="proposed">
-<svg viewBox="0 0 2300 4600" role="img" aria-label="Five designs: the old pipeline, version 5, version 7, version 8, and the plan">
+<svg viewBox="0 0 2300 5420" role="img" aria-label="Six designs: the old pipeline, version 5, version 7, version 8, version 10 as it is now, and the plan">
 <defs>
 <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
 <linearGradient id="ray" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f06fa8"/><stop offset=".5" stop-color="#c9b6e8"/><stop offset="1" stop-color="#3f7fd0"/></linearGradient>
@@ -762,9 +762,173 @@ h2{font-size:22px;margin:48px 0 0;font-weight:700}h2 small{font-size:15px;font-w
 <text x="2080" y="888" text-anchor="middle" class="s" style="font-size:18px">the first thing you would hit</text>
 <path class="a" style="stroke-width:2.6" d="M1915 904 H1562" marker-end="url(#ar)"/>
 </g></g>
-<g id="plan" transform="translate(20 3842)"><g transform="scale(0.9)">
+<g id="version10" transform="translate(20 3842)"><g transform="scale(0.9)">
+<text x="24" y="46" text-anchor="start" style="font-size:28px;font-weight:700">5. version 10, what we have now</text>
+<text x="560" y="46" text-anchor="start" class="s" style="font-size:19px">green: attention · yellow: learns · grey: frozen, or a fixed rule</text>
+<text x="125" y="195" text-anchor="middle" style="font-size:26px;font-weight:700">video</text>
+<text x="125" y="385" text-anchor="middle" class="s" style="font-size:19px">6 to 24 frames</text>
+<g transform="translate(25 215)"><rect x="24" y="0" width="180" height="116" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><rect x="12" y="12" width="180" height="116" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><rect x="0" y="24" width="180" height="116" fill="light-dark(#cfe0f5,#23364d)" stroke="currentColor"/><path d="M0 112 H180" stroke="#7fa35a" stroke-width="4"/><circle cx="55" cy="90" r="22" fill="#e0954a"/><rect x="108" y="66" width="44" height="46" fill="#5b8fd6"/></g>
+<path class="a" style="stroke-width:2.6" d="M235 310 H258" marker-end="url(#ar)"/>
+<rect class="dm" x="260" y="70" width="780" height="512" rx="18"/><text x="560" y="573" text-anchor="middle" style="font-size:20px;font-weight:700">one brain (Pi4): an encoder and two halves</text>
+<rect class="b" x="270" y="80" width="190" height="470" rx="14"/>
+<text x="365" y="114" text-anchor="middle" style="font-size:23px;font-weight:700">DINOv3</text>
+<text x="365" y="140" text-anchor="middle" style="font-size:23px;font-weight:700">encoder</text>
+<text x="365" y="170" text-anchor="middle" class="s" style="font-size:17px">18 blocks, each:</text>
+<rect x="285" y="195" width="160" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="365.0" y="220" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">self-attention</text><text x="365.0" y="241" text-anchor="middle" style="font-size:16px;fill:#fff">in one frame</text>
+<path class="a" style="stroke-width:2.6" d="M365 253 V273" marker-end="url(#ar)"/>
+<rect class="b" x="285" y="275" width="160" height="42" rx="8"/>
+<text x="365" y="302" text-anchor="middle" style="font-size:18px">MLP</text>
+<text x="365" y="352" text-anchor="middle" class="s" style="font-size:17px">cuts a frame into</text>
+<text x="365" y="374" text-anchor="middle" class="s" style="font-size:17px">24×24 = 576 patches</text>
+<text x="365" y="520" text-anchor="middle" style="font-size:19px;font-weight:700">frozen</text>
+<path class="a" style="stroke-width:2.6" d="M460 190 H498" marker-end="url(#ar)"/>
+<path class="a" style="stroke-width:2.6" d="M460 440 H498" marker-end="url(#ar)"/>
+<rect class="b" x="500" y="80" width="530" height="220" rx="14"/>
+<text x="765" y="110" text-anchor="middle" style="font-size:23px;font-weight:700">brain, half 1: geometry</text>
+<rect x="520" y="138" width="150" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="595.0" y="163" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">self-attention</text><text x="595.0" y="184" text-anchor="middle" style="font-size:16px;fill:#fff">in one frame</text>
+<path class="a" style="stroke-width:2.6" d="M670 167 H688" marker-end="url(#ar)"/>
+<rect x="690" y="138" width="150" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="765.0" y="163" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">self-attention</text><text x="765.0" y="184" text-anchor="middle" style="font-size:16px;fill:#fff">across all frames</text>
+<path class="a" style="stroke-width:2.6" d="M840 167 H863" marker-end="url(#ar)"/>
+<rect x="865" y="138" width="150" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="940.0" y="163" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">self-attention</text><text x="940.0" y="184" text-anchor="middle" style="font-size:16px;fill:#fff">in one frame</text>
+<path class="a" style="stroke-width:2.2" d="M765 138 V124 H645 V136" marker-end="url(#ar)"/>
+<text x="520" y="122" style="font-size:18px;font-weight:700">loop ×16</text>
+<text x="940" y="128" text-anchor="middle" style="font-size:18px;font-weight:700">once</text>
+<rect class="b" x="500" y="330" width="530" height="220" rx="14"/>
+<text x="765" y="360" text-anchor="middle" style="font-size:23px;font-weight:700">brain, half 2: motion</text>
+<rect x="520" y="388" width="150" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="595.0" y="413" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">self-attention</text><text x="595.0" y="434" text-anchor="middle" style="font-size:16px;fill:#fff">in one frame</text>
+<path class="a" style="stroke-width:2.6" d="M670 417 H688" marker-end="url(#ar)"/>
+<rect x="690" y="388" width="150" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="765.0" y="413" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">self-attention</text><text x="765.0" y="434" text-anchor="middle" style="font-size:16px;fill:#fff">across all frames</text>
+<path class="a" style="stroke-width:2.6" d="M840 417 H863" marker-end="url(#ar)"/>
+<rect x="865" y="388" width="150" height="58" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.6"/><text x="940.0" y="413" text-anchor="middle" style="font-size:16.5px;font-weight:700;fill:#fff">self-attention</text><text x="940.0" y="434" text-anchor="middle" style="font-size:16px;fill:#fff">in one frame</text>
+<path class="a" style="stroke-width:2.2" d="M765 388 V374 H645 V386" marker-end="url(#ar)"/>
+<text x="520" y="372" style="font-size:18px;font-weight:700">loop ×8</text>
+<text x="940" y="378" text-anchor="middle" style="font-size:18px;font-weight:700">once</text>
+<path class="a" style="stroke-width:2.6" d="M637 300 V328" marker-end="url(#ar)"/>
+<text x="650" y="321" class="s" style="font-size:16px">adjusts every loop (not attention)</text>
+<rect class="b" x="1065" y="215" width="140" height="200" rx="14"/>
+<text x="1135" y="245" text-anchor="middle" style="font-size:18.5px;font-weight:700">the brain’s</text>
+<text x="1135" y="268" text-anchor="middle" style="font-size:18.5px;font-weight:700">notes</text>
+<text x="1135" y="302" text-anchor="middle" class="s" style="font-size:16px">6 to 24 frames</text>
+<text x="1135" y="324" text-anchor="middle" class="s" style="font-size:16px">× 576 patches</text>
+<text x="1135" y="346" text-anchor="middle" class="s" style="font-size:16px">× 1024 numbers</text>
+<text x="1135" y="382" text-anchor="middle" class="s" style="font-size:16px">from half 1</text>
+<path class="a" style="stroke-width:2.6" d="M1030 190 H1135 V213" marker-end="url(#ar)"/>
+<text x="765" y="258" text-anchor="middle" style="font-size:19px;font-weight:700">frozen</text>
+<text x="765" y="508" text-anchor="middle" style="font-size:19px;font-weight:700">frozen</text>
+<rect class="h" x="1240" y="70" width="770" height="170" rx="14"/>
+<text x="1625.0" y="98" text-anchor="middle" class="ht" style="font-size:21px;font-weight:700">the map: which pixels are one thing, and what it is</text>
+<rect x="1254" y="118" width="130" height="98" rx="8" fill="#fff" stroke="#101418" stroke-width="1.5"/>
+<text x="1319.0" y="155.0" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#101418">small CNN</text>
+<text x="1319.0" y="173.0" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">edges from</text>
+<text x="1319.0" y="191.0" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">the picture</text>
+<path d="M1384 167 H1402" fill="none" stroke="#101418" stroke-width="1.8" marker-end="url(#ar)"/>
+<rect x="1404" y="118" width="130" height="98" rx="8" fill="#fff" stroke="#101418" stroke-width="1.5"/>
+<text x="1469.0" y="155.0" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#101418">CNN ×4</text>
+<text x="1469.0" y="173.0" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">notes made</text>
+<text x="1469.0" y="191.0" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">finer</text>
+<path d="M1534 167 H1552" fill="none" stroke="#101418" stroke-width="1.8" marker-end="url(#ar)"/>
+<rect x="1554" y="118" width="130" height="98" rx="8" fill="#d5dade" stroke="#8b949c" stroke-width="1.5"/>
+<text x="1619.0" y="155.0" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#101418">group</text>
+<text x="1619.0" y="173.0" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">pixels that</text>
+<text x="1619.0" y="191.0" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">look alike</text>
+<path d="M1684 167 H1702" fill="none" stroke="#101418" stroke-width="1.8" marker-end="url(#ar)"/>
+<rect x="1704" y="118" width="130" height="98" rx="8" fill="#d5dade" stroke="#8b949c" stroke-width="1.5"/>
+<text x="1769.0" y="155.0" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#101418">average</text>
+<text x="1769.0" y="173.0" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">the notes of</text>
+<text x="1769.0" y="191.0" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">each thing</text>
+<path d="M1834 167 H1852" fill="none" stroke="#101418" stroke-width="1.8" marker-end="url(#ar)"/>
+<rect x="1854" y="118" width="142" height="98" rx="8" fill="#fff" stroke="#101418" stroke-width="1.5"/>
+<text x="1925.0" y="155.0" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#101418">linear</text>
+<text x="1925.0" y="173.0" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">what it is:</text>
+<text x="1925.0" y="191.0" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">car, road, tree</text>
+<rect class="b" x="1240" y="285" width="250" height="225" rx="14"/>
+<text x="1365.0" y="313" text-anchor="middle" style="font-size:19px;font-weight:700">Pi4’s own readers</text>
+<rect x="1256" y="325" width="218" height="52" rx="8" fill="#d5dade" stroke="#8b949c" stroke-width="1.5"/>
+<text x="1365.0" y="348.0" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#101418">depth reader</text>
+<text x="1365.0" y="366.0" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">each pixel, and the lens</text>
+<rect x="1256" y="385" width="218" height="52" rx="8" fill="#d5dade" stroke="#8b949c" stroke-width="1.5"/>
+<text x="1365.0" y="408.0" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#101418">camera reader</text>
+<text x="1365.0" y="426.0" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">where the camera is</text>
+<rect x="1256" y="445" width="218" height="52" rx="8" fill="#d5dade" stroke="#8b949c" stroke-width="1.5"/>
+<text x="1365.0" y="468.0" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#101418">scale reader</text>
+<text x="1365.0" y="486.0" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">the real size</text>
+<rect class="h" x="1540" y="285" width="470" height="225" rx="14"/>
+<text x="1775.0" y="313" text-anchor="middle" class="ht" style="font-size:21px;font-weight:700">the sticker: one for each thing</text>
+<rect x="1554" y="335" width="110" height="140" rx="8" fill="#d5dade" stroke="#8b949c" stroke-width="1.5"/>
+<text x="1609.0" y="384.0" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#101418">cut it out</text>
+<text x="1609.0" y="402.0" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">of the frame</text>
+<text x="1609.0" y="420.0" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">where it is</text>
+<text x="1609.0" y="438.0" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">biggest</text>
+<rect x="1682" y="329" width="186" height="170" rx="8" fill="none" stroke="#101418" stroke-width="1.5"/>
+<rect x="1690" y="337" width="170" height="42" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.5"/>
+<text x="1775.0" y="355.0" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#fff">attention</text>
+<text x="1775.0" y="373.0" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#fff">with itself</text>
+<rect x="1690" y="385" width="170" height="42" rx="8" fill="#2f9e6e" stroke="#1d6b49" stroke-width="1.5"/>
+<text x="1775.0" y="403.0" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#fff">cross-attention</text>
+<text x="1775.0" y="421.0" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#fff">its notes, all frames</text>
+<rect x="1690" y="433" width="170" height="30" rx="8" fill="#fff" stroke="#101418" stroke-width="1.5"/>
+<text x="1775.0" y="454.0" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#101418">MLP</text>
+<text x="1775" y="488" text-anchor="middle" class="ht" style="font-size:15px;font-weight:700">3 times</text>
+<rect x="1886" y="335" width="112" height="140" rx="8" fill="#fff" stroke="#101418" stroke-width="1.5"/>
+<text x="1942.0" y="384.0" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#101418">linear</text>
+<text x="1942.0" y="402.0" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">each patch:</text>
+<text x="1942.0" y="420.0" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">nearer, farther</text>
+<text x="1942.0" y="438.0" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">or empty</text>
+<path d="M1664 405 H1680" fill="none" stroke="#101418" stroke-width="1.8" marker-end="url(#ar)"/>
+<path d="M1868 405 H1884" fill="none" stroke="#101418" stroke-width="1.8" marker-end="url(#ar)"/>
+<rect class="b" x="1240" y="555" width="250" height="120" rx="14"/>
+<text x="1365.0" y="583" text-anchor="middle" style="font-size:19px;font-weight:700">Pi4’s flow map</text>
+<rect x="1256" y="595" width="218" height="62" rx="8" fill="#d5dade" stroke="#8b949c" stroke-width="1.5"/>
+<text x="1365.0" y="623.0" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#101418">track head</text>
+<text x="1365.0" y="641.0" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">where each pixel went</text>
+<rect class="b" x="1540" y="555" width="470" height="120" rx="14"/>
+<text x="1775.0" y="583" text-anchor="middle" style="font-size:19px;font-weight:700">its moves: one for each frame</text>
+<rect x="1554" y="595" width="134" height="62" rx="8" fill="#d5dade" stroke="#8b949c" stroke-width="1.5"/>
+<text x="1621.0" y="623.0" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#101418">one move</text>
+<text x="1621.0" y="641.0" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">that fits its pixels</text>
+<path d="M1688 626 H1702" fill="none" stroke="#101418" stroke-width="1.8" marker-end="url(#ar)"/>
+<rect x="1704" y="595" width="134" height="62" rx="8" fill="#d5dade" stroke="#8b949c" stroke-width="1.5"/>
+<text x="1771.0" y="623.0" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#101418">nudge it</text>
+<text x="1771.0" y="641.0" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">until it lands</text>
+<path d="M1838 626 H1852" fill="none" stroke="#101418" stroke-width="1.8" marker-end="url(#ar)"/>
+<rect x="1854" y="595" width="134" height="62" rx="8" fill="#d5dade" stroke="#8b949c" stroke-width="1.5"/>
+<text x="1921.0" y="623.0" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#101418">hidden?</text>
+<text x="1921.0" y="641.0" text-anchor="middle" style="font-size:14px;font-weight:400;fill:#101418">keep its speed</text>
+<path d="M1205 250 H1222 V167 H1238" fill="none" stroke="currentColor" stroke-width="2.6" marker-end="url(#ar)"/>
+<path d="M1205 390 H1238" fill="none" stroke="currentColor" stroke-width="2.6" marker-end="url(#ar)"/>
+<path d="M1030 480 H1222 V620 H1238" fill="none" stroke="currentColor" stroke-width="2.6" marker-end="url(#ar)"/>
+<path d="M1490 370 H1538" fill="none" stroke="currentColor" stroke-width="2.6" marker-end="url(#ar)"/>
+<path d="M1490 626 H1538" fill="none" stroke="currentColor" stroke-width="2.6" marker-end="url(#ar)"/>
+<path d="M1609 240 V283" fill="none" stroke="currentColor" stroke-width="2.6" marker-end="url(#ar)"/>
+<path d="M1524 240 V586 H1538" fill="none" stroke="currentColor" stroke-width="2.6" marker-end="url(#ar)"/>
+<path d="M1490 480 H1507 V605 H1538" fill="none" stroke="currentColor" stroke-width="2.6" marker-end="url(#ar)"/>
+<text x="1636" y="267" text-anchor="start" class="s" style="font-size:15px">its pixels</text>
+<path d="M2010 398 H2068" fill="none" stroke="currentColor" stroke-width="2.6" marker-end="url(#ar)"/>
+<path d="M2010 626 H2038 V430 H2068" fill="none" stroke="currentColor" stroke-width="2.6" marker-end="url(#ar)"/>
+<g transform="translate(2070 288)"><rect width="330" height="220" rx="12" fill="light-dark(#eef3f7,#1c252d)" stroke="currentColor" stroke-width="2"/><path d="M20 195 L85 120 H310 L320 195 Z" fill="#7fa35a"/><rect x="215" y="85" width="62" height="70" fill="#5b8fd6"/><path d="M215 85 L233 70 H295 L277 85 Z M277 85 L295 70 V138 L277 155 Z" fill="#3f6fb3"/><circle cx="110" cy="140" r="27" fill="#e0954a"/><path d="M40 60 Q85 40 108 105" fill="none" stroke="currentColor" stroke-width="2.4" stroke-dasharray="3 7" stroke-linecap="round"/></g>
+<text x="2235" y="240" text-anchor="middle" style="font-size:28px;font-weight:700">OUT: the objects</text>
+<text x="2235" y="268" text-anchor="middle" class="s" style="font-size:19px">the seen side only, and their paths</text>
+<path d="M2235 508 V562" fill="none" stroke="currentColor" stroke-width="2.6" marker-end="url(#ar)"/>
+<rect class="b" x="2110" y="564" width="250" height="100" rx="14"/>
+<text x="2235" y="606" text-anchor="middle" style="font-size:22px;font-weight:700">physics (MuJoCo)</text>
+<text x="2235" y="634" text-anchor="middle" class="s" style="font-size:17px">the future</text>
+<path d="M20 740 H2495" stroke="var(--line)" stroke-width="1.2"/>
+<text x="24" y="776" text-anchor="start" style="font-size:24px;font-weight:700">only while training</text>
+<text x="24" y="803" text-anchor="start" class="s" style="font-size:18px">this is how it is corrected</text>
+<rect class="b" x="1400" y="785" width="560" height="90" rx="14"/>
+<text x="1680" y="818" text-anchor="middle" style="font-size:22px;font-weight:700">compare with the truth</text>
+<text x="1680" y="846" text-anchor="middle" class="s" style="font-size:18px">which pixels, what it is, depth</text>
+<rect class="b" x="2070" y="785" width="330" height="90" rx="14"/>
+<text x="2235" y="818" text-anchor="middle" style="font-size:22px;font-weight:700">draw it back</text>
+<text x="2235" y="846" text-anchor="middle" class="s" style="font-size:18px">into every frame, as depth</text>
+<path d="M2400 398 H2440 V830 H2402" fill="none" stroke="currentColor" stroke-width="2.6" marker-end="url(#ar)"/>
+<path d="M2070 830 H1962" fill="none" stroke="currentColor" stroke-width="2.6" marker-end="url(#ar)"/>
+<path d="M1680 785 V702" fill="none" stroke="#e6194b" stroke-width="3" marker-end="url(#plan-red)"/>
+<text x="1700" y="768" style="font-size:19px;font-weight:700;fill:#e6194b">corrects only the yellow parts</text>
+<!--v10--></g></g>
+<g id="plan" transform="translate(20 4662)"><g transform="scale(0.9)">
 <defs><marker id="plan-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#e6194b"/></marker></defs>
-<text x="24" y="46" text-anchor="start" style="font-size:28px;font-weight:700">5. the plan: one model, with version 4’s skills inside it</text>
+<text x="24" y="46" text-anchor="start" style="font-size:28px;font-weight:700">6. the plan: one model, with version 4’s skills inside it</text>
 <text x="860" y="46" text-anchor="start" class="s" style="font-size:19px">proposed, not built yet · green: attention · yellow: learns · grey: frozen</text>
 <text x="125" y="195" text-anchor="middle" style="font-size:26px;font-weight:700">video</text>
 <text x="125" y="385" text-anchor="middle" class="s" style="font-size:19px">24 frames</text>
