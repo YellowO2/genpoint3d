@@ -8,6 +8,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint
 from scipy.optimize import linear_sum_assignment
 from genpoint3d.model import one_brain
 from genpoint3d.model.data import STREET_MANY
@@ -65,7 +66,8 @@ def scored(groups, b):
 
 
 def tags_of(brain, notes, pictures):
-    return torch.cat([brain.tags(BLOCKS.feature_pyramid(note[None], *picture.shape[1:], 5), picture[None]) for note, picture in zip(notes, pictures)])
+    one = lambda note, picture: brain.tags(BLOCKS.feature_pyramid(note[None], *picture.shape[1:], 5), picture[None])
+    return torch.cat([checkpoint(one, *each, use_reentrant=False) for each in zip(notes, pictures)])
 
 
 def frames_of(name):
@@ -107,12 +109,19 @@ def save_flows(brain, names, folder):
     print(len(names), "streets' flows saved", flush=True)
 
 
-# the flow joins the picture as three more channels, unheard at the start
+# box: the flow to the next frame gets a reader of its own beside the picture's, and what the two see is added
+class PictureAndFlow(nn.Module):
+    def __init__(self, picture):
+        super().__init__()
+        self.picture, self.flow = picture, Picture()
+
+    def forward(self, both):
+        self.seen = self.picture(both[:, :3]), self.flow(both[:, 3:])
+        return [a + b for a, b in zip(*self.seen)]
+
+
 def with_flow(brain):
-    old, brain.picture = brain.picture.state_dict(), Picture(6).cuda()
-    first = "steps.0.0.weight"
-    old[first] = torch.cat([old[first], torch.zeros_like(old[first])], 1)
-    brain.picture.load_state_dict(old)
+    brain.picture = PictureAndFlow(brain.picture).cuda()
 
 
 @torch.no_grad()
@@ -128,7 +137,7 @@ def measured(brain, names, folder, flows, alike):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--map", type=Path, required=True, help="one_brain.py's weights the map starts from"); p.add_argument("--init", type=Path, help="a model.pt of this script to go on from"); p.add_argument("--flow", type=Path, help="where the flow maps are kept; the map reads them beside the picture"); p.add_argument("--weight", type=float, required=True, help="of the grouping loss; 0 is the old loss alone"); p.add_argument("--streets", type=int, default=300)
+    p.add_argument("--map", type=Path, required=True, help="one_brain.py's weights the map starts from"); p.add_argument("--init", type=Path, help="weights this script saved, to go on from"); p.add_argument("--flow", type=Path, help="where the flow maps are kept; the map reads them beside the picture"); p.add_argument("--weight", type=float, required=True, help="of the grouping loss; 0 is the old loss alone"); p.add_argument("--streets", type=int, default=300)
     p.add_argument("--steps", type=int, required=True); p.add_argument("--batch", type=int, default=4); p.add_argument("--every", type=int, default=100); p.add_argument("--lr", type=float, default=1e-4)
     p.add_argument("--folder", type=Path, default=Path.home() / "outputs/one_brain/brain_notes"); p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
@@ -173,8 +182,8 @@ def main():
             if step % args.every == 0:
                 look(step)
                 if args.flow:
-                    first = brain.picture.steps[0][0].weight.abs().mean((0, 2, 3)); print(f"step {step} first layer, mean weight on the picture {first[:3].mean():.4f}, on the flow {first[3:].mean():.4f}", flush=True)
-                torch.save({"map": brain.map.state_dict(), "picture": brain.picture.state_dict()}, args.out / "model.pt")
+                    print(f"step {step} what the flow adds against what the picture adds, at the four sizes:", *[f"{(b.norm() / a.norm()).item():.2f}" for a, b in zip(*brain.picture.seen)], flush=True)
+                torch.save({"map": brain.map.state_dict(), "picture": brain.picture.state_dict()}, args.out / f"step{step}.pt")
 
 
 if __name__ == "__main__":

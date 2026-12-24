@@ -44,12 +44,12 @@ ROAD, PAINT = 24, [8, 11, 41, 55, 57, 59, 61, 63]
 CARS_PEOPLE_POLES = [1, 2, 4, 5, 6, 7, 13, 14, 22, 35, 36, 38, 47, 104]
 
 
-# box: the picture itself, and beside it the flow to the next frame, looked at at four sizes and given back to the map reader at each step of its sharpening, as ViTMatte
+# box: the picture itself, looked at at four sizes and given back to the map reader at each step of its sharpening, as ViTMatte
 class Picture(nn.Module):
-    def __init__(self, channels=3):
+    def __init__(self):
         super().__init__()
         step = lambda came, goes, stride: nn.Sequential(nn.Conv2d(came, goes, 3, stride, 1), nn.GroupNorm(8, goes), nn.GELU(), nn.Conv2d(goes, goes, 3, 1, 1), nn.GroupNorm(8, goes), nn.GELU())
-        self.steps = nn.ModuleList(step(came, goes, 1 if came == channels else 2) for came, goes in zip((channels, *PICTURE_CHANNELS), PICTURE_CHANNELS))
+        self.steps = nn.ModuleList(step(came, goes, 1 if came == 3 else 2) for came, goes in zip((3, *PICTURE_CHANNELS), PICTURE_CHANNELS))
         self.joins = nn.ModuleList(nn.Conv2d(came, goes, 1) for came, goes in zip(PICTURE_CHANNELS, MAP_CHANNELS[:0:-1]))
         for join in self.joins:
             nn.init.zeros_(join.weight); nn.init.zeros_(join.bias)
