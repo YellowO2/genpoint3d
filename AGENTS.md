@@ -70,7 +70,7 @@ scripts/              — job scripts and downloads still in use
 docs/design.md        — the design
 docs/design.html      — the design as one page, six drawings in one simple style: 1 the old pipeline (version 4), 2 version 5, 3 version 7 and 4 version 8, tested on the laptop (their code is deleted), 5 version 10, what we have now (checked against the code), 6 the plan: one model with version 4's skills inside it (proposed, not built); the only design drawing, redrawn with every design change
 docs/versions.html    — every version of the design we tried, how it did and why we left it; add one when the design changes
-docs/viewer.html      — the standard way to look at our output: plays a scene .glb in the browser (scripts/show_scene.py makes one on omen from what the brain said of a clip: the still things once, each moving thing carried by its moves, seen from the first camera; copies go to local/show/)
+viewer/               — everything for looking at results, one standard renderer (Rerun): never write another. view.py opens any saved results side by side on the Mac (`.venv/bin/python viewer/view.py local/show/<clip>/*.npz`); on omen, depth.py saves what a depth model says of a street (true, pi4, depth_pro_2, da3) and scene.py what our model made of a clip; both write the one file format of save.py to ~/outputs/show/<clip>/, copied to local/show/<clip>/
 docs/models.html      — the other models we build on or compare to, drawn the same way (Pi4, LaRI, DA3, Depth Pro 2, 3D-Fixer, MIDI-3D, 4DAnything, TRELLIS.2, DETR)
 docs/todo.md          — the user's to-do (agents do not care or edit this)
 references/README.md  — papers read
