@@ -114,7 +114,6 @@ def main():
             print(f"step {step} val at {alike}:", measured(brain, STREET_VAL, args.folder, alike), flush=True)
         print(f"step {step} learned at 0.8:", measured(brain, names[:15], args.folder, 0.8), flush=True)
 
-    look(0)
     order = [n for _ in range(args.steps * args.batch // len(names) + 1) for n in rng.permutation(names)][:args.steps * args.batch]
     recent, began = [], time.time()
     with ThreadPoolExecutor(4) as pool:
