@@ -1,5 +1,6 @@
-# box: a test of the map: Mask2Former's own video decoder, matcher and loss read our map reader's layers; each query claims one whole object or says it is none, and every pixel goes to one of the claimed objects; the brain is frozen
+# box: a test of the map: Mask2Former's own video decoder, matcher and loss mend the grouping rule's groups; each query starts as one group, claims one whole object or says it is none, and every pixel goes to one of the claimed objects; the brain is frozen
 import argparse
+import copy
 import importlib
 import pickle
 import sys
@@ -13,14 +14,15 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from genpoint3d.model.data import STREET_MANY
-from genpoint3d.model.grouping_loss import NAMES, loaded, save_notes
-from genpoint3d.model.one_brain import LEAST, MANY_FRAMES, MAP_CHANNELS, STREET_VAL, STREETS_UNSEEN, OneBrain, on_gpu, overlap, roughly
+from genpoint3d.model.grouping_loss import NAMES, average, loaded, save_notes, tags_of
+from genpoint3d.model.one_brain import LEAST, MANY_FRAMES, MAP_CHANNELS, STREET_VAL, STREETS_UNSEEN, WHICH, OneBrain, gathered, on_gpu, overlap, roughly
 from genpoint3d.model.pi4_layers import BLOCKS
 
 SOURCE = Path.home() / "src"
 QUERIES, WIDTH, LAYERS, POINTS = 200, 256, 9, 12544
 WEIGHTS = {"loss_ce": 2, "loss_mask": 5, "loss_dice": 5}
 SURE, KEPT = 0.8, 0.8
+SURE_START = 2
 
 
 def official(name):
@@ -40,31 +42,71 @@ class OnlyArrays(pickle.Unpickler):
         return super().find_class(module, name)
 
 
+# box: what the queries start as: each one of the rule's biggest groups, by its average tag, its middle, its size and when it is seen; the rest are blank
+@torch.no_grad()
+def rule_groups(reader, notes, pictures):
+    with torch.autocast("cuda", enabled=False):
+        tags = tags_of(reader, notes, pictures)
+        names, places, counts = gathered(tags).unique(return_inverse=True, return_counts=True)
+        T, H, W = places.shape
+        biggest = counts.argsort(descending=True)[:QUERIES]
+        middles = average(tags.transpose(0, 1).flatten(1).T, places.flatten(), len(names))[biggest]
+        own = torch.stack([F.avg_pool2d((places == one).float(), 2) for one in biggest.tolist()], 1)
+        share = own.flatten(2).sum(2)
+        t, y, x = torch.meshgrid(*[torch.linspace(-1, 1, n, device=tags.device) for n in (T, H // 2, W // 2)], indexing="ij")
+        weight = own.sum((0, 2, 3)).clamp(min=1e-6)
+        middle = torch.stack([(own * one[:, None]).sum((0, 2, 3)) / weight for one in (t, y, x)], 1)
+        said = torch.cat([middles, middle, weight.log()[:, None] / 10, (share > 0).float().T], 1)
+        blank = QUERIES - len(biggest)
+        return F.pad(said, (0, 0, 0, blank)), F.pad(2 * SURE_START * own - SURE_START, (0, 0, 0, 0, 0, blank), value=-SURE_START)
+
+
+class Given(nn.Module):
+    weight = None
+
+
+# box: the decoder's masks are the group a query starts as plus what it learns
+class Mending(nn.Module):
+    def __init__(self, learned):
+        super().__init__()
+        self.learned = learned
+
+    def forward(self, notes):
+        return torch.cat([self.learned(notes), torch.eye(QUERIES, device=notes.device, dtype=notes.dtype)[None].expand(len(notes), -1, -1)], 2)
+
+
 class ObjectQueries(nn.Module):
     def __init__(self, brain):
         super().__init__()
+        self.rule = [copy.deepcopy(brain).requires_grad_(False)]
         self.map, self.picture = brain.map, brain.picture
         self.scales = nn.ModuleList(nn.Sequential(nn.Conv2d(c, WIDTH, 1), nn.GroupNorm(32, WIDTH)) for c in (MAP_CHANNELS[0], *MAP_CHANNELS[:2]))
         self.pixels = nn.Conv2d(MAP_CHANNELS[3], WIDTH, 1)
+        nn.init.zeros_(self.pixels.weight); nn.init.zeros_(self.pixels.bias)
+        self.start, self.place = [nn.Linear(WHICH + 4 + MANY_FRAMES, WIDTH) for _ in range(2)]
         decoder = official("mask2former_video.modeling.transformer_decoder.video_mask2former_transformer_decoder").VideoMultiScaleMaskedTransformerDecoder
         self.decoder = decoder(WIDTH, True, num_classes=1, hidden_dim=WIDTH, num_queries=QUERIES, nheads=8, dim_feedforward=2048, dec_layers=LAYERS, pre_norm=False, mask_dim=WIDTH, enforce_input_project=False, num_frames=MANY_FRAMES)
+        self.decoder.query_feat, self.decoder.query_embed, self.decoder.mask_embed = Given(), Given(), Mending(self.decoder.mask_embed)
 
     def start_from(self, file):
         with open(file, "rb") as f:
             saved = OnlyArrays(f, encoding="latin1").load()["model"]
         ours = self.decoder.state_dict()
-        given = {k: torch.from_numpy(np.asarray(v)) for k, v in ((k.removeprefix("sem_seg_head.predictor.").replace("static_query", "query_feat"), v) for k, v in saved.items() if k.startswith("sem_seg_head.predictor."))}
+        given = {k: torch.from_numpy(np.asarray(v)) for k, v in ((k.removeprefix("sem_seg_head.predictor.").replace("mask_embed.", "mask_embed.learned."), v) for k, v in saved.items() if k.startswith("sem_seg_head.predictor."))}
         taken = {k: v for k, v in given.items() if k in ours and v.shape == ours[k].shape}
         assert set(ours) - set(taken) == {"class_embed.weight", "class_embed.bias"}, set(ours) - set(taken)
         self.decoder.load_state_dict(ours | taken)
+        nn.init.zeros_(self.decoder.class_embed.weight); self.decoder.class_embed.bias.data = torch.tensor([1.5, -1.5], device=self.decoder.class_embed.bias.device)
 
     def forward(self, notes, pictures):
+        said, own = rule_groups(self.rule[0], notes, pictures)
+        self.decoder.query_feat.weight, self.decoder.query_embed.weight = self.start(said), self.place(said)
         pyramid = BLOCKS.feature_pyramid(notes, *pictures.shape[2:], 4)
         made = self.map.res_blocks[0](self.map.input_blocks[0](pyramid[0].float()))
         layers = [made]
         for finer, place, mix, where, seen in zip(self.map.resamplers[:3], self.map.input_blocks[1:4], self.map.res_blocks[1:4], pyramid[1:], self.picture(pictures)):
             layers.append(mix(finer(layers[-1]) + place(where.float()) + seen))
-        return self.decoder([scale(one) for scale, one in zip(self.scales, (F.avg_pool2d(made, 2), made, layers[1]))], self.pixels(layers[3]))
+        return self.decoder([scale(one) for scale, one in zip(self.scales, (F.avg_pool2d(made, 2), made, layers[1]))], torch.cat([self.pixels(layers[3]), own], 1))
 
 
 # box: a query that says it is an object, and keeps most of what it claims once each pixel has picked one, is an object; each pixel then goes to the one of these that claims it most (Mask2Former's panoptic merge, with no pixel left out)
@@ -132,6 +174,8 @@ def main():
     schedule = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda s: min(1, (s + 1) / 10) * (1 if args.clips else (1 - s / args.steps) ** 0.9))
     args.out.mkdir(parents=True, exist_ok=True)
     order = [n for _ in range(args.steps * args.batch // len(names) + 1) for n in rng.permutation(names)][:args.steps * args.batch]
+    if not args.clips:
+        print("step 0 val:\n" + measured(model, STREET_VAL, args.folder), flush=True)
     recent, began = [], time.time()
     with ThreadPoolExecutor(4) as pool:
         coming = [pool.submit(loaded, n, args.folder) for n in order[:6]]
