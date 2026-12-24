@@ -16,7 +16,7 @@ from genpoint3d.model.data import MOVI, STREET, STREET_MANY, STREET_SMALL, STREE
 from genpoint3d.model.kept_once import NEAR, biggest, drawn, lens, pieces, points_in_world, sheets, thickness, unmissed
 from genpoint3d.model.grouping_loss import FLOW_SCALE
 from genpoint3d.model.matches import EVERY, Matches, fitted_moves
-from genpoint3d.model.object_reader import FIRST, SKY, Objects, formatted, moves_said, summed
+from genpoint3d.model.object_reader import BIG, FIRST, SKY, Objects, formatted, medians, moves_said, summed
 from genpoint3d.model.pi4_layers import every_move, turn_error
 from genpoint3d.model.one_brain import BLOCKS, MOVI_FRAMES, PATCH, MANY_FRAMES, STREETS_UNSEEN, VAL, OneBrain, borders, centred, gathered, gathered_notes, many_clip, movi_clip, on_gpu, true_rays, unpainted
 
@@ -513,11 +513,14 @@ def measured(model, folder, names, path):
         same, changing, there = same_and_changing(depth - true, valid, b)
         there = there & b["moving"][:, None]
         on = s["sure"][b["moving"][b["whose"][s["piece"][s["sure"]]]]]
+        some, of, pixels = s["piece"][s["sure"]].unique(return_inverse=True, return_counts=True)
+        goer = b["moving"][b["whose"][some]][pixels >= BIG]
+        whole_off = lambda said: 100 * medians((said - s["true"])[s["sure"]][:, None], of, len(some))[:, 0].abs()[pixels >= BIG]
         close = lambda off, where: 100 * (off[where].abs() < 0.05).float().mean().item()
         moment = torch.arange(seen.shape[1], device=seen.device)
         since = ((moment[:, None] - moment).abs() + 1000 * ~seen[:, None]).amin(2)
         rows.append({"movers seen": ours[moving & big & seen], "seen, start alone": started[moving & big & seen], "hidden, start alone": started[moving & big & ~seen], "by the old rule": rule[moving & big & seen], "movers hidden": ours[moving & big & ~seen], "hidden by the old rule": rule[moving & big & ~seen], "frames from seen": since[moving & big & ~seen].float(), "still": ours[~moving & big & seen], "still by the old rule": rule[~moving & big & seen], "centres seen": centres_off[movers & f["seen"]], "centres hidden": centres_off[movers & ~f["seen"]], "no box, strays": strays, "switch of movers": goes.sigmoid()[movers[:, 0]], "switch of still": goes.sigmoid()[f["big"] & ~movers[:, 0]], "movers said to move %": movers_said(b["moving"][f["bodies"]]).mean().item(), "still said to stand %": movers_said(~b["moving"][f["bodies"]]).mean().item(),
-                     "depth %": close(depth - true, valid), "before %": close(b["before"] - true, valid), "movers same %": 100 * same[there.any(1)], "movers changing %": 100 * changing[there], "on movers %": close(depth - true, b["on_mover"]), "lens %": 100 * abs((lens(b["rays"])[0] / b["true_lens"][0]).mean().item() - 1), "camera off m": moves_off(b["moves"], cameras, b)[~moving & big & seen], "before on movers %": close(b["before"] - true, b["on_mover"]), "stickers %": close(stickers - s["true"], s["sure"]), "depth there %": close(b["rest"][s["pixel"]] - s["true"], s["sure"]), "stickers of movers %": close(stickers - s["true"], on), "depth of movers there %": close(b["rest"][s["pixel"]] - s["true"], on)} | {f"loss {n}": v for n, v in zip(TERMS, losses(stickers, moves, centre, depth, rays, poses, goes, b).tolist())})
+                     "depth %": close(depth - true, valid), "before %": close(b["before"] - true, valid), "movers same %": 100 * same[there.any(1)], "movers changing %": 100 * changing[there], "on movers %": close(depth - true, b["on_mover"]), "lens %": 100 * abs((lens(b["rays"])[0] / b["true_lens"][0]).mean().item() - 1), "camera off m": moves_off(b["moves"], cameras, b)[~moving & big & seen], "before on movers %": close(b["before"] - true, b["on_mover"]), "stickers %": close(stickers - s["true"], s["sure"]), "depth there %": close(b["rest"][s["pixel"]] - s["true"], s["sure"]), "stickers of movers %": close(stickers - s["true"], on), "depth of movers there %": close(b["rest"][s["pixel"]] - s["true"], on), "whole sticker off %": whole_off(stickers), "whole depth there off %": whole_off(b["rest"][s["pixel"]]), "whole sticker of movers off %": whole_off(stickers)[goer], "whole depth of movers there off %": whole_off(b["rest"][s["pixel"]])[goer]} | {f"loss {n}": v for n, v in zip(TERMS, losses(stickers, moves, centre, depth, rays, poses, goes, b).tolist())})
     model.train(); torch.save(dict(zip(names, rows)), path)
     middle = lambda k: torch.cat([row[k].flatten() for row in rows]).nanmedian().item() if torch.is_tensor(rows[0][k]) else np.nanmean([row[k] for row in rows])
     return ", ".join(f"{k} {middle(k):.3f}" if k.startswith("loss") else f"{k} {middle(k):.2f}" for k in rows[0])
