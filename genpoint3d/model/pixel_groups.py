@@ -139,6 +139,8 @@ class PixelGroups(nn.Module):
             tags, middles = F.one_hot(names, count).permute(0, 3, 1, 2).float(), torch.eye(count, device=names.device)
         notes, pivots = group_notes(names, points, len(middles), b["motion"])
         turn, went = self.position(notes) if "moves" not in self.true else (turned(self.moves[b["index"]][..., 3:]), self.moves[b["index"]][..., :3])
+        if "standing" in self.true:
+            turn, went = torch.eye(3, device=turn.device).expand_as(turn), torch.zeros_like(went)
         return dict(depth=depth - shift, sure=sure, tags=tags, points=points, names=names, middles=middles, pivots=pivots, turn=turn, went=went)
 
 
@@ -240,7 +242,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--streets", nargs="+", default=STREETS); p.add_argument("--steps", type=int, default=500); p.add_argument("--every", type=int, default=50)
     p.add_argument("--lr", type=float, default=3e-4); p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--true", nargs="*", default=[], choices=["groups", "points", "depth", "cameras", "moves", "shapes"])
+    p.add_argument("--true", nargs="*", default=[], choices=["groups", "points", "depth", "cameras", "moves", "shapes", "standing"])
     p.add_argument("--init", type=Path)
     p.add_argument("--losses", nargs="+", default=["shape", "motion", "pairs"], choices=["shape", "motion", "pairs"])
     args = p.parse_args()
