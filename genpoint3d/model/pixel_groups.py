@@ -20,7 +20,6 @@ MOTION, WIDTH = 1024, 256
 TAG_NOTES, TAG_WIDTH = 128, 64
 CHECKED = 8000
 PAIRS = 2048
-SAME = 0.02
 COUNTS = 200
 BIG, FOUND, TORN = 200, 0.5, 0.2
 TRAINED_LR = 0.1
@@ -186,27 +185,18 @@ def motion_off(said, b):
     return (off.mean() + each_piece(off, b["true_labels"][some][:, None].expand_as(known)[known], COUNTS)) / 2, off[moving].mean().detach()
 
 
-# box: the pairs loss: each pixel's tag is pulled to the tags of all the pixels whose true move would carry it right, and pushed from the rest (supervised contrastive), so a mover's pixels gather, whole, before any group of theirs exists
+# box: the pairs loss: each pixel's tag is pulled to the tags of all the pixels on the same moving thing, or, for a still thing, on any still thing, and pushed from the rest (supervised contrastive); only motion tells things apart, so a mover gathers whole, and what never moves may stay together
 def pairs_off(said, b):
     some = tuple(one[:PAIRS] for one in checked_pixels(b, even=True))
     frame, row, column = some
     place = (frame * b["depth"].shape[1] + row) * b["depth"].shape[2] + column
-    rays = F.pad(b["true_rays"], (0, 0, 0, 0, 0, 1), value=1.0).permute(0, 2, 3, 1)[some] * b["depth"][some][:, None]
-    world = torch.einsum("nij,nj->ni", torch.linalg.inv(b["true_cameras"])[frame], F.pad(rays, (0, 1), value=1.0))
-    bodies, which = b["true_labels"][some].unique(return_inverse=True)
-    moved = b["moves"][bodies]
-    there = torch.einsum("ktij,kmj->mkti", moved, torch.einsum("kmij,mj->kmi", torch.linalg.inv(moved[:, frame]), world))
-    truly = there[torch.arange(len(which), device=which.device), which]
-    away = torch.einsum("tij,mtj->mti", b["true_cameras"], truly)[..., :3].norm(dim=-1)
-    each = ((there - truly[:, None])[..., :3].norm(dim=-1) / away.clamp_min(NEAREST)[:, None]).log1p()
-    known = (b["moves_known"][bodies][None] & b["moves_known"][bodies[which]][:, None]).float()
-    apart = ((each * known).sum(-1) / known.sum(-1).clamp_min(1))[:, which]
-    fair = ((known.sum(-1) > 0) & b["moves_known"][bodies][:, frame].T)[:, which] & (place[:, None] != place[None])
+    body = b["true_labels"][some]
+    moving, usable = b["moved"][body], b["moves_known"][body, frame]
+    fair = usable[:, None] & usable[None] & (place[:, None] != place[None])
+    same = fair & ((body[:, None] == body[None]) | (~moving[:, None] & ~moving[None]))
     tags = said["tags"].permute(0, 2, 3, 1)[some]
     alike = (tags @ tags.T / LIKENESS).masked_fill(~fair, -torch.inf).log_softmax(-1)
-    same = fair & (apart < SAME)
-    off, counted = -(alike.masked_fill(~same, 0) * same).sum(1) / same.sum(1).clamp_min(1), same.any(1)
-    moving = b["moved"][bodies[which]]
+    off, counted = -alike.masked_fill(~same, 0).sum(1) / same.sum(1).clamp_min(1), same.any(1)
     return torch.stack([off[moving & counted].mean(), off[~moving & counted].mean()]).nanmean()
 
 
