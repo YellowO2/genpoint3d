@@ -224,7 +224,8 @@ def main():
         shape, motion = shape_off(said, b), motion_off(said, b)
         optimiser.zero_grad(); (shape + motion).backward(); optimiser.step()
         if step % 10 == 0:
-            print(f"step {step}: shape {shape.item():.4f} motion {motion.item():.4f} groups {said['middles'].shape[0]} {(time.time() - started) / (step + 1):.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
+            nearest = shares(said["tags"].permute(0, 2, 3, 1)[checked_pixels(b)], said["middles"]).amax(-1).mean()
+            print(f"step {step}: shape {shape.item():.4f} motion {motion.item():.4f} groups {said['middles'].shape[0]}, share in its nearest group {nearest.item():.2f}, tag gradient {model.pixels.tag.weight.grad.norm().item():.2e}, {(time.time() - started) / (step + 1):.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
 
 
 if __name__ == "__main__":
