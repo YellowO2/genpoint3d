@@ -691,13 +691,15 @@ def main():
     if args.going_on:
         went = torch.load(args.going_on, map_location="cuda"); model.load_state_dict(went["model"]); average.load_state_dict(went["average"]); optimiser.load_state_dict(went["optimiser"])
     shown = [name for name in saved if (folder / f"{name}.light.pt").exists()][:5]
-    began, said, readers = time.time(), [], ThreadPoolExecutor(AHEAD)
+    began, said, turns, readers = time.time(), [], [], ThreadPoolExecutor(AHEAD)
     kept = args.out / "places"; kept.mkdir(exist_ok=True)
     alone = args.places or args.depth or args.objects or args.scene
-    names, together = PLACES if args.places else DEPTHS if args.depth else OBJECTS if args.objects else SCENE if args.scene else TERMS, TOGETHER if alone else 1
+    names, together = PLACES if args.places else DEPTHS if args.depth else OBJECTS if args.objects else SCENE if args.scene else TERMS, min(TOGETHER, len(saved)) if alone else 1
 
     def read():
-        name = rng.choice(saved)
+        if not turns:
+            turns.extend(rng.permutation(saved))
+        name = turns.pop()
         return readers.submit(only_places, kept, folder, name, args.given, model) if args.places else readers.submit(only_depth, folder, name, rng.integers(2 ** 31)) if args.depth else readers.submit(from_light, folder, name, model)
 
     def off(b):
