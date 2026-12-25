@@ -75,8 +75,10 @@ class PixelHead(nn.Module):
             pyramid = BLOCKS.feature_pyramid(notes.float() + self.motion(motion.float()), *pictures.shape[2:], 5)
             first = self.head.res_blocks[0](self.head.input_blocks[0](pyramid[0]))
             made = sharpened_from(self.head, first, pyramid, self.picture(pictures))
-            said = self.head.output(made)[:, 2], (self.sure(first, pyramid) + self.sharp(made))[:, 0], checkpoint(self.tagged, notes, motion, pictures, use_reentrant=False)
-        return said[0].float(), said[1].float(), F.normalize(said[2].float(), dim=1)
+            said = (self.sure(first, pyramid) + self.sharp(made))[:, 0], checkpoint(self.tagged, notes, motion, pictures, use_reentrant=False)
+        with torch.autocast("cuda", enabled=False):
+            depth = self.head.output(made.float())[:, 2]
+        return depth, said[0].float(), F.normalize(said[1].float(), dim=1)
 
     def tagged(self, notes, motion, pictures):
         told = BLOCKS.feature_pyramid(notes.float() + self.tag_motion(motion.float()), *pictures.shape[2:], 5)
