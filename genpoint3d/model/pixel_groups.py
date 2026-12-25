@@ -18,6 +18,7 @@ FRAMES = 6
 LIKENESS = 0.1
 MOTION, WIDTH = 1024, 256
 CHECKED = 8000
+PAIRS = 2048
 COUNTS = 200
 BIG, FOUND = 200, 0.5
 TRAINED_LR = 0.1
@@ -184,6 +185,27 @@ def motion_off(said, b):
     return (off.mean() + each_piece(off, b["true_labels"][some][:, None].expand_as(known)[known], COUNTS)) / 2, off[moving].mean().detach()
 
 
+# box: the pairs loss: each pixel's tag is pulled to the tags of the pixels whose true move would carry it right, and pushed from the rest, so a mover's pixels gather before any group of theirs exists
+def pairs_off(said, b):
+    some = tuple(one[:PAIRS] for one in checked_pixels(b, even=True))
+    frame = some[0]
+    rays = F.pad(b["true_rays"], (0, 0, 0, 0, 0, 1), value=1.0).permute(0, 2, 3, 1)[some] * b["depth"][some][:, None]
+    world = torch.einsum("nij,nj->ni", torch.linalg.inv(b["true_cameras"])[frame], F.pad(rays, (0, 1), value=1.0))
+    bodies, which = b["true_labels"][some].unique(return_inverse=True)
+    moved = b["moves"][bodies]
+    there = torch.einsum("ktij,kmj->mkti", moved, torch.einsum("kmij,mj->kmi", torch.linalg.inv(moved[:, frame]), world))
+    truly = there[torch.arange(len(which), device=which.device), which]
+    away = torch.einsum("tij,mtj->mti", b["true_cameras"], truly)[..., :3].norm(dim=-1)
+    each = ((there - truly[:, None])[..., :3].norm(dim=-1) / away.clamp_min(NEAREST)[:, None]).log1p()
+    known = (b["moves_known"][bodies][None] & b["moves_known"][bodies[which]][:, None]).float()
+    apart = ((each * known).sum(-1) / known.sum(-1).clamp_min(1))[:, which]
+    tags = said["tags"].permute(0, 2, 3, 1)[some]
+    alike = (tags @ tags.T / LIKENESS).fill_diagonal_(-torch.inf).softmax(-1)
+    off = (alike * apart).sum(1)
+    moving = b["moved"][bodies[which]]
+    return torch.stack([off[moving].mean(), off[~moving].mean()]).nanmean()
+
+
 # box: the shape loss: every group's points lie on the true surface, every true object covered, each the same, as much as it is sure (DUSt3R), in one_shape.shapes_off; the groups stand where the old map's pieces stood, each of the kind most of its pixels truly are
 def shape_off(said, b):
     count = int(b["true_labels"].max()) + 1
@@ -207,7 +229,13 @@ def scores(model, b):
     movers = b["moved"] & (size >= BIG)
     labels = b["true_labels"][some][:, None].expand_as(known)
     each = sorted(round(off[known & (labels == one)].median().item(), 2) for one in movers.nonzero()[:, 0] if (known & (labels == one)).any())
-    return {"each mover off m": each, "depth within 5%": within.float().mean().item(), "sure %": sure.float().mean().item(), "groups": int(names.max()) + 1,
+    flat, gaps = said["tags"].permute(0, 2, 3, 1), []
+    for one in movers.nonzero()[:, 0]:
+        mine = b["true_labels"] == one
+        middle = F.normalize(flat[mine].mean(0), dim=0)
+        near = F.max_pool2d(mine.float()[:, None], 31, 1, 15)[:, 0].bool() & ~mine & valid
+        gaps.append(((flat[mine] @ middle).mean() - (flat[near] @ middle).mean()).item())
+    return {"each mover off m": each, "mover tag gap": round(sum(gaps) / len(gaps), 3), "depth within 5%": within.float().mean().item(), "sure %": sure.float().mean().item(), "groups": int(names.max()) + 1,
             "movers found": f"{int((best[movers] >= FOUND).sum())}/{int(movers.sum())}", "moving off m": off[known & moving].median().item(), "still off m": off[known & ~moving].median().item()}
 
 
@@ -247,10 +275,11 @@ def main():
         said = model(b)
         shape = torch.zeros((), device="cuda") if "groups" in args.true else shape_off(said, b)
         motion, movers = motion_off(said, b)
-        optimiser.zero_grad(); (shape + motion).backward(); optimiser.step()
+        pairs = torch.zeros((), device="cuda") if "groups" in args.true else pairs_off(said, b)
+        optimiser.zero_grad(); (shape + motion + pairs).backward(); optimiser.step()
         if step % 10 == 0:
             nearest = shares(said["tags"].permute(0, 2, 3, 1)[checked_pixels(b)], said["middles"]).amax(-1).mean()
-            print(f"step {step}: shape {shape.item():.4f} motion {motion.item():.4f} (movers {movers.item():.4f}) groups {said['middles'].shape[0]}, share in its nearest group {nearest.item():.2f}, tag gradient {0 if model.pixels.tag.weight.grad is None else model.pixels.tag.weight.grad.norm().item():.2e}, {(time.time() - started) / (step + 1):.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
+            print(f"step {step}: shape {shape.item():.4f} motion {motion.item():.4f} (movers {movers.item():.4f}) pairs {pairs.item():.4f} groups {said['middles'].shape[0]}, share in its nearest group {nearest.item():.2f}, tag gradient {0 if model.pixels.tag.weight.grad is None else model.pixels.tag.weight.grad.norm().item():.2e}, {(time.time() - started) / (step + 1):.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
 
 
 if __name__ == "__main__":
