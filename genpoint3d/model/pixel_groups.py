@@ -101,20 +101,23 @@ def group_notes(names, points, count, motion):
 
     patches, placed = zip(*[frame(name, point) for name, point in zip(names, points)])
     patches = torch.stack(patches)
-    notes = torch.einsum("tgn,tnc->gtc", patches, motion.float()) / patches.sum(-1).T[..., None].clamp_min(1e-6)
+    summed = torch.einsum("tgn,tnc->gtc", patches, motion.float())
+    notes = summed / patches.sum(-1).T[..., None].clamp_min(1e-6)
+    whole = summed.sum(1) / patches.sum((0, 2))[:, None].clamp_min(1e-6)
     weight = patches.sum((0, 2))[:, None] * PATCH * PATCH
-    return notes, (sum(placed) / weight.clamp_min(1e-6)).detach()
+    return notes, whole, (sum(placed) / weight.clamp_min(1e-6)).detach()
 
 
-# box: Position head: from each group's note in each frame, how it turned and how far its middle went; every group starts standing still
+# box: Position head: from each group's note in each frame, its note over the whole clip and which frame it is, how it turned and how far its middle went; every group starts standing still
 class PositionHead(nn.Module):
     def __init__(self):
         super().__init__()
-        self.say = nn.Sequential(nn.LayerNorm(MOTION), nn.Linear(MOTION, WIDTH), nn.GELU(), nn.Linear(WIDTH, 9))
+        self.read, self.frame = nn.Sequential(nn.LayerNorm(2 * MOTION), nn.Linear(2 * MOTION, WIDTH)), nn.Embedding(FRAMES, WIDTH)
+        self.say = nn.Sequential(nn.GELU(), nn.Linear(WIDTH, 9))
         nn.init.zeros_(self.say[-1].weight); nn.init.zeros_(self.say[-1].bias)
 
-    def forward(self, notes):
-        said = self.say(notes)
+    def forward(self, notes, whole):
+        said = self.say(self.read(torch.cat([notes, whole[:, None].expand_as(notes)], -1)) + self.frame.weight[:notes.shape[1]])
         return turned(said[..., 3:]), said[..., :3]
 
 
@@ -137,8 +140,8 @@ class PixelGroups(nn.Module):
         if "groups" in self.true:
             names, count = b["true_labels"], int(b["true_labels"].max()) + 1
             tags, middles = F.one_hot(names, count).permute(0, 3, 1, 2).float(), torch.eye(count, device=names.device)
-        notes, pivots = group_notes(names, points, len(middles), b["motion"])
-        turn, went = self.position(notes) if "moves" not in self.true else (turned(self.moves[b["index"]][..., 3:]), self.moves[b["index"]][..., :3])
+        notes, whole, pivots = group_notes(names, points, len(middles), b["motion"])
+        turn, went = self.position(notes, whole) if "moves" not in self.true else (turned(self.moves[b["index"]][..., 3:]), self.moves[b["index"]][..., :3])
         if "standing" in self.true:
             turn, went = torch.eye(3, device=turn.device).expand_as(turn), torch.zeros_like(went)
         return dict(depth=depth - shift, sure=sure, tags=tags, points=points, names=names, middles=middles, pivots=pivots, turn=turn, went=went)
