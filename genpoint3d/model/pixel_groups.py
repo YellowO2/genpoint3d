@@ -265,6 +265,7 @@ def main():
     p.add_argument("--true", nargs="*", default=[], choices=["groups", "points", "depth", "cameras", "moves", "shapes", "standing"])
     p.add_argument("--init", type=Path)
     p.add_argument("--tags", type=Path)
+    p.add_argument("--optimiser", type=Path)
     p.add_argument("--losses", nargs="+", default=["shape", "depth", "motion", "pairs"], choices=["shape", "motion", "pairs", "depth"])
     args = p.parse_args()
     torch.manual_seed(0)
@@ -292,6 +293,8 @@ def main():
     position = [p for name, p in learning if name.startswith("position.")]
     new = [p for name, p in learning if not name.startswith(gentle + ("position.",))]
     optimiser = torch.optim.AdamW([{"params": trained, "lr": args.lr * TRAINED_LR}, {"params": new, "lr": args.lr}, {"params": position, "lr": POSITION_LR}, {"params": list(model.moves.parameters()), "lr": FREE_LR}])
+    if args.optimiser:
+        optimiser.load_state_dict(torch.load(args.optimiser))
     started = time.time()
     for step in range(args.steps + 1):
         if step % args.every == 0:
@@ -299,6 +302,7 @@ def main():
             for name, b in zip(args.streets, clips):
                 print(f"step {step} {name}:", {k: round(v, 4) if isinstance(v, float) else v for k, v in scores(model, b).items()}, flush=True)
             torch.save(model.state_dict(), args.out / ("model.pt" if step % 100 else f"model_{step}.pt"))
+            torch.save(optimiser.state_dict(), args.out / ("optimiser.pt" if step % 100 else f"optimiser_{step}.pt"))
             model.train()
         if step == args.steps:
             break
