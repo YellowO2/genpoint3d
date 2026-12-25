@@ -265,6 +265,7 @@ def main():
     p.add_argument("--lr", type=float, default=3e-4); p.add_argument("--out", type=Path, required=True)
     p.add_argument("--true", nargs="*", default=[], choices=["groups", "points", "depth", "cameras", "moves", "shapes", "standing"])
     p.add_argument("--init", type=Path)
+    p.add_argument("--parts", nargs="+", default=[""])
     p.add_argument("--tags", type=Path)
     p.add_argument("--optimiser", type=Path)
     p.add_argument("--many", type=int, default=0)
@@ -282,7 +283,7 @@ def main():
         (args.out / "held.txt").write_text("\n".join(held))
     model = PixelGroups(brain, args.true).cuda()
     if args.init:
-        saved, shapes = torch.load(args.init), {k: v.shape for k, v in model.state_dict().items()}
+        saved, shapes = {k: v for k, v in torch.load(args.init).items() if k.startswith(tuple(args.parts))}, {k: v.shape for k, v in model.state_dict().items()}
         changed = [k for k, v in saved.items() if k in shapes and shapes[k] != v.shape]
         assert all(k.startswith("position.") for k in changed), changed
         print("position head left new, changed shape:", changed)
