@@ -607,9 +607,9 @@ def look(model, folder, names, given, frames, path, true=False):
 
 
 # the depth and camera heads come trained, so they learn more gently than the new parts
-def learner(model, lr, decay):
+def learner(model, lr, trained_lr, decay):
     ours = [p for name, p in model.named_parameters() if not name.startswith(("depth.head.", "camera."))]
-    return torch.optim.AdamW([{"params": [p for p in ours if (p.ndim > 1) == wide], "weight_decay": decay if wide else 0} for wide in (True, False)] + [{"params": [*model.depth.head.parameters(), *model.camera.parameters()], "lr": TRAINED_LR * lr, "weight_decay": 0}], lr=lr)
+    return torch.optim.AdamW([{"params": [p for p in ours if (p.ndim > 1) == wide], "weight_decay": decay if wide else 0} for wide in (True, False)] + [{"params": [*model.depth.head.parameters(), *model.camera.parameters()], "lr": trained_lr * lr, "weight_decay": 0}], lr=lr)
 
 
 def as_pi4(brain, matched=False):
@@ -631,7 +631,7 @@ def save_all(brain, names, given, folder, places):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--clips", nargs="+", help="learn only these, scored on them too"); p.add_argument("--learn", type=Path, help="a list of the streets to learn"); p.add_argument("--judge", type=Path, help="a list of the streets to score"); p.add_argument("--folder", type=Path, help="what the brain said of each clip"); p.add_argument("--save", action="store_true", help="only save what the brain says, of the streets of --learn or of all; a run beside this one learns from what is saved so far; with --places only what the positions need"); p.add_argument("--brain", type=Path, required=True); p.add_argument("--map", type=Path, help="grouping_loss.py's model.pt, Find as it is used now"); p.add_argument("--init", type=Path); p.add_argument("--matched", action="store_true", help="the paths start from Pi4's matched points in place of the depth"); p.add_argument("--places", action="store_true", help="only the object reader and the position head learn, all else is held as --init has it"); p.add_argument("--depth", action="store_true", help="only the depth head learns, all else is held as --init has it"); p.add_argument("--objects", action="store_true", help="the object reader and its two heads learn, the depth and the camera are held as --init has them"); p.add_argument("--scene", action="store_true", help="the depth head learns by the distance of every point, the object reader and the position head by the true places; the stickers are plain code, cut out of the depth map, and the drawn scene is the score"); p.add_argument("--movi", type=int, default=0, help="learn from this many MOVi clips in place of the streets, scored on 10 more"); p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--steps", type=int, default=2000); p.add_argument("--every", type=int, default=250); p.add_argument("--given", type=int, default=6); p.add_argument("--scored", type=int, nargs="+", default=[1, 4]); p.add_argument("--lr", type=float, default=3e-4); p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--steps", type=int, default=2000); p.add_argument("--every", type=int, default=250); p.add_argument("--given", type=int, default=6); p.add_argument("--scored", type=int, nargs="+", default=[1, 4]); p.add_argument("--lr", type=float, default=3e-4); p.add_argument("--trained-lr", type=float, default=TRAINED_LR, help="how much of it the heads that come trained learn at"); p.add_argument("--seed", type=int, default=0)
     args = p.parse_args()
     torch.manual_seed(args.seed); rng = np.random.default_rng(args.seed); args.out.mkdir(parents=True, exist_ok=True)
     streets = sorted(f.stem for f in STREET_TRUTH.glob("scene_*.npz") if (STREET_MANY / f.name).exists() and "making" not in f.name)
@@ -657,7 +657,7 @@ def main():
     if args.scene:
         nn.init.zeros_(model.sticker.say[-1].weight); nn.init.zeros_(model.sticker.say[-1].bias)
         model.camera.requires_grad_(False)
-    optimiser, average = learner(model, args.lr, 0 if args.clips else 0.05), AveragedModel(model, multi_avg_fn=get_ema_multi_avg_fn(AVERAGED))
+    optimiser, average = learner(model, args.lr, args.trained_lr, 0 if args.clips else 0.05), AveragedModel(model, multi_avg_fn=get_ema_multi_avg_fn(AVERAGED))
     warming = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda done: min(1, (done + 1) / WARMUP) * (1 if args.clips else 0.5 * (1 + np.cos(np.pi * done / args.steps))))
     shown = [name for name in saved if (folder / f"{name}.light.pt").exists()][:5]
     began, said, readers = time.time(), [], ThreadPoolExecutor(AHEAD)
