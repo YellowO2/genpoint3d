@@ -51,15 +51,6 @@ class Matches(nn.Module):
             found.append((there[0, back, ::EVERY, ::EVERY], seen[0, back, ::EVERY, ::EVERY].sigmoid()))
         return [torch.stack(one) for one in zip(*found)]
 
-    # box: the flow map: how far each pixel moves to the next frame (the last frame: to the one before), and whether it is seen there
-    def flow(self, start, notes, pictures):
-        T, (height, width) = len(start), pictures.shape[2:]
-        pairs = torch.tensor([[t, t + 1 if t + 1 < T else t - 1] for t in range(T)])
-        with torch.autocast("cuda", dtype=torch.bfloat16):
-            there, seen, _ = self.tracker.head(self.looks(start, notes, pictures)[pairs].cpu())
-        row, column = torch.meshgrid(*[torch.arange(n, device=start.device) for n in (height, width)], indexing="ij")
-        return torch.cat([(there[:, 1].float() - torch.stack([column, row], -1)).permute(0, 3, 1, 2), seen[:, 1:].float().sigmoid()], 1)
-
 
 def rigid(a, b, weight):
     share = (weight / weight.sum(-1, keepdim=True).clamp_min(1e-6))[..., None]

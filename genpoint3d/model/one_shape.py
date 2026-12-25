@@ -14,7 +14,6 @@ from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 
 from genpoint3d.model.data import MOVI, STREET, STREET_MANY, STREET_SMALL, STREET_TRUTH
 from genpoint3d.model.kept_once import NEAR, biggest, drawn, lens, pieces, points_in_world, sheets, thickness, unmissed
-from genpoint3d.model.grouping_loss import FLOW_SCALE
 from genpoint3d.model.matches import EVERY, Matches, fitted_moves
 from genpoint3d.model.object_reader import BIG, FIRST, SKY, Objects, formatted, medians, moves_said, summed
 from genpoint3d.model.pi4_layers import every_move, turn_error
@@ -181,22 +180,10 @@ def matched(brain, matches, name, given):
     return dict(zip(("matched", "matched_seen"), [one.half().cpu() for one in matches(b["start"], whole, b["picture"], range(given))]))
 
 
-# when the object reader reads flow, each patch's motion is its piece of the flow map to every frame, from Pi4's matches, in place of Pi4's motion note
-def said_of(folder, name, flow):
-    said = put_on(torch.load(folder / f"{name}.pt"), "cuda")
-    if flow:
-        found = put_on(torch.load(folder / f"{name}.matches.pt"), "cuda")
-        height, width = found["matched_seen"].shape[2:]
-        row, column = torch.meshgrid(torch.arange(height, device="cuda") * EVERY, torch.arange(width, device="cuda") * EVERY, indexing="ij")
-        moved = torch.cat([(found["matched"].float() - torch.stack([column, row], -1)) * FLOW_SCALE[0], found["matched_seen"][..., None].float()], -1)
-        said["motion"] = F.unfold(moved.permute(0, 1, 4, 2, 3).flatten(1, 2), PATCH // EVERY, stride=PATCH // EVERY).mT
-    return said
-
-
 # what the brain said, laid out as stickers, with the truth only to learn and to score; one scale for the whole clip comes from the truth, as in the test, on its depth and its camera alike
 @torch.no_grad()
 def told(folder, name, given, model):
-    said = said_of(folder, name, model.flow)
+    said = put_on(torch.load(folder / f"{name}.pt"), "cuda")
     b = (movi if name.startswith("f") else street)(name, moments(name, given))
     b["true_labels"], b["true_kinds"] = b["labels"], b["kinds"]
     b["true_cameras"] = b["world_to_camera"]
@@ -243,7 +230,7 @@ def kept_light(b):
 
 @torch.no_grad()
 def from_light(folder, name, model):
-    b, said = put_on(torch.load(folder / f"{name}.light.pt"), "cuda"), said_of(folder, name, model.flow)
+    b, said = put_on(torch.load(folder / f"{name}.light.pt"), "cuda"), put_on(torch.load(folder / f"{name}.pt"), "cuda")
     b |= {k: said[k] for k in ("notes", "motion", "first")}
     b["labels"], b["true_labels"], b["true_lens"] = b["labels"].long(), b["true_labels"].long(), [one.cuda() for one in b["true_lens"]]
     size = b["depth"].shape[1:]
@@ -570,8 +557,8 @@ def learner(model, lr, decay):
     return torch.optim.AdamW([{"params": [p for p in ours if (p.ndim > 1) == wide], "weight_decay": decay if wide else 0} for wide in (True, False)] + [{"params": [*model.depth.parameters(), *model.camera.parameters()], "lr": TRAINED_LR * lr, "weight_decay": 0}], lr=lr)
 
 
-def as_pi4(brain, flow=False, matched=False):
-    model = Objects(flow, matched).cuda()
+def as_pi4(brain, matched=False):
+    model = Objects(matched).cuda()
     model.depth.head.load_state_dict(brain.depth.state_dict()); model.camera.head.load_state_dict(brain.camera.state_dict())
     return model
 
@@ -588,7 +575,7 @@ def save_all(brain, names, given, folder, places):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--clips", nargs="+", help="learn only these, scored on them too"); p.add_argument("--learn", type=Path, help="a list of the streets to learn"); p.add_argument("--judge", type=Path, help="a list of the streets to score"); p.add_argument("--folder", type=Path, help="what the brain said of each clip"); p.add_argument("--save", action="store_true", help="only save what the brain says, of the streets of --learn or of all; a run beside this one learns from what is saved so far; with --places only what the positions need"); p.add_argument("--brain", type=Path, required=True); p.add_argument("--map", type=Path, help="grouping_loss.py's model.pt, Find as it is used now"); p.add_argument("--init", type=Path); p.add_argument("--flow", action="store_true", help="the object reader reads the flow map to every frame in place of the motion notes"); p.add_argument("--matched", action="store_true", help="the paths start from Pi4's matched points in place of the depth"); p.add_argument("--places", action="store_true", help="only the object reader and the position head learn, all else is held as --init has it"); p.add_argument("--depth", action="store_true", help="only the depth head learns, all else is held as --init has it"); p.add_argument("--objects", action="store_true", help="the object reader and its two heads learn, the depth and the camera are held as --init has them"); p.add_argument("--movi", type=int, default=0, help="learn from this many MOVi clips in place of the streets, scored on 10 more"); p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--clips", nargs="+", help="learn only these, scored on them too"); p.add_argument("--learn", type=Path, help="a list of the streets to learn"); p.add_argument("--judge", type=Path, help="a list of the streets to score"); p.add_argument("--folder", type=Path, help="what the brain said of each clip"); p.add_argument("--save", action="store_true", help="only save what the brain says, of the streets of --learn or of all; a run beside this one learns from what is saved so far; with --places only what the positions need"); p.add_argument("--brain", type=Path, required=True); p.add_argument("--map", type=Path, help="grouping_loss.py's model.pt, Find as it is used now"); p.add_argument("--init", type=Path); p.add_argument("--matched", action="store_true", help="the paths start from Pi4's matched points in place of the depth"); p.add_argument("--places", action="store_true", help="only the object reader and the position head learn, all else is held as --init has it"); p.add_argument("--depth", action="store_true", help="only the depth head learns, all else is held as --init has it"); p.add_argument("--objects", action="store_true", help="the object reader and its two heads learn, the depth and the camera are held as --init has them"); p.add_argument("--movi", type=int, default=0, help="learn from this many MOVi clips in place of the streets, scored on 10 more"); p.add_argument("--out", type=Path, required=True)
     p.add_argument("--steps", type=int, default=2000); p.add_argument("--every", type=int, default=250); p.add_argument("--given", type=int, default=6); p.add_argument("--scored", type=int, nargs="+", default=[1, 4]); p.add_argument("--lr", type=float, default=3e-4); p.add_argument("--seed", type=int, default=0)
     args = p.parse_args()
     torch.manual_seed(args.seed); rng = np.random.default_rng(args.seed); args.out.mkdir(parents=True, exist_ok=True)
@@ -603,11 +590,11 @@ def main():
     if args.save:
         kept = torch.load(args.map, map_location="cpu"); brain.map.load_state_dict(kept["map"]); brain.picture.load_state_dict(kept["picture"])
         return save_all(brain.cuda(), args.learn.read_text().split() if args.learn else [*judged, *rng.permutation(learned)], args.given, folder, args.places)
-    model = as_pi4(brain, args.flow, args.matched)
+    model = as_pi4(brain, args.matched)
     del brain
     if args.learn:
         learned, judged = [one.read_text().split() for one in (args.learn, args.judge)]
-    needs = [ending for ending, needed in (("pt", True), ("light.pt", not args.places), ("matches.pt", args.matched or args.flow)) if needed]
+    needs = [ending for ending, needed in (("pt", True), ("light.pt", not args.places), ("matches.pt", args.matched)) if needed]
     ready = lambda: [name for name in learned if all((folder / f"{name}.{ending}").exists() for ending in needs) and (STREET_TRUTH / f"{name}.npz").exists()]
     saved = ready()
     if args.init:

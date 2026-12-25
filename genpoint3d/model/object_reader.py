@@ -5,7 +5,7 @@ import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
 from genpoint3d.model.kept_once import points_in_world
-from genpoint3d.model.matches import EVERY, PATCH
+from genpoint3d.model.matches import PATCH
 from genpoint3d.model.pi4_layers import BLOCKS, CAMERA
 
 SKY = 29
@@ -17,7 +17,6 @@ FARTHER, ASIDE, SPEED, SPEEDS_UP = 0.04, 0.01, 1.5, 0.2
 BIG = 200
 LEAST = 50
 FIRST = 5
-FLOW = 3 * 6 * (PATCH // EVERY) ** 2
 REACH = 0.1
 GENTLY = 0.1
 HINT_HIDDEN = 0.1
@@ -116,9 +115,9 @@ class Round(nn.Module):
 
 # box: Object reader: joins each patch's geometry, motion, place, view and frame number into one note, and gives back one note for the whole object, one for each frame and one for each patch
 class ObjectReader(nn.Module):
-    def __init__(self, flow):
+    def __init__(self):
         super().__init__()
-        self.geometry, self.motion = nn.Sequential(nn.LayerNorm(1024), nn.Linear(1024, WIDTH)), nn.Linear(FLOW, WIDTH) if flow else nn.Sequential(nn.LayerNorm(1024), nn.Linear(1024, WIDTH))
+        self.geometry, self.motion = nn.Sequential(nn.LayerNorm(1024), nn.Linear(1024, WIDTH)), nn.Sequential(nn.LayerNorm(1024), nn.Linear(1024, WIDTH))
         self.place, self.view, self.moment = nn.Linear(3 * 2 * WAVES, WIDTH), nn.Linear(4 * 2 * WAVES, WIDTH), nn.Linear(2 * WAVES, WIDTH)
         self.whole, self.frame, self.unseen, self.size = nn.Parameter(torch.randn(WIDTH) * 0.02), nn.Parameter(torch.randn(WIDTH) * 0.02), nn.Parameter(torch.randn(WIDTH) * 0.02), nn.Linear(5 * 2 * WAVES, WIDTH)
         self.rounds = nn.ModuleList(Round() for _ in range(ROUNDS))
@@ -215,10 +214,10 @@ def moves_said(centre, turn, first):
 
 
 class Objects(nn.Module):
-    def __init__(self, flow=False, matched=False):
+    def __init__(self, matched=False):
         super().__init__()
-        self.flow, self.matched = flow, matched
-        self.depth, self.camera, self.reader, self.position, self.sticker = DepthMap(), Camera(), ObjectReader(flow), PositionHead(), StickerHead()
+        self.matched = matched
+        self.depth, self.camera, self.reader, self.position, self.sticker = DepthMap(), Camera(), ObjectReader(), PositionHead(), StickerHead()
 
     def placed(self, b):
         f = b["formatted"]
