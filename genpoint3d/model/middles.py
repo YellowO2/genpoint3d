@@ -11,7 +11,7 @@ import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 from genpoint3d.model.data import STREET_MANY
 from genpoint3d.model.grouping_loss import loaded, save_notes
-from genpoint3d.model.one_brain import STREET_VAL, STREETS_UNSEEN, brain_from, gathered, map_loss, on_gpu, roughly, tag_loss
+from genpoint3d.model.one_brain import CARS_PEOPLE_POLES, STREET_VAL, STREETS_UNSEEN, brain_from, gathered, map_loss, on_gpu, roughly, tag_loss
 from genpoint3d.model.pi4_layers import BLOCKS
 
 SPREAD, PEAK, AROUND, MOST = 3, 0.1, 5, 200
@@ -41,11 +41,13 @@ def wanted(labels):
     return torch.stack(heat), torch.stack(arrows)
 
 
-# box: the losses of the middles, as Panoptic-DeepLab: the heat by squares, the arrows by distance where there is a thing
+# box: the losses of the middles, as Panoptic-DeepLab: the heat by squares, the arrows by distance; every thing in every frame the same, so that the road and the buildings do not drown the cars, people and poles
 def middle_loss(middle, labels):
     heat, arrows = wanted(labels)
-    there = (labels > 0)[:, None]
-    return torch.stack([HEAT * (middle[:, 0] - heat).square().mean(), ARROWS * ((middle[:, 1:] - arrows).abs() * there).sum() / there.sum().clamp(min=1) / 2])
+    off = (middle[:, 1:] - arrows).abs().sum(1) / 2
+    places = (labels + (int(labels.max()) + 1) * torch.arange(len(labels), device=labels.device)[:, None, None]).flatten().unique(return_inverse=True)[1]
+    each = torch.zeros(int(places.max()) + 1, device=off.device).index_add(0, places, off.flatten()) / torch.bincount(places).clamp(min=1)
+    return torch.stack([HEAT * (middle[:, 0] - heat).square().mean(), ARROWS * each.mean()])
 
 
 # box: the things are the peaks of the heat; each pixel joins the peak nearest to where its arrow points
@@ -82,18 +84,19 @@ def measured(brain, names, folder):
     return f"found / torn / glued, frame by frame: cars, people, poles: the middles {said(middles, slice(0, 3))}, the rule on these weights {said(ours, slice(0, 3))} | poles alone: the middles {said(middles, slice(3, 6))}, the rule {said(ours, slice(3, 6))}"
 
 
-# a quick look: peaks said for each true thing over 50 px, and how many pixels the arrows miss their middle by
+# a quick look: peaks said for each true thing over 50 px, and how many pixels the arrows miss their middle by, on cars, people and poles and on the rest
 @torch.no_grad()
 def glance(brain, names, folder):
-    peaks, things, missed = 0, 0, []
+    peaks, things, missed, rest = 0, 0, [], []
     for name in names:
         b = on_gpu(loaded(name, folder))
         middle = read(brain, b["notes"], b["picture"])[1]
         heat, arrows = wanted(b["labels"])
         peaks += ((middle[:, 0] == F.max_pool2d(middle[:, :1], AROUND, 1, AROUND // 2)[:, 0]) & (middle[:, 0] > PEAK)).sum().item()
         things += sum((torch.bincount(frame.flatten()) >= 50).sum().item() for frame in b["labels"])
-        missed.append((middle[:, 1:] - arrows).norm(dim=1)[b["labels"] > 0])
-    return f"{peaks / things:.2f} peaks a thing, arrows off by {torch.cat(missed).median().item():.1f} px"
+        off, ours = (middle[:, 1:] - arrows).norm(dim=1), torch.isin(b["kinds"][b["labels"].long()], torch.tensor(CARS_PEOPLE_POLES, device="cuda"))
+        missed.append(off[ours]); rest.append(off[~ours & (b["labels"] > 0)])
+    return f"{peaks / things:.2f} peaks a thing, arrows off by {torch.cat(missed).median().item():.1f} px on cars, people, poles, {torch.cat(rest).median().item():.1f} px on the rest"
 
 
 def main():
