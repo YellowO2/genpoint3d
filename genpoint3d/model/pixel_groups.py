@@ -114,7 +114,7 @@ class PositionHead(nn.Module):
         super().__init__()
         self.read, self.frame = nn.Sequential(nn.LayerNorm(2 * MOTION), nn.Linear(2 * MOTION, WIDTH)), nn.Embedding(FRAMES, WIDTH)
         self.say = nn.Sequential(nn.GELU(), nn.Linear(WIDTH, 9))
-        nn.init.zeros_(self.say[-1].weight); nn.init.zeros_(self.say[-1].bias)
+        nn.init.zeros_(self.say[-1].weight); nn.init.zeros_(self.say[-1].bias); nn.init.zeros_(self.frame.weight)
 
     def forward(self, notes, whole):
         said = self.say(self.read(torch.cat([notes, whole[:, None].expand_as(notes)], -1)) + self.frame.weight[:notes.shape[1]])
