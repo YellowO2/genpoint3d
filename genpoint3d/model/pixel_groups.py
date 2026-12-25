@@ -130,12 +130,12 @@ class PixelGroups(nn.Module):
         return dict(depth=depth - shift, sure=sure, tags=tags, points=points, names=names, middles=middles, pivots=pivots, turn=turn, went=went)
 
 
-# each pixel carried from its own frame into every frame by the move of every group, mixed by its shares in training, by its one group when the model is used
+# each pixel carried from its own frame into every frame by the move of every group, mixed by its shares in training, by its one group when the model is used; the pixel's own point is held, so a wrong move teaches only the groups and the position head, never the depth
 def carried(said, some, hard=False):
     frame, row, column = some
     share = F.one_hot(said["names"][some], len(said["middles"])).float() if hard else shares(said["tags"].permute(0, 2, 3, 1)[some], said["middles"])
     turn, went, pivots = said["turn"], said["went"], said["pivots"]
-    own = said["points"][some][:, None] - pivots[None] - went.permute(1, 0, 2)[frame]
+    own = said["points"][some].detach()[:, None] - pivots[None] - went.permute(1, 0, 2)[frame]
     back = torch.einsum("ngji,ngj->ngi", turn.permute(1, 0, 2, 3)[frame], own)
     there = torch.einsum("gtij,ngj->ntgi", turn, back) + (pivots[:, None] + went).permute(1, 0, 2)[None]
     return torch.einsum("ng,ntgi->nti", share, there)
