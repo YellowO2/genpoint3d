@@ -150,7 +150,7 @@ class PixelGroups(nn.Module):
             names, count = b["true_labels"], int(b["true_labels"].max()) + 1
             tags, middles = F.one_hot(names, count).permute(0, 3, 1, 2).float(), torch.eye(count, device=names.device)
         notes, seen, paths, pivots = group_notes(names, points, len(middles), b["motion"])
-        turn, went = self.position(notes, seen, paths) if "moves" not in self.true else (turned(self.moves[b["index"]][..., 3:]), self.moves[b["index"]][..., :3])
+        turn, went = self.position(notes, seen, paths) if "moves" not in self.true else (turned(self.moves[b["index"]][:len(middles), :, 3:]), self.moves[b["index"]][:len(middles), :, :3])
         if "standing" in self.true:
             turn, went = torch.eye(3, device=turn.device).expand_as(turn), torch.zeros_like(went)
         return dict(depth=depth - shift, sure=sure, tags=tags, points=points, names=names, middles=middles, pivots=pivots, turn=turn, went=went)
