@@ -30,7 +30,7 @@ class Brain(nn.Module):
     def forward(self, start, pictures):
         size = pictures.shape[2:]
         notes = self.pi4.geometry(start, BLOCKS.patch_positions(len(start), *[n // PATCH for n in size], start.device), STEPS)
-        depth, rays = self.depth(notes[:, FIRST:], pictures)
+        depth, rays, _ = self.depth(notes[:, FIRST:], pictures)
         return depth, rays, self.camera(notes[:, :FIRST], notes[:, FIRST:], size)
 
 

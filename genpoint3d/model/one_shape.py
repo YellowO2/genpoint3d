@@ -15,7 +15,7 @@ from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 from genpoint3d.model.data import MOVI, STREET, STREET_MANY, STREET_SMALL, STREET_TRUTH
 from genpoint3d.model.kept_once import NEAR, biggest, drawn, lens, pieces, points_in_world, sheets, thickness, unmissed, nearest_wins
 from genpoint3d.model.matches import EVERY, Matches, fitted_moves
-from genpoint3d.model.object_reader import BIG, FIRST, SKY, Objects, formatted, medians, moves_said, summed
+from genpoint3d.model.object_reader import BIG, FIRST, SKY, Objects, formatted, likelihood, medians, moves_said, summed
 from genpoint3d.model.pi4_layers import every_move, turn_error
 from genpoint3d.model.one_brain import BLOCKS, MOVI_FRAMES, PATCH, MANY_FRAMES, STREETS_UNSEEN, VAL, OneBrain, as_picture, borders, centred, gathered, gathered_notes, many_clip, movi_clip, on_gpu, street_pictures, true_rays, unpainted
 
@@ -35,6 +35,7 @@ CHECKED = 100000
 COUNTS = 200
 FARTHEST_OFF, PIXEL_COUNTS, STEADY_COUNTS, NEAREST = 10, 0.05, 3, 5
 AHEAD = 3
+SHARE = 0.2
 JUDGED = 10
 TRAINED_LR, AVERAGED = 0.1, 0.99
 LIGHT = "boxed", "kinds", "bodies", "on_mover", "ruled", "whose", "owner", "moves", "moves_known", "moving", "centres", "true_cameras", "depth", "before", "shift"
@@ -214,7 +215,7 @@ def prepared(folder, name, given, model):
 # the depth map, the lens and the camera as the model's own heads say them now
 def as_said_now(b, model):
     size = b["depth"].shape[1:]
-    depth, rays = model.depth(b["notes"], b["picture"])
+    depth, rays, _ = model.depth(b["notes"], b["picture"])
     b["rest"], (b["rays"], b["sharp_rays"]) = depth - b["shift"], [rays_of(lens_said(rays), size, len(depth), sharper) for sharper in (1, SHARPER)]
     b["world_to_camera"] = torch.linalg.inv(at_scale(model.camera(b["first"], b["notes"], size), (-b["shift"]).exp()))
 
@@ -455,9 +456,9 @@ def scene_off(depth, moves, cameras, rays, b):
 
 
 # in the drawing what fell behind is hidden, and nothing would bring it back
-def every_point_off(depth, b):
+def every_point_off(several, b):
     valid = b["depth"] > 0
-    apart = (depth - torch.where(valid, b["depth"], 1).log()).abs()[valid]
+    apart = -SHARE * likelihood(torch.where(valid, b["depth"], 1).log(), several)[valid]
     return apart.mean() + each_piece(apart, b["true_labels"][valid], COUNTS)
 
 
@@ -704,16 +705,16 @@ def main():
 
     def off(b):
         if args.depth:
-            depth, rays = model.depth(b["notes"], b["picture"])
+            depth, rays, _ = model.depth(b["notes"], b["picture"])
             return depth_off(depth - b["shift"], rays, b)
         if args.objects:
             return objects_off(*model.made(b, b["rest"]), b)
         if args.scene:
-            depth, rays = model.depth(b["notes"], b["picture"])
+            depth, rays, several = model.depth(b["notes"], b["picture"])
             moves, centre, goes, *_ = model.placed(b)
             true_moves = moves_in_its_world(b, moves.detach())
             shape = scene_off(depth - b["shift"], true_moves, true_camera(b), b["true_rays"], points_kept(b, true_moves, true_camera(b), b["true_rays"])) if args.drawn else depth.new_zeros(())
-            return torch.cat([torch.stack([shape, every_point_off(depth - b["shift"], b), (rays - b["true_rays"]).abs().mean()]), places_off(moves, centre, goes, b)])
+            return torch.cat([torch.stack([shape, every_point_off((several[0] - b["shift"], *several[1:]), b), (rays - b["true_rays"]).abs().mean()]), places_off(moves, centre, goes, b)])
         return places_off(*model.placed(b)[:3], b) if args.places else losses(*model(b), b)
 
     if args.clips:
