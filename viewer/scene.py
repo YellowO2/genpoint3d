@@ -1,4 +1,4 @@
-# our model's output, saved for view.py: every thing's sticker as the model makes it, carried by its moves; what no pixel of its own frame shows is painted orange (runs on omen, in fyp, from the repo's folder)
+# our model's output, saved for view.py: its depth map, and every thing's sticker as the model makes it, carried by its moves; what no pixel of its own frame shows is painted orange (runs on omen, in fyp, from the repo's folder)
 import argparse
 from pathlib import Path
 
@@ -6,7 +6,7 @@ import numpy as np
 import torch
 from genpoint3d.model.one_shape import SHARPER, WIDER, before_its_camera, onward, prepared, settled
 from genpoint3d.model.object_reader import Objects
-from save import FARTHEST, save
+from save import FARTHEST, save, save_depth
 
 ORANGE = 235, 130, 40
 
@@ -33,7 +33,9 @@ def main():
     corner, next_one = b["rays"][0, :, 0, 0].tolist(), b["rays"][0, :, 1, 1].tolist()
     fx, fy = [1 / (far_one - near_one) for near_one, far_one in zip(corner, next_one)]
     K = np.array([[fx, 0, 0.5 - corner[0] * fx], [0, fy, 0.5 - corner[1] * fy], [0, 0, 1]])
-    save(args.out / args.clip / "ours.npz", points, [colours] * args.given, (cameras[0] @ torch.linalg.inv(cameras)).cpu().numpy(), K, pictures.cpu().numpy())
+    stood, pictures = (cameras[0] @ torch.linalg.inv(cameras)).cpu().numpy(), pictures.cpu().numpy()
+    save(args.out / args.clip / "ours.npz", points, [colours] * args.given, stood, K, pictures)
+    save_depth(args.out / args.clip / "our_depth.npz", b["rest"].double().exp().cpu().numpy(), stood, K, pictures)
     print(f"{args.clip}: {len(places)} points on {s['count']} stickers, {(~s['first'][kept]).float().mean():.0%} of them filled in")
 
 
