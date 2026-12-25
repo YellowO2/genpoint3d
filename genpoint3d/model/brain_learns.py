@@ -12,13 +12,13 @@ from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 
 from genpoint3d.model.data import STREET_MANY
 from genpoint3d.model.object_reader import Camera, DepthMap
-from genpoint3d.model.one_shape import AHEAD, AVERAGED, EARLY, camera_off, depth_off, moments, rays_through, same_and_changing, shift_to_metres
+from genpoint3d.model.one_shape import AHEAD, EARLY, camera_off, depth_off, moments, rays_through, same_and_changing, shift_to_metres
 from genpoint3d.model.pi4_layers import BLOCKS, STEPS, Pi4Extended
 from genpoint3d.model.matches import PATCH
 
 FIRST = 5
 TERMS = "depth", "on movers", "lens", "camera"
-WARMUP = 50
+WARMUP, AVERAGED = 5, 0.9
 
 
 class Brain(nn.Module):
