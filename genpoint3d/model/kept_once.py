@@ -13,6 +13,8 @@ AROUND = 4
 SAME_SURFACE = 0.1
 CRUMB = 80
 NEAR = 20
+WIDEST = 5
+IN_FRONT = 0.3
 
 
 def points_in_world(depth, rays, cameras):
@@ -198,3 +200,35 @@ def drawn(kept_sheets, thick, focal, middle, rays, cameras, whose, moves, labels
                     if inside.any():
                         put(near[f], torch.where(mine, kept[f], -1), f, home, seen_from, place, inside.nonzero()[:, 0])
     return front.reshape(len(into), height, width)
+
+
+# box: Draw, as a game engine: every point of every sticker is put where its object is in that frame, and at each pixel the nearest one wins; a point covers as many pixels as it has grown by coming nearer
+def nearest_wins(log_depth, at, body, moves, cameras, back, rays, focal, middle, into):
+    home, row, column = at
+    height, width = rays.shape[2:]
+    spots, reach = height * width, WIDEST // 2
+    beside = torch.arange(-reach, reach + 1, device=rays.device)
+    beside = torch.cartesian_prod(beside, beside)
+    here = F.pad(rays[home, :, row, column], (0, 1), value=1.0)
+
+    def seen(some, t):
+        go = (cameras[t] @ moves[:, t])[:, None] @ back
+        point = here[some] * log_depth[some].exp()[:, None]
+        return torch.einsum("nij,nj->ni", go[body[some], home[some], :3, :3], point) + go[body[some], home[some], :3, 3]
+
+    depths, winners = [], []
+    for t in into:
+        with torch.no_grad():
+            point = seen(slice(None), t)
+            ahead = (point[:, 2] > IN_FRONT).nonzero()[:, 0]
+            point = point[ahead]
+            spot, grown = point[:, :2] / point[:, 2:] * focal[t] + middle[t], (log_depth[ahead].exp() / point[:, 2]).clamp(1, WIDEST)
+            covered = spot.round()[:, None] + beside
+            some, which = (((covered - spot[:, None]).abs() <= grown[:, None, None] / 2).all(-1) & (covered >= 0).all(-1) & (covered[..., 0] < width) & (covered[..., 1] < height)).nonzero(as_tuple=True)
+            pixel, away = (covered[some, which, 1] * width + covered[some, which, 0]).long(), point[some, 2]
+            nearest = torch.full((spots,), torch.inf, device=rays.device).scatter_reduce(0, pixel, away, "amin")
+            top = away == nearest[pixel]
+            winner = torch.full((spots,), -1, device=rays.device).index_put((pixel[top],), ahead[some[top]])
+        hit = (winner >= 0).nonzero()[:, 0]
+        depths.append(torch.full((spots,), torch.inf, device=rays.device).index_put((hit,), seen(winner[hit], t)[:, 2]).reshape(height, width)); winners.append(winner.reshape(height, width))
+    return torch.stack(depths), torch.stack(winners)
