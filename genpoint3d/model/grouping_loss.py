@@ -65,7 +65,7 @@ def scored(groups, b):
 
 def tags_of(brain, notes, pictures):
     one = lambda note, picture: brain.read(BLOCKS.feature_pyramid(note[None], *picture.shape[1:], 5), picture[None])
-    tags, sure = zip(*[checkpoint(one, *each, use_reentrant=False) for each in zip(notes, pictures)])
+    tags, sure, _ = zip(*[checkpoint(one, *each, use_reentrant=False) for each in zip(notes, pictures)])
     return torch.cat(tags), torch.cat(sure)
 
 
