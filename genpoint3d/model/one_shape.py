@@ -17,7 +17,7 @@ from genpoint3d.model.kept_once import NEAR, biggest, drawn, lens, pieces, point
 from genpoint3d.model.matches import EVERY, Matches, fitted_moves
 from genpoint3d.model.object_reader import BIG, FIRST, SKY, Objects, formatted, medians, moves_said, summed
 from genpoint3d.model.pi4_layers import every_move, turn_error
-from genpoint3d.model.one_brain import BLOCKS, MOVI_FRAMES, PATCH, MANY_FRAMES, STREETS_UNSEEN, VAL, OneBrain, borders, centred, gathered, gathered_notes, many_clip, movi_clip, on_gpu, true_rays, unpainted
+from genpoint3d.model.one_brain import BLOCKS, MOVI_FRAMES, PATCH, MANY_FRAMES, STREETS_UNSEEN, VAL, OneBrain, as_picture, borders, centred, gathered, gathered_notes, many_clip, movi_clip, on_gpu, street_pictures, true_rays, unpainted
 
 POLE, BUILDING, CAR = 38, 3, 5
 COULD_MOVE = (1, 2, 4, 5, 6, 7, 13, 14, 22, 35, 36, 47, 104)
@@ -213,7 +213,7 @@ def prepared(folder, name, given, model):
 # the depth map, the lens and the camera as the model's own heads say them now
 def as_said_now(b, model):
     size = b["depth"].shape[1:]
-    depth, rays = model.depth(b["notes"], size)
+    depth, rays = model.depth(b["notes"], b["picture"])
     b["rest"], (b["rays"], b["sharp_rays"]) = depth - b["shift"], [rays_of(lens_said(rays), size, len(depth), sharper) for sharper in (1, SHARPER)]
     b["world_to_camera"] = torch.linalg.inv(at_scale(model.camera(b["first"], b["notes"], size), (-b["shift"]).exp()))
 
@@ -235,7 +235,7 @@ def from_light(folder, name, model):
     b |= {k: said[k] for k in ("notes", "motion", "first")}
     b["labels"], b["true_labels"], b["true_lens"] = b["labels"].long(), b["true_labels"].long(), [one.cuda() for one in b["true_lens"]]
     size = b["depth"].shape[1:]
-    b["true_rays"] = rays_through(*b["true_lens"], size)
+    b["true_rays"], b["picture"] = rays_through(*b["true_lens"], size), pictures(name, len(b["depth"]), slice(None), size)
     as_said_now(b, model)
     if model.matched:
         b["fit"] = put_on(torch.load(folder / f"{name}.fit.pt"), "cuda") if (folder / f"{name}.fit.pt").exists() else fitted_once(folder, name, b)
@@ -268,6 +268,7 @@ def only_depth(folder, name, seed):
     some = np.random.default_rng(seed).permutation(len(light["depth"]))[:LOOKED_AT]
     b = {k: one[some].cuda() for k, one in (("notes", said["notes"]), ("depth", light["depth"]), ("true_labels", light["true_labels"]), ("on_mover", light["on_mover"]))}
     b["true_rays"] = rays_through(*[one[some].cuda() for one in light["true_lens"]], b["depth"].shape[1:])
+    b["picture"] = pictures(name, len(light["depth"]), some, b["depth"].shape[1:])
     return b | {"true_labels": b["true_labels"].long(), "shift": light["shift"].cuda()}
 
 
@@ -307,6 +308,11 @@ def street(name, given):
     b["depth"] = b["sharp_depth"][middle]
     assert (b["sharp_labels"][middle] == b["labels"]).all() and (b["sharp_rays"][:, :, SHARPER // 2::SHARPER, SHARPER // 2::SHARPER] - b["rays"]).abs().max() < 1e-5, "the sharp pixels and the pixels are not the same places"
     return b
+
+
+def pictures(name, given, some, size):
+    ts = moments(name, given)[some]
+    return torch.from_numpy(as_picture(np.load(MOVI / f"{name}.npy", mmap_mode="r")[ts]) if name.startswith("f") else street_pictures(name, ts, size)).cuda()
 
 
 def put_on(b, device):
@@ -536,7 +542,7 @@ def measured(model, folder, names, path):
         moment = torch.arange(seen.shape[1], device=seen.device)
         since = ((moment[:, None] - moment).abs() + 1000 * ~seen[:, None]).amin(2)
         rows.append({"movers seen": ours[moving & big & seen], "seen, start alone": started[moving & big & seen], "hidden, start alone": started[moving & big & ~seen], "by the old rule": rule[moving & big & seen], "movers hidden": ours[moving & big & ~seen], "hidden by the old rule": rule[moving & big & ~seen], "frames from seen": since[moving & big & ~seen].float(), "still": ours[~moving & big & seen], "still by the old rule": rule[~moving & big & seen], "centres seen": centres_off[movers & f["seen"]], "centres hidden": centres_off[movers & ~f["seen"]], "no box, strays": strays, "switch of movers": goes.sigmoid()[movers[:, 0]], "switch of still": goes.sigmoid()[f["big"] & ~movers[:, 0]], "movers said to move %": movers_said(b["moving"][f["bodies"]]).mean().item(), "still said to stand %": movers_said(~b["moving"][f["bodies"]]).mean().item(),
-                     "depth %": close(depth - true, valid), "before %": close(b["before"] - true, valid), "movers same %": 100 * same[there.any(1)], "movers changing %": 100 * changing[there], "on movers %": close(depth - true, b["on_mover"]), "lens %": 100 * abs((lens(b["rays"])[0] / b["true_lens"][0]).mean().item() - 1), "camera off m": moves_off(b["moves"], cameras, b)[~moving & big & seen], "before on movers %": close(b["before"] - true, b["on_mover"]), "stickers %": close(stickers - s["true"], s["sure"]), "depth there %": close(b["rest"][s["pixel"]] - s["true"], s["sure"]), "stickers in the air %": in_the_air(stickers), "depth there in the air %": in_the_air(b["rest"][s["pixel"]]), "stickers of movers %": close(stickers - s["true"], on), "depth of movers there %": close(b["rest"][s["pixel"]] - s["true"], on), "whole sticker off %": whole_off(stickers), "whole depth there off %": whole_off(b["rest"][s["pixel"]]), "whole sticker of movers off %": whole_off(stickers)[goer], "whole depth of movers there off %": whole_off(b["rest"][s["pixel"]])[goer]} | {f"loss {n}": v for n, v in zip(TERMS, losses(stickers, moves, centre, depth, rays, poses, goes, b).tolist())})
+                     "depth %": close(depth - true, valid), "before %": close(b["before"] - true, valid), "movers same %": 100 * same[there.any(1)], "movers changing %": 100 * changing[there], "on movers %": close(depth - true, b["on_mover"]), "lens %": 100 * abs((lens(b["rays"])[0] / b["true_lens"][0]).mean().item() - 1), "camera off m": moves_off(b["moves"], cameras, b)[~moving & big & seen], "before on movers %": close(b["before"] - true, b["on_mover"]), "stickers %": close(stickers - s["true"], s["sure"]), "depth there %": close(b["rest"][s["pixel"]] - s["true"], s["sure"]), "stickers in the air %": in_the_air(stickers), "depth in the air %": 100 * ((around - depth[:, None]).abs().amin(1) > 0.05)[valid].float().mean().item(), "depth there in the air %": in_the_air(b["rest"][s["pixel"]]), "stickers of movers %": close(stickers - s["true"], on), "depth of movers there %": close(b["rest"][s["pixel"]] - s["true"], on), "whole sticker off %": whole_off(stickers), "whole depth there off %": whole_off(b["rest"][s["pixel"]]), "whole sticker of movers off %": whole_off(stickers)[goer], "whole depth of movers there off %": whole_off(b["rest"][s["pixel"]])[goer]} | {f"loss {n}": v for n, v in zip(TERMS, losses(stickers, moves, centre, depth, rays, poses, goes, b).tolist())})
     model.train(); torch.save(dict(zip(names, rows)), path)
     middle = lambda k: torch.cat([row[k].flatten() for row in rows]).nanmedian().item() if torch.is_tensor(rows[0][k]) else np.nanmean([row[k] for row in rows])
     return ", ".join(f"{k} {middle(k):.3f}" if k.startswith("loss") else f"{k} {middle(k):.2f}" for k in rows[0])
@@ -571,8 +577,8 @@ def look(model, folder, names, given, frames, path, true=False):
 
 # the depth and camera heads come trained, so they learn more gently than the new parts
 def learner(model, lr, decay):
-    ours = [p for name, p in model.named_parameters() if not name.startswith(("depth.", "camera."))]
-    return torch.optim.AdamW([{"params": [p for p in ours if (p.ndim > 1) == wide], "weight_decay": decay if wide else 0} for wide in (True, False)] + [{"params": [*model.depth.parameters(), *model.camera.parameters()], "lr": TRAINED_LR * lr, "weight_decay": 0}], lr=lr)
+    ours = [p for name, p in model.named_parameters() if not name.startswith(("depth.head.", "camera."))]
+    return torch.optim.AdamW([{"params": [p for p in ours if (p.ndim > 1) == wide], "weight_decay": decay if wide else 0} for wide in (True, False)] + [{"params": [*model.depth.head.parameters(), *model.camera.parameters()], "lr": TRAINED_LR * lr, "weight_decay": 0}], lr=lr)
 
 
 def as_pi4(brain, matched=False):
@@ -634,14 +640,15 @@ def main():
 
     def off(b):
         if args.depth:
-            depth, rays = model.depth(b["notes"], b["depth"].shape[1:])
+            depth, rays = model.depth(b["notes"], b["picture"])
             return depth_off(depth - b["shift"], rays, b)
         if args.objects:
             return objects_off(*model.made(b, b["rest"]), b)
         if args.stickers:
-            depth, rays = model.depth(b["notes"], b["depth"].shape[1:])
-            stickers = model.made(b, depth - b["shift"])[0]
-            return torch.stack([stickers_off(stickers, b), PIXEL_COUNTS * off_in_every_frame(stickers, b["moves"], by_true_camera(b)), (rays - b["true_rays"]).abs().mean()])
+            depth, rays = model.depth(b["notes"], b["picture"])
+            stickers, valid = model.made(b, depth - b["shift"])[0], b["depth"] > 0
+            apart = (depth - b["shift"] - torch.where(valid, b["depth"], 1).log()).abs()[valid]
+            return torch.stack([apart.mean() + each_piece(apart, b["labels"][valid], COUNTS), PIXEL_COUNTS * off_in_every_frame(stickers, b["moves"], by_true_camera(b)), (rays - b["true_rays"]).abs().mean()])
         return places_off(*model.placed(b)[:3], b) if args.places else losses(*model(b), b)
 
     if args.clips:

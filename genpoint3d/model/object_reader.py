@@ -6,6 +6,7 @@ from torch.utils.checkpoint import checkpoint
 
 from genpoint3d.model.kept_once import points_in_world
 from genpoint3d.model.matches import PATCH
+from genpoint3d.model.one_brain import MAP_CHANNELS, Picture, sharpened
 from genpoint3d.model.pi4_layers import BLOCKS, CAMERA
 
 SKY = 29
@@ -182,15 +183,15 @@ class StickerHead(nn.Module):
         return GENTLY * self.say(torch.cat([whole[f["whose"]], patches], -1))
 
 
-# box: Depth map: Pi4's own depth head, which goes on learning; it reads the frozen brain's geometry notes, one frame at a time, and says every pixel's direction and depth
+# box: Depth map: Pi4's own depth head, which goes on learning; it reads the frozen brain's geometry notes and, at each step of its sharpening, the picture itself, one frame at a time, and says every pixel's direction and depth
 class DepthMap(nn.Module):
     def __init__(self):
         super().__init__()
-        self.head = BLOCKS.ConvPyramid((512, 256, 128, 64, 32), 3)
+        self.head, self.picture = BLOCKS.ConvPyramid(MAP_CHANNELS, 3), Picture()
 
-    def forward(self, geometry, size):
-        read = lambda one: self.head(BLOCKS.feature_pyramid(one[None].float(), *size, 5))[0][0]
-        made = torch.stack([checkpoint(read, one, use_reentrant=False) for one in geometry])
+    def forward(self, geometry, pictures):
+        read = lambda one, picture: self.head.output(sharpened(self.head, BLOCKS.feature_pyramid(one[None].float(), *picture.shape[1:], 5), self.picture(picture[None])))[0]
+        made = torch.stack([checkpoint(read, *each, use_reentrant=False) for each in zip(geometry, pictures)])
         return made[:, 2], made[:, :2]
 
 
@@ -232,7 +233,7 @@ class Objects(nn.Module):
         return start - self.sticker(whole, patches, b["formatted"])[s["cutout"], s["inside"]] * s["first"], moves, centre, goes
 
     def forward(self, b):
-        depth, rays = self.depth(b["notes"], b["rest"].shape[1:])
+        depth, rays = self.depth(b["notes"], b["picture"])
         depth = depth - b["shift"]
         poses = self.camera(b["first"], b["notes"], b["rest"].shape[1:])
         poses = torch.cat([poses[:, :3, :3], poses[:, :3, 3:] * (-b["shift"]).exp()], 2)

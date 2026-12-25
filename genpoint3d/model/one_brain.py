@@ -61,6 +61,13 @@ class Picture(nn.Module):
         return seen[::-1]
 
 
+def sharpened(head, pyramid, seen):
+    made = head.res_blocks[0](head.input_blocks[0](pyramid[0].float()))
+    for finer, place, mix, where, one in zip(head.resamplers, head.input_blocks[1:], head.res_blocks[1:], pyramid[1:], seen):
+        made = mix(finer(made) + place(where.float()) + one)
+    return made
+
+
 class OneBrain(Pi4Extended):
     def __init__(self, learning=STEPS):
         super().__init__()
@@ -75,10 +82,7 @@ class OneBrain(Pi4Extended):
         self.kind = nn.Sequential(nn.LayerNorm(1024), nn.Linear(1024, MEANING))
 
     def tags(self, pyramid, picture):
-        made = self.map.res_blocks[0](self.map.input_blocks[0](pyramid[0].float()))
-        for finer, place, mix, where, seen in zip(self.map.resamplers, self.map.input_blocks[1:], self.map.res_blocks[1:], pyramid[1:], self.picture(picture)):
-            made = mix(finer(made) + place(where.float()) + seen)
-        return F.normalize(self.map.output(made), dim=1)
+        return F.normalize(self.map.output(sharpened(self.map, pyramid, self.picture(picture))), dim=1)
 
     def maps(self, notes, picture):
         pyramid = BLOCKS.feature_pyramid(notes[None], *picture.shape[1:], 5)
@@ -128,14 +132,17 @@ def street_clip(name, given, ts):
             "rays": true_rays(np.repeat(saved["K"][None], len(ts), 0), saved["hw"], depth.shape[1:], saved["hw"][0] // depth.shape[1] // 2), "world_to_camera": saved["world_to_camera"][given].astype(np.float32)}
 
 
+def street_pictures(name, ts, size):
+    with np.load(STREET_SMALL / f"{name}.npz") as small:
+        return as_picture(np.stack([cv2.cvtColor(cv2.resize(cv2.imdecode(small[f"rgb{t}"], cv2.IMREAD_COLOR), size[::-1], interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB) for t in ts]))
+
+
 def many_clip(name, given, ts):
     saved = np.load(STREET_MANY / f"{name}.npz")
     labels = unpainted(saved["labels"][ts].astype(np.int64) + 1, np.r_[0, saved["kinds"]])
-    with np.load(STREET_SMALL / f"{name}.npz") as small:
-        rgb = np.stack([cv2.cvtColor(cv2.resize(cv2.imdecode(small[f"rgb{t}"], cv2.IMREAD_COLOR), labels.shape[:0:-1], interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB) for t in ts])
     truth = STREET_TRUTH / f"{name}.npz"
     depth = {"depth": np.load(truth)["depth"][ts][:, 1::2, 1::2].astype(np.float32)} if truth.exists() else {}
-    return depth | {"start": saved["start"][given], "picture": as_picture(rgb), "labels": labels, "kinds": np.r_[0, saved["kinds"]], "meanings": centred(saved["meanings"]),
+    return depth | {"start": saved["start"][given], "picture": street_pictures(name, ts, labels.shape[1:]), "labels": labels, "kinds": np.r_[0, saved["kinds"]], "meanings": centred(saved["meanings"]),
             "rays": true_rays(np.repeat(saved["K"][None], len(ts), 0), saved["hw"], labels.shape[1:], saved["hw"][0] // labels.shape[1] // 2), "world_to_camera": saved["world_to_camera"][given].astype(np.float32)}
 
 

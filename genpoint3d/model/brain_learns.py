@@ -12,7 +12,7 @@ from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 
 from genpoint3d.model.data import STREET_MANY
 from genpoint3d.model.object_reader import Camera, DepthMap
-from genpoint3d.model.one_shape import AHEAD, EARLY, camera_off, depth_off, moments, rays_through, same_and_changing, shift_to_metres
+from genpoint3d.model.one_shape import AHEAD, EARLY, camera_off, depth_off, moments, pictures, rays_through, same_and_changing, shift_to_metres
 from genpoint3d.model.pi4_layers import BLOCKS, STEPS, Pi4Extended
 from genpoint3d.model.matches import PATCH
 
@@ -27,22 +27,23 @@ class Brain(nn.Module):
         self.pi4, self.depth, self.camera = Pi4Extended(), DepthMap(), Camera()
         del self.pi4.camera, self.pi4.depth
 
-    def forward(self, start, size):
+    def forward(self, start, pictures):
+        size = pictures.shape[2:]
         notes = self.pi4.geometry(start, BLOCKS.patch_positions(len(start), *[n // PATCH for n in size], start.device), STEPS)
-        depth, rays = self.depth(notes[:, FIRST:], size)
+        depth, rays = self.depth(notes[:, FIRST:], pictures)
         return depth, rays, self.camera(notes[:, :FIRST], notes[:, FIRST:], size)
 
 
 def street(folder, name, given):
     light = torch.load(folder / f"{name}.light.pt", mmap=True)
     b = {k: light[k].cuda() for k in ("depth", "on_mover", "true_cameras", "moving", "kinds")} | {k: light[k].cuda().long() for k in ("labels", "true_labels")}
-    b["true_rays"] = rays_through(*[one.cuda() for one in light["true_lens"]], b["depth"].shape[1:])
+    b["true_rays"], b["picture"] = rays_through(*[one.cuda() for one in light["true_lens"]], b["depth"].shape[1:]), pictures(name, given, slice(None), b["depth"].shape[1:])
     return b | {"start": torch.from_numpy(np.load(STREET_MANY / f"{name}.npz")["start"][moments(name, given)]).cuda()}
 
 
 # one scale for the whole clip comes from the truth, as in the test
 def said(model, b):
-    depth, rays, poses = model(b["start"], b["depth"].shape[1:])
+    depth, rays, poses = model(b["start"], b["picture"])
     shift = shift_to_metres(depth.detach(), b)
     return depth - shift, rays, torch.cat([torch.cat([poses[:, :3, :3], poses[:, :3, 3:] * (-shift).exp()], 2), poses[:, 3:]], 1)
 
