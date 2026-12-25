@@ -10,6 +10,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint
 from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 
 from genpoint3d.model.data import MOVI, STREET, STREET_MANY, STREET_SMALL, STREET_TRUTH
@@ -35,13 +36,14 @@ CHECKED = 100000
 COUNTS = 200
 FARTHEST_OFF, PIXEL_COUNTS, STEADY_COUNTS, NEAREST = 10, 0.05, 3, 5
 AHEAD = 3
+NEAR_BY, LARGELY = 3, 0.3
 JUDGED = 10
 TRAINED_LR, AVERAGED = 0.1, 0.99
 LIGHT = "boxed", "kinds", "bodies", "on_mover", "ruled", "whose", "owner", "moves", "moves_known", "moving", "centres", "true_cameras", "depth", "before", "shift"
 EARLY = 50, 200, 500
 PLACES = "centre", "turn", "moves or not", "steady centre"
 OBJECTS = "stickers", "in every frame", *PLACES
-SCENE = "scene", "every point", "lens", *PLACES
+SCENE = "shapes", "lens", *PLACES
 TERMS = "depth", "lens", "camera", *OBJECTS
 PLACED = "kinds", "boxed", "moves", "moves_known", "moving", "centres", "true_cameras", "world_to_camera", "notes", "motion"
 DEPTHS = "depth", "on movers", "lens"
@@ -399,27 +401,6 @@ def off_in_every_frame(far, moves, b):
     return (spot(said, focal, middle) - truly).norm(dim=-1).clamp_max(FARTHEST_OFF)[seen].mean()
 
 
-# the true camera, in the world the model's own first camera stands in
-def true_camera(b):
-    return b["true_cameras"] @ torch.linalg.inv(b["true_cameras"][0]) @ b["world_to_camera"][0]
-
-
-# the true moves in that world, so that a wrong place is never blamed on the shape; what has no true move keeps the model's
-def moves_in_its_world(b, said):
-    turn = torch.linalg.inv(b["world_to_camera"][0]) @ b["true_cameras"][0]
-    known = b["moves_known"].all(1)[:, None, None, None]
-    return torch.where(known, turn @ torch.where(known, b["moves"], torch.eye(4, device=said.device)) @ torch.linalg.inv(turn), said)
-
-
-# which points our map gave to a thing that moves otherwise than they do: the depth cannot mend those
-def moves_with_its_own(b):
-    (home, row, column), body = b["points"]
-    count = int(b["true_labels"].max()) + 1
-    mostly = torch.bincount((b["labels"] * count + b["true_labels"]).flatten(), minlength=len(b["kinds"]) * count).reshape(-1, count).argmax(1)
-    truly = b["true_labels"][home, row, column]
-    return (mostly[body] == truly) | ~b["on_mover"][home, row, column] & ~b["moving"][body]
-
-
 # box: the scene as a game engine draws it: every object's shape, cut out of the depth map, at the object's own position, the nearest in front
 def scene(depth, moves, cameras, rays, b, into=range(MANY_GIVEN)):
     at, body = b["points"]
@@ -446,19 +427,41 @@ def beside(depth):
     return F.unfold(torch.where(depth > 0, depth, 1e9)[:, None].log(), 3, padding=1).reshape(len(depth), 9, *depth.shape[1:])
 
 
-# box: the loss of the scene: only what is drawn counts, at every pixel of every frame, and every object the same
-def scene_off(depth, moves, cameras, rays, b):
-    front, winner = scene(depth, moves, cameras, rays, b)
-    there = (winner >= 0) & (b["depth"] > 0) & moves_with_its_own(b)[winner]
-    apart = (beside(b["depth"]) - torch.where(there, front, 1).log()[:, None]).abs().amin(1)[there]
-    return apart.mean() + each_piece(apart, b["true_labels"][there], COUNTS)
+# which true things each of our pieces is made of: those that lie mostly in it, or that it mostly shows
+def made_of(b):
+    valid, count = b["depth"] > 0, int(b["true_labels"].max()) + 1
+    shared = torch.bincount(b["labels"][valid] * count + b["true_labels"][valid], minlength=len(b["kinds"]) * count).reshape(-1, count).float()
+    return (shared > 0) & ((shared >= LARGELY * shared.sum(0)) | (shared >= LARGELY * shared.sum(1, keepdim=True)))
 
 
-# in the drawing what fell behind is hidden, and nothing would bring it back
-def every_point_off(depth, b):
-    valid = b["depth"] > 0
-    apart = (depth - torch.where(valid, b["depth"], 1).log()).abs()[valid]
-    return apart.mean() + each_piece(apart, b["true_labels"][valid], COUNTS)
+def around(points):
+    return F.unfold(points[None].float(), 2 * NEAR_BY + 1, padding=NEAR_BY).reshape(len(points), -1, *points.shape[1:])
+
+
+# how far each point of one is from the nearest point of the other that is of the same object, as a share of its distance from the camera
+def to_nearest(points, others, same):
+    apart = (around(others) - points[:, None]).square().sum(0).clamp_min(1e-12).sqrt()
+    found = same.any(0)
+    return torch.where(same, apart, torch.inf).amin(0).where(found, 0), found
+
+
+# box: the loss of the shapes: every point of an object lies on the true object, and every part of the true object has a point of ours; every object the same
+def shapes_off(depth, b):
+    parts, valid = made_of(b), b["depth"] > 0
+
+    def frame(depth, true, rays, label, thing, valid):
+        rays = F.pad(rays, (0, 0, 0, 0, 0, 1), value=1.0)
+        ours, truly, away = rays * depth.exp(), rays * true, torch.where(valid, true, depth.detach().exp()).clamp_min(NEAREST)
+        its = parts[label].permute(2, 0, 1)
+        there, things, labels = around(valid[None])[0] > 0, around(thing[None])[0].long(), around(label[None])[0].long()
+        on, landed = to_nearest(ours, truly, there & its.gather(0, things))
+        over, covered = to_nearest(truly, ours, parts[labels, thing])
+        return (on / away).log1p(), landed, (over / away).log1p(), covered & valid
+
+    each = [checkpoint(frame, *one, use_reentrant=False) for one in zip(depth, b["depth"], b["true_rays"], b["labels"], b["true_labels"], valid)]
+    on, landed, over, covered = [torch.stack(one) for one in zip(*each)]
+    landed = landed & (b["kinds"][b["labels"]] != SKY)
+    return sum(off[some].mean() + each_piece(off[some], names[some], COUNTS) for off, some, names in ((on, landed, b["labels"]), (over, covered, b["true_labels"]))) / 2
 
 
 # box: the losses of the positions: every reasonably big object the same, what moves and what stands still half each: its centre and its turn in every frame, hidden ones too (of a thing without a true box nobody knows the whole, so it is only asked to stand still), whether it moves at all, and that a mover is not said nearer in one frame and farther in the next
@@ -659,7 +662,7 @@ def save_all(brain, names, given, folder, places):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--clips", nargs="+", help="learn only these, scored on them too"); p.add_argument("--learn", type=Path, help="a list of the streets to learn"); p.add_argument("--judge", type=Path, help="a list of the streets to score"); p.add_argument("--folder", type=Path, help="what the brain said of each clip"); p.add_argument("--save", action="store_true", help="only save what the brain says, of the streets of --learn or of all; a run beside this one learns from what is saved so far; with --places only what the positions need"); p.add_argument("--brain", type=Path, required=True); p.add_argument("--map", type=Path, help="grouping_loss.py's model.pt, Find as it is used now"); p.add_argument("--init", type=Path); p.add_argument("--going-on", type=Path, help="the going_on.pt of a run with the same parts learning: go on from its weights and its optimiser"); p.add_argument("--matched", action="store_true", help="the paths start from Pi4's matched points in place of the depth"); p.add_argument("--places", action="store_true", help="only the object reader and the position head learn, all else is held as --init has it"); p.add_argument("--depth", action="store_true", help="only the depth head learns, all else is held as --init has it"); p.add_argument("--objects", action="store_true", help="the object reader and its two heads learn, the depth and the camera are held as --init has them"); p.add_argument("--scene", action="store_true", help="the depth head learns by the drawn scene and by the distance of every point, the hidden ones too, the object reader and the position head by the true places; the stickers are plain code, cut out of the depth map"); p.add_argument("--drawn", action="store_true", help="with --scene: the drawn scene teaches the depth head too"); p.add_argument("--movi", type=int, default=0, help="learn from this many MOVi clips in place of the streets, scored on 10 more"); p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--clips", nargs="+", help="learn only these, scored on them too"); p.add_argument("--learn", type=Path, help="a list of the streets to learn"); p.add_argument("--judge", type=Path, help="a list of the streets to score"); p.add_argument("--folder", type=Path, help="what the brain said of each clip"); p.add_argument("--save", action="store_true", help="only save what the brain says, of the streets of --learn or of all; a run beside this one learns from what is saved so far; with --places only what the positions need"); p.add_argument("--brain", type=Path, required=True); p.add_argument("--map", type=Path, help="grouping_loss.py's model.pt, Find as it is used now"); p.add_argument("--init", type=Path); p.add_argument("--going-on", type=Path, help="the going_on.pt of a run with the same parts learning: go on from its weights and its optimiser"); p.add_argument("--matched", action="store_true", help="the paths start from Pi4's matched points in place of the depth"); p.add_argument("--places", action="store_true", help="only the object reader and the position head learn, all else is held as --init has it"); p.add_argument("--depth", action="store_true", help="only the depth head learns, all else is held as --init has it"); p.add_argument("--objects", action="store_true", help="the object reader and its two heads learn, the depth and the camera are held as --init has them"); p.add_argument("--scene", action="store_true", help="the depth head learns by the drawn scene and by the distance of every point, the hidden ones too, the object reader and the position head by the true places; the stickers are plain code, cut out of the depth map"); p.add_argument("--movi", type=int, default=0, help="learn from this many MOVi clips in place of the streets, scored on 10 more"); p.add_argument("--out", type=Path, required=True)
     p.add_argument("--steps", type=int, default=2000); p.add_argument("--every", type=int, default=250); p.add_argument("--given", type=int, default=6); p.add_argument("--scored", type=int, nargs="+", default=[1, 4]); p.add_argument("--lr", type=float, default=3e-4); p.add_argument("--trained-lr", type=float, default=TRAINED_LR, help="how much of it the heads that come trained learn at"); p.add_argument("--seed", type=int, default=0)
     args = p.parse_args()
     torch.manual_seed(args.seed); rng = np.random.default_rng(args.seed); args.out.mkdir(parents=True, exist_ok=True)
@@ -711,9 +714,7 @@ def main():
         if args.scene:
             depth, rays = model.depth(b["notes"], b["picture"])
             moves, centre, goes, *_ = model.placed(b)
-            true_moves = moves_in_its_world(b, moves.detach())
-            shape = scene_off(depth - b["shift"], true_moves, true_camera(b), b["true_rays"], points_kept(b, true_moves, true_camera(b), b["true_rays"])) if args.drawn else depth.new_zeros(())
-            return torch.cat([torch.stack([shape, every_point_off(depth - b["shift"], b), (rays - b["true_rays"]).abs().mean()]), places_off(moves, centre, goes, b)])
+            return torch.cat([torch.stack([shapes_off(depth - b["shift"], b), (rays - b["true_rays"]).abs().mean()]), places_off(moves, centre, goes, b)])
         return places_off(*model.placed(b)[:3], b) if args.places else losses(*model(b), b)
 
     if args.clips:
