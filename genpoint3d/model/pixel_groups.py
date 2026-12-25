@@ -272,7 +272,9 @@ def main():
     clips = [with_truth(brain, matches, name) for name in args.streets]
     model = PixelGroups(brain, args.true).cuda()
     if args.init:
-        model.load_state_dict(torch.load(args.init), strict=False)
+        saved, shapes = torch.load(args.init), {k: v.shape for k, v in model.state_dict().items()}
+        print("left new, changed shape:", [k for k, v in saved.items() if k in shapes and shapes[k] != v.shape])
+        model.load_state_dict({k: v for k, v in saved.items() if k not in shapes or shapes[k] == v.shape}, strict=False)
     if args.tags:
         model.load_state_dict({k: v for k, v in torch.load(args.tags).items() if k.startswith("pixels.tag")}, strict=False)
     for index, b in enumerate(clips):
