@@ -25,7 +25,6 @@ BIG, FOUND, TORN = 200, 0.5, 0.2
 TRAINED_LR = 0.1
 FREE_LR = 0.03
 POSITION_LR = 10
-CLIP = 1.0
 OUT = Path.home() / "outputs/pixel_groups"
 
 
@@ -277,14 +276,14 @@ def main():
         pairs = zero if "groups" in args.true or "pairs" not in args.losses else pairs_off(said, b)
         total = shape + motion + pairs
         assert total.isfinite(), f"step {step}: loss {total.item()}"
-        optimiser.zero_grad(); total.backward(); gradient = nn.utils.clip_grad_norm_(model.parameters(), CLIP); optimiser.step()
+        optimiser.zero_grad(); total.backward(); gradient = nn.utils.clip_grad_norm_(model.parameters(), float("inf")); optimiser.step()
         if step % 10 == 0:
             parts = {}
             for name, weight in model.named_parameters():
                 if weight.grad is not None:
                     part = name.split(".")[1] if name.startswith("pixels.") else name.split(".")[0]
                     parts[part] = parts.get(part, 0) + weight.grad.square().sum().item()
-            print("gradients by part, clipped", {part: f"{total ** 0.5:.1e}" for part, total in parts.items()}, flush=True)
+            print("gradients by part", {part: f"{total ** 0.5:.1e}" for part, total in parts.items()}, flush=True)
             nearest = (said["tags"].permute(0, 2, 3, 1)[checked_pixels(b)] @ said["middles"].T / LIKENESS).softmax(-1).amax(-1).mean()
             print(f"step {step}: shape {shape.item():.4f} motion {motion.item():.4f} (movers {movers.item():.4f}) pairs {pairs.item():.4f} groups {said['middles'].shape[0]}, share in its nearest group {nearest.item():.2f}, tag gradient {0 if model.pixels.tag.output.weight.grad is None else model.pixels.tag.output.weight.grad.norm().item():.2e}, gradient {gradient.item():.2e}, {(time.time() - started) / (step + 1):.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
         del said
