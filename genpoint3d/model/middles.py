@@ -1,4 +1,4 @@
-# box: Find by middles (Panoptic-DeepLab): every pixel says how much it is the middle of its thing and where that middle is; the things are the peaks, and each pixel joins the peak it points to. The brain is frozen, its notes saved once
+# box: Find by middles (Panoptic-DeepLab): every pixel says how much it is the middle of its thing and where that middle is (in steps of REACH pixels, so that a head started at zero can reach far middles); the things are the peaks, and each pixel joins the peak it points to. The brain is frozen, its notes saved once
 import argparse
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -17,12 +17,14 @@ from genpoint3d.model.pi4_layers import BLOCKS
 SPREAD, PEAK, AROUND, MOST = 3, 0.1, 5, 200
 POLE = 38
 HEAT, ARROWS = 200, 0.01
+REACH = 64
 
 
 def read(brain, notes, pictures):
     one = lambda note, picture: brain.read(BLOCKS.feature_pyramid(note[None], *picture.shape[1:], 5), picture[None])
     tags, _, middle = zip(*[checkpoint(one, *each, use_reentrant=False) for each in zip(notes, pictures)])
-    return torch.cat(tags), torch.cat(middle)
+    middle = torch.cat(middle)
+    return torch.cat(tags), torch.cat([middle[:, :1], REACH * middle[:, 1:]], 1)
 
 
 # where each true thing's middle is in each frame, every pixel's arrow to its own, and the heat: a bump of SPREAD pixels on every middle
