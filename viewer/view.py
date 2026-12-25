@@ -35,7 +35,8 @@ def main():
     views = [rrb.Spatial3DView(origin=f"/{name}", name=name, eye_controls=eye, background=PAPER, line_grid=False) for name in names]
     layout = rrb.Blueprint(rrb.Grid(*views, rrb.Spatial2DView(origin="/picture", name="picture")), rrb.BlueprintPanel(state="collapsed"), rrb.SelectionPanel(state="collapsed"), rrb.TimePanel(timeline="frame", fps=FPS, loop_mode="all", state="collapsed"))
     rr.init("genpoint3d")
-    rr.save(args.out, default_blueprint=layout) if args.out else rr.spawn(executable_path=str(Path(sys.executable).parent / "rerun"), default_blueprint=layout)
+    rr.save(args.out) if args.out else rr.spawn(executable_path=str(Path(sys.executable).parent / "rerun"))
+    rr.send_blueprint(layout)
     for name, path in zip(names, args.results):
         logged(name, np.load(path))
 
