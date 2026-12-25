@@ -16,7 +16,7 @@ from genpoint3d.model.pi4_layers import BLOCKS, POINT, Pi4Extended
 
 STREETS = ["scene_002052", "scene_003155"]
 FRAMES = 6
-STANDING, EAGER = -2.0, 10.0
+STANDING = -4.0
 LIKENESS = 0.1
 MOTION, WIDTH = 1024, 256
 CHECKED = 8000
@@ -128,7 +128,7 @@ class PositionHead(nn.Module):
     def forward(self, notes, seen, paths):
         tokens = torch.where(seen[..., None], self.read(notes), self.unseen) + self.place(paths / 10) + self.time[:notes.shape[1]]
         said = self.say(self.along(tokens))
-        follows = torch.sigmoid(EAGER * said[..., 9].mean(1) + STANDING)[:, None, None]
+        follows = torch.sigmoid(said[..., 9].mean(1) + STANDING)[:, None, None]
         return turned(said[..., 3:9]), follows * paths + said[..., :3]
 
 
