@@ -17,6 +17,7 @@ STREETS = ["scene_002052", "scene_003155"]
 FRAMES = 6
 LIKENESS = 0.1
 MOTION, WIDTH = 1024, 256
+TAG_NOTES, TAG_WIDTH = 128, 64
 CHECKED = 8000
 PAIRS = 2048
 COUNTS = 200
@@ -24,6 +25,7 @@ BIG, FOUND = 200, 0.5
 TRAINED_LR = 0.1
 FREE_LR = 0.03
 POSITION_LR = 10
+CLIP = 1.0
 OUT = Path.home() / "outputs/pixel_groups"
 
 
@@ -54,7 +56,7 @@ def with_truth(brain, matches, name):
     return b
 
 
-# box: Pixel head: Pi4's own depth and confidence heads, learning, read the frozen brain's geometry and motion notes and, at each step of the sharpening, the picture itself; for every pixel its depth, its tag, and one confidence for both
+# box: Pixel head: Pi4's own depth and confidence heads, learning, read the frozen brain's geometry and motion notes and, at each step of the sharpening, the picture itself; for every pixel its depth, its tag, and one confidence for both; the tag has its own branch on the notes and the sharpened depth features, which it cannot bend
 class PixelHead(nn.Module):
     def __init__(self, brain):
         super().__init__()
@@ -62,7 +64,8 @@ class PixelHead(nn.Module):
         self.head.load_state_dict(brain.depth.state_dict()); self.sure.load_state_dict(brain.confidence.state_dict())
         self.sharp = nn.Sequential(nn.Conv2d(MAP_CHANNELS[-1], MAP_CHANNELS[-1], 3, padding=1), nn.GELU(), nn.Conv2d(MAP_CHANNELS[-1], 1, 1))
         nn.init.zeros_(self.sharp[-1].weight); nn.init.zeros_(self.sharp[-1].bias)
-        self.tag = nn.Conv2d(MAP_CHANNELS[-1], WHICH, 1)
+        self.notes = nn.Linear(2 * MOTION, TAG_NOTES)
+        self.tag = nn.Sequential(nn.Conv2d(TAG_NOTES + MAP_CHANNELS[-1], TAG_WIDTH, 3, padding=1), nn.GELU(), nn.Conv2d(TAG_WIDTH, WHICH, 1))
         self.motion = nn.Linear(MOTION, MOTION)
         nn.init.zeros_(self.motion.weight); nn.init.zeros_(self.motion.bias)
 
@@ -71,7 +74,10 @@ class PixelHead(nn.Module):
             pyramid = BLOCKS.feature_pyramid(notes.float() + self.motion(motion.float()), *pictures.shape[2:], 5)
             first = self.head.res_blocks[0](self.head.input_blocks[0](pyramid[0]))
             made = sharpened_from(self.head, first, pyramid, self.picture(pictures))
-            said = self.head.output(made)[:, 2], (self.sure(first, pyramid) + self.sharp(made))[:, 0], self.tag(made)
+            T, height, width = len(notes), pictures.shape[2] // PATCH, pictures.shape[3] // PATCH
+            seen = self.notes(torch.cat([notes.float(), motion.float()], -1)).transpose(1, 2).reshape(T, TAG_NOTES, height, width)
+            seen = F.interpolate(seen, size=made.shape[2:], mode="bilinear", align_corners=False)
+            said = self.head.output(made)[:, 2], (self.sure(first, pyramid) + self.sharp(made))[:, 0], self.tag(torch.cat([seen, made.detach()], 1))
         return said[0].float(), said[1].float(), F.normalize(said[2].float(), dim=1)
 
 
@@ -84,20 +90,14 @@ def sorted_by_rule(tags, unsure=None):
 
 
 # in training each pixel is partly in every group, the more the more alike their tags, so the motion loss can teach the tags
-def shares(tags, middles):
-    return (tags @ middles.T / LIKENESS).softmax(-1)
-
-
-# box: Group notes (code): Pi4's motion notes averaged over each group's share of every patch, one per frame; and where each group's middle is, from all its points
-def group_notes(tags, points, middles, motion):
-    T, _, height, width = tags.shape
-
-    def frame(tag, point):
-        share = shares(tag.permute(1, 2, 0), middles)
+# box: Group notes (code): Pi4's motion notes averaged over each group's pixels in every patch, one per frame; and where each group's middle is, from all its points
+def group_notes(names, points, count, motion):
+    def frame(name, point):
+        share = F.one_hot(name, count).float()
         patch = F.avg_pool2d(share.permute(2, 0, 1)[None], PATCH)[0].flatten(1)
         return patch, torch.einsum("hwg,hwc->gc", share, point)
 
-    patches, placed = zip(*[frame(tag, point) for tag, point in zip(tags, points)])
+    patches, placed = zip(*[frame(name, point) for name, point in zip(names, points)])
     patches = torch.stack(patches)
     notes = torch.einsum("tgn,tnc->gtc", patches, motion.float()) / patches.sum(-1).T[..., None].clamp_min(1e-6)
     weight = patches.sum((0, 2))[:, None] * PATCH * PATCH
@@ -135,7 +135,7 @@ class PixelGroups(nn.Module):
         if "groups" in self.true:
             names, count = b["true_labels"], int(b["true_labels"].max()) + 1
             tags, middles = F.one_hot(names, count).permute(0, 3, 1, 2).float(), torch.eye(count, device=names.device)
-        notes, pivots = group_notes(tags, points, middles, b["motion"])
+        notes, pivots = group_notes(names, points, len(middles), b["motion"])
         turn, went = self.position(notes) if "moves" not in self.true else (turned(self.moves[b["index"]][..., 3:]), self.moves[b["index"]][..., :3])
         return dict(depth=depth - shift, sure=sure, tags=tags, points=points, names=names, middles=middles, pivots=pivots, turn=turn, went=went)
 
@@ -173,12 +173,12 @@ def checked_pixels(b, even=False):
     return tuple(one[torch.multinomial(weight, CHECKED, replacement=True)] for one in there)
 
 
-# box: the motion loss: each pixel is carried by every group's move and checked against its true motion in every frame; its error is each group's error weighed by its share in that group, so its tag is pulled to the groups that explain it and pushed from those that do not; as much as it is sure (DUSt3R); every true object the same
+# box: the motion loss: each pixel is carried by its group's move and checked against its true motion in every frame; it teaches only the position head; as much as it is sure (DUSt3R); pixels picked evenly per true object, half from movers
 def motion_off(said, b):
     some = checked_pixels(b, even=True)
     there, away, known = truly_carried(b, some)
     each = ((carried(said, some) - there[:, :, None]).norm(dim=-1) / away.clamp_min(NEAREST)[..., None]).log1p()
-    off = torch.einsum("ng,ntg->nt", shares(said["tags"].permute(0, 2, 3, 1)[some], said["middles"]), each)
+    off = each[torch.arange(len(each), device=each.device), :, said["names"][some]]
     lifted = F.softplus(said["sure"][some])[:, None]
     moving = b["moved"][b["true_labels"][some]][:, None].expand_as(known)[known]
     off = (off * lifted.exp() - SLACK * lifted)[known]
@@ -188,7 +188,8 @@ def motion_off(said, b):
 # box: the pairs loss: each pixel's tag is pulled to the tags of the pixels whose true move would carry it right, and pushed from the rest, so a mover's pixels gather before any group of theirs exists
 def pairs_off(said, b):
     some = tuple(one[:PAIRS] for one in checked_pixels(b, even=True))
-    frame = some[0]
+    frame, row, column = some
+    place = (frame * b["depth"].shape[1] + row) * b["depth"].shape[2] + column
     rays = F.pad(b["true_rays"], (0, 0, 0, 0, 0, 1), value=1.0).permute(0, 2, 3, 1)[some] * b["depth"][some][:, None]
     world = torch.einsum("nij,nj->ni", torch.linalg.inv(b["true_cameras"])[frame], F.pad(rays, (0, 1), value=1.0))
     bodies, which = b["true_labels"][some].unique(return_inverse=True)
@@ -199,11 +200,12 @@ def pairs_off(said, b):
     each = ((there - truly[:, None])[..., :3].norm(dim=-1) / away.clamp_min(NEAREST)[:, None]).log1p()
     known = (b["moves_known"][bodies][None] & b["moves_known"][bodies[which]][:, None]).float()
     apart = ((each * known).sum(-1) / known.sum(-1).clamp_min(1))[:, which]
+    fair = ((known.sum(-1) > 0) & b["moves_known"][bodies][:, frame].T)[:, which] & (place[:, None] != place[None])
     tags = said["tags"].permute(0, 2, 3, 1)[some]
-    alike = (tags @ tags.T / LIKENESS).fill_diagonal_(-torch.inf).softmax(-1)
-    off = (alike * apart).sum(1)
+    alike = (tags @ tags.T / LIKENESS).masked_fill(~fair, -torch.inf).softmax(-1).nan_to_num()
+    off, counted = (alike * apart).sum(1), fair.any(1)
     moving = b["moved"][bodies[which]]
-    return torch.stack([off[moving].mean(), off[~moving].mean()]).nanmean()
+    return torch.stack([off[moving & counted].mean(), off[~moving & counted].mean()]).nanmean()
 
 
 # box: the shape loss: every group's points lie on the true surface, every true object covered, each the same, as much as it is sure (DUSt3R), in one_shape.shapes_off; the groups stand where the old map's pieces stood, each of the kind most of its pixels truly are
@@ -276,10 +278,10 @@ def main():
         shape = torch.zeros((), device="cuda") if "groups" in args.true else shape_off(said, b)
         motion, movers = motion_off(said, b)
         pairs = torch.zeros((), device="cuda") if "groups" in args.true else pairs_off(said, b)
-        optimiser.zero_grad(); (shape + motion + pairs).backward(); optimiser.step()
+        optimiser.zero_grad(); (shape + motion + pairs).backward(); nn.utils.clip_grad_norm_(model.parameters(), CLIP); optimiser.step()
         if step % 10 == 0:
-            nearest = shares(said["tags"].permute(0, 2, 3, 1)[checked_pixels(b)], said["middles"]).amax(-1).mean()
-            print(f"step {step}: shape {shape.item():.4f} motion {motion.item():.4f} (movers {movers.item():.4f}) pairs {pairs.item():.4f} groups {said['middles'].shape[0]}, share in its nearest group {nearest.item():.2f}, tag gradient {0 if model.pixels.tag.weight.grad is None else model.pixels.tag.weight.grad.norm().item():.2e}, {(time.time() - started) / (step + 1):.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
+            nearest = (said["tags"].permute(0, 2, 3, 1)[checked_pixels(b)] @ said["middles"].T / LIKENESS).softmax(-1).amax(-1).mean()
+            print(f"step {step}: shape {shape.item():.4f} motion {motion.item():.4f} (movers {movers.item():.4f}) pairs {pairs.item():.4f} groups {said['middles'].shape[0]}, share in its nearest group {nearest.item():.2f}, tag gradient {0 if model.pixels.tag[-1].weight.grad is None else model.pixels.tag[-1].weight.grad.norm().item():.2e}, {(time.time() - started) / (step + 1):.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
 
 
 if __name__ == "__main__":
