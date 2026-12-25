@@ -242,6 +242,7 @@ def main():
     p.add_argument("--true", nargs="*", default=[], choices=["groups", "points", "moves", "shapes"])
     p.add_argument("--losses", nargs="+", default=["shape", "motion", "pairs"], choices=["shape", "motion", "pairs"])
     args = p.parse_args()
+    torch.manual_seed(0)
     args.out.mkdir(parents=True, exist_ok=True)
     brain = Pi4Extended().cuda().eval()
     matches = Matches().cuda().eval()
