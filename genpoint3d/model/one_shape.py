@@ -37,6 +37,7 @@ COUNTS = 200
 FARTHEST_OFF, PIXEL_COUNTS, STEADY_COUNTS, NEAREST = 10, 0.05, 3, 5
 AHEAD = 3
 NEAR_BY, LARGELY = 3, 0.3
+SLACK = 0.05
 JUDGED = 10
 TRAINED_LR, AVERAGED = 0.1, 0.99
 LIGHT = "boxed", "kinds", "bodies", "on_mover", "ruled", "whose", "owner", "moves", "moves_known", "moving", "centres", "true_cameras", "depth", "before", "shift"
@@ -221,7 +222,7 @@ def cut_and_camera(b, model):
 # the depth map and the lens as the model's own head says them now
 def as_said_now(b, model):
     cut_and_camera(b, model)
-    depth, rays = model.seen(b, model.read(b)[0])
+    depth, rays, _ = model.seen(b, model.read(b)[0])
     b["rest"], (b["rays"], b["sharp_rays"]) = depth - b["shift"], [rays_of(lens_said(rays), b["depth"].shape[1:], len(depth), sharper) for sharper in (1, SHARPER)]
 
 
@@ -465,8 +466,8 @@ def to_nearest(points, others, same):
     return torch.where(same, apart, torch.inf).amin(0).where(found, 0), found
 
 
-# box: the loss of the shapes: every point of an object lies on the true object, and every part of the true object has a point of ours; every object the same
-def shapes_off(depth, b):
+# box: the loss of the shapes: every point of an object lies on the true object, as much as the depth head is sure of it (DUSt3R's confidence: where it cannot tell, it may say so for a fixed price), and every part of the true object has a point of ours; every object the same
+def shapes_off(depth, sure, b):
     parts, valid = made_of(b), b["depth"] > 0
 
     def frame(depth, true, rays, label, thing, valid):
@@ -480,7 +481,8 @@ def shapes_off(depth, b):
 
     each = [checkpoint(frame, *one, use_reentrant=False) for one in zip(depth, b["depth"], b["true_rays"], b["labels"], b["true_labels"], valid)]
     on, landed, over, covered = [torch.stack(one) for one in zip(*each)]
-    landed = landed & (b["kinds"][b["labels"]] != SKY)
+    landed, lifted = landed & (b["kinds"][b["labels"]] != SKY), F.softplus(sure)
+    on = on * lifted.exp() - SLACK * lifted
     return sum(off[some].mean() + each_piece(off[some], names[some], COUNTS) for off, some, names in ((on, landed, b["labels"]), (over, covered, b["true_labels"]))) / 2
 
 
@@ -620,11 +622,17 @@ def measured(model, folder, names, path):
         in_the_air = lambda said: 100 * ((around[home, :, row, column] - said[s["sure"]][:, None]).abs().amin(1) > 0.05).float().mean().item()
         front, winner = scene(depth, moves, cameras, b["rays"], points_kept(b, moves, cameras, b["rays"]))
         nothing, front = winner < 0, torch.where(winner < 0, 1e9, front).log()
+        sure = model.seen(b, model.read(b)[0])[2] > 0
+        kept = sure[b["points"][0]]
+        b["points"] = tuple(one[kept] for one in b["points"][0]), b["points"][1][kept]
+        sure_front, sure_winner = scene(depth, moves, cameras, b["rays"], b)
+        sure_drawn = sure_winner >= 0
+        sure_floats = (around - torch.where(sure_drawn, sure_front, 1e9).log()[:, None]).abs().amin(1) > 0.05
         near_front = (beside(b["depth"]) - front[:, None]).abs().amin(1)
         floats = (around - front[:, None]).abs().amin(1) > 0.05
         moment = torch.arange(seen.shape[1], device=seen.device)
         since = ((moment[:, None] - moment).abs() + 1000 * ~seen[:, None]).amin(2)
-        rows.append({"scene %": close(near_front, valid), "scene of movers %": close(near_front, b["on_mover"]), "scene in the air %": 100 * floats[valid].float().mean().item(), "scene, nothing drawn %": 100 * nothing[valid].float().mean().item(), "movers seen": ours[moving & big & seen], "seen, start alone": started[moving & big & seen], "hidden, start alone": started[moving & big & ~seen], "by the old rule": rule[moving & big & seen], "movers hidden": ours[moving & big & ~seen], "hidden by the old rule": rule[moving & big & ~seen], "frames from seen": since[moving & big & ~seen].float(), "still": ours[~moving & big & seen], "still by the old rule": rule[~moving & big & seen], "centres seen": centres_off[movers & f["seen"]], "centres hidden": centres_off[movers & ~f["seen"]], "no box, strays": strays, "switch of movers": goes.sigmoid()[movers[:, 0]], "switch of still": goes.sigmoid()[f["big"] & ~movers[:, 0]], "movers said to move %": movers_said(b["moving"][f["bodies"]]).mean().item(), "still said to stand %": movers_said(~b["moving"][f["bodies"]]).mean().item(),
+        rows.append({"scene %": close(near_front, valid), "scene of movers %": close(near_front, b["on_mover"]), "scene in the air %": 100 * floats[valid].float().mean().item(), "scene, nothing drawn %": 100 * nothing[valid].float().mean().item(), "sure %": 100 * sure[valid].float().mean().item(), "sure at edges %": 100 * sure[borders(b["depth"]) & valid].float().mean().item(), "sure on poles %": 100 * sure[(b["kinds"][b["labels"]] == POLE) & valid].float().mean().item(), "sure scene in the air %": 100 * sure_floats[valid & sure_drawn].float().mean().item(), "sure scene, nothing drawn %": 100 * (~sure_drawn)[valid].float().mean().item(), "sure depth in the air %": 100 * ((around - depth[:, None]).abs().amin(1) > 0.05)[valid & sure].float().mean().item(), "movers seen": ours[moving & big & seen], "seen, start alone": started[moving & big & seen], "hidden, start alone": started[moving & big & ~seen], "by the old rule": rule[moving & big & seen], "movers hidden": ours[moving & big & ~seen], "hidden by the old rule": rule[moving & big & ~seen], "frames from seen": since[moving & big & ~seen].float(), "still": ours[~moving & big & seen], "still by the old rule": rule[~moving & big & seen], "centres seen": centres_off[movers & f["seen"]], "centres hidden": centres_off[movers & ~f["seen"]], "no box, strays": strays, "switch of movers": goes.sigmoid()[movers[:, 0]], "switch of still": goes.sigmoid()[f["big"] & ~movers[:, 0]], "movers said to move %": movers_said(b["moving"][f["bodies"]]).mean().item(), "still said to stand %": movers_said(~b["moving"][f["bodies"]]).mean().item(),
                      "depth %": close(depth - true, valid), "before %": close(b["before"] - true, valid), "movers same %": 100 * same[there.any(1)], "movers changing %": 100 * changing[there], "on movers %": close(depth - true, b["on_mover"]), "lens %": 100 * abs((lens(b["rays"])[0] / b["true_lens"][0]).mean().item() - 1), "camera off m": moves_off(b["moves"], cameras, b)[~moving & big & seen], "before on movers %": close(b["before"] - true, b["on_mover"]), "stickers %": close(stickers - s["true"], s["sure"]), "depth there %": close(b["rest"][s["pixel"]] - s["true"], s["sure"]), "stickers in the air %": in_the_air(stickers), "depth in the air %": 100 * ((around - depth[:, None]).abs().amin(1) > 0.05)[valid].float().mean().item(), "depth there in the air %": in_the_air(b["rest"][s["pixel"]]), "stickers of movers %": close(stickers - s["true"], on), "depth of movers there %": close(b["rest"][s["pixel"]] - s["true"], on), "whole sticker off %": whole_off(stickers), "whole depth there off %": whole_off(b["rest"][s["pixel"]]), "whole sticker of movers off %": whole_off(stickers)[goer], "whole depth of movers there off %": whole_off(b["rest"][s["pixel"]])[goer]} | {f"loss {n}": v for n, v in zip(TERMS, losses(stickers, moves, centre, depth, rays, poses, goes, b).tolist())})
     model.train(); torch.save(dict(zip(names, rows)), path)
     middle = lambda k: torch.cat([row[k].flatten() for row in rows]).nanmedian().item() if torch.is_tensor(rows[0][k]) else np.nanmean([row[k] for row in rows])
@@ -660,13 +668,13 @@ def look(model, folder, names, given, frames, path, true=False):
 
 # the depth and camera heads come trained, so they learn more gently than the new parts
 def learner(model, lr, trained_lr, decay):
-    ours = [p for name, p in model.named_parameters() if not name.startswith(("depth.head.", "camera."))]
-    return torch.optim.AdamW([{"params": [p for p in ours if (p.ndim > 1) == wide], "weight_decay": decay if wide else 0} for wide in (True, False)] + [{"params": [*model.depth.head.parameters(), *model.camera.parameters()], "lr": trained_lr * lr, "weight_decay": 0}], lr=lr)
+    ours = [p for name, p in model.named_parameters() if not name.startswith(("depth.head.", "depth.sure.", "camera."))]
+    return torch.optim.AdamW([{"params": [p for p in ours if (p.ndim > 1) == wide], "weight_decay": decay if wide else 0} for wide in (True, False)] + [{"params": [*model.depth.head.parameters(), *model.depth.sure.parameters(), *model.camera.parameters()], "lr": trained_lr * lr, "weight_decay": 0}], lr=lr)
 
 
 def as_pi4(brain, matched=False):
     model = Objects(matched).cuda()
-    model.depth.head.load_state_dict(brain.depth.state_dict()); model.camera.head.load_state_dict(brain.camera.state_dict())
+    model.depth.head.load_state_dict(brain.depth.state_dict()); model.depth.sure.load_state_dict(brain.confidence.state_dict()); model.camera.head.load_state_dict(brain.camera.state_dict())
     return model
 
 
@@ -727,17 +735,17 @@ def main():
 
     def off(b):
         if args.depth:
-            depth, rays = model.depth(b["notes"], b["picture"])
+            depth, rays, _ = model.depth(b["notes"], b["picture"])
             return depth_off(depth - b["shift"], rays, b)
         if args.objects:
             return objects_off(*model.made(b, b["rest"], *model.read(b)), b)
         if args.scene:
             whole, frames, _ = model.read(b)
-            depth, rays = model.seen(b, whole)
+            depth, rays, sure = model.seen(b, whole)
             b["rest"], b["rays"] = depth.detach() - b["shift"], rays_of(lens_said(rays.detach()), depth.shape[1:], len(depth))
             b["formatted"] = located(b)
             moves, centre, goes = model.placed(b, whole, frames)
-            return torch.cat([torch.stack([shapes_off(depth - b["shift"], b), (rays - b["true_rays"]).abs().mean()]), places_off(moves, centre, goes, b)])
+            return torch.cat([torch.stack([shapes_off(depth - b["shift"], sure, b), (rays - b["true_rays"]).abs().mean()]), places_off(moves, centre, goes, b)])
         return places_off(*model.placed(b, *model.read(b)[:2]), b) if args.places else losses(*model(b), b)
 
     if args.clips:

@@ -6,8 +6,8 @@ from torch.utils.checkpoint import checkpoint
 
 from genpoint3d.model.kept_once import points_in_world
 from genpoint3d.model.matches import PATCH
-from genpoint3d.model.one_brain import MAP_CHANNELS, Picture, sharpened
-from genpoint3d.model.pi4_layers import BLOCKS, CAMERA
+from genpoint3d.model.one_brain import MAP_CHANNELS, Picture, sharpened_from
+from genpoint3d.model.pi4_layers import BLOCKS, CAMERA, POINT
 
 SKY = 29
 WIDTH, HEADS, ROUNDS, WAVES = 256, 8, 4, 6
@@ -185,20 +185,25 @@ class WhichObject(nn.Module):
         return [join(self.norm(objects))[one].permute(2, 0, 1)[None] for join, one in zip(self.joins, at)]
 
 
-# box: Depth map: Pi4's own depth head, which goes on learning; it reads the frozen brain's geometry notes and, at each step of its sharpening, the picture itself and what the object reader knows of the whole object each pixel belongs to, one frame at a time, and says every pixel's direction and depth
+# box: Depth map: Pi4's own depth head, which goes on learning; it reads the frozen brain's geometry notes and, at each step of its sharpening, the picture itself and what the object reader knows of the whole object each pixel belongs to, one frame at a time, and says every pixel's direction and depth, and how sure it is of it: Pi4's own confidence head, which sees only the coarse notes, set right at every pixel from the sharpened features, which see the picture
 class DepthMap(nn.Module):
     def __init__(self):
         super().__init__()
-        self.head, self.picture, self.object = BLOCKS.ConvPyramid(MAP_CHANNELS, 3), Picture(), WhichObject()
+        self.head, self.sure, self.picture, self.object = BLOCKS.ConvPyramid(MAP_CHANNELS, 3), POINT.ConfidenceHead(), Picture(), WhichObject()
+        self.sharp = nn.Sequential(nn.Conv2d(MAP_CHANNELS[-1], MAP_CHANNELS[-1], 3, padding=1), nn.GELU(), nn.Conv2d(MAP_CHANNELS[-1], 1, 1))
+        nn.init.zeros_(self.sharp[-1].weight); nn.init.zeros_(self.sharp[-1].bias)
 
     def forward(self, geometry, pictures, objects=None, labels=None):
         def read(one, picture, label=None):
             seen = self.picture(picture[None])
             if label is not None:
                 seen = [a + b for a, b in zip(seen, self.object(objects, label, [one.shape[2:] for one in seen]))]
-            return self.head.output(sharpened(self.head, BLOCKS.feature_pyramid(one[None].float(), *picture.shape[1:], 5), seen))[0]
+            pyramid = BLOCKS.feature_pyramid(one[None].float(), *picture.shape[1:], 5)
+            first = self.head.res_blocks[0](self.head.input_blocks[0](pyramid[0].float()))
+            made = sharpened_from(self.head, first, pyramid, seen)
+            return torch.cat([self.head.output(made), self.sure(first, pyramid) + self.sharp(made)], 1)[0]
         made = torch.stack([checkpoint(read, *each, use_reentrant=False) for each in (zip(geometry, pictures) if labels is None else zip(geometry, pictures, labels))])
-        return made[:, 2], made[:, :2]
+        return made[:, 2], made[:, :2], made[:, 3]
 
 
 # box: Camera: Pi4's own camera head, which goes on learning; it reads all the notes of the frozen brain and says where the camera stood in every frame, seen from the first
@@ -245,7 +250,7 @@ class Objects(nn.Module):
 
     def forward(self, b):
         read = self.read(b)
-        depth, rays = self.seen(b, read[0])
+        depth, rays, _ = self.seen(b, read[0])
         depth = depth - b["shift"]
         poses = self.camera(b["first"], b["notes"], b["rest"].shape[1:])
         poses = torch.cat([poses[:, :3, :3], poses[:, :3, 3:] * (-b["shift"]).exp()], 2)

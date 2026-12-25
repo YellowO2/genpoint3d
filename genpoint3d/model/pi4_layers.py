@@ -17,6 +17,7 @@ for package, folder in [("pi4_parts", PI4), ("pi4_parts.heads", PI4 / "heads")]:
     sys.modules[package] = types.ModuleType(package); sys.modules[package].__path__ = [str(folder)]
 BLOCKS = importlib.import_module("pi4_parts.layers")
 CAMERA = importlib.import_module("pi4_parts.heads.camera")
+POINT = importlib.import_module("pi4_parts.heads.point")
 
 
 def time_gates(weights, prefix, step):
@@ -42,6 +43,8 @@ class Pi4Extended(nn.Module):
         self.camera.load_state_dict(part(weights, "camera_head."))
         self.depth = BLOCKS.ConvPyramid((512, 256, 128, 64, 32), 3)
         self.depth.load_state_dict(part(weights, "point_head.points."))
+        self.confidence = POINT.ConfidenceHead()
+        self.confidence.load_state_dict(part(weights, "point_head.confidence."))
 
     def geometry(self, start, positions, learning=STEPS):
         run = checkpoint if learning == STEPS else lambda block, *given, use_reentrant: block(*given)

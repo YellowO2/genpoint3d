@@ -62,7 +62,10 @@ class Picture(nn.Module):
 
 
 def sharpened(head, pyramid, seen):
-    made = head.res_blocks[0](head.input_blocks[0](pyramid[0].float()))
+    return sharpened_from(head, head.res_blocks[0](head.input_blocks[0](pyramid[0].float())), pyramid, seen)
+
+
+def sharpened_from(head, made, pyramid, seen):
     for finer, place, mix, where, one in zip(head.resamplers, head.input_blocks[1:], head.res_blocks[1:], pyramid[1:], seen):
         made = mix(finer(made) + place(where.float()) + one)
     return made
@@ -113,7 +116,7 @@ class OneBrain(Pi4Extended):
 def brain_from(path, device):
     brain = OneBrain()
     told = brain.load_state_dict(torch.load(path, map_location=device), strict=False)
-    assert not told.unexpected_keys and all(k.startswith(("sure.", "middle.", "reach.")) for k in told.missing_keys), told
+    assert not told.unexpected_keys and all(k.startswith(("sure.", "middle.", "reach.", "confidence.")) for k in told.missing_keys), told
     return brain.to(device)
 
 
