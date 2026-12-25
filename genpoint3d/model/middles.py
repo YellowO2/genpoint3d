@@ -45,7 +45,7 @@ def wanted(labels):
 def middle_loss(middle, labels):
     heat, arrows = wanted(labels)
     there = (labels > 0)[:, None]
-    return HEAT * (middle[:, 0] - heat).square().mean() + ARROWS * ((middle[:, 1:] - arrows).abs() * there).sum() / there.sum().clamp(min=1) / 2
+    return torch.stack([HEAT * (middle[:, 0] - heat).square().mean(), ARROWS * ((middle[:, 1:] - arrows).abs() * there).sum() / there.sum().clamp(min=1) / 2])
 
 
 # box: the things are the peaks of the heat; each pixel joins the peak nearest to where its arrow points
@@ -122,7 +122,7 @@ def main():
             if i + 6 < len(order):
                 coming.append(pool.submit(loaded, order[i + 6], args.folder))
             tags, middle = read(brain, b["notes"], b["picture"])
-            terms = torch.stack([tag_loss(tags, b["labels"]), map_loss(tags, b["labels"], b["kinds"]), middle_loss(middle, b["labels"])])
+            terms = torch.cat([torch.stack([tag_loss(tags, b["labels"]), map_loss(tags, b["labels"], b["kinds"])]), middle_loss(middle, b["labels"])])
             assert terms.isfinite().all(), name
             (terms.sum() / args.batch).backward(); recent.append(terms.detach())
             if (i + 1) % args.batch:
@@ -130,10 +130,10 @@ def main():
             step = (i + 1) // args.batch
             nn.utils.clip_grad_norm_([*reader, *fresh], 1.0)
             optimiser.step(); schedule.step(); optimiser.zero_grad()
-            if step % 50 == 0:
+            if step % 25 == 0:
                 print(f"step {step} glance at 2 learned streets:", glance(brain, names[:2], args.folder), flush=True)
             if step % 25 == 0:
-                print(f"step {step}: tags, map, middles", *[f"{v:.4f}" for v in torch.stack(recent).mean(0).tolist()], f"({(time.time() - began) / step:.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True); recent = []
+                print(f"step {step}: tags, map, heat, arrows", *[f"{v:.4f}" for v in torch.stack(recent).mean(0).tolist()], f"({(time.time() - began) / step:.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True); recent = []
             if step % args.every == 0:
                 print(f"step {step} val:", measured(brain, STREET_VAL, args.folder), flush=True)
                 print(f"step {step} learned:", measured(brain, names[:15], args.folder), flush=True)
