@@ -24,7 +24,7 @@ COUNTS = 200
 BIG, FOUND, TORN = 200, 0.5, 0.2
 TRAINED_LR = 0.1
 FREE_LR = 0.03
-POSITION_LR = 10
+POSITION_LR = 1e-3
 OUT = Path.home() / "outputs/pixel_groups"
 
 
@@ -291,7 +291,7 @@ def main():
     trained = [p for name, p in learning if name.startswith(gentle)]
     position = [p for name, p in learning if name.startswith("position.")]
     new = [p for name, p in learning if not name.startswith(gentle + ("position.",))]
-    optimiser = torch.optim.AdamW([{"params": trained, "lr": args.lr * TRAINED_LR}, {"params": new, "lr": args.lr}, {"params": position, "lr": args.lr * POSITION_LR}, {"params": list(model.moves.parameters()), "lr": FREE_LR}])
+    optimiser = torch.optim.AdamW([{"params": trained, "lr": args.lr * TRAINED_LR}, {"params": new, "lr": args.lr}, {"params": position, "lr": POSITION_LR}, {"params": list(model.moves.parameters()), "lr": FREE_LR}])
     started = time.time()
     for step in range(args.steps + 1):
         if step % args.every == 0:
