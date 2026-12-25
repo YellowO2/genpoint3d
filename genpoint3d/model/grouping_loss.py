@@ -65,13 +65,20 @@ def scored(groups, b):
 
 def tags_of(brain, notes, pictures):
     one = lambda note, picture: brain.read(BLOCKS.feature_pyramid(note[None], *picture.shape[1:], 5), picture[None])
-    tags, edges = zip(*[checkpoint(one, *each, use_reentrant=False) for each in zip(notes, pictures)])
-    return torch.cat(tags), torch.cat(edges)
+    tags, sure = zip(*[checkpoint(one, *each, use_reentrant=False) for each in zip(notes, pictures)])
+    return torch.cat(tags), torch.cat(sure)
 
 
-# box: the loss of the edges: a pixel is an edge where a true thing meets another
-def edge_loss(edges, labels):
-    return F.binary_cross_entropy_with_logits(edges, (~inside(labels)).float())
+# how alike each pixel's tag is to the average tag of its true thing, from 0 to 1
+def alikeness(tags, labels):
+    places = labels.flatten().unique(return_inverse=True)[1]
+    each = tags.detach().transpose(0, 1).flatten(1).T
+    return (each * average(each, places, len(places.unique()))[places]).sum(1).clamp(0, 1).reshape(labels.shape)
+
+
+# box: the loss of how sure the map is: it should say how alike its tag is to its thing's own
+def sure_loss(sure, tags, labels):
+    return F.binary_cross_entropy_with_logits(sure, alikeness(tags, labels))
 
 
 def frames_of(name):
@@ -102,17 +109,20 @@ def measured(brain, names, folder, alike):
     scores, one_brain.ALIKE = [], alike
     for name in names:
         b = on_gpu(loaded(name, folder))
-        tags, edges = tags_of(brain, b["notes"], b["picture"])
-        said, true = edges > 0, ~inside(b["labels"])
-        scores.append([*scored(gathered(tags), b), *scored(gathered(tags, said), b), (said & true).sum().item() / true.sum().item(), (said & true).sum().item() / said.sum().clamp(min=1).item()])
+        tags, sure = tags_of(brain, b["notes"], b["picture"])
+        unsure, groups = sure.sigmoid() < alike, gathered(tags)
+        L = b["labels"].long(); count = int(L.max()) + 1
+        shared = torch.bincount((groups * count + L).flatten(), minlength=(int(groups.max()) + 1) * count).reshape(-1, count)
+        wrong = (shared.argmax(1)[groups] != L) & (L > 0)
+        scores.append([*scored(groups, b), *scored(gathered(tags, unsure), b), unsure.float().mean().item(), wrong[~unsure].float().mean().item(), wrong[unsure].float().mean().item() if unsure.any() else np.nan])
     one_brain.ALIKE = ALIKE
     middle = np.nanmean(np.array(scores, dtype=float), 0)
-    return " | ".join([", ".join(f"{n} {v:.3f}" for n, v in zip(NAMES, part)) for part in (middle[:len(NAMES)], middle[len(NAMES):2 * len(NAMES)])]) + f" | edges found {middle[-2]:.3f}, edges said that are edges {middle[-1]:.3f}"
+    return " | ".join([", ".join(f"{n} {v:.3f}" for n, v in zip(NAMES, part)) for part in (middle[:len(NAMES)], middle[len(NAMES):2 * len(NAMES)])]) + f" | unsure {middle[-3]:.3f} of the pixels, in a wrong group: of the sure {middle[-2]:.4f}, of the unsure {middle[-1]:.4f}"
 
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--map", type=Path, required=True, help="one_brain.py's weights the map starts from"); p.add_argument("--init", type=Path, help="weights this script saved, to go on from"); p.add_argument("--weight", type=float, required=True, help="of the grouping loss; 0 is the old loss alone"); p.add_argument("--streets", type=int, default=300)
+    p.add_argument("--map", type=Path, required=True, help="one_brain.py's weights the map starts from"); p.add_argument("--init", type=Path, help="weights this script saved, to go on from"); p.add_argument("--weight", type=float, required=True, help="of the grouping loss; 0 is the old loss alone"); p.add_argument("--streets", type=int, default=300); p.add_argument("--sure_only", action="store_true", help="the map held, only how sure it is learns")
     p.add_argument("--steps", type=int, required=True); p.add_argument("--batch", type=int, default=4); p.add_argument("--every", type=int, default=100); p.add_argument("--lr", type=float, default=1e-4)
     p.add_argument("--folder", type=Path, default=Path.home() / "outputs/one_brain/brain_notes"); p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
@@ -122,10 +132,14 @@ def main():
     save_notes(brain, [*names, *STREET_VAL], args.folder)
     if args.init:
         kept = torch.load(args.init, map_location="cuda"); brain.map.load_state_dict(kept["map"]); brain.picture.load_state_dict(kept["picture"])
-        if "edge" in kept:
-            brain.edge.load_state_dict(kept["edge"])
-    brain.requires_grad_(False); reader = [*brain.map.requires_grad_(True).parameters()]; picture = [*brain.picture.requires_grad_(True).parameters(), *brain.edge.requires_grad_(True).parameters()]
-    optimiser = torch.optim.AdamW([{"params": reader, "lr": args.lr}, {"params": picture, "lr": 5 * args.lr}], weight_decay=0.05)
+        if "sure" in kept:
+            brain.sure.load_state_dict(kept["sure"])
+    brain.requires_grad_(False)
+    if args.sure_only:
+        optimiser = torch.optim.AdamW(brain.sure.requires_grad_(True).parameters(), lr=args.lr, weight_decay=0.05); reader, picture = [], [*brain.sure.parameters()]
+    else:
+        reader = [*brain.map.requires_grad_(True).parameters()]; picture = [*brain.picture.requires_grad_(True).parameters(), *brain.sure.requires_grad_(True).parameters()]
+        optimiser = torch.optim.AdamW([{"params": reader, "lr": args.lr}, {"params": picture, "lr": 5 * args.lr}], weight_decay=0.05)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda s: min(1, (s + 1) / 20) * 0.5 * (1 + np.cos(np.pi * s / args.steps)))
     args.out.mkdir(parents=True, exist_ok=True)
 
@@ -142,9 +156,12 @@ def main():
             b = on_gpu(coming.pop(0).result())
             if i + 6 < len(order):
                 coming.append(pool.submit(loaded, order[i + 6], args.folder))
-            tags, edges = tags_of(brain, b["notes"], b["picture"])
-            terms = torch.stack([tag_loss(tags, b["labels"]), map_loss(tags, b["labels"], b["kinds"]), grouping_loss(tags, b["labels"]), edge_loss(edges, b["labels"])])
-            loss = terms[0] + terms[1] + args.weight * terms[2] + terms[3]
+            tags, sure = tags_of(brain, b["notes"], b["picture"])
+            if args.sure_only:
+                terms = torch.stack([sure_loss(sure, tags, b["labels"])]); loss = terms[0]
+            else:
+                terms = torch.stack([tag_loss(tags, b["labels"]), map_loss(tags, b["labels"], b["kinds"]), grouping_loss(tags, b["labels"]), sure_loss(sure, tags, b["labels"])])
+                loss = terms[0] + terms[1] + args.weight * terms[2] + terms[3]
             assert loss.isfinite(), name
             (loss / args.batch).backward(); recent.append(terms.detach())
             if (i + 1) % args.batch:
@@ -153,10 +170,10 @@ def main():
             nn.utils.clip_grad_norm_([*reader, *picture], 1.0)
             optimiser.step(); schedule.step(); optimiser.zero_grad()
             if step % 25 == 0:
-                print(f"step {step}: tags, map, grouping, edges", *[f"{v:.4f}" for v in torch.stack(recent).mean(0).tolist()], f"({(time.time() - began) / step:.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True); recent = []
+                print(f"step {step}: losses", *[f"{v:.4f}" for v in torch.stack(recent).mean(0).tolist()], f"({(time.time() - began) / step:.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True); recent = []
             if step % args.every == 0:
                 look(step)
-                torch.save({"map": brain.map.state_dict(), "picture": brain.picture.state_dict(), "edge": brain.edge.state_dict()}, args.out / f"step{step}.pt")
+                torch.save({"map": brain.map.state_dict(), "picture": brain.picture.state_dict(), "sure": brain.sure.state_dict()}, args.out / f"step{step}.pt")
 
 
 if __name__ == "__main__":

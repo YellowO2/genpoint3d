@@ -78,14 +78,14 @@ class OneBrain(Pi4Extended):
         self.map = BLOCKS.ConvPyramid(MAP_CHANNELS, 3)
         self.map.load_state_dict(part(weights, "point_head.points."))
         self.map.output = nn.Conv2d(32, WHICH, 1)
-        self.edge = nn.Sequential(nn.Conv2d(32, 32, 3, padding=1), nn.GELU(), nn.Conv2d(32, 1, 1))
+        self.sure = nn.Sequential(nn.Conv2d(32, 32, 3, padding=1), nn.GELU(), nn.Conv2d(32, 1, 1))
         self.picture = Picture()
         self.kind = nn.Sequential(nn.LayerNorm(1024), nn.Linear(1024, MEANING))
 
-    # box: the map reader: every pixel's name tag, and whether it is an edge between two things that cannot be told
+    # box: the map reader: every pixel's name tag, and how sure it is of it (how alike the tag is to its thing's own)
     def read(self, pyramid, picture):
         made = sharpened(self.map, pyramid, self.picture(picture))
-        return F.normalize(self.map.output(made), dim=1), self.edge(made)[:, 0]
+        return F.normalize(self.map.output(made), dim=1), self.sure(made)[:, 0]
 
     def tags(self, pyramid, picture):
         return self.read(pyramid, picture)[0]
@@ -103,11 +103,11 @@ class OneBrain(Pi4Extended):
         return torch.stack(rays), torch.stack(depths), notes[ts, 5:], torch.stack(tags), self.camera(notes, positions), self.scale(notes[:, 5:], positions[:, 5:], 1)[0]
 
 
-# a brain saved before the map reader said edges: everything but the edge part
+# a brain saved before the map reader said how sure it is: everything but that part
 def brain_from(path, device):
     brain = OneBrain()
     told = brain.load_state_dict(torch.load(path, map_location=device), strict=False)
-    assert not told.unexpected_keys and all(k.startswith("edge.") for k in told.missing_keys), told
+    assert not told.unexpected_keys and all(k.startswith("sure.") for k in told.missing_keys), told
     return brain.to(device)
 
 
@@ -258,10 +258,10 @@ def alike_neighbours(tags):
     return sum(one.int() for one in (down, across, down.roll(1, 1), across.roll(1, 2))).flatten()
 
 
-# box: the rule that makes the groups; an edge pixel starts no group and makes no group big enough, and joins the most alike group at the end
-def gathered(tags, edges=None):
+# box: the rule that makes the groups; a pixel the map is unsure of starts no group and makes no group big enough, and joins the most alike group at the end
+def gathered(tags, unsure=None):
     each, neighbours, found, dice = tags.transpose(0, 1).flatten(1).T, alike_neighbours(tags), [], torch.Generator(tags.device).manual_seed(0)
-    sure = torch.ones_like(neighbours, dtype=torch.bool) if edges is None else ~edges.flatten()
+    sure = torch.ones_like(neighbours, dtype=torch.bool) if unsure is None else ~unsure.flatten()
     for enough in (4, 2):
         left = each[(neighbours >= enough) & sure]
         for middle in found:
@@ -388,7 +388,7 @@ def train(args):
     model = OneBrain(args.rounds).cuda()
     if args.init:
         told = model.load_state_dict(torch.load(args.init, map_location="cuda"), strict=False)
-        assert not told.unexpected_keys and all(k.startswith(("picture.", "edge.")) for k in told.missing_keys), told
+        assert not told.unexpected_keys and all(k.startswith(("picture.", "sure.")) for k in told.missing_keys), told
     model.requires_grad_(not args.map_only); [one.requires_grad_(True) for one in (model.map, model.picture, model.kind)]
     kept = [p for n, p in model.named_parameters() if p.requires_grad and not n.startswith(("map.", "picture.", "kind."))]
     readers, picture = [*model.map.parameters(), *model.kind.parameters()], [*model.picture.parameters()]
