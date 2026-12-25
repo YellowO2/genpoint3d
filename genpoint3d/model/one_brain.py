@@ -80,14 +80,18 @@ class OneBrain(Pi4Extended):
         self.map.output = nn.Conv2d(32, WHICH, 1)
         self.sure = nn.Sequential(nn.Conv2d(32, 32, 3, padding=1), nn.GELU(), nn.Conv2d(32, 1, 1))
         self.middle = nn.Sequential(nn.Conv2d(32, 32, 3, padding=1), nn.GELU(), nn.Conv2d(32, 3, 1))
-        nn.init.zeros_(self.middle[-1].weight); nn.init.zeros_(self.middle[-1].bias)
+        self.reach = nn.Sequential(nn.GroupNorm(1, 1026), nn.Conv2d(1026, 256, 1), nn.GELU(), nn.Conv2d(256, 2, 1))
+        for last in (self.middle[-1], self.reach[-1]):
+            nn.init.zeros_(last.weight); nn.init.zeros_(last.bias)
         self.picture = Picture()
         self.kind = nn.Sequential(nn.LayerNorm(1024), nn.Linear(1024, MEANING))
 
-    # box: the map reader: every pixel's name tag, how sure it is of it (how alike the tag is to its thing's own), and how much it is the middle of its thing and where that middle is (Panoptic-DeepLab)
+    # box: the map reader: every pixel's name tag, how sure it is of it (how alike the tag is to its thing's own), and how much it is the middle of its thing and where that middle is (Panoptic-DeepLab); the way to the middle is read from the brain's coarse notes, which see the whole picture, and set right at every pixel
     def read(self, pyramid, picture):
         made = sharpened(self.map, pyramid, self.picture(picture))
-        return F.normalize(self.map.output(made), dim=1), self.sure(made)[:, 0], self.middle(made)
+        middle = self.middle(made)
+        far = F.interpolate(self.reach(pyramid[0].float()), size=made.shape[2:], mode="bilinear", align_corners=False)
+        return F.normalize(self.map.output(made), dim=1), self.sure(made)[:, 0], torch.cat([middle[:, :1], middle[:, 1:] + far], 1)
 
     def tags(self, pyramid, picture):
         return self.read(pyramid, picture)[0]
@@ -109,7 +113,7 @@ class OneBrain(Pi4Extended):
 def brain_from(path, device):
     brain = OneBrain()
     told = brain.load_state_dict(torch.load(path, map_location=device), strict=False)
-    assert not told.unexpected_keys and all(k.startswith(("sure.", "middle.")) for k in told.missing_keys), told
+    assert not told.unexpected_keys and all(k.startswith(("sure.", "middle.", "reach.")) for k in told.missing_keys), told
     return brain.to(device)
 
 
@@ -390,7 +394,7 @@ def train(args):
     model = OneBrain(args.rounds).cuda()
     if args.init:
         told = model.load_state_dict(torch.load(args.init, map_location="cuda"), strict=False)
-        assert not told.unexpected_keys and all(k.startswith(("picture.", "sure.", "middle.")) for k in told.missing_keys), told
+        assert not told.unexpected_keys and all(k.startswith(("picture.", "sure.", "middle.", "reach.")) for k in told.missing_keys), told
     model.requires_grad_(not args.map_only); [one.requires_grad_(True) for one in (model.map, model.picture, model.kind)]
     kept = [p for n, p in model.named_parameters() if p.requires_grad and not n.startswith(("map.", "picture.", "kind."))]
     readers, picture = [*model.map.parameters(), *model.kind.parameters()], [*model.picture.parameters()]

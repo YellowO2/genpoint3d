@@ -111,7 +111,7 @@ def main():
     save_notes(brain, [*names, *STREET_VAL], args.folder)
     kept = torch.load(args.init, map_location="cuda"); brain.map.load_state_dict(kept["map"]); brain.picture.load_state_dict(kept["picture"])
     brain.requires_grad_(False)
-    reader, fresh = [*brain.map.requires_grad_(True).parameters()], [*brain.picture.requires_grad_(True).parameters(), *brain.middle.requires_grad_(True).parameters()]
+    reader, fresh = [*brain.map.requires_grad_(True).parameters()], [*brain.picture.requires_grad_(True).parameters(), *brain.middle.requires_grad_(True).parameters(), *brain.reach.requires_grad_(True).parameters()]
     optimiser = torch.optim.AdamW([{"params": reader, "lr": args.lr}, {"params": fresh, "lr": 5 * args.lr}], weight_decay=0.05)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda s: min(1, (s + 1) / 20) * 0.5 * (1 + np.cos(np.pi * s / args.steps)))
     args.out.mkdir(parents=True, exist_ok=True)
@@ -140,7 +140,7 @@ def main():
             if step % args.every == 0:
                 print(f"step {step} val:", measured(brain, STREET_VAL, args.folder), flush=True)
                 print(f"step {step} learned:", measured(brain, names[:15], args.folder), flush=True)
-                torch.save({"map": brain.map.state_dict(), "picture": brain.picture.state_dict(), "middle": brain.middle.state_dict(), "optimiser": optimiser.state_dict()}, args.out / f"step{step}.pt")
+                torch.save({"map": brain.map.state_dict(), "picture": brain.picture.state_dict(), "middle": brain.middle.state_dict(), "reach": brain.reach.state_dict(), "optimiser": optimiser.state_dict()}, args.out / f"step{step}.pt")
 
 
 if __name__ == "__main__":
