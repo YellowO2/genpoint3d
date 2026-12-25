@@ -1,0 +1,235 @@
+# box: version 11, the model on the whiteboard: the frozen Pi4 reads the video once; the pixel head gives every pixel a depth, a tag and one confidence; the old rule sorts the tags into groups, each one rigid body with a move in every frame; the losses grade the shapes and the motion, never the groups
+import argparse
+import time
+from pathlib import Path
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint
+
+from genpoint3d.model.matches import Matches
+from genpoint3d.model.object_reader import SKY, turned
+from genpoint3d.model.one_brain import MAP_CHANNELS, PATCH, WHICH, Picture, gathered, sharpened_from
+from genpoint3d.model.one_shape import NEAREST, SLACK, each_piece, moments, moves, shapes_off, street
+from genpoint3d.model.pi4_layers import BLOCKS, POINT, Pi4Extended
+
+STREETS = ["scene_002052", "scene_003155"]
+FRAMES = 6
+LIKENESS = 0.1
+MOTION, WIDTH = 1024, 256
+CHECKED = 8000
+COUNTS = 200
+BIG, FOUND = 200, 0.5
+TRAINED_LR = 0.1
+OUT = Path.home() / "outputs/pixel_groups"
+
+
+# what the frozen Pi4 says of a street, once: its geometry notes, its motion notes, where its camera is in every frame, seen from the first, and its own depth, which sets the camera's scale
+@torch.no_grad()
+def seen_once(brain, matches, name):
+    path = OUT / "said" / f"{name}.{FRAMES}.pt"
+    if not path.exists():
+        b = street(name, moments(name, FRAMES))
+        T, (height, width) = len(b["start"]), b["picture"].shape[2:]
+        positions = BLOCKS.patch_positions(T, height // PATCH, width // PATCH, "cuda")
+        notes = brain.geometry(b["start"].float(), positions)
+        poses = brain.camera(notes, positions)
+        depth = torch.stack([brain.depth(BLOCKS.feature_pyramid(one[None].float(), height, width, 5))[0][0][2] for one in notes[:, 5:]])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        torch.save(dict(notes=notes[:, 5:].half().cpu(), motion=matches.notes(b["start"], notes, b["picture"]).half().cpu(), cameras=(torch.linalg.inv(poses[0]) @ poses).cpu(), pi4_depth=depth.cpu()), path)
+    return {k: v.cuda() for k, v in torch.load(path).items()}
+
+
+# a street with its truth, which only the losses and the scores see; the true lens stands in for Pi4's while it overfits
+def with_truth(brain, matches, name):
+    b = street(name, moments(name, FRAMES)) | seen_once(brain, matches, name)
+    b["true_labels"], b["true_kinds"], b["true_cameras"], b["true_rays"] = b["labels"], b["kinds"], b["world_to_camera"], b["rays"]
+    b["moves"], b["moves_known"], b["moved"] = moves(b)
+    valid = b["depth"] > 0
+    shift = (b["pi4_depth"][valid] - b["depth"][valid].log()).median()
+    b["cameras"] = torch.cat([b["cameras"][:, :3, :3], b["cameras"][:, :3, 3:] * (-shift).exp()], 2)
+    return b
+
+
+# box: Pixel head: Pi4's own depth and confidence heads, learning, read the frozen brain's geometry and motion notes and, at each step of the sharpening, the picture itself; for every pixel its depth, its tag, and one confidence for both
+class PixelHead(nn.Module):
+    def __init__(self, brain):
+        super().__init__()
+        self.head, self.sure, self.picture = BLOCKS.ConvPyramid(MAP_CHANNELS, 3), POINT.ConfidenceHead(), Picture()
+        self.head.load_state_dict(brain.depth.state_dict()); self.sure.load_state_dict(brain.confidence.state_dict())
+        self.sharp = nn.Sequential(nn.Conv2d(MAP_CHANNELS[-1], MAP_CHANNELS[-1], 3, padding=1), nn.GELU(), nn.Conv2d(MAP_CHANNELS[-1], 1, 1))
+        nn.init.zeros_(self.sharp[-1].weight); nn.init.zeros_(self.sharp[-1].bias)
+        self.tag = nn.Conv2d(MAP_CHANNELS[-1], WHICH, 1)
+        self.motion = nn.Linear(MOTION, MOTION)
+        nn.init.zeros_(self.motion.weight); nn.init.zeros_(self.motion.bias)
+
+    def frame(self, notes, motion, picture):
+        pyramid = BLOCKS.feature_pyramid((notes.float() + self.motion(motion.float()))[None], *picture.shape[1:], 5)
+        first = self.head.res_blocks[0](self.head.input_blocks[0](pyramid[0].float()))
+        made = sharpened_from(self.head, first, pyramid, self.picture(picture[None]))
+        return torch.cat([self.head.output(made)[:, 2:], self.sure(first, pyramid) + self.sharp(made), F.normalize(self.tag(made), dim=1)], 1)[0]
+
+    def forward(self, notes, motion, pictures):
+        made = torch.stack([checkpoint(self.frame, one, moving, picture, use_reentrant=False) for one, moving, picture in zip(notes, motion, pictures)])
+        return made[:, 0], made[:, 1], made[:, 2:]
+
+
+# box: Groups (code): the old rule sorts the pixels by their tags, all of them in training, only the sure ones when the model is used; each group's own tag is the middle of its pixels' tags
+@torch.no_grad()
+def sorted_by_rule(tags, unsure=None):
+    names = gathered(tags, unsure).unique(return_inverse=True)[1]
+    middles = torch.zeros(int(names.max()) + 1, WHICH, device=tags.device).index_add(0, names.flatten(), tags.permute(0, 2, 3, 1).reshape(-1, WHICH))
+    return names, F.normalize(middles, dim=1)
+
+
+# in training each pixel is partly in every group, the more the more alike their tags, so the motion loss can teach the tags
+def shares(tags, middles):
+    return (tags @ middles.T / LIKENESS).softmax(-1)
+
+
+# box: Group notes (code): Pi4's motion notes averaged over each group's share of every patch, one per frame; and where each group's middle is, from all its points
+def group_notes(tags, points, middles, motion):
+    T, _, height, width = tags.shape
+
+    def frame(tag, point):
+        share = shares(tag.permute(1, 2, 0), middles)
+        patch = F.avg_pool2d(share.permute(2, 0, 1)[None], PATCH)[0].flatten(1)
+        return patch, torch.einsum("hwg,hwc->gc", share, point)
+
+    patches, placed = zip(*[checkpoint(frame, tag, point, use_reentrant=False) for tag, point in zip(tags, points)])
+    patches = torch.stack(patches)
+    notes = torch.einsum("tgn,tnc->gtc", patches, motion.float()) / patches.sum(-1).T[..., None].clamp_min(1e-6)
+    weight = patches.sum((0, 2))[:, None] * PATCH * PATCH
+    return notes, (sum(placed) / weight.clamp_min(1e-6)).detach()
+
+
+# box: Position head: from each group's note in each frame, how it turned and how far its middle went; every group starts standing still
+class PositionHead(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.say = nn.Sequential(nn.LayerNorm(MOTION), nn.Linear(MOTION, WIDTH), nn.GELU(), nn.Linear(WIDTH, 9))
+        nn.init.zeros_(self.say[-1].weight); nn.init.zeros_(self.say[-1].bias)
+
+    def forward(self, notes):
+        said = self.say(notes)
+        return turned(said[..., 3:]), said[..., :3]
+
+
+class PixelGroups(nn.Module):
+    def __init__(self, brain):
+        super().__init__()
+        self.pixels, self.position = PixelHead(brain), PositionHead()
+
+    def forward(self, b):
+        depth, sure, tags = self.pixels(b["notes"], b["motion"], b["picture"])
+        valid = b["depth"] > 0
+        shift = (depth[valid] - b["depth"][valid].log()).median().detach()
+        cameras = b["cameras"]
+        points = torch.einsum("tij,thwj->thwi", cameras[:, :, :3], F.pad(b["true_rays"], (0, 0, 0, 0, 0, 1), value=1.0).permute(0, 2, 3, 1) * (depth - shift).exp()[..., None]) + cameras[:, None, None, :, 3]
+        names, middles = sorted_by_rule(tags)
+        notes, pivots = group_notes(tags, points, middles, b["motion"])
+        turn, went = self.position(notes)
+        return dict(depth=depth - shift, sure=sure, tags=tags, points=points, names=names, middles=middles, pivots=pivots, turn=turn, went=went)
+
+
+# each pixel carried from its own frame into every frame by the move of every group, mixed by its shares in training, by its one group when the model is used
+def carried(said, some, hard=False):
+    frame, row, column = some
+    share = F.one_hot(said["names"][some], len(said["middles"])).float() if hard else shares(said["tags"].permute(0, 2, 3, 1)[some], said["middles"])
+    turn, went, pivots = said["turn"], said["went"], said["pivots"]
+    own = said["points"][some][:, None] - pivots[None] - went.permute(1, 0, 2)[frame]
+    back = torch.einsum("ngji,ngj->ngi", turn.permute(1, 0, 2, 3)[frame], own)
+    there = torch.einsum("gtij,ngj->ntgi", turn, back) + (pivots[:, None] + went).permute(1, 0, 2)[None]
+    return torch.einsum("ng,ntgi->nti", share, there)
+
+
+# where each of those pixels truly is in every frame, seen from the first camera: still things stay, boxed things go with their box
+def truly_carried(b, some):
+    frame, row, column = some
+    first = b["true_cameras"][0]
+    rays = F.pad(b["true_rays"], (0, 0, 0, 0, 0, 1), value=1.0).permute(0, 2, 3, 1)[some] * b["depth"][some][:, None]
+    world = torch.einsum("nij,nj->ni", torch.linalg.inv(b["true_cameras"])[frame], F.pad(rays, (0, 1), value=1.0))
+    body = b["true_labels"][some]
+    gone = torch.einsum("ntjk,nk->ntj", b["moves"][body] @ torch.linalg.inv(b["moves"][body, frame])[:, None], world)
+    away = torch.einsum("tij,ntj->nti", b["true_cameras"], gone)[..., :3].norm(dim=-1)
+    return torch.einsum("ij,ntj->nti", first, gone)[..., :3], away, b["moves_known"][body]
+
+
+def checked_pixels(b):
+    there = ((b["depth"] > 0) & (b["true_kinds"][b["true_labels"]] != SKY)).nonzero(as_tuple=True)
+    pick = torch.randint(len(there[0]), (CHECKED,), device=b["depth"].device)
+    return tuple(one[pick] for one in there)
+
+
+# box: the motion loss: each sure pixel moves with its groups, mixed by its shares, and is checked against its true motion in every frame, as much as it is sure (DUSt3R); every true object the same
+def motion_off(said, b):
+    some = checked_pixels(b)
+    there, away, known = truly_carried(b, some)
+    off = ((carried(said, some) - there).norm(dim=-1) / away.clamp_min(NEAREST)).log1p()
+    lifted = F.softplus(said["sure"][some])[:, None]
+    off = (off * lifted.exp() - SLACK * lifted)[known]
+    return (off.mean() + each_piece(off, b["true_labels"][some][:, None].expand_as(known)[known], COUNTS)) / 2
+
+
+# box: the shape loss: every group's points lie on the true surface, every true object covered, each the same, as much as it is sure (DUSt3R), in one_shape.shapes_off; the groups stand where the old map's pieces stood, each of the kind most of its pixels truly are
+def shape_off(said, b):
+    count = int(b["true_labels"].max()) + 1
+    whose = torch.bincount((said["names"] * count + b["true_labels"]).flatten(), minlength=(int(said["names"].max()) + 1) * count).reshape(-1, count).argmax(1)
+    return shapes_off(said["depth"], said["sure"], b | dict(labels=said["names"], kinds=b["true_kinds"][whose]))
+
+
+@torch.no_grad()
+def scores(model, b):
+    said = model(b)
+    valid, sure = b["depth"] > 0, said["sure"] > 0
+    within = ((said["depth"] - b["depth"].clamp_min(1e-6).log()).abs() < 0.05)[valid]
+    some = checked_pixels(b)
+    there, _, known = truly_carried(b, some)
+    off = (carried(said, some, hard=True) - there).norm(dim=-1)
+    moving = b["moved"][b["true_labels"][some]][:, None].expand_as(known)
+    names, count = said["names"], int(b["true_labels"].max()) + 1
+    shared = torch.bincount((names * count + b["true_labels"]).flatten(), minlength=(int(names.max()) + 1) * count).reshape(-1, count).float()
+    size = torch.bincount(b["true_labels"].flatten(), minlength=count).float()
+    best = (shared / (shared.sum(1, keepdim=True) + size[None] - shared).clamp_min(1)).amax(0)
+    movers = b["moved"] & (size >= BIG)
+    return {"depth within 5%": within.float().mean().item(), "sure %": sure.float().mean().item(), "groups": int(names.max()) + 1,
+            "movers found": f"{int((best[movers] >= FOUND).sum())}/{int(movers.sum())}", "moving off m": off[known & moving].median().item(), "still off m": off[known & ~moving].median().item()}
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--streets", nargs="+", default=STREETS); p.add_argument("--steps", type=int, default=500); p.add_argument("--every", type=int, default=50)
+    p.add_argument("--lr", type=float, default=3e-4); p.add_argument("--out", type=Path, required=True)
+    args = p.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    brain = Pi4Extended().cuda().eval()
+    matches = Matches().cuda().eval()
+    clips = [with_truth(brain, matches, name) for name in args.streets]
+    model = PixelGroups(brain).cuda()
+    del brain, matches
+    torch.cuda.empty_cache()
+    gentle = ("pixels.head.", "pixels.sure.", "pixels.motion.")
+    trained = [p for name, p in model.named_parameters() if name.startswith(gentle)]
+    new = [p for name, p in model.named_parameters() if not name.startswith(gentle)]
+    optimiser = torch.optim.AdamW([{"params": trained, "lr": args.lr * TRAINED_LR}, {"params": new, "lr": args.lr}])
+    started = time.time()
+    for step in range(args.steps + 1):
+        if step % args.every == 0:
+            model.eval()
+            for name, b in zip(args.streets, clips):
+                print(f"step {step} {name}:", {k: round(v, 4) if isinstance(v, float) else v for k, v in scores(model, b).items()}, flush=True)
+            torch.save(model.state_dict(), args.out / "model.pt")
+            model.train()
+        if step == args.steps:
+            break
+        b = clips[step % len(clips)]
+        said = model(b)
+        shape, motion = shape_off(said, b), motion_off(said, b)
+        optimiser.zero_grad(); (shape + motion).backward(); optimiser.step()
+        if step % 10 == 0:
+            print(f"step {step}: shape {shape.item():.4f} motion {motion.item():.4f} groups {said['middles'].shape[0]} {(time.time() - started) / (step + 1):.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
+
+
+if __name__ == "__main__":
+    main()
