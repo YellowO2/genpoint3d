@@ -1300,3 +1300,19 @@ New: HO4RT 2612.32264, CoWTracker2 2612.37752, ReSegMap 2612.34265, Memor 2612.3
 Seen, not kept: Seeing Behind the Frames 2612.39658 (surfaces no frame saw, static rooms, true poses; F1 0.57, a position-only control already 0.52), Motion- and Gravity-Aware 2610.22177 (flow and gravity given only in training; Pi3 depth error 0.116 to 0.107 with flow, not split by moving things), Zoom Breaks Metric Depth 2612.32398 (single-image depth models under digital zoom; their own focal length guess explains 73% of the scale change), OrDepth 2612.32322 (layers through glass), ALBUM 2612.39740 (objects placed from a given asset library), RISE 2612.38588 (one image to an articulated scene), Dyna3 2610.01286 (training-free, DA3 and SAM 3), PersistBench 2609.20819 (objects out of view, 360 video as truth), SAM-V 2609.25490 (VGGT inside SAM, prompted), PointForward V2 2610.28120 (driving), On-Demand 4DGS 2612.32778, PixWorld4D 2612.34562, KinePart 2612.34143, SlotWorld 2612.32619, Driving-LRM 2612.35513, GoForward 2612.38685, ZIPP 2612.33552, VGGT-Confluence 2612.36944, PB-HOI 2612.35608, XM4D 2611.07902, WhereMoves 2612.36837, StateFlow 2612.31529, SAM-FoundationX 2612.29622.
 Not found: a paper that scores the wobble of a moving object's depth between frames, or that corrects one distance error per whole object, in a feed-forward model.
 Not checked: most of the cs.LG listing of 22 Dec and before; papers whose title hides the topic; OpenReview; citations of Pi4; web searches beyond two; MoRe 2603.05078, DynamicVGGT 2603.08254, C4G 2605.31595 and WorldFlow 2610.39278, which came up and are not in our list; the code of any of these; nothing was run.
+
+## 25 Dec 2026: ready-made street segmentation models to score against our map
+
+Question: the best instance or panoptic models for streets with public weights that fit 8 GB at about 512x256 to 1024x512, no training; not the heavy ones.
+How: Hugging Face listings and configs, the model zoos of Mask2Former, OneFormer and EoMT, the class lists of Mapillary, ADE20K and Cityscapes, 1 web search for 2025 and 2026 models. Best first; the order is our judgement, for cars, people and poles.
+
+| Model | Weights | Parameters | Score | Separate poles | In transformers |
+|---|---|---|---|---|---|
+| Mask2Former Swin-L, Mapillary | facebook/mask2former-swin-large-mapillary-vistas-panoptic | 216M | Mapillary PQ 45.5 | yes: Pole, Utility Pole, Street Light | yes |
+| OneFormer Swin-L, Cityscapes | shi-labs/oneformer_cityscapes_swin_large | 219M | Cityscapes PQ 67.2, AP 45.6 | no, one pole area | yes |
+| EoMT-L 640, ADE20K (2025) | tue-mps/ade20k_panoptic_eomt_large_640 | 317M | ADE20K PQ 50.6; none on streets | yes: pole | yes |
+| Mask2Former Swin-T, Cityscapes, the light one | facebook/mask2former-swin-tiny-cityscapes-panoptic | about 47M (count of the instance twin) | Cityscapes PQ 63.9, AP 39.1 | no, one pole area | yes |
+
+Found: none of the four is gated. Left out: SAM 3 (860M, gated, needs a prompt, no Cityscapes PQ or AP in its paper); OneFormer on Mapillary (Swin-L PQ 46.7, ConvNeXt-L 47.9) and OneFormer ConvNeXt-L on Cityscapes (PQ 70.1, AP 48.7), weights only for its own repo; EoMT on Cityscapes, semantic only; EoMT DINOv3, COCO only for panoptic, which has no pole class (from memory), and its weights are differences that need the DINOv3 weights; PanSR 2412.10589, made against merged and missed small objects, but its public weights are for boats (LaRS).
+Not found: a 2025 or 2026 model with public street panoptic weights that beats these; any published score on torn or glued objects.
+Not checked: memory at our sizes (8 GB is inferred from about 0.9 to 1.3 GB of weights); MambaPanoptic (ISPRS 2026), no official weights seen; ViT-P (Cityscapes PQ 70.8 on a leaderboard copy), weights not looked for; nothing was run.
