@@ -31,7 +31,7 @@ MELTED = 0.5
 WARMUP = 5
 MOVED = 0.2
 CHECKED = 100000
-COUNTS = 800
+COUNTS = 200
 FARTHEST_OFF, PIXEL_COUNTS, STEADY_COUNTS, NEAREST = 10, 0.05, 3, 5
 AHEAD = 3
 JUDGED = 10
@@ -240,8 +240,11 @@ def from_light(folder, name, model):
     if model.matched:
         b["fit"] = put_on(torch.load(folder / f"{name}.fit.pt"), "cuda") if (folder / f"{name}.fit.pt").exists() else fitted_once(folder, name, b)
     b["formatted"], s = formatted(b), put_on(b["sheet"], "cuda")
+    pad, (focal, middle) = [int(WIDER * SHARPER * n) for n in size], lens(b["sharp_rays"])
+    at_depth_pixels = ((s["row"].long() - pad[0]) % SHARPER == SHARPER // 2) & ((s["column"].long() - pad[1]) % SHARPER == SHARPER // 2)
+    s = {k: one[at_depth_pixels] for k, one in s.items()}
     home, row, column, piece = [s[k].long() for k in ("home", "row", "column", "piece")]
-    every, pad, (focal, middle) = torch.arange(len(piece), device="cuda"), [int(WIDER * SHARPER * n) for n in size], lens(b["sharp_rays"])
+    every = torch.arange(len(piece), device="cuda")
     b["sheet"] = dict(count=b["count"], focal=focal, middle=middle + torch.tensor(pad[::-1], device="cuda"), piece=piece, cutout=s["cutout"].long(), inside=s["inside"].long(), first=torch.ones_like(every, dtype=torch.bool), pixel=(home, (row - pad[0]) // SHARPER, (column - pad[1]) // SHARPER), start=torch.zeros_like(s["truly"][:, 2]),
                                                    true=s["truly"][:, 2].log(), truly=s["truly"], place=(torch.zeros_like(home), home, row, column), sure=every, chance=1 / torch.bincount(piece, minlength=b["count"])[piece])
     return b
@@ -387,6 +390,13 @@ def off_in_every_frame(far, moves, b):
     truly = spot(true, true_focal, true_middle)
     seen = b["moves_known"][b["whose"][piece]] & (true[..., 2] > 1) & (truly >= 0).all(-1) & (truly < torch.tensor([picture[1], picture[0]], device=far.device)).all(-1)
     return (spot(said, focal, middle) - truly).norm(dim=-1).clamp_max(FARTHEST_OFF)[seen].mean()
+
+
+# where only the depth is asked, nothing else may be off: with the true depth every sticker lands where it should
+def by_true_camera(b):
+    pad = torch.tensor([int(WIDER * SHARPER * n) for n in b["depth"].shape[:0:-1]], device="cuda")
+    focal, middle = b["true_lens"]
+    return b | dict(world_to_camera=b["true_cameras"], rays=b["true_rays"], sheet=b["sheet"] | dict(focal=focal * SHARPER, middle=middle * SHARPER + SHARPER // 2 + pad))
 
 
 # box: the losses of the positions: every reasonably big object the same, what moves and what stands still half each: its centre and its turn in every frame, hidden ones too (of a thing without a true box nobody knows the whole, so it is only asked to stand still), whether it moves at all, and that a mover is not said nearer in one frame and farther in the next
@@ -630,8 +640,8 @@ def main():
             return objects_off(*model.made(b, b["rest"]), b)
         if args.stickers:
             depth, rays = model.depth(b["notes"], b["depth"].shape[1:])
-            stickers, moves, *_ = model.made(b, depth - b["shift"])
-            return torch.stack([stickers_off(stickers, b), PIXEL_COUNTS * off_in_every_frame(stickers, moves, b), (rays - b["true_rays"]).abs().mean()])
+            stickers = model.made(b, depth - b["shift"])[0]
+            return torch.stack([stickers_off(stickers, b), PIXEL_COUNTS * off_in_every_frame(stickers, b["moves"], by_true_camera(b)), (rays - b["true_rays"]).abs().mean()])
         return places_off(*model.placed(b)[:3], b) if args.places else losses(*model(b), b)
 
     if args.clips:
