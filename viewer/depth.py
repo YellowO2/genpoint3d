@@ -48,7 +48,7 @@ def published_pi4(pictures, shown):
     across = (points[0, SIZE[0] // 2, :, 0] / points[0, SIZE[0] // 2, :, 2]).double().cpu().numpy()
     down = (points[0, :, SIZE[1] // 2, 1] / points[0, :, SIZE[1] // 2, 2]).double().cpu().numpy()
     (sx, x0), (sy, y0) = np.polyfit(np.arange(SIZE[1]) + 0.5, across, 1), np.polyfit(np.arange(SIZE[0]) + 0.5, down, 1)
-    return depth.double().cpu().numpy(), np.array([[1 / sx, 0, -x0 / sx], [0, 1 / sy, -y0 / sy], [0, 0, 1]])
+    return depth.double().cpu().numpy(), np.array([[1 / sx, 0, -x0 / sx], [0, 1 / sy, -y0 / sy], [0, 0, 1]]), confidence.double().cpu().numpy()
 
 
 def pi4_full(name, pictures):
@@ -83,11 +83,12 @@ def main():
     models = {one.__name__: one for one in (true, pi4, pi4_full, pi4_shown, depth_pro_2, da3)}
     p = argparse.ArgumentParser()
     p.add_argument("--clip", required=True); p.add_argument("--model", choices=models, required=True); p.add_argument("--out", type=Path, default=HOME / "outputs/show")
+    p.add_argument("--sure", type=float, nargs="+", help="for a model that says its confidence: one file for each least confidence kept")
     args = p.parse_args()
     small = np.load(SMALL / f"{args.clip}.npz")
     pictures = np.stack([cv2.cvtColor(cv2.imdecode(small[f"rgb{t}"], cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB) for t in range(len(small["frames"]))])
     at_size = lambda depth: np.stack([cv2.resize(one, SIZE[::-1], interpolation=cv2.INTER_NEAREST) for one in depth])
-    depth, K = models[args.model](args.clip, pictures)
+    depth, K, *confidence = models[args.model](args.clip, pictures)
     K = K * [[SIZE[1] / depth.shape[2]], [SIZE[0] / depth.shape[1]], [1]]
     depth, real = at_size(depth), at_size(true(args.clip, pictures)[0])
     known = (real > 0) & (real < FARTHEST) & np.isfinite(depth)
@@ -95,7 +96,13 @@ def main():
     off = [np.median(np.abs(far[good] / near[good] - 1)) for far, near, good in zip(depth, real, known)]
     print(f"{args.model}: depth off by {np.mean(off):.3f}, lens {np.degrees(2 * np.arctan(SIZE[1] / 2 / K[0, 0])):.1f} degrees")
     cameras = small["world_to_camera"][0] @ np.linalg.inv(small["world_to_camera"])
-    save_depth(args.out / args.clip / f"{args.model}.npz", depth, cameras, K, resized(pictures, SIZE))
+    for least in args.sure or [None]:
+        kept = depth if least is None else np.where(at_size(confidence[0]) >= least, depth, np.nan)
+        named = args.model if least is None else f"{args.model}_sure_{least:g}"
+        if least is not None:
+            good = known & np.isfinite(kept)
+            print(f"{named}: keeps {100 * good.sum() / known.sum():.0f}% of the pixels, depth off by {np.mean([np.median(np.abs(far[g] / near[g] - 1)) for far, near, g in zip(kept, real, good)]):.3f}")
+        save_depth(args.out / args.clip / f"{named}.npz", kept, cameras, K, resized(pictures, SIZE))
 
 
 if __name__ == "__main__":
