@@ -1316,3 +1316,11 @@ How: Hugging Face listings and configs, the model zoos of Mask2Former, OneFormer
 Found: none of the four is gated. Left out: SAM 3 (860M, gated, needs a prompt, no Cityscapes PQ or AP in its paper); OneFormer on Mapillary (Swin-L PQ 46.7, ConvNeXt-L 47.9) and OneFormer ConvNeXt-L on Cityscapes (PQ 70.1, AP 48.7), weights only for its own repo; EoMT on Cityscapes, semantic only; EoMT DINOv3, COCO only for panoptic, which has no pole class (from memory), and its weights are differences that need the DINOv3 weights; PanSR 2412.10589, made against merged and missed small objects, but its public weights are for boats (LaRS).
 Not found: a 2025 or 2026 model with public street panoptic weights that beats these; any published score on torn or glued objects.
 Not checked: memory at our sizes (8 GB is inferred from about 0.9 to 1.3 GB of weights); MambaPanoptic (ISPRS 2026), no official weights seen; ViT-P (Cityscapes PQ 70.8 on a leaderboard copy), weights not looked for; nothing was run.
+
+## 25 Dec 2026: middles and arrows, or pull and push, against queries
+
+Question: does our middles.py follow Panoptic-DeepLab, and do the 2025 and 2026 leaders still group pixels this way?
+How: the paper's TeX and the detectron2 code, the TeX of MaX-DeepLab, 2408.16504 and 2605.12640, our summaries, 1 web search.
+Found: panoptic_deeplab/summary.md. Same loss, but the paper gives middles to things only and learns with the whole network. Leaders use one query per mask; two papers still use middles, neither leads.
+Not found: Panoptic-DeepLab's score on poles; a test of middles on stuff.
+Not checked: leaderboards beyond the papers' tables; microscopy and laser-scan models, where middles and arrows may be commoner; nothing was run.

@@ -887,7 +887,9 @@ All of them side by side in mindi/summary.md. None scores thin things.
 | SpatialEmbeddings | 2019-06 | pixels point to a middle and give their object's grouping radius; each object counts once in the loss | code read | closest code for our voting and grouping; no depth or real size; non-commercial | 1906.11109, spatial_emb/ |
 | EmbedSeg | 2021-01 | the same in 3D, for microscopy volumes | code read | the 3D form of that loss | 2101.10033, spatial_emb/ |
 | Dille et al. | 2024-09 | class-agnostic bottom-up segments by mean-shift on features | TeX read; no code found | per-object averaged losses | 2409.13687, spatial_emb/ |
-| Panoptic-DeepLab | 2019-11 | middle heatmap plus offsets | code read | small objects weighted in the class loss only | github bowenc0221/panoptic-deeplab, spatial_emb/ |
+| MambaPanoptic | 2026-05 | heat for middles picks a mask kernel per thing | TeX read by search | middles still used in a small model; COCO 45.6 PQ, behind Mask2Former | 2605.12640, panoptic_deeplab/ |
+| Simple and Generalist Panoptic | 2024-08 | each pixel says its middle as sines and cosines | TeX read by search | closest to the leaders without queries, COCO 55.1 PQ; plain arrows 38.0, fixed 48.6 | 2408.16504, panoptic_deeplab/ |
+| Panoptic-DeepLab | 2019-11 | middle heatmap plus arrows to it | TeX and code read | every setting against our middles.py; things only, stuff never has a middle; what replaced it and why | 1911.10194, panoptic_deeplab/ |
 | WildDet3D | 2026-04 | prompt to a 3D box, log depth and log size | TeX read; training code out | per box, not voting | 2604.08626, spatial_emb/ |
 | Boxer | 2026-04 | 2D box to a 3D box | TeX and code read; inference only | per box, not voting | 2604.05212, spatial_emb/ |
 | UniC-Lift | 2025-12 | tags on Gaussians, triplets drawn at outlines: PQ 83.7 to 89.0 | TeX read by search; fitted per scene | how others treat unsure tags at edges | 2512.24763, uniclift/ |
