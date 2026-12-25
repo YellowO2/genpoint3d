@@ -16,6 +16,7 @@ from genpoint3d.model.pi4_layers import BLOCKS, POINT, Pi4Extended
 
 STREETS = ["scene_002052", "scene_003155"]
 FRAMES = 6
+STANDING = -4.0
 LIKENESS = 0.1
 MOTION, WIDTH = 1024, 256
 CHECKED = 8000
@@ -114,20 +115,21 @@ def time_code(frames, width):
     return torch.stack([angle.sin(), angle.cos()], -1).flatten(1)
 
 
-# box: Position head: each group's frames look at each other (attention along the clip): its note, where its middle was, and the time; a frame where it is not seen reads the frames where it is; how it turned and how far its middle went; every group starts standing still
+# box: Position head: each group's frames look at each other (attention along the clip): its note, where its middle was, and the time; a frame where it is not seen reads the frames where it is; how it turned, and how far its middle went as how much it follows where its seen middle went plus a correction; every group starts standing still
 class PositionHead(nn.Module):
     def __init__(self):
         super().__init__()
         self.read, self.place, self.unseen = nn.Sequential(nn.LayerNorm(MOTION), nn.Linear(MOTION, WIDTH)), nn.Linear(3, WIDTH), nn.Parameter(torch.zeros(WIDTH))
         self.along = nn.TransformerEncoder(nn.TransformerEncoderLayer(WIDTH, 4, 4 * WIDTH, dropout=0.0, activation="gelu", batch_first=True, norm_first=True), 2, enable_nested_tensor=False)
-        self.say = nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, 9))
+        self.say = nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, 10))
         nn.init.zeros_(self.say[-1].weight); nn.init.zeros_(self.say[-1].bias)
         self.register_buffer("time", time_code(FRAMES, WIDTH), persistent=False)
 
     def forward(self, notes, seen, paths):
         tokens = torch.where(seen[..., None], self.read(notes), self.unseen) + self.place(paths / 10) + self.time[:notes.shape[1]]
         said = self.say(self.along(tokens))
-        return turned(said[..., 3:]), said[..., :3]
+        follows = torch.sigmoid(said[..., 9].mean(1) + STANDING)[:, None, None]
+        return turned(said[..., 3:9]), follows * paths + said[..., :3]
 
 
 class PixelGroups(nn.Module):
