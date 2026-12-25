@@ -130,15 +130,13 @@ class PixelGroups(nn.Module):
         return dict(depth=depth - shift, sure=sure, tags=tags, points=points, names=names, middles=middles, pivots=pivots, turn=turn, went=went)
 
 
-# each pixel carried from its own frame into every frame by the move of every group, mixed by its shares in training, by its one group when the model is used; the pixel's own point is held, so a wrong move teaches only the groups and the position head, never the depth
-def carried(said, some, hard=False):
+# each pixel carried from its own frame into every frame by the move of each group; the pixel's own point is held, so a wrong move teaches only the groups and the position head, never the depth
+def carried(said, some):
     frame, row, column = some
-    share = F.one_hot(said["names"][some], len(said["middles"])).float() if hard else shares(said["tags"].permute(0, 2, 3, 1)[some], said["middles"])
     turn, went, pivots = said["turn"], said["went"], said["pivots"]
     own = said["points"][some].detach()[:, None] - pivots[None] - went.permute(1, 0, 2)[frame]
     back = torch.einsum("ngji,ngj->ngi", turn.permute(1, 0, 2, 3)[frame], own)
-    there = torch.einsum("gtij,ngj->ntgi", turn, back) + (pivots[:, None] + went).permute(1, 0, 2)[None]
-    return torch.einsum("ng,ntgi->nti", share, there)
+    return torch.einsum("gtij,ngj->ntgi", turn, back) + (pivots[:, None] + went).permute(1, 0, 2)[None]
 
 
 # where each of those pixels truly is in every frame, seen from the first camera: still things stay, boxed things go with their box
@@ -159,11 +157,12 @@ def checked_pixels(b):
     return tuple(one[pick] for one in there)
 
 
-# box: the motion loss: each sure pixel moves with its groups, mixed by its shares, and is checked against its true motion in every frame, as much as it is sure (DUSt3R); every true object the same
+# box: the motion loss: each pixel is carried by every group's move and checked against its true motion in every frame; its error is each group's error weighed by its share in that group, so its tag is pulled to the groups that explain it and pushed from those that do not; as much as it is sure (DUSt3R); every true object the same
 def motion_off(said, b):
     some = checked_pixels(b)
     there, away, known = truly_carried(b, some)
-    off = ((carried(said, some) - there).norm(dim=-1) / away.clamp_min(NEAREST)).log1p()
+    each = ((carried(said, some) - there[:, :, None]).norm(dim=-1) / away.clamp_min(NEAREST)[..., None]).log1p()
+    off = torch.einsum("ng,ntg->nt", shares(said["tags"].permute(0, 2, 3, 1)[some], said["middles"]), each)
     lifted = F.softplus(said["sure"][some])[:, None]
     off = (off * lifted.exp() - SLACK * lifted)[known]
     return (off.mean() + each_piece(off, b["true_labels"][some][:, None].expand_as(known)[known], COUNTS)) / 2
@@ -183,7 +182,7 @@ def scores(model, b):
     within = ((said["depth"] - b["depth"].clamp_min(1e-6).log()).abs() < 0.05)[valid]
     some = checked_pixels(b)
     there, _, known = truly_carried(b, some)
-    off = (carried(said, some, hard=True) - there).norm(dim=-1)
+    off = (carried(said, some)[torch.arange(CHECKED, device=valid.device), :, said["names"][some]] - there).norm(dim=-1)
     moving = b["moved"][b["true_labels"][some]][:, None].expand_as(known)
     names, count = said["names"], int(b["true_labels"].max()) + 1
     shared = torch.bincount((names * count + b["true_labels"]).flatten(), minlength=(int(names.max()) + 1) * count).reshape(-1, count).float()
