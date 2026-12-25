@@ -45,7 +45,7 @@ def seen_once(brain, matches, name):
     return {k: v.cuda() for k, v in torch.load(path).items()}
 
 
-# a street with its truth, which only the losses and the scores see; the true lens stands in for Pi4's while it overfits
+# a street with its truth, which only the losses and the scores see; the true lens stands in for Pi4's while it overfits, and the scale of Pi4's frozen depth against the truth is set once
 def with_truth(brain, matches, name):
     b = street(name, moments(name, FRAMES)) | seen_once(brain, matches, name)
     b["true_labels"], b["true_kinds"], b["true_cameras"], b["true_rays"] = b["labels"], b["kinds"], b["world_to_camera"], b["rays"]
@@ -53,6 +53,7 @@ def with_truth(brain, matches, name):
     valid = b["depth"] > 0
     shift = (b["pi4_depth"][valid] - b["depth"][valid].log()).median()
     b["cameras"] = torch.cat([b["cameras"][:, :3, :3], b["cameras"][:, :3, 3:] * (-shift).exp()], 2)
+    b["shift"] = shift
     return b
 
 
@@ -124,8 +125,7 @@ class PixelGroups(nn.Module):
     def forward(self, b):
         with torch.set_grad_enabled(self.training and "groups" not in self.true):
             depth, sure, tags = self.pixels(b["notes"], b["motion"], b["picture"])
-        valid = b["depth"] > 0
-        shift = (depth[valid] - b["depth"][valid].log()).median().detach()
+        valid, shift = b["depth"] > 0, b["shift"]
         cameras = b["cameras"]
         if "points" in self.true:
             depth = torch.where(valid, b["depth"].clamp_min(1e-6).log() + shift, depth)
@@ -179,7 +179,7 @@ def motion_off(said, b):
     there, away, known = truly_carried(b, some)
     each = ((carried(said, some) - there[:, :, None]).norm(dim=-1) / away.clamp_min(NEAREST)[..., None]).log1p()
     off = each[torch.arange(len(each), device=each.device), :, said["names"][some]]
-    lifted = F.softplus(said["sure"][some])[:, None]
+    lifted = F.softplus(said["sure"][some].detach())[:, None]
     moving = b["moved"][b["true_labels"][some]][:, None].expand_as(known)[known]
     off = (off * lifted.exp() - SLACK * lifted)[known]
     return (off.mean() + each_piece(off, b["true_labels"][some][:, None].expand_as(known)[known], COUNTS)) / 2, off[moving].mean().detach()
@@ -245,7 +245,8 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--streets", nargs="+", default=STREETS); p.add_argument("--steps", type=int, default=500); p.add_argument("--every", type=int, default=50)
     p.add_argument("--lr", type=float, default=3e-4); p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--true", nargs="*", default=[], choices=["groups", "points", "moves"])
+    p.add_argument("--true", nargs="*", default=[], choices=["groups", "points", "moves", "shapes"])
+    p.add_argument("--losses", nargs="+", default=["shape", "motion", "pairs"], choices=["shape", "motion", "pairs"])
     args = p.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     brain = Pi4Extended().cuda().eval()
@@ -275,13 +276,19 @@ def main():
             break
         b = clips[step % len(clips)]
         said = model(b)
-        shape = torch.zeros((), device="cuda") if "groups" in args.true else shape_off(said, b)
+        shape = torch.zeros((), device="cuda") if "groups" in args.true else shape_off(said | ({"names": b["true_labels"]} if "shapes" in args.true else {}), b)
         motion, movers = motion_off(said, b)
         pairs = torch.zeros((), device="cuda") if "groups" in args.true else pairs_off(said, b)
-        total = shape + motion + pairs
+        total = sum(loss for name, loss in (("shape", shape), ("motion", motion), ("pairs", pairs)) if name in args.losses)
         assert total.isfinite(), f"step {step}: loss {total.item()}"
         optimiser.zero_grad(); total.backward(); gradient = nn.utils.clip_grad_norm_(model.parameters(), CLIP); optimiser.step()
         if step % 10 == 0:
+            parts = {}
+            for name, weight in model.named_parameters():
+                if weight.grad is not None:
+                    part = name.split(".")[1] if name.startswith("pixels.") else name.split(".")[0]
+                    parts[part] = parts.get(part, 0) + weight.grad.square().sum().item()
+            print("gradients by part, clipped", {part: f"{total ** 0.5:.1e}" for part, total in parts.items()}, flush=True)
             nearest = (said["tags"].permute(0, 2, 3, 1)[checked_pixels(b)] @ said["middles"].T / LIKENESS).softmax(-1).amax(-1).mean()
             print(f"step {step}: shape {shape.item():.4f} motion {motion.item():.4f} (movers {movers.item():.4f}) pairs {pairs.item():.4f} groups {said['middles'].shape[0]}, share in its nearest group {nearest.item():.2f}, tag gradient {0 if model.pixels.tag[-1].weight.grad is None else model.pixels.tag[-1].weight.grad.norm().item():.2e}, gradient {gradient.item():.2e}, {(time.time() - started) / (step + 1):.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
 
