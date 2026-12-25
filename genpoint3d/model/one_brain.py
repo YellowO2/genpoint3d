@@ -78,11 +78,17 @@ class OneBrain(Pi4Extended):
         self.map = BLOCKS.ConvPyramid(MAP_CHANNELS, 3)
         self.map.load_state_dict(part(weights, "point_head.points."))
         self.map.output = nn.Conv2d(32, WHICH, 1)
+        self.edge = nn.Sequential(nn.Conv2d(32, 32, 3, padding=1), nn.GELU(), nn.Conv2d(32, 1, 1))
         self.picture = Picture()
         self.kind = nn.Sequential(nn.LayerNorm(1024), nn.Linear(1024, MEANING))
 
+    # box: the map reader: every pixel's name tag, and whether it is an edge between two things that cannot be told
+    def read(self, pyramid, picture):
+        made = sharpened(self.map, pyramid, self.picture(picture))
+        return F.normalize(self.map.output(made), dim=1), self.edge(made)[:, 0]
+
     def tags(self, pyramid, picture):
-        return F.normalize(self.map.output(sharpened(self.map, pyramid, self.picture(picture))), dim=1)
+        return self.read(pyramid, picture)[0]
 
     def maps(self, notes, picture):
         pyramid = BLOCKS.feature_pyramid(notes[None], *picture.shape[1:], 5)
@@ -95,6 +101,14 @@ class OneBrain(Pi4Extended):
         notes = self.geometry(start, positions, self.learning)
         rays, depths, tags = zip(*[self.maps(notes[t, 5:], one) if keep else checkpoint(self.maps, notes[t, 5:], one, use_reentrant=False) for t, one in zip(ts, pictures)])
         return torch.stack(rays), torch.stack(depths), notes[ts, 5:], torch.stack(tags), self.camera(notes, positions), self.scale(notes[:, 5:], positions[:, 5:], 1)[0]
+
+
+# a brain saved before the map reader said edges: everything but the edge part
+def brain_from(path, device):
+    brain = OneBrain()
+    told = brain.load_state_dict(torch.load(path, map_location=device), strict=False)
+    assert not told.unexpected_keys and all(k.startswith("edge.") for k in told.missing_keys), told
+    return brain.to(device)
 
 
 def true_rays(K, hw, size, first=0):
@@ -244,10 +258,12 @@ def alike_neighbours(tags):
     return sum(one.int() for one in (down, across, down.roll(1, 1), across.roll(1, 2))).flatten()
 
 
-def gathered(tags):
+# box: the rule that makes the groups; an edge pixel starts no group and makes no group big enough, and joins the most alike group at the end
+def gathered(tags, edges=None):
     each, neighbours, found, dice = tags.transpose(0, 1).flatten(1).T, alike_neighbours(tags), [], torch.Generator(tags.device).manual_seed(0)
+    sure = torch.ones_like(neighbours, dtype=torch.bool) if edges is None else ~edges.flatten()
     for enough in (4, 2):
-        left = each[neighbours >= enough]
+        left = each[(neighbours >= enough) & sure]
         for middle in found:
             left = left[left @ middle <= ALIKE]
         while len(left) >= SPECK:
@@ -263,7 +279,7 @@ def gathered(tags):
         return torch.zeros(len(tags), *tags.shape[2:], dtype=torch.long, device=tags.device)
     nearest = lambda middles: torch.stack([(some @ middles.T).argmax(1) for some in each.chunk(len(tags))])
     found = torch.stack(found); names = nearest(found)
-    big = torch.stack([torch.bincount(one, minlength=len(found)) for one in names]).amax(0) >= SMALL
+    big = torch.stack([torch.bincount(one[kept], minlength=len(found)) for one, kept in zip(names, sure.reshape(len(names), -1))]).amax(0) >= SMALL
     return (nearest(found[big]) if big.any() else names).reshape(len(tags), *tags.shape[2:])
 
 
@@ -372,7 +388,7 @@ def train(args):
     model = OneBrain(args.rounds).cuda()
     if args.init:
         told = model.load_state_dict(torch.load(args.init, map_location="cuda"), strict=False)
-        assert not told.unexpected_keys and all(k.startswith("picture.") for k in told.missing_keys), told
+        assert not told.unexpected_keys and all(k.startswith(("picture.", "edge.")) for k in told.missing_keys), told
     model.requires_grad_(not args.map_only); [one.requires_grad_(True) for one in (model.map, model.picture, model.kind)]
     kept = [p for n, p in model.named_parameters() if p.requires_grad and not n.startswith(("map.", "picture.", "kind."))]
     readers, picture = [*model.map.parameters(), *model.kind.parameters()], [*model.picture.parameters()]

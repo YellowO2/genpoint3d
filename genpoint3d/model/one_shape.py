@@ -18,7 +18,7 @@ from genpoint3d.model.kept_once import NEAR, biggest, drawn, lens, pieces, point
 from genpoint3d.model.matches import EVERY, Matches, fitted_moves
 from genpoint3d.model.object_reader import BIG, FIRST, SKY, Objects, cut_out, located, medians, moves_said, summed
 from genpoint3d.model.pi4_layers import every_move, turn_error
-from genpoint3d.model.one_brain import BLOCKS, MOVI_FRAMES, PATCH, MANY_FRAMES, STREETS_UNSEEN, VAL, OneBrain, as_picture, borders, centred, gathered, gathered_notes, many_clip, movi_clip, on_gpu, street_pictures, true_rays, unpainted
+from genpoint3d.model.one_brain import BLOCKS, MOVI_FRAMES, PATCH, MANY_FRAMES, STREETS_UNSEEN, VAL, as_picture, brain_from, borders, centred, gathered, gathered_notes, many_clip, movi_clip, on_gpu, street_pictures, true_rays, unpainted
 
 POLE, BUILDING, CAR = 38, 3, 5
 COULD_MOVE = (1, 2, 4, 5, 6, 7, 13, 14, 22, 35, 36, 47, 104)
@@ -693,8 +693,7 @@ def main():
     if args.movi:
         learned, judged = [name for name in sorted(f.name.split(".")[0] for f in MOVI.glob("*.pi4enc384.npy")) if name not in VAL and name[0] == "f"][:args.movi], VAL[:JUDGED]
     folder = args.folder or args.out / "clips"; folder.mkdir(exist_ok=True)
-    brain = OneBrain().eval()
-    brain.load_state_dict(torch.load(args.brain, map_location="cpu"))
+    brain = brain_from(args.brain, "cpu").eval()
     if args.save:
         kept = torch.load(args.map, map_location="cpu"); brain.map.load_state_dict(kept["map"]); brain.picture.load_state_dict(kept["picture"])
         return save_all(brain.cuda(), args.learn.read_text().split() if args.learn else [*judged, *rng.permutation(learned)], args.given, folder, args.places)

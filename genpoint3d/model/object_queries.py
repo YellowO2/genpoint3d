@@ -15,7 +15,7 @@ import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 from genpoint3d.model.data import STREET_MANY
 from genpoint3d.model.grouping_loss import NAMES, loaded, save_notes, scored, tags_of
-from genpoint3d.model.one_brain import LEAST, MANY_FRAMES, STREET_VAL, STREETS_UNSEEN, WHICH, OneBrain, on_gpu, overlap
+from genpoint3d.model.one_brain import LEAST, MANY_FRAMES, STREET_VAL, STREETS_UNSEEN, WHICH, brain_from, on_gpu, overlap
 
 SOURCE = Path.home() / "src"
 QUERIES, WIDTH, LAYERS, POINTS = 200, 256, 9, 12544
@@ -129,7 +129,7 @@ def main():
     p.add_argument("--folder", type=Path, default=Path.home() / "outputs/one_brain/brain_notes"); p.add_argument("--resume", type=Path, help="continue this run from its resume.pt"); p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     torch.manual_seed(0); rng = np.random.default_rng(0)
-    brain = OneBrain().cuda(); brain.load_state_dict(torch.load(args.map, map_location="cuda"))
+    brain = brain_from(args.map, "cuda")
     trained = torch.load(args.reader, map_location="cuda"); brain.map.load_state_dict(trained["map"]); brain.picture.load_state_dict(trained["picture"])
     names = args.clips or [str(n) for n in rng.permutation(sorted({q.stem for q in STREET_MANY.glob("scene_*.npz")} - {*STREETS_UNSEEN}))[:args.streets]]
     brain.requires_grad_(False); brain.map.requires_grad_(args.tags_learn); brain.picture.requires_grad_(args.tags_learn); save_notes(brain, [*names, *STREET_VAL], args.folder)
