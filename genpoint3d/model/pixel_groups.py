@@ -100,24 +100,33 @@ def group_notes(names, points, count, motion):
         return patch, torch.einsum("hwg,hwc->gc", share, point)
 
     patches, placed = zip(*[frame(name, point) for name, point in zip(names, points)])
-    patches = torch.stack(patches)
-    summed = torch.einsum("tgn,tnc->gtc", patches, motion.float())
-    notes = summed / patches.sum(-1).T[..., None].clamp_min(1e-6)
-    whole = summed.sum(1) / patches.sum((0, 2))[:, None].clamp_min(1e-6)
-    weight = patches.sum((0, 2))[:, None] * PATCH * PATCH
-    return notes, whole, (sum(placed) / weight.clamp_min(1e-6)).detach()
+    patches, placed = torch.stack(patches), torch.stack(placed, 1)
+    seen = patches.sum(-1).T * PATCH * PATCH
+    notes = torch.einsum("tgn,tnc->gtc", patches, motion.float()) / patches.sum(-1).T[..., None].clamp_min(1e-6)
+    pivots = (placed.sum(1) / seen.sum(1, keepdim=True).clamp_min(1e-6)).detach()
+    paths = torch.where(seen[..., None] > 0, placed / seen[..., None].clamp_min(1e-6) - pivots[:, None], 0).detach()
+    return notes, seen > 0, paths, pivots
 
 
-# box: Position head: from each group's note in each frame, its note over the whole clip and which frame it is, how it turned and how far its middle went; every group starts standing still
+def time_code(frames, width):
+    rate = 10000 ** (-torch.arange(0, width, 2) / width)
+    angle = torch.arange(frames)[:, None] * rate[None]
+    return torch.stack([angle.sin(), angle.cos()], -1).flatten(1)
+
+
+# box: Position head: each group's frames look at each other (attention along the clip): its note, where its middle was, and the time; a frame where it is not seen reads the frames where it is; how it turned and how far its middle went; every group starts standing still
 class PositionHead(nn.Module):
     def __init__(self):
         super().__init__()
-        self.read, self.frame = nn.Sequential(nn.LayerNorm(2 * MOTION), nn.Linear(2 * MOTION, WIDTH)), nn.Embedding(FRAMES, WIDTH)
-        self.say = nn.Sequential(nn.GELU(), nn.Linear(WIDTH, 9))
-        nn.init.zeros_(self.say[-1].weight); nn.init.zeros_(self.say[-1].bias); nn.init.zeros_(self.frame.weight)
+        self.read, self.place, self.unseen = nn.Sequential(nn.LayerNorm(MOTION), nn.Linear(MOTION, WIDTH)), nn.Linear(3, WIDTH), nn.Parameter(torch.zeros(WIDTH))
+        self.along = nn.TransformerEncoder(nn.TransformerEncoderLayer(WIDTH, 4, 4 * WIDTH, dropout=0.0, activation="gelu", batch_first=True, norm_first=True), 2, enable_nested_tensor=False)
+        self.say = nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, 9))
+        nn.init.zeros_(self.say[-1].weight); nn.init.zeros_(self.say[-1].bias)
+        self.register_buffer("time", time_code(FRAMES, WIDTH), persistent=False)
 
-    def forward(self, notes, whole):
-        said = self.say(self.read(torch.cat([notes, whole[:, None].expand_as(notes)], -1)) + self.frame.weight[:notes.shape[1]])
+    def forward(self, notes, seen, paths):
+        tokens = torch.where(seen[..., None], self.read(notes), self.unseen) + self.place(paths / 10) + self.time[:notes.shape[1]]
+        said = self.say(self.along(tokens))
         return turned(said[..., 3:]), said[..., :3]
 
 
@@ -140,8 +149,8 @@ class PixelGroups(nn.Module):
         if "groups" in self.true:
             names, count = b["true_labels"], int(b["true_labels"].max()) + 1
             tags, middles = F.one_hot(names, count).permute(0, 3, 1, 2).float(), torch.eye(count, device=names.device)
-        notes, whole, pivots = group_notes(names, points, len(middles), b["motion"])
-        turn, went = self.position(notes, whole) if "moves" not in self.true else (turned(self.moves[b["index"]][..., 3:]), self.moves[b["index"]][..., :3])
+        notes, seen, paths, pivots = group_notes(names, points, len(middles), b["motion"])
+        turn, went = self.position(notes, seen, paths) if "moves" not in self.true else (turned(self.moves[b["index"]][..., 3:]), self.moves[b["index"]][..., :3])
         if "standing" in self.true:
             turn, went = torch.eye(3, device=turn.device).expand_as(turn), torch.zeros_like(went)
         return dict(depth=depth - shift, sure=sure, tags=tags, points=points, names=names, middles=middles, pivots=pivots, turn=turn, went=went)
