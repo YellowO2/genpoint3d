@@ -6,6 +6,7 @@ from pathlib import Path
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint
 
 from genpoint3d.model.matches import Matches
 from genpoint3d.model.object_reader import SKY, turned
@@ -17,7 +18,6 @@ STREETS = ["scene_002052", "scene_003155"]
 FRAMES = 6
 LIKENESS = 0.1
 MOTION, WIDTH = 1024, 256
-TAG_NOTES, TAG_WIDTH = 128, 64
 CHECKED = 8000
 PAIRS = 2048
 COUNTS = 200
@@ -57,7 +57,7 @@ def with_truth(brain, matches, name):
     return b
 
 
-# box: Pixel head: Pi4's own depth and confidence heads, learning, read the frozen brain's geometry and motion notes and, at each step of the sharpening, the picture itself; for every pixel its depth, its tag, and one confidence for both; the tag has its own branch on the notes and the sharpened depth features, which it cannot bend
+# box: Pixel head: Pi4's own depth and confidence heads, learning, read the frozen brain's geometry and motion notes and, at each step of the sharpening, the picture itself; for every pixel its depth, its tag, and one confidence for both; the tag has its own copy of Pi4's depth head, reading the notes, the motion notes and the picture, as version 10's map did, so it cannot bend the depth
 class PixelHead(nn.Module):
     def __init__(self, brain):
         super().__init__()
@@ -65,8 +65,9 @@ class PixelHead(nn.Module):
         self.head.load_state_dict(brain.depth.state_dict()); self.sure.load_state_dict(brain.confidence.state_dict())
         self.sharp = nn.Sequential(nn.Conv2d(MAP_CHANNELS[-1], MAP_CHANNELS[-1], 3, padding=1), nn.GELU(), nn.Conv2d(MAP_CHANNELS[-1], 1, 1))
         nn.init.zeros_(self.sharp[-1].weight); nn.init.zeros_(self.sharp[-1].bias)
-        self.notes = nn.Linear(2 * MOTION, TAG_NOTES)
-        self.tag = nn.Sequential(nn.Conv2d(TAG_NOTES + MAP_CHANNELS[-1], TAG_WIDTH, 3, padding=1), nn.GELU(), nn.Conv2d(TAG_WIDTH, WHICH, 1))
+        self.tag, self.tag_picture, self.tag_motion = BLOCKS.ConvPyramid(MAP_CHANNELS, 3), Picture(), nn.Linear(MOTION, MOTION)
+        self.tag.load_state_dict(brain.depth.state_dict())
+        self.tag.output = nn.Conv2d(MAP_CHANNELS[-1], WHICH, 1)
         self.motion = nn.Linear(MOTION, MOTION)
         nn.init.zeros_(self.motion.weight); nn.init.zeros_(self.motion.bias)
 
@@ -75,11 +76,12 @@ class PixelHead(nn.Module):
             pyramid = BLOCKS.feature_pyramid(notes.float() + self.motion(motion.float()), *pictures.shape[2:], 5)
             first = self.head.res_blocks[0](self.head.input_blocks[0](pyramid[0]))
             made = sharpened_from(self.head, first, pyramid, self.picture(pictures))
-            T, height, width = len(notes), pictures.shape[2] // PATCH, pictures.shape[3] // PATCH
-            seen = self.notes(torch.cat([notes.float(), motion.float()], -1)).transpose(1, 2).reshape(T, TAG_NOTES, height, width)
-            seen = F.interpolate(seen, size=made.shape[2:], mode="bilinear", align_corners=False)
-            said = self.head.output(made)[:, 2], (self.sure(first, pyramid) + self.sharp(made))[:, 0], self.tag(torch.cat([seen, made.detach()], 1))
+            said = self.head.output(made)[:, 2], (self.sure(first, pyramid) + self.sharp(made))[:, 0], checkpoint(self.tagged, notes, motion, pictures, use_reentrant=False)
         return said[0].float(), said[1].float(), F.normalize(said[2].float(), dim=1)
+
+    def tagged(self, notes, motion, pictures):
+        told = BLOCKS.feature_pyramid(notes.float() + self.tag_motion(motion.float()), *pictures.shape[2:], 5)
+        return self.tag.output(sharpened_from(self.tag, self.tag.res_blocks[0](self.tag.input_blocks[0](told[0])), told, self.tag_picture(pictures)))
 
 
 # box: Groups (code): the old rule sorts the pixels by their tags, all of them in training, only the sure ones when the model is used; each group's own tag is the middle of its pixels' tags
@@ -269,10 +271,11 @@ def main():
             break
         b = clips[step % len(clips)]
         said = model(b)
-        shape = torch.zeros((), device="cuda") if "groups" in args.true else shape_off(said | ({"names": b["true_labels"]} if "shapes" in args.true else {}), b)
-        motion, movers = motion_off(said, b)
-        pairs = torch.zeros((), device="cuda") if "groups" in args.true else pairs_off(said, b)
-        total = sum(loss for name, loss in (("shape", shape), ("motion", motion), ("pairs", pairs)) if name in args.losses)
+        zero = torch.zeros((), device="cuda")
+        shape = zero if "groups" in args.true or "shape" not in args.losses else shape_off(said | ({"names": b["true_labels"]} if "shapes" in args.true else {}), b)
+        motion, movers = motion_off(said, b) if "motion" in args.losses else (zero, zero)
+        pairs = zero if "groups" in args.true or "pairs" not in args.losses else pairs_off(said, b)
+        total = shape + motion + pairs
         assert total.isfinite(), f"step {step}: loss {total.item()}"
         optimiser.zero_grad(); total.backward(); gradient = nn.utils.clip_grad_norm_(model.parameters(), CLIP); optimiser.step()
         if step % 10 == 0:
@@ -283,7 +286,8 @@ def main():
                     parts[part] = parts.get(part, 0) + weight.grad.square().sum().item()
             print("gradients by part, clipped", {part: f"{total ** 0.5:.1e}" for part, total in parts.items()}, flush=True)
             nearest = (said["tags"].permute(0, 2, 3, 1)[checked_pixels(b)] @ said["middles"].T / LIKENESS).softmax(-1).amax(-1).mean()
-            print(f"step {step}: shape {shape.item():.4f} motion {motion.item():.4f} (movers {movers.item():.4f}) pairs {pairs.item():.4f} groups {said['middles'].shape[0]}, share in its nearest group {nearest.item():.2f}, tag gradient {0 if model.pixels.tag[-1].weight.grad is None else model.pixels.tag[-1].weight.grad.norm().item():.2e}, gradient {gradient.item():.2e}, {(time.time() - started) / (step + 1):.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
+            print(f"step {step}: shape {shape.item():.4f} motion {motion.item():.4f} (movers {movers.item():.4f}) pairs {pairs.item():.4f} groups {said['middles'].shape[0]}, share in its nearest group {nearest.item():.2f}, tag gradient {0 if model.pixels.tag.output.weight.grad is None else model.pixels.tag.output.weight.grad.norm().item():.2e}, gradient {gradient.item():.2e}, {(time.time() - started) / (step + 1):.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
+        del said
 
 
 if __name__ == "__main__":
