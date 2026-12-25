@@ -269,6 +269,7 @@ def main():
     p.add_argument("--tags", type=Path)
     p.add_argument("--optimiser", type=Path)
     p.add_argument("--many", type=int, default=0)
+    p.add_argument("--batch", type=int, default=1)
     p.add_argument("--losses", nargs="+", default=["shape", "depth", "motion", "pairs"], choices=["shape", "motion", "pairs", "depth"])
     args = p.parse_args()
     torch.manual_seed(0)
@@ -319,16 +320,22 @@ def main():
             model.train()
         if step == args.steps:
             break
-        b = with_truth(None, None, learned[order[step % len(learned)]]) if args.many else clips[step % len(clips)]
-        said = model(b)
-        zero = torch.zeros((), device="cuda")
-        shape = zero if "groups" in args.true or "shape" not in args.losses else shape_off(said | ({"names": b["true_labels"]} if "shapes" in args.true else {}), b)
-        motion, movers = motion_off(said, b) if "motion" in args.losses else (zero, zero)
-        pairs = zero if "groups" in args.true or "pairs" not in args.losses else pairs_off(said, b)
-        flat = depth_off(said, b) if "depth" in args.losses else zero
-        total = shape + motion + pairs + flat
-        assert total.isfinite(), f"step {step}: loss {total.item()}"
-        optimiser.zero_grad(); total.backward(); gradient = nn.utils.clip_grad_norm_(model.parameters(), float("inf")); optimiser.step()
+        optimiser.zero_grad()
+        for one in range(args.batch):
+            seen = step * args.batch + one
+            b = with_truth(None, None, learned[order[seen % len(learned)]]) if args.many else clips[seen % len(clips)]
+            said = model(b)
+            zero = torch.zeros((), device="cuda")
+            shape = zero if "groups" in args.true or "shape" not in args.losses else shape_off(said | ({"names": b["true_labels"]} if "shapes" in args.true else {}), b)
+            motion, movers = motion_off(said, b) if "motion" in args.losses else (zero, zero)
+            pairs = zero if "groups" in args.true or "pairs" not in args.losses else pairs_off(said, b)
+            flat = depth_off(said, b) if "depth" in args.losses else zero
+            total = shape + motion + pairs + flat
+            assert total.isfinite(), f"step {step}: loss {total.item()}"
+            (total / args.batch).backward()
+            if one < args.batch - 1:
+                del said
+        gradient = nn.utils.clip_grad_norm_(model.parameters(), float("inf")); optimiser.step()
         if step % 10 == 0:
             parts = {}
             for name, weight in model.named_parameters():
