@@ -197,9 +197,9 @@ def told(folder, name, given, model):
     b["notes"], b["motion"], b["shift"] = said["notes"], said["motion"], shift - said["scale"]
     b["before"] = said["rest"] - shift
     b["true_sharp_rays"], b["true_rays"], b["true_lens"] = b["sharp_rays"], b["rays"], lens(b["rays"])
-    b["first"] = said["first"]
-    as_said_now(b, model)
+    b["first"], b["first_lens"] = said["first"], said["lens"]
     grouped(b, said["names"].long(), said["kinds"])
+    as_said_now(b, model)
     return b
 
 
@@ -213,12 +213,13 @@ def prepared(folder, name, given, model):
     return b
 
 
-# the depth map, the lens and the camera as the model's own heads say them now
+# the depth map, the lens and the camera as the model's own heads say them now; the object reader looks first at the objects as the frozen brain's own depth places them
 def as_said_now(b, model):
-    size = b["depth"].shape[1:]
-    depth, rays = model.depth(b["notes"], b["picture"])
-    b["rest"], (b["rays"], b["sharp_rays"]) = depth - b["shift"], [rays_of(lens_said(rays), size, len(depth), sharper) for sharper in (1, SHARPER)]
+    size, many = b["depth"].shape[1:], len(b["depth"])
     b["world_to_camera"] = torch.linalg.inv(at_scale(model.camera(b["first"], b["notes"], size), (-b["shift"]).exp()))
+    b["at_first"] = formatted(b | {"rest": b["before"], "rays": rays_of(b["first_lens"], size, many)})
+    depth, rays = model.seen(b)
+    b["rest"], (b["rays"], b["sharp_rays"]) = depth - b["shift"], [rays_of(lens_said(rays), size, many, sharper) for sharper in (1, SHARPER)]
 
 
 # what learning needs of a clip laid out by the depth it started with: which pixel belongs to which sticker hardly changes while the depth learns
@@ -235,7 +236,7 @@ def kept_light(b):
 @torch.no_grad()
 def from_light(folder, name, model):
     b, said = put_on(torch.load(folder / f"{name}.light.pt"), "cuda"), put_on(torch.load(folder / f"{name}.pt"), "cuda")
-    b |= {k: said[k] for k in ("notes", "motion", "first")}
+    b |= {k: said[k] for k in ("notes", "motion", "first")} | {"first_lens": said["lens"]}
     b["labels"], b["true_labels"], b["true_lens"] = b["labels"].long(), b["true_labels"].long(), [one.cuda() for one in b["true_lens"]]
     size = b["depth"].shape[1:]
     b["true_rays"], b["picture"] = rays_through(*b["true_lens"], size), pictures(name, len(b["depth"]), slice(None), size)
@@ -712,7 +713,7 @@ def main():
         if args.objects:
             return objects_off(*model.made(b, b["rest"]), b)
         if args.scene:
-            depth, rays = model.depth(b["notes"], b["picture"])
+            depth, rays = model.seen(b)
             moves, centre, goes, *_ = model.placed(b)
             return torch.cat([torch.stack([shapes_off(depth - b["shift"], b), (rays - b["true_rays"]).abs().mean()]), places_off(moves, centre, goes, b)])
         return places_off(*model.placed(b)[:3], b) if args.places else losses(*model(b), b)

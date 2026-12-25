@@ -183,15 +183,32 @@ class StickerHead(nn.Module):
         return GENTLY * self.say(torch.cat([whole[f["whose"]], patches], -1))
 
 
-# box: Depth map: Pi4's own depth head, which goes on learning; it reads the frozen brain's geometry notes and, at each step of its sharpening, the picture itself, one frame at a time, and says every pixel's direction and depth
+# box: which object: the whole object note, laid on every pixel that the map gives to the object, at each step of the depth map's sharpening
+class WhichObject(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.norm, self.joins = nn.LayerNorm(WIDTH), nn.ModuleList(nn.Linear(WIDTH, goes) for goes in MAP_CHANNELS[1:])
+        for join in self.joins:
+            nn.init.zeros_(join.weight); nn.init.zeros_(join.bias)
+
+    def forward(self, objects, label, sizes):
+        at = [F.interpolate(label[None, None].float(), tuple(size))[0, 0].long() for size in sizes]
+        return [join(self.norm(objects))[one].permute(2, 0, 1)[None] for join, one in zip(self.joins, at)]
+
+
+# box: Depth map: Pi4's own depth head, which goes on learning; it reads the frozen brain's geometry notes and, at each step of its sharpening, the picture itself and what the object reader knows of the whole object each pixel belongs to, one frame at a time, and says every pixel's direction and depth
 class DepthMap(nn.Module):
     def __init__(self):
         super().__init__()
-        self.head, self.picture = BLOCKS.ConvPyramid(MAP_CHANNELS, 3), Picture()
+        self.head, self.picture, self.object = BLOCKS.ConvPyramid(MAP_CHANNELS, 3), Picture(), WhichObject()
 
-    def forward(self, geometry, pictures):
-        read = lambda one, picture: self.head.output(sharpened(self.head, BLOCKS.feature_pyramid(one[None].float(), *picture.shape[1:], 5), self.picture(picture[None])))[0]
-        made = torch.stack([checkpoint(read, *each, use_reentrant=False) for each in zip(geometry, pictures)])
+    def forward(self, geometry, pictures, objects=None, labels=None):
+        def read(one, picture, label=None):
+            seen = self.picture(picture[None])
+            if label is not None:
+                seen = [a + b for a, b in zip(seen, self.object(objects, label, [one.shape[2:] for one in seen]))]
+            return self.head.output(sharpened(self.head, BLOCKS.feature_pyramid(one[None].float(), *picture.shape[1:], 5), seen))[0]
+        made = torch.stack([checkpoint(read, *each, use_reentrant=False) for each in (zip(geometry, pictures) if labels is None else zip(geometry, pictures, labels))])
         return made[:, 2], made[:, :2]
 
 
@@ -220,6 +237,11 @@ class Objects(nn.Module):
         self.matched = matched
         self.depth, self.camera, self.reader, self.position, self.sticker = DepthMap(), Camera(), ObjectReader(), PositionHead(), StickerHead()
 
+    def seen(self, b):
+        f = b["at_first"]
+        whole = self.reader(b["notes"], b["motion"], f)[0]
+        return self.depth(b["notes"], b["picture"], whole.new_zeros(len(b["kinds"]), WIDTH).index_copy(0, f["bodies"], whole), b["labels"])
+
     def placed(self, b):
         f = b["formatted"]
         whole, frames, patches = self.reader(b["notes"], b["motion"], f)
@@ -233,7 +255,7 @@ class Objects(nn.Module):
         return start - self.sticker(whole, patches, b["formatted"])[s["cutout"], s["inside"]] * s["first"], moves, centre, goes
 
     def forward(self, b):
-        depth, rays = self.depth(b["notes"], b["picture"])
+        depth, rays = self.seen(b)
         depth = depth - b["shift"]
         poses = self.camera(b["first"], b["notes"], b["rest"].shape[1:])
         poses = torch.cat([poses[:, :3, :3], poses[:, :3, 3:] * (-b["shift"]).exp()], 2)
