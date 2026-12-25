@@ -128,8 +128,9 @@ class PixelGroups(nn.Module):
             depth, sure, tags = self.pixels(b["notes"], b["motion"], b["picture"])
         valid, shift = b["depth"] > 0, b["shift"]
         cameras = b["cameras"]
-        if "points" in self.true:
+        if self.true & {"points", "depth"}:
             depth = torch.where(valid, b["depth"].clamp_min(1e-6).log() + shift, depth)
+        if self.true & {"points", "cameras"}:
             cameras = (b["true_cameras"][0] @ torch.linalg.inv(b["true_cameras"]))[:, :3]
         points = torch.einsum("tij,thwj->thwi", cameras[:, :, :3], F.pad(b["true_rays"], (0, 0, 0, 0, 0, 1), value=1.0).permute(0, 2, 3, 1) * (depth - shift).exp()[..., None]) + cameras[:, None, None, :, 3]
         names, middles = sorted_by_rule(tags)
@@ -239,7 +240,8 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--streets", nargs="+", default=STREETS); p.add_argument("--steps", type=int, default=500); p.add_argument("--every", type=int, default=50)
     p.add_argument("--lr", type=float, default=3e-4); p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--true", nargs="*", default=[], choices=["groups", "points", "moves", "shapes"])
+    p.add_argument("--true", nargs="*", default=[], choices=["groups", "points", "depth", "cameras", "moves", "shapes"])
+    p.add_argument("--init", type=Path)
     p.add_argument("--losses", nargs="+", default=["shape", "motion", "pairs"], choices=["shape", "motion", "pairs"])
     args = p.parse_args()
     torch.manual_seed(0)
@@ -248,6 +250,8 @@ def main():
     matches = Matches().cuda().eval()
     clips = [with_truth(brain, matches, name) for name in args.streets]
     model = PixelGroups(brain, args.true).cuda()
+    if args.init:
+        model.load_state_dict(torch.load(args.init), strict=False)
     for index, b in enumerate(clips):
         b["index"] = str(index)
     model.moves = nn.ParameterDict({b["index"]: torch.zeros(int(b["true_labels"].max()) + 1, FRAMES, 9, device="cuda") for b in clips})
