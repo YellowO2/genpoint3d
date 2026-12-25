@@ -15,6 +15,7 @@ from genpoint3d.model.one_shape import NEAREST, SLACK, each_piece, moments, move
 from genpoint3d.model.pi4_layers import BLOCKS, POINT, Pi4Extended
 
 STREETS = ["scene_002052", "scene_003155"]
+HELD = 20
 FRAMES = 6
 LIKENESS = 0.1
 MOTION, WIDTH = 1024, 256
@@ -266,6 +267,7 @@ def main():
     p.add_argument("--init", type=Path)
     p.add_argument("--tags", type=Path)
     p.add_argument("--optimiser", type=Path)
+    p.add_argument("--many", type=int, default=0)
     p.add_argument("--losses", nargs="+", default=["shape", "depth", "motion", "pairs"], choices=["shape", "motion", "pairs", "depth"])
     args = p.parse_args()
     torch.manual_seed(0)
@@ -273,6 +275,11 @@ def main():
     brain = Pi4Extended().cuda().eval()
     matches = Matches().cuda().eval()
     clips = [with_truth(brain, matches, name) for name in args.streets]
+    if args.many:
+        assert "moves" not in args.true
+        cached = sorted(path.name.split(".")[0] for path in (OUT / "said").glob(f"*.{FRAMES}.pt") if path.name.split(".")[0] not in args.streets)
+        held, learned = cached[-HELD:], args.streets + cached[:-HELD][:args.many]
+        (args.out / "held.txt").write_text("\n".join(held))
     model = PixelGroups(brain, args.true).cuda()
     if args.init:
         saved, shapes = torch.load(args.init), {k: v.shape for k, v in model.state_dict().items()}
@@ -295,18 +302,23 @@ def main():
     optimiser = torch.optim.AdamW([{"params": trained, "lr": args.lr * TRAINED_LR}, {"params": new, "lr": args.lr}, {"params": position, "lr": POSITION_LR}, {"params": list(model.moves.parameters()), "lr": FREE_LR}])
     if args.optimiser:
         optimiser.load_state_dict(torch.load(args.optimiser))
+    order = torch.randperm(len(learned)).tolist() if args.many else None
     started = time.time()
     for step in range(args.steps + 1):
         if step % args.every == 0:
             model.eval()
             for name, b in zip(args.streets, clips):
                 print(f"step {step} {name}:", {k: round(v, 4) if isinstance(v, float) else v for k, v in scores(model, b).items()}, flush=True)
-            torch.save(model.state_dict(), args.out / ("model.pt" if step % 100 else f"model_{step}.pt"))
-            torch.save(optimiser.state_dict(), args.out / ("optimiser.pt" if step % 100 else f"optimiser_{step}.pt"))
+            if args.many:
+                unseen = [scores(model, with_truth(None, None, name)) for name in held]
+                print(f"step {step} {len(held)} unseen streets:", {k: round(sum(one[k] for one in unseen) / len(unseen), 4) for k in ("depth within 5%", "moving off m", "still off m", "groups", "movers torn")},
+                      "movers found", f"{sum(int(one['movers found'].split('/')[0]) for one in unseen)}/{sum(int(one['movers found'].split('/')[1]) for one in unseen)}", flush=True)
+            torch.save(model.state_dict(), args.out / ("model.pt" if step % 500 else f"model_{step}.pt"))
+            torch.save(optimiser.state_dict(), args.out / ("optimiser.pt" if step % 500 else f"optimiser_{step}.pt"))
             model.train()
         if step == args.steps:
             break
-        b = clips[step % len(clips)]
+        b = with_truth(None, None, learned[order[step % len(learned)]]) if args.many else clips[step % len(clips)]
         said = model(b)
         zero = torch.zeros((), device="cuda")
         shape = zero if "groups" in args.true or "shape" not in args.losses else shape_off(said | ({"names": b["true_labels"]} if "shapes" in args.true else {}), b)
