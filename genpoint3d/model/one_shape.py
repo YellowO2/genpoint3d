@@ -15,7 +15,7 @@ from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 from genpoint3d.model.data import MOVI, STREET, STREET_MANY, STREET_SMALL, STREET_TRUTH
 from genpoint3d.model.kept_once import NEAR, biggest, drawn, lens, pieces, points_in_world, sheets, thickness, unmissed, nearest_wins
 from genpoint3d.model.matches import EVERY, Matches, fitted_moves
-from genpoint3d.model.object_reader import BIG, FIRST, SKY, Objects, formatted, likelihood, medians, moves_said, summed
+from genpoint3d.model.object_reader import BIG, FIRST, SKY, Objects, formatted, medians, moves_said, summed
 from genpoint3d.model.pi4_layers import every_move, turn_error
 from genpoint3d.model.one_brain import BLOCKS, MOVI_FRAMES, PATCH, MANY_FRAMES, STREETS_UNSEEN, VAL, OneBrain, as_picture, borders, centred, gathered, gathered_notes, many_clip, movi_clip, on_gpu, street_pictures, true_rays, unpainted
 
@@ -35,7 +35,6 @@ CHECKED = 100000
 COUNTS = 200
 FARTHEST_OFF, PIXEL_COUNTS, STEADY_COUNTS, NEAREST = 10, 0.05, 3, 5
 AHEAD = 3
-SHARE = 0.2
 JUDGED = 10
 TRAINED_LR, AVERAGED = 0.1, 0.99
 LIGHT = "boxed", "kinds", "bodies", "on_mover", "ruled", "whose", "owner", "moves", "moves_known", "moving", "centres", "true_cameras", "depth", "before", "shift"
@@ -215,8 +214,7 @@ def prepared(folder, name, given, model):
 # the depth map, the lens and the camera as the model's own heads say them now
 def as_said_now(b, model):
     size = b["depth"].shape[1:]
-    depth, rays, several = model.depth(b["notes"], b["picture"])
-    b["offered"] = several[0] - b["shift"]
+    depth, rays = model.depth(b["notes"], b["picture"])
     b["rest"], (b["rays"], b["sharp_rays"]) = depth - b["shift"], [rays_of(lens_said(rays), size, len(depth), sharper) for sharper in (1, SHARPER)]
     b["world_to_camera"] = torch.linalg.inv(at_scale(model.camera(b["first"], b["notes"], size), (-b["shift"]).exp()))
 
@@ -457,9 +455,9 @@ def scene_off(depth, moves, cameras, rays, b):
 
 
 # in the drawing what fell behind is hidden, and nothing would bring it back
-def every_point_off(several, b):
+def every_point_off(depth, b):
     valid = b["depth"] > 0
-    apart = -SHARE * likelihood(torch.where(valid, b["depth"], 1).log(), several)[valid]
+    apart = (depth - torch.where(valid, b["depth"], 1).log()).abs()[valid]
     return apart.mean() + each_piece(apart, b["true_labels"][valid], COUNTS)
 
 
@@ -604,7 +602,7 @@ def measured(model, folder, names, path):
         moment = torch.arange(seen.shape[1], device=seen.device)
         since = ((moment[:, None] - moment).abs() + 1000 * ~seen[:, None]).amin(2)
         rows.append({"scene %": close(near_front, valid), "scene of movers %": close(near_front, b["on_mover"]), "scene in the air %": 100 * floats[valid].float().mean().item(), "scene, nothing drawn %": 100 * nothing[valid].float().mean().item(), "movers seen": ours[moving & big & seen], "seen, start alone": started[moving & big & seen], "hidden, start alone": started[moving & big & ~seen], "by the old rule": rule[moving & big & seen], "movers hidden": ours[moving & big & ~seen], "hidden by the old rule": rule[moving & big & ~seen], "frames from seen": since[moving & big & ~seen].float(), "still": ours[~moving & big & seen], "still by the old rule": rule[~moving & big & seen], "centres seen": centres_off[movers & f["seen"]], "centres hidden": centres_off[movers & ~f["seen"]], "no box, strays": strays, "switch of movers": goes.sigmoid()[movers[:, 0]], "switch of still": goes.sigmoid()[f["big"] & ~movers[:, 0]], "movers said to move %": movers_said(b["moving"][f["bodies"]]).mean().item(), "still said to stand %": movers_said(~b["moving"][f["bodies"]]).mean().item(),
-                     "depth %": close(depth - true, valid), "best of the four depths %": close((b["offered"] - true[:, None]).abs().amin(1), valid), "before %": close(b["before"] - true, valid), "movers same %": 100 * same[there.any(1)], "movers changing %": 100 * changing[there], "on movers %": close(depth - true, b["on_mover"]), "lens %": 100 * abs((lens(b["rays"])[0] / b["true_lens"][0]).mean().item() - 1), "camera off m": moves_off(b["moves"], cameras, b)[~moving & big & seen], "before on movers %": close(b["before"] - true, b["on_mover"]), "stickers %": close(stickers - s["true"], s["sure"]), "depth there %": close(b["rest"][s["pixel"]] - s["true"], s["sure"]), "stickers in the air %": in_the_air(stickers), "depth in the air %": 100 * ((around - depth[:, None]).abs().amin(1) > 0.05)[valid].float().mean().item(), "depth there in the air %": in_the_air(b["rest"][s["pixel"]]), "stickers of movers %": close(stickers - s["true"], on), "depth of movers there %": close(b["rest"][s["pixel"]] - s["true"], on), "whole sticker off %": whole_off(stickers), "whole depth there off %": whole_off(b["rest"][s["pixel"]]), "whole sticker of movers off %": whole_off(stickers)[goer], "whole depth of movers there off %": whole_off(b["rest"][s["pixel"]])[goer]} | {f"loss {n}": v for n, v in zip(TERMS, losses(stickers, moves, centre, depth, rays, poses, goes, b).tolist())})
+                     "depth %": close(depth - true, valid), "before %": close(b["before"] - true, valid), "movers same %": 100 * same[there.any(1)], "movers changing %": 100 * changing[there], "on movers %": close(depth - true, b["on_mover"]), "lens %": 100 * abs((lens(b["rays"])[0] / b["true_lens"][0]).mean().item() - 1), "camera off m": moves_off(b["moves"], cameras, b)[~moving & big & seen], "before on movers %": close(b["before"] - true, b["on_mover"]), "stickers %": close(stickers - s["true"], s["sure"]), "depth there %": close(b["rest"][s["pixel"]] - s["true"], s["sure"]), "stickers in the air %": in_the_air(stickers), "depth in the air %": 100 * ((around - depth[:, None]).abs().amin(1) > 0.05)[valid].float().mean().item(), "depth there in the air %": in_the_air(b["rest"][s["pixel"]]), "stickers of movers %": close(stickers - s["true"], on), "depth of movers there %": close(b["rest"][s["pixel"]] - s["true"], on), "whole sticker off %": whole_off(stickers), "whole depth there off %": whole_off(b["rest"][s["pixel"]]), "whole sticker of movers off %": whole_off(stickers)[goer], "whole depth of movers there off %": whole_off(b["rest"][s["pixel"]])[goer]} | {f"loss {n}": v for n, v in zip(TERMS, losses(stickers, moves, centre, depth, rays, poses, goes, b).tolist())})
     model.train(); torch.save(dict(zip(names, rows)), path)
     middle = lambda k: torch.cat([row[k].flatten() for row in rows]).nanmedian().item() if torch.is_tensor(rows[0][k]) else np.nanmean([row[k] for row in rows])
     return ", ".join(f"{k} {middle(k):.3f}" if k.startswith("loss") else f"{k} {middle(k):.2f}" for k in rows[0])
@@ -706,16 +704,16 @@ def main():
 
     def off(b):
         if args.depth:
-            depth, rays, _ = model.depth(b["notes"], b["picture"])
+            depth, rays = model.depth(b["notes"], b["picture"])
             return depth_off(depth - b["shift"], rays, b)
         if args.objects:
             return objects_off(*model.made(b, b["rest"]), b)
         if args.scene:
-            depth, rays, several = model.depth(b["notes"], b["picture"])
+            depth, rays = model.depth(b["notes"], b["picture"])
             moves, centre, goes, *_ = model.placed(b)
             true_moves = moves_in_its_world(b, moves.detach())
             shape = scene_off(depth - b["shift"], true_moves, true_camera(b), b["true_rays"], points_kept(b, true_moves, true_camera(b), b["true_rays"])) if args.drawn else depth.new_zeros(())
-            return torch.cat([torch.stack([shape, every_point_off((several[0] - b["shift"], *several[1:]), b), (rays - b["true_rays"]).abs().mean()]), places_off(moves, centre, goes, b)])
+            return torch.cat([torch.stack([shape, every_point_off(depth - b["shift"], b), (rays - b["true_rays"]).abs().mean()]), places_off(moves, centre, goes, b)])
         return places_off(*model.placed(b)[:3], b) if args.places else losses(*model(b), b)
 
     if args.clips:

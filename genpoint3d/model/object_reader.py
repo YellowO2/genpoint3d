@@ -1,6 +1,4 @@
 # box: from the formatter to the two heads: one object's cutouts from all frames are read together, and it says its own shape, and its centre and turn in every frame
-import math
-
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -23,7 +21,6 @@ FIRST = 5
 REACH = 0.1
 GENTLY = 0.1
 HINT_HIDDEN = 0.1
-APART, START_CHANCES, START_WIDTH, NARROWEST = (0.0, 0.15, -0.15, 0.4), (2.0, 0.0, 0.0, 0.0), 0.05, 0.01
 
 
 def summed(values, names, count):
@@ -191,25 +188,11 @@ class DepthMap(nn.Module):
     def __init__(self):
         super().__init__()
         self.head, self.picture = BLOCKS.ConvPyramid(MAP_CHANNELS, 3), Picture()
-        self.several = nn.Conv2d(MAP_CHANNELS[-1], 3 * len(APART), 1)
-        nn.init.zeros_(self.several.weight)
-        self.several.bias.data = torch.cat([torch.tensor(APART), torch.full((len(APART),), START_WIDTH).log(), torch.tensor(START_CHANCES)])
 
     def forward(self, geometry, pictures):
-        def read(one, picture):
-            made = sharpened(self.head, BLOCKS.feature_pyramid(one[None].float(), *picture.shape[1:], 5), self.picture(picture[None]))
-            return self.head.output(made)[0], self.several(made)[0].unflatten(0, (3, -1))
-        made, several = [torch.stack(each) for each in zip(*[checkpoint(read, *each, use_reentrant=False) for each in zip(geometry, pictures)])]
-        depths, widths, chances = several.unbind(1)
-        several = depths + made[:, 2:], widths.clamp_min(math.log(NARROWEST)), chances.log_softmax(1)
-        likeliest = torch.stack([likelihood(one, several) for one in several[0].unbind(1)], 1).argmax(1, keepdim=True)
-        return several[0].gather(1, likeliest)[:, 0], made[:, :2], several
-
-
-# how likely a distance is by the several depths a pixel holds (MDA)
-def likelihood(depth, several):
-    depths, widths, chances = several
-    return torch.logsumexp(chances - (depths - depth[:, None]).abs() / widths.exp() - widths - math.log(2), 1)
+        read = lambda one, picture: self.head.output(sharpened(self.head, BLOCKS.feature_pyramid(one[None].float(), *picture.shape[1:], 5), self.picture(picture[None])))[0]
+        made = torch.stack([checkpoint(read, *each, use_reentrant=False) for each in zip(geometry, pictures)])
+        return made[:, 2], made[:, :2]
 
 
 # box: Camera: Pi4's own camera head, which goes on learning; it reads all the notes of the frozen brain and says where the camera stood in every frame, seen from the first
@@ -250,7 +233,7 @@ class Objects(nn.Module):
         return start - self.sticker(whole, patches, b["formatted"])[s["cutout"], s["inside"]] * s["first"], moves, centre, goes
 
     def forward(self, b):
-        depth, rays, _ = self.depth(b["notes"], b["picture"])
+        depth, rays = self.depth(b["notes"], b["picture"])
         depth = depth - b["shift"]
         poses = self.camera(b["first"], b["notes"], b["rest"].shape[1:])
         poses = torch.cat([poses[:, :3, :3], poses[:, :3, 3:] * (-b["shift"]).exp()], 2)
