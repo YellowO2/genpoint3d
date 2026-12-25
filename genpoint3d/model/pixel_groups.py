@@ -278,10 +278,12 @@ def main():
         shape = torch.zeros((), device="cuda") if "groups" in args.true else shape_off(said, b)
         motion, movers = motion_off(said, b)
         pairs = torch.zeros((), device="cuda") if "groups" in args.true else pairs_off(said, b)
-        optimiser.zero_grad(); (shape + motion + pairs).backward(); nn.utils.clip_grad_norm_(model.parameters(), CLIP); optimiser.step()
+        total = shape + motion + pairs
+        assert total.isfinite(), f"step {step}: loss {total.item()}"
+        optimiser.zero_grad(); total.backward(); gradient = nn.utils.clip_grad_norm_(model.parameters(), CLIP); optimiser.step()
         if step % 10 == 0:
             nearest = (said["tags"].permute(0, 2, 3, 1)[checked_pixels(b)] @ said["middles"].T / LIKENESS).softmax(-1).amax(-1).mean()
-            print(f"step {step}: shape {shape.item():.4f} motion {motion.item():.4f} (movers {movers.item():.4f}) pairs {pairs.item():.4f} groups {said['middles'].shape[0]}, share in its nearest group {nearest.item():.2f}, tag gradient {0 if model.pixels.tag[-1].weight.grad is None else model.pixels.tag[-1].weight.grad.norm().item():.2e}, {(time.time() - started) / (step + 1):.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
+            print(f"step {step}: shape {shape.item():.4f} motion {motion.item():.4f} (movers {movers.item():.4f}) pairs {pairs.item():.4f} groups {said['middles'].shape[0]}, share in its nearest group {nearest.item():.2f}, tag gradient {0 if model.pixels.tag[-1].weight.grad is None else model.pixels.tag[-1].weight.grad.norm().item():.2e}, gradient {gradient.item():.2e}, {(time.time() - started) / (step + 1):.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
 
 
 if __name__ == "__main__":
