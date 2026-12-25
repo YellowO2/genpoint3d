@@ -20,8 +20,9 @@ MOTION, WIDTH = 1024, 256
 TAG_NOTES, TAG_WIDTH = 128, 64
 CHECKED = 8000
 PAIRS = 2048
+SAME = 0.02
 COUNTS = 200
-BIG, FOUND = 200, 0.5
+BIG, FOUND, TORN = 200, 0.5, 0.2
 TRAINED_LR = 0.1
 FREE_LR = 0.03
 POSITION_LR = 10
@@ -185,7 +186,7 @@ def motion_off(said, b):
     return (off.mean() + each_piece(off, b["true_labels"][some][:, None].expand_as(known)[known], COUNTS)) / 2, off[moving].mean().detach()
 
 
-# box: the pairs loss: each pixel's tag is pulled to the tags of the pixels whose true move would carry it right, and pushed from the rest, so a mover's pixels gather before any group of theirs exists
+# box: the pairs loss: each pixel's tag is pulled to the tags of all the pixels whose true move would carry it right, and pushed from the rest (supervised contrastive), so a mover's pixels gather, whole, before any group of theirs exists
 def pairs_off(said, b):
     some = tuple(one[:PAIRS] for one in checked_pixels(b, even=True))
     frame, row, column = some
@@ -202,8 +203,9 @@ def pairs_off(said, b):
     apart = ((each * known).sum(-1) / known.sum(-1).clamp_min(1))[:, which]
     fair = ((known.sum(-1) > 0) & b["moves_known"][bodies][:, frame].T)[:, which] & (place[:, None] != place[None])
     tags = said["tags"].permute(0, 2, 3, 1)[some]
-    alike = (tags @ tags.T / LIKENESS).masked_fill(~fair, -torch.inf).softmax(-1).nan_to_num()
-    off, counted = (alike * apart).sum(1), fair.any(1)
+    alike = (tags @ tags.T / LIKENESS).masked_fill(~fair, -torch.inf).log_softmax(-1)
+    same = fair & (apart < SAME)
+    off, counted = -(alike.masked_fill(~same, 0) * same).sum(1) / same.sum(1).clamp_min(1), same.any(1)
     moving = b["moved"][bodies[which]]
     return torch.stack([off[moving & counted].mean(), off[~moving & counted].mean()]).nanmean()
 
@@ -229,6 +231,7 @@ def scores(model, b):
     size = torch.bincount(b["true_labels"].flatten(), minlength=count).float()
     best = (shared / (shared.sum(1, keepdim=True) + size[None] - shared).clamp_min(1)).amax(0)
     movers = b["moved"] & (size >= BIG)
+    torn = int(((shared[:, movers] / size[movers].clamp_min(1)) >= TORN).sum(0).ge(2).sum())
     labels = b["true_labels"][some][:, None].expand_as(known)
     each = sorted(round(off[known & (labels == one)].median().item(), 2) for one in movers.nonzero()[:, 0] if (known & (labels == one)).any())
     flat, gaps = said["tags"].permute(0, 2, 3, 1), []
@@ -238,7 +241,7 @@ def scores(model, b):
         near = F.max_pool2d(mine.float()[:, None], 31, 1, 15)[:, 0].bool() & ~mine & valid
         gaps.append(((flat[mine] @ middle).mean() - (flat[near] @ middle).mean()).item())
     return {"each mover off m": each, "mover tag gap": round(sum(gaps) / len(gaps), 3), "depth within 5%": within.float().mean().item(), "sure %": sure.float().mean().item(), "groups": int(names.max()) + 1,
-            "movers found": f"{int((best[movers] >= FOUND).sum())}/{int(movers.sum())}", "moving off m": off[known & moving].median().item(), "still off m": off[known & ~moving].median().item()}
+            "movers found": f"{int((best[movers] >= FOUND).sum())}/{int(movers.sum())}", "movers torn": torn, "moving off m": off[known & moving].median().item(), "still off m": off[known & ~moving].median().item()}
 
 
 def main():
@@ -270,7 +273,7 @@ def main():
             model.eval()
             for name, b in zip(args.streets, clips):
                 print(f"step {step} {name}:", {k: round(v, 4) if isinstance(v, float) else v for k, v in scores(model, b).items()}, flush=True)
-            torch.save(model.state_dict(), args.out / "model.pt")
+            torch.save(model.state_dict(), args.out / ("model.pt" if step % 100 else f"model_{step}.pt"))
             model.train()
         if step == args.steps:
             break
