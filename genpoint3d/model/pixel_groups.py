@@ -250,6 +250,7 @@ def main():
     p.add_argument("--lr", type=float, default=3e-4); p.add_argument("--out", type=Path, required=True)
     p.add_argument("--true", nargs="*", default=[], choices=["groups", "points", "depth", "cameras", "moves", "shapes", "standing"])
     p.add_argument("--init", type=Path)
+    p.add_argument("--tags", type=Path)
     p.add_argument("--losses", nargs="+", default=["shape", "depth", "motion", "pairs"], choices=["shape", "motion", "pairs", "depth"])
     args = p.parse_args()
     torch.manual_seed(0)
@@ -260,13 +261,15 @@ def main():
     model = PixelGroups(brain, args.true).cuda()
     if args.init:
         model.load_state_dict(torch.load(args.init), strict=False)
+    if args.tags:
+        model.load_state_dict({k: v for k, v in torch.load(args.tags).items() if k.startswith("pixels.tag")}, strict=False)
     for index, b in enumerate(clips):
         b["index"] = str(index)
     model.moves = nn.ParameterDict({b["index"]: torch.zeros(int(b["true_labels"].max()) + 1, FRAMES, 9, device="cuda") for b in clips})
     del brain, matches
     torch.cuda.empty_cache()
     gentle = ("pixels.head.", "pixels.sure.", "pixels.motion.")
-    learning = [(name, p) for name, p in model.named_parameters() if ("groups" not in args.true or name.startswith("position.")) and not name.startswith("moves.")]
+    learning = [(name, p) for name, p in model.named_parameters() if ("groups" not in args.true or name.startswith("position.")) and not name.startswith("moves.") and not (args.tags and name.startswith("pixels.tag"))]
     trained = [p for name, p in learning if name.startswith(gentle)]
     position = [p for name, p in learning if name.startswith("position.")]
     new = [p for name, p in learning if not name.startswith(gentle + ("position.",))]
