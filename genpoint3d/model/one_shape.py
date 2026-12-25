@@ -16,7 +16,7 @@ from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 from genpoint3d.model.data import MOVI, STREET, STREET_MANY, STREET_SMALL, STREET_TRUTH
 from genpoint3d.model.kept_once import NEAR, biggest, drawn, lens, pieces, points_in_world, sheets, thickness, unmissed, nearest_wins
 from genpoint3d.model.matches import EVERY, Matches, fitted_moves
-from genpoint3d.model.object_reader import BIG, FIRST, SKY, Objects, formatted, medians, moves_said, summed
+from genpoint3d.model.object_reader import BIG, FIRST, SKY, Objects, cut_out, located, medians, moves_said, summed
 from genpoint3d.model.pi4_layers import every_move, turn_error
 from genpoint3d.model.one_brain import BLOCKS, MOVI_FRAMES, PATCH, MANY_FRAMES, STREETS_UNSEEN, VAL, OneBrain, as_picture, borders, centred, gathered, gathered_notes, many_clip, movi_clip, on_gpu, street_pictures, true_rays, unpainted
 
@@ -70,7 +70,7 @@ def laid_out(b):
     name = kept[layer, home, row, column]
     count, in_layer = len(owner), layer == 0
     pad = (int(WIDER * height), int(WIDER * width))
-    b["formatted"], b["pieces"], b["owner"] = formatted(b), piece, owner
+    b["formatted"], b["pieces"], b["owner"] = located(b), piece, owner
     f, patch = b["formatted"], (home * grid[0] + (row - pad[0]) // FINE) * grid[1] + (column - pad[1]) // FINE
     cutout = torch.searchsorted(f["cutouts"], b["whose"][name] * f["spots"] + torch.where(in_layer, patch, 0)).clamp_max(len(f["cutouts"]) - 1)
     assert (f["cutouts"][cutout] == b["whose"][name] * f["spots"] + patch)[in_layer].all(), "a sticker's pixel is on no cutout of its object"
@@ -197,7 +197,7 @@ def told(folder, name, given, model):
     b["notes"], b["motion"], b["shift"] = said["notes"], said["motion"], shift - said["scale"]
     b["before"] = said["rest"] - shift
     b["true_sharp_rays"], b["true_rays"], b["true_lens"] = b["sharp_rays"], b["rays"], lens(b["rays"])
-    b["first"], b["first_lens"] = said["first"], said["lens"]
+    b["first"] = said["first"]
     grouped(b, said["names"].long(), said["kinds"])
     as_said_now(b, model)
     return b
@@ -213,13 +213,16 @@ def prepared(folder, name, given, model):
     return b
 
 
-# the depth map, the lens and the camera as the model's own heads say them now; the object reader looks first at the objects as the frozen brain's own depth places them
+# the camera as the model's own head says it now, and the objects cut out by Find's map
+def cut_and_camera(b, model):
+    b["world_to_camera"], b["cut"] = torch.linalg.inv(at_scale(model.camera(b["first"], b["notes"], b["depth"].shape[1:]), (-b["shift"]).exp())), cut_out(b)
+
+
+# the depth map and the lens as the model's own head says them now
 def as_said_now(b, model):
-    size, many = b["depth"].shape[1:], len(b["depth"])
-    b["world_to_camera"] = torch.linalg.inv(at_scale(model.camera(b["first"], b["notes"], size), (-b["shift"]).exp()))
-    b["at_first"] = formatted(b | {"rest": b["before"], "rays": rays_of(b["first_lens"], size, many)})
-    depth, rays = model.seen(b)
-    b["rest"], (b["rays"], b["sharp_rays"]) = depth - b["shift"], [rays_of(lens_said(rays), size, many, sharper) for sharper in (1, SHARPER)]
+    cut_and_camera(b, model)
+    depth, rays = model.seen(b, model.read(b)[0])
+    b["rest"], (b["rays"], b["sharp_rays"]) = depth - b["shift"], [rays_of(lens_said(rays), b["depth"].shape[1:], len(depth), sharper) for sharper in (1, SHARPER)]
 
 
 # what learning needs of a clip laid out by the depth it started with: which pixel belongs to which sticker hardly changes while the depth learns
@@ -234,16 +237,31 @@ def kept_light(b):
 
 
 @torch.no_grad()
-def from_light(folder, name, model):
+def street_ready(folder, name):
     b, said = put_on(torch.load(folder / f"{name}.light.pt"), "cuda"), put_on(torch.load(folder / f"{name}.pt"), "cuda")
-    b |= {k: said[k] for k in ("notes", "motion", "first")} | {"first_lens": said["lens"]}
+    b |= {k: said[k] for k in ("notes", "motion", "first")}
     b["labels"], b["true_labels"], b["true_lens"] = b["labels"].long(), b["true_labels"].long(), [one.cuda() for one in b["true_lens"]]
     size = b["depth"].shape[1:]
     b["true_rays"], b["picture"] = rays_through(*b["true_lens"], size), pictures(name, len(b["depth"]), slice(None), size)
+    return b
+
+
+# all that learning the shapes and the places needs of a street: nothing is said yet, the model does it all in its one pass
+@torch.no_grad()
+def to_learn(folder, name, model):
+    b = street_ready(folder, name)
+    cut_and_camera(b, model)
+    return b
+
+
+@torch.no_grad()
+def from_light(folder, name, model):
+    b = street_ready(folder, name)
+    size = b["depth"].shape[1:]
     as_said_now(b, model)
     if model.matched:
         b["fit"] = put_on(torch.load(folder / f"{name}.fit.pt"), "cuda") if (folder / f"{name}.fit.pt").exists() else fitted_once(folder, name, b)
-    b["formatted"], s = formatted(b), put_on(b["sheet"], "cuda")
+    b["formatted"], s = located(b), put_on(b["sheet"], "cuda")
     pad, (focal, middle) = [int(WIDER * SHARPER * n) for n in size], lens(b["sharp_rays"])
     at_depth_pixels = ((s["row"].long() - pad[0]) % SHARPER == SHARPER // 2) & ((s["column"].long() - pad[1]) % SHARPER == SHARPER // 2)
     s = {k: one[at_depth_pixels] for k, one in s.items()}
@@ -260,10 +278,11 @@ def only_places(kept, folder, name, given, model):
     if not (kept / f"{name}.pt").exists():
         b, making = told(folder, name, given, model), kept / f"{name}.{threading.get_ident()}.making"
         b["moves"], b["moves_known"], b["moving"] = moves(b)
-        b["formatted"] = formatted(b)
-        torch.save({k: b[k].half().cpu() if k in ("notes", "motion") else b[k].cpu() for k in PLACED} | {"formatted": put_on(b["formatted"], "cpu")}, making); making.rename(kept / f"{name}.pt")
+        b["formatted"] = located(b)
+        torch.save({k: b[k].half().cpu() if k in ("notes", "motion") else b[k].cpu() for k in PLACED} | {"cut": put_on({k: one for k, one in b["formatted"].items() if k not in ("pixel", "which")}, "cpu")}, making); making.rename(kept / f"{name}.pt")
     b = put_on(torch.load(kept / f"{name}.pt"), "cuda")
-    return b | {"formatted": put_on(b["formatted"], "cuda")}
+    cut = put_on(b["cut"], "cuda")
+    return b | {"cut": cut, "formatted": cut}
 
 
 # all that the depth head needs of a street: it reads one frame at a time, and frames of one street are much alike, so only a few of them
@@ -666,6 +685,7 @@ def main():
     p.add_argument("--clips", nargs="+", help="learn only these, scored on them too"); p.add_argument("--learn", type=Path, help="a list of the streets to learn"); p.add_argument("--judge", type=Path, help="a list of the streets to score"); p.add_argument("--folder", type=Path, help="what the brain said of each clip"); p.add_argument("--save", action="store_true", help="only save what the brain says, of the streets of --learn or of all; a run beside this one learns from what is saved so far; with --places only what the positions need"); p.add_argument("--brain", type=Path, required=True); p.add_argument("--map", type=Path, help="grouping_loss.py's model.pt, Find as it is used now"); p.add_argument("--init", type=Path); p.add_argument("--going-on", type=Path, help="the going_on.pt of a run with the same parts learning: go on from its weights and its optimiser"); p.add_argument("--matched", action="store_true", help="the paths start from Pi4's matched points in place of the depth"); p.add_argument("--places", action="store_true", help="only the object reader and the position head learn, all else is held as --init has it"); p.add_argument("--depth", action="store_true", help="only the depth head learns, all else is held as --init has it"); p.add_argument("--objects", action="store_true", help="the object reader and its two heads learn, the depth and the camera are held as --init has them"); p.add_argument("--scene", action="store_true", help="the depth head learns by the drawn scene and by the distance of every point, the hidden ones too, the object reader and the position head by the true places; the stickers are plain code, cut out of the depth map"); p.add_argument("--movi", type=int, default=0, help="learn from this many MOVi clips in place of the streets, scored on 10 more"); p.add_argument("--out", type=Path, required=True)
     p.add_argument("--steps", type=int, default=2000); p.add_argument("--every", type=int, default=250); p.add_argument("--given", type=int, default=6); p.add_argument("--scored", type=int, nargs="+", default=[1, 4]); p.add_argument("--lr", type=float, default=3e-4); p.add_argument("--trained-lr", type=float, default=TRAINED_LR, help="how much of it the heads that come trained learn at"); p.add_argument("--seed", type=int, default=0)
     args = p.parse_args()
+    assert not (args.scene and args.matched), "--scene does not read Pi4's matches"
     torch.manual_seed(args.seed); rng = np.random.default_rng(args.seed); args.out.mkdir(parents=True, exist_ok=True)
     streets = sorted(f.stem for f in STREET_TRUTH.glob("scene_*.npz") if (STREET_MANY / f.name).exists() and "making" not in f.name)
     learned = args.clips or [name for name in streets if name not in STREETS_UNSEEN]
@@ -704,19 +724,22 @@ def main():
         if not turns:
             turns.extend(rng.permutation(saved))
         name = turns.pop()
-        return readers.submit(only_places, kept, folder, name, args.given, model) if args.places else readers.submit(only_depth, folder, name, rng.integers(2 ** 31)) if args.depth else readers.submit(from_light, folder, name, model)
+        return readers.submit(only_places, kept, folder, name, args.given, model) if args.places else readers.submit(only_depth, folder, name, rng.integers(2 ** 31)) if args.depth else readers.submit(to_learn if args.scene else from_light, folder, name, model)
 
     def off(b):
         if args.depth:
             depth, rays = model.depth(b["notes"], b["picture"])
             return depth_off(depth - b["shift"], rays, b)
         if args.objects:
-            return objects_off(*model.made(b, b["rest"]), b)
+            return objects_off(*model.made(b, b["rest"], *model.read(b)), b)
         if args.scene:
-            depth, rays = model.seen(b)
-            moves, centre, goes, *_ = model.placed(b)
+            whole, frames, _ = model.read(b)
+            depth, rays = model.seen(b, whole)
+            b["rest"], b["rays"] = depth.detach() - b["shift"], rays_of(lens_said(rays.detach()), depth.shape[1:], len(depth))
+            b["formatted"] = located(b)
+            moves, centre, goes = model.placed(b, whole, frames)
             return torch.cat([torch.stack([shapes_off(depth - b["shift"], b), (rays - b["true_rays"]).abs().mean()]), places_off(moves, centre, goes, b)])
-        return places_off(*model.placed(b)[:3], b) if args.places else losses(*model(b), b)
+        return places_off(*model.placed(b, *model.read(b)[:2]), b) if args.places else losses(*model(b), b)
 
     if args.clips:
         print("step 0, judged:", measured(model, folder, judged, args.out / "judged_0.pt"), flush=True)

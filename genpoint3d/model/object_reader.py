@@ -13,14 +13,12 @@ SKY = 29
 WIDTH, HEADS, ROUNDS, WAVES = 256, 8, 4, 6
 AT_ONCE = 1024
 SMALLEST = 0.1
-NEARBY = 10
 FARTHER, ASIDE, SPEED, SPEEDS_UP = 0.04, 0.01, 1.5, 0.2
 BIG = 200
 LEAST = 50
 FIRST = 5
 REACH = 0.1
 GENTLY = 0.1
-HINT_HIDDEN = 0.1
 
 
 def summed(values, names, count):
@@ -42,41 +40,35 @@ def waves(x):
     return torch.cat([turns.sin(), turns.cos()], -1).flatten(-2)
 
 
-# box: Formatter: Find's map cuts every object out of every frame; each patch of it is put where it is in the world, by the depth and the camera
-def formatted(b):
-    return started(cut_out(b))
-
-
+# box: Formatter: Find's map cuts every object out of every frame, patch by patch
 def cut_out(b):
-    labels, cameras = b["labels"], b["world_to_camera"]
+    labels = b["labels"]
     T, height, width = labels.shape
-    across = width // PATCH
-    spots = T * (height // PATCH) * across
-    world = points_in_world(b["rest"].exp(), b["rays"], cameras)
-    eyes = torch.linalg.inv(cameras)[:, :3, 3]
-    t, row, column = (b["kinds"][labels] != SKY).nonzero(as_tuple=True)
-    spot = (t * (height // PATCH) + row // PATCH) * across + column // PATCH
-    cutouts, which, many = (labels[t, row, column] * spots + spot).unique(return_inverse=True, return_counts=True)
+    down, across = height // PATCH, width // PATCH
+    spots = T * down * across
+    pixel = t, row, column = (b["kinds"][labels] != SKY).nonzero(as_tuple=True)
+    spot = (t * down + row // PATCH) * across + column // PATCH
+    cutouts, which, many = (labels[pixel] * spots + spot).unique(return_inverse=True, return_counts=True)
     bodies, whose = (cutouts // spots).unique(return_inverse=True)
     note = cutouts % spots
-    frame, count = note // (spots // T), len(bodies)
-    point = medians(world[t, row, column], which, len(cutouts))
-    in_frame = whose * T + frame
-    pixels = summed(many.float(), in_frame, count * T).reshape(count, T)
+    frame, count = note // (down * across), len(bodies)
+    pixels = summed(many.float(), whose * T + frame, count * T).reshape(count, T)
     pixels = pixels * (pixels >= pixels.amax(1, keepdim=True).clamp_max(LEAST))
-    seen_middle = medians(world[t, row, column], in_frame[which], count * T).reshape(count, T, 3)
-    size = medians((world[t, row, column] - seen_middle[whose, frame][which]).norm(dim=1, keepdim=True), whose[which], count)[:, 0].clamp_min(SMALLEST)
-    places, trust = matched_places(b, bodies, seen_middle, pixels) if "fit" in b else (seen_middle, pixels)
-    return dict(cutouts=cutouts, spots=spots, bodies=bodies, whose=whose, note=note, frame=frame, count=count, size=size, point=point, pixels=pixels, seen_middle=seen_middle, places=places, trust=trust, eyes=eyes, big=pixels.amax(1) >= BIG,
-                view=F.normalize(point - eyes[frame], dim=1), share=many / PATCH ** 2)
+    where = torch.stack([note // across % down / down, note % across / across, many / PATCH ** 2], 1)
+    return dict(cutouts=cutouts, spots=spots, bodies=bodies, whose=whose, note=note, frame=frame, count=count, pixel=pixel, which=which, pixels=pixels, seen=pixels > 0, big=pixels.amax(1) >= BIG, where=where)
 
 
-# where every object starts: the middle of all that is seen of it, and the calmest path through it
-def started(f):
-    pixels = f["pixels"]
-    middle = (f["seen_middle"] * pixels[..., None]).sum(1) / pixels.sum(1, keepdim=True)
-    trust = torch.where(f["trust"].any(1, keepdim=True), f["trust"], pixels)
-    return f | dict(seen=pixels > 0, path=calm(f["places"], trust, f["eyes"]), middle=middle, reach=(REACH * (middle[:, None] - f["eyes"]).norm(dim=-1).mean(1)).clamp_min(SMALLEST), place=(f["point"] - middle[f["whose"]]) / f["size"][f["whose"], None])
+# where the depth map and the camera put every object: the middle of what is seen of it, and the calmest path through it, from which the Position head starts
+@torch.no_grad()
+def located(b):
+    f, cameras = b["cut"], b["world_to_camera"]
+    count, T = f["pixels"].shape
+    pixels, eyes = f["pixels"], torch.linalg.inv(cameras)[:, :3, 3]
+    seen_middle = medians(points_in_world(b["rest"].exp(), b["rays"], cameras)[f["pixel"]], (f["whose"] * T + f["frame"])[f["which"]], count * T).reshape(count, T, 3)
+    places, trust = matched_places(b, f["bodies"], seen_middle, pixels) if "fit" in b else (seen_middle, pixels)
+    middle = (seen_middle * pixels[..., None]).sum(1) / pixels.sum(1, keepdim=True)
+    trust = torch.where(trust.any(1, keepdim=True), trust, pixels)
+    return f | dict(path=calm(places, trust, eyes), middle=middle, reach=(REACH * (middle[:, None] - eyes).norm(dim=-1).mean(1)).clamp_min(SMALLEST))
 
 
 # where Pi4's matches put the middle of each thing that could move, in every frame with enough of them, counted from where it is seen in the first of those
@@ -114,24 +106,21 @@ class Round(nn.Module):
             return self.layer(notes[None], src_mask=other)[0].float()
 
 
-# box: Object reader: joins each patch's geometry, motion, place, view and frame number into one note, and gives back one note for the whole object, one for each frame and one for each patch
+# box: Object reader: joins each patch's geometry, motion, place in the picture and frame number into one note, and gives back one note for the whole object, one for each frame and one for each patch
 class ObjectReader(nn.Module):
     def __init__(self):
         super().__init__()
         self.geometry, self.motion = nn.Sequential(nn.LayerNorm(1024), nn.Linear(1024, WIDTH)), nn.Sequential(nn.LayerNorm(1024), nn.Linear(1024, WIDTH))
-        self.place, self.view, self.moment = nn.Linear(3 * 2 * WAVES, WIDTH), nn.Linear(4 * 2 * WAVES, WIDTH), nn.Linear(2 * WAVES, WIDTH)
-        self.whole, self.frame, self.unseen, self.size = nn.Parameter(torch.randn(WIDTH) * 0.02), nn.Parameter(torch.randn(WIDTH) * 0.02), nn.Parameter(torch.randn(WIDTH) * 0.02), nn.Linear(5 * 2 * WAVES, WIDTH)
+        self.where, self.moment = nn.Linear(3 * 2 * WAVES, WIDTH), nn.Linear(2 * WAVES, WIDTH)
+        self.whole, self.frame, self.unseen = [nn.Parameter(torch.randn(WIDTH) * 0.02) for _ in range(3)]
         self.rounds = nn.ModuleList(Round() for _ in range(ROUNDS))
 
     def forward(self, geometry, motion, f):
         T, count = len(geometry), f["count"]
-        hint = torch.rand(count, device=geometry.device) >= HINT_HIDDEN if self.training else torch.ones(count, dtype=torch.bool, device=geometry.device)
         moments = self.moment(waves(torch.arange(T, device=geometry.device)[:, None] / T))
-        patches = self.geometry(geometry.flatten(0, 1)[f["note"]].float()) + self.motion(motion.flatten(0, 1)[f["note"]].float()) + self.view(waves(torch.cat([f["view"], f["share"][:, None]], 1))) + moments[f["frame"]]
-        patches = patches + self.place(waves(f["place"].asinh())) * hint[f["whose"], None]
-        gone = ((f["path"] - f["middle"][:, None]) / f["reach"][:, None, None]).asinh()
-        frames = self.frame + moments + self.place(waves(gone)) * hint[:, None, None] + self.unseen * ~f["seen"][..., None]
-        whole = self.whole + self.size(waves(torch.cat([torch.stack([f["size"], f["reach"]], 1).log(), (f["middle"] / NEARBY).asinh()], 1)))
+        patches = self.geometry(geometry.flatten(0, 1)[f["note"]].float()) + self.motion(motion.flatten(0, 1)[f["note"]].float()) + self.where(waves(f["where"])) + moments[f["frame"]]
+        frames = self.frame + moments + self.unseen * ~f["seen"][..., None]
+        whole = self.whole.expand(count, -1)
         objects = torch.arange(count, device=geometry.device)
         owner, order = torch.cat([objects, objects.repeat_interleave(T), f["whose"]]).sort(stable=True)
         notes = torch.cat([whole, frames.flatten(0, 1), patches])[order]
@@ -237,28 +226,29 @@ class Objects(nn.Module):
         self.matched = matched
         self.depth, self.camera, self.reader, self.position, self.sticker = DepthMap(), Camera(), ObjectReader(), PositionHead(), StickerHead()
 
-    def seen(self, b):
-        f = b["at_first"]
-        whole = self.reader(b["notes"], b["motion"], f)[0]
-        return self.depth(b["notes"], b["picture"], whole.new_zeros(len(b["kinds"]), WIDTH).index_copy(0, f["bodies"], whole), b["labels"])
+    def read(self, b):
+        return self.reader(b["notes"], b["motion"], b["cut"])
 
-    def placed(self, b):
+    def seen(self, b, whole):
+        return self.depth(b["notes"], b["picture"], whole.new_zeros(len(b["kinds"]), WIDTH).index_copy(0, b["cut"]["bodies"], whole), b["labels"])
+
+    def placed(self, b, whole, frames):
         f = b["formatted"]
-        whole, frames, patches = self.reader(b["notes"], b["motion"], f)
         centre, turn, goes = self.position(whole, frames, f)
         moves = torch.eye(4, device=centre.device).repeat(len(b["kinds"]), len(b["notes"]), 1, 1).index_copy(0, f["bodies"], moves_said(centre, turn, f["seen"].int().argmax(1)))
-        return moves, centre, goes, whole, patches
+        return moves, centre, goes
 
-    def made(self, b, depth):
-        s, (moves, centre, goes, whole, patches) = b["sheet"], self.placed(b)
+    def made(self, b, depth, whole, frames, patches):
+        s, (moves, centre, goes) = b["sheet"], self.placed(b, whole, frames)
         start = torch.where(s["first"], depth[s["pixel"]], s["start"])
         return start - self.sticker(whole, patches, b["formatted"])[s["cutout"], s["inside"]] * s["first"], moves, centre, goes
 
     def forward(self, b):
-        depth, rays = self.seen(b)
+        read = self.read(b)
+        depth, rays = self.seen(b, read[0])
         depth = depth - b["shift"]
         poses = self.camera(b["first"], b["notes"], b["rest"].shape[1:])
         poses = torch.cat([poses[:, :3, :3], poses[:, :3, 3:] * (-b["shift"]).exp()], 2)
         poses = torch.cat([poses, poses.new_tensor([[[0, 0, 0, 1.0]]]).expand(len(poses), -1, -1)], 1)
-        stickers, moves, centre, goes = self.made(b, depth)
+        stickers, moves, centre, goes = self.made(b, depth, *read)
         return stickers, moves, centre, depth, rays, poses, goes
