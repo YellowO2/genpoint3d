@@ -15,6 +15,7 @@ from genpoint3d.model.one_brain import STREET_VAL, STREETS_UNSEEN, brain_from, g
 from genpoint3d.model.pi4_layers import BLOCKS
 
 SPREAD, PEAK, AROUND, MOST = 3, 0.1, 5, 200
+POLE = 38
 HEAT, ARROWS = 200, 0.01
 
 
@@ -64,7 +65,8 @@ def grouped(middle):
 
 
 def frame_by_frame(groups, b):
-    return [roughly(groups[t:t + 1], b["labels"][t:t + 1], b["kinds"])[:3] for t in range(len(groups))]
+    poles = torch.where(b["kinds"] == POLE, b["kinds"], -1)
+    return [[*roughly(groups[t:t + 1], b["labels"][t:t + 1], b["kinds"])[:3], *roughly(groups[t:t + 1], b["labels"][t:t + 1], poles)[:3]] for t in range(len(groups))]
 
 
 @torch.no_grad()
@@ -74,8 +76,22 @@ def measured(brain, names, folder):
         b = on_gpu(loaded(name, folder))
         tags, middle = read(brain, b["notes"], b["picture"])
         ours += frame_by_frame(gathered(tags), b); middles += frame_by_frame(grouped(middle), b)
-    said = lambda rows: " / ".join(f"{v:.3f}" for v in np.nanmean(np.array(rows, dtype=float), 0))
-    return f"cars, people, poles found / torn / glued, frame by frame: the rule {said(ours)}, the middles {said(middles)}"
+    said = lambda rows, part: " / ".join(f"{v:.3f}" for v in np.nanmean(np.array(rows, dtype=float), 0)[part])
+    return f"found / torn / glued, frame by frame: cars, people, poles: the middles {said(middles, slice(0, 3))}, the rule on these weights {said(ours, slice(0, 3))} | poles alone: the middles {said(middles, slice(3, 6))}, the rule {said(ours, slice(3, 6))}"
+
+
+# a quick look: peaks said for each true thing over 50 px, and how many pixels the arrows miss their middle by
+@torch.no_grad()
+def glance(brain, names, folder):
+    peaks, things, missed = 0, 0, []
+    for name in names:
+        b = on_gpu(loaded(name, folder))
+        middle = read(brain, b["notes"], b["picture"])[1]
+        heat, arrows = wanted(b["labels"])
+        peaks += ((middle[:, 0] == F.max_pool2d(middle[:, :1], AROUND, 1, AROUND // 2)[:, 0]) & (middle[:, 0] > PEAK)).sum().item()
+        things += sum((torch.bincount(frame.flatten()) >= 50).sum().item() for frame in b["labels"])
+        missed.append((middle[:, 1:] - arrows).norm(dim=1)[b["labels"] > 0])
+    return f"{peaks / things:.2f} peaks a thing, arrows off by {torch.cat(missed).median().item():.1f} px"
 
 
 def main():
@@ -112,12 +128,14 @@ def main():
             step = (i + 1) // args.batch
             nn.utils.clip_grad_norm_([*reader, *fresh], 1.0)
             optimiser.step(); schedule.step(); optimiser.zero_grad()
+            if step % 50 == 0:
+                print(f"step {step} glance at 2 learned streets:", glance(brain, names[:2], args.folder), flush=True)
             if step % 25 == 0:
                 print(f"step {step}: tags, map, middles", *[f"{v:.4f}" for v in torch.stack(recent).mean(0).tolist()], f"({(time.time() - began) / step:.2f} s a step, {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB)", flush=True); recent = []
             if step % args.every == 0:
                 print(f"step {step} val:", measured(brain, STREET_VAL, args.folder), flush=True)
                 print(f"step {step} learned:", measured(brain, names[:15], args.folder), flush=True)
-                torch.save({"map": brain.map.state_dict(), "picture": brain.picture.state_dict(), "middle": brain.middle.state_dict()}, args.out / f"step{step}.pt")
+                torch.save({"map": brain.map.state_dict(), "picture": brain.picture.state_dict(), "middle": brain.middle.state_dict(), "optimiser": optimiser.state_dict()}, args.out / f"step{step}.pt")
 
 
 if __name__ == "__main__":
