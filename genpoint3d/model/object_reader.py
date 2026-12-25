@@ -250,7 +250,7 @@ class Objects(nn.Module):
         return start - self.sticker(whole, patches, b["formatted"])[s["cutout"], s["inside"]] * s["first"], moves, centre, goes
 
     def forward(self, b):
-        depth, rays = self.depth(b["notes"], b["picture"])
+        depth, rays, _ = self.depth(b["notes"], b["picture"])
         depth = depth - b["shift"]
         poses = self.camera(b["first"], b["notes"], b["rest"].shape[1:])
         poses = torch.cat([poses[:, :3, :3], poses[:, :3, 3:] * (-b["shift"]).exp()], 2)
