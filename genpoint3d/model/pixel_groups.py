@@ -204,6 +204,12 @@ def pairs_off(said, b):
     return torch.stack([off[moving & counted].mean(), off[~moving & counted].mean()]).nanmean()
 
 
+# box: the depth loss: every pixel's depth, with its distance, against the true depth map
+def depth_off(said, b):
+    valid = b["depth"] > 0
+    return (said["depth"] - b["depth"].clamp_min(1e-6).log()).abs()[valid].mean()
+
+
 # box: the shape loss: every group's points lie on the true surface, every true object covered, each the same, as much as it is sure (DUSt3R), in one_shape.shapes_off; the groups stand where the old map's pieces stood, each of the kind most of its pixels truly are
 def shape_off(said, b):
     count = int(b["true_labels"].max()) + 1
@@ -244,7 +250,7 @@ def main():
     p.add_argument("--lr", type=float, default=3e-4); p.add_argument("--out", type=Path, required=True)
     p.add_argument("--true", nargs="*", default=[], choices=["groups", "points", "depth", "cameras", "moves", "shapes", "standing"])
     p.add_argument("--init", type=Path)
-    p.add_argument("--losses", nargs="+", default=["shape", "motion", "pairs"], choices=["shape", "motion", "pairs"])
+    p.add_argument("--losses", nargs="+", default=["shape", "depth", "motion", "pairs"], choices=["shape", "motion", "pairs", "depth"])
     args = p.parse_args()
     torch.manual_seed(0)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -281,7 +287,8 @@ def main():
         shape = zero if "groups" in args.true or "shape" not in args.losses else shape_off(said | ({"names": b["true_labels"]} if "shapes" in args.true else {}), b)
         motion, movers = motion_off(said, b) if "motion" in args.losses else (zero, zero)
         pairs = zero if "groups" in args.true or "pairs" not in args.losses else pairs_off(said, b)
-        total = shape + motion + pairs
+        flat = depth_off(said, b) if "depth" in args.losses else zero
+        total = shape + motion + pairs + flat
         assert total.isfinite(), f"step {step}: loss {total.item()}"
         optimiser.zero_grad(); total.backward(); gradient = nn.utils.clip_grad_norm_(model.parameters(), float("inf")); optimiser.step()
         if step % 10 == 0:
