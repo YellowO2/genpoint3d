@@ -6,7 +6,6 @@ from pathlib import Path
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch.utils.checkpoint import checkpoint
 
 from genpoint3d.model.matches import Matches
 from genpoint3d.model.object_reader import SKY, turned
@@ -64,15 +63,13 @@ class PixelHead(nn.Module):
         self.motion = nn.Linear(MOTION, MOTION)
         nn.init.zeros_(self.motion.weight); nn.init.zeros_(self.motion.bias)
 
-    def frame(self, notes, motion, picture):
-        pyramid = BLOCKS.feature_pyramid((notes.float() + self.motion(motion.float()))[None], *picture.shape[1:], 5)
-        first = self.head.res_blocks[0](self.head.input_blocks[0](pyramid[0].float()))
-        made = sharpened_from(self.head, first, pyramid, self.picture(picture[None]))
-        return torch.cat([self.head.output(made)[:, 2:], self.sure(first, pyramid) + self.sharp(made), F.normalize(self.tag(made), dim=1)], 1)[0]
-
     def forward(self, notes, motion, pictures):
-        made = torch.stack([checkpoint(self.frame, one, moving, picture, use_reentrant=False) for one, moving, picture in zip(notes, motion, pictures)])
-        return made[:, 0], made[:, 1], made[:, 2:]
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            pyramid = BLOCKS.feature_pyramid(notes.float() + self.motion(motion.float()), *pictures.shape[2:], 5)
+            first = self.head.res_blocks[0](self.head.input_blocks[0](pyramid[0]))
+            made = sharpened_from(self.head, first, pyramid, self.picture(pictures))
+            said = self.head.output(made)[:, 2], (self.sure(first, pyramid) + self.sharp(made))[:, 0], self.tag(made)
+        return said[0].float(), said[1].float(), F.normalize(said[2].float(), dim=1)
 
 
 # box: Groups (code): the old rule sorts the pixels by their tags, all of them in training, only the sure ones when the model is used; each group's own tag is the middle of its pixels' tags
@@ -97,7 +94,7 @@ def group_notes(tags, points, middles, motion):
         patch = F.avg_pool2d(share.permute(2, 0, 1)[None], PATCH)[0].flatten(1)
         return patch, torch.einsum("hwg,hwc->gc", share, point)
 
-    patches, placed = zip(*[checkpoint(frame, tag, point, use_reentrant=False) for tag, point in zip(tags, points)])
+    patches, placed = zip(*[frame(tag, point) for tag, point in zip(tags, points)])
     patches = torch.stack(patches)
     notes = torch.einsum("tgn,tnc->gtc", patches, motion.float()) / patches.sum(-1).T[..., None].clamp_min(1e-6)
     weight = patches.sum((0, 2))[:, None] * PATCH * PATCH
