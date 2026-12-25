@@ -273,7 +273,9 @@ def main():
     model = PixelGroups(brain, args.true).cuda()
     if args.init:
         saved, shapes = torch.load(args.init), {k: v.shape for k, v in model.state_dict().items()}
-        print("left new, changed shape:", [k for k, v in saved.items() if k in shapes and shapes[k] != v.shape])
+        changed = [k for k, v in saved.items() if k in shapes and shapes[k] != v.shape]
+        assert all(k.startswith("position.") for k in changed), changed
+        print("position head left new, changed shape:", changed)
         model.load_state_dict({k: v for k, v in saved.items() if k not in shapes or shapes[k] == v.shape}, strict=False)
     if args.tags:
         model.load_state_dict({k: v for k, v in torch.load(args.tags).items() if k.startswith("pixels.tag")}, strict=False)
