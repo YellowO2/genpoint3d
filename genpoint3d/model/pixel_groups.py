@@ -10,6 +10,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
+from genpoint3d.model.kept_once import lens, nearest_wins
 from genpoint3d.model.matches import Matches
 from genpoint3d.model.object_reader import SKY, turned
 from genpoint3d.model.one_brain import MAP_CHANNELS, PATCH, WHICH, Picture, gathered, sharpened_from
@@ -161,7 +162,7 @@ class PixelGroups(nn.Module):
         turn, went = self.position(notes, seen, paths) if "moves" not in self.true else (turned(self.moves[b["index"]][:len(middles), :, 3:]), self.moves[b["index"]][:len(middles), :, :3])
         if "standing" in self.true:
             turn, went = torch.eye(3, device=turn.device).expand_as(turn), torch.zeros_like(went)
-        return dict(depth=depth - shift, sure=sure, tags=tags, points=points, names=names, middles=middles, pivots=pivots, seen=seen, turn=turn, went=went)
+        return dict(depth=depth - shift, sure=sure, tags=tags, points=points, names=names, middles=middles, pivots=pivots, seen=seen, turn=turn, went=went, cameras=cameras)
 
 
 # each pixel carried from its own frame into every frame by the move of each group; the pixel's own point is held, so a wrong move teaches only the groups and the position head, never the depth
@@ -198,12 +199,12 @@ def checked_pixels(b, even=False):
 
 
 # box: the motion loss: each pixel is carried by its group's move and checked against its true motion in every frame; it teaches only the position head; as much as it is sure (DUSt3R); pixels picked evenly per true object, half from movers
-def motion_off(said, b):
+def motion_off(said, b, weighted):
     some = checked_pixels(b, even=True)
     there, away, known = truly_carried(b, some)
     each = ((carried(said, some) - there[:, :, None]).norm(dim=-1) / away.clamp_min(NEAREST)[..., None]).log1p()
     off = each[torch.arange(len(each), device=each.device), :, said["names"][some]]
-    lifted = F.softplus(said["sure"][some].detach())[:, None]
+    lifted = F.softplus(said["sure"][some].detach())[:, None] if weighted else torch.zeros(len(each), 1, device=each.device)
     moving = b["moved"][b["true_labels"][some]][:, None].expand_as(known)[known]
     off = (off * lifted.exp() - SLACK * lifted)[known]
     return (off.mean() + each_piece(off, b["true_labels"][some][:, None].expand_as(known)[known], COUNTS)) / 2, off[moving].mean().detach()
@@ -224,6 +225,26 @@ def pairs_off(said, b):
     return torch.stack([off[moving & counted].mean(), off[~moving & counted].mean()]).nanmean()
 
 
+# box: the drawn-depth loss: every group's pixels, carried by its moves into every other frame and drawn there as a game engine draws, the nearest in front, against that frame's true depth map; it teaches the depth and the position head together
+def drawn_off(said, b):
+    turn, went, pivots = said["turn"], said["went"], said["pivots"]
+    moves = torch.eye(4, device=turn.device).repeat(*turn.shape[:2], 1, 1)
+    moves[..., :3, :3], moves[..., :3, 3] = turn, pivots[:, None] + went - torch.einsum("gtij,gj->gti", turn, pivots)
+    cameras = torch.linalg.inv(F.pad(said["cameras"], (0, 0, 0, 1)) + F.pad(torch.ones(1, device=turn.device), (3, 0)).diag()[None])
+    back = torch.linalg.inv(moves) @ torch.linalg.inv(cameras)[None]
+    there, wrong = (b["depth"] > 0) & (b["true_kinds"][b["true_labels"]] != SKY), []
+    focal, middle = lens(b["true_rays"])
+    for frame in range(len(there)):
+        others = there.clone()
+        others[frame] = False
+        at = others.nonzero(as_tuple=True)
+        drawn = nearest_wins(said["depth"][at], at, said["names"][at], moves, cameras, back, b["true_rays"], focal, middle, [frame])[0][0]
+        graded = there[frame] & drawn.isfinite()
+        wrong.append(((drawn[graded].clamp_min(1e-3).log() - b["depth"][frame][graded].log()).abs(), b["true_labels"][frame][graded]))
+    off, labels = map(torch.cat, zip(*wrong))
+    return (off.mean() + each_piece(off, labels, COUNTS)) / 2
+
+
 # box: the depth loss: every pixel's depth, with its distance, against the true depth map
 def depth_off(said, b):
     valid = b["depth"] > 0
@@ -242,8 +263,11 @@ def scores(model, b):
     said = model(b)
     valid, sure = b["depth"] > 0, said["sure"] > 0
     within = ((said["depth"] - b["depth"].clamp_min(1e-6).log()).abs() < 0.05)[valid]
-    some = checked_pixels(b)
+    with torch.random.fork_rng(devices=[valid.device]):
+        torch.manual_seed(0)
+        some = checked_pixels(b, even=True)
     there, _, known = truly_carried(b, some)
+    known = known & (torch.arange(FRAMES, device=valid.device)[None] != some[0][:, None])
     off = (carried(said, some)[torch.arange(CHECKED, device=valid.device), :, said["names"][some]] - there).norm(dim=-1)
     moving = b["moved"][b["true_labels"][some]][:, None].expand_as(known)
     seen = said["seen"][said["names"][some]]
@@ -276,7 +300,7 @@ def main():
     p.add_argument("--optimiser", type=Path)
     p.add_argument("--many", type=int, default=0)
     p.add_argument("--batch", type=int, default=1)
-    p.add_argument("--losses", nargs="+", default=["shape", "depth", "motion", "pairs"], choices=["shape", "motion", "pairs", "depth"])
+    p.add_argument("--losses", nargs="+", default=["shape", "depth", "motion", "pairs"], choices=["shape", "motion", "pairs", "depth", "drawn"])
     args = p.parse_args()
     torch.manual_seed(0)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -338,10 +362,11 @@ def main():
             said = model(b)
             zero = torch.zeros((), device="cuda")
             shape = zero if "groups" in args.true or "shape" not in args.losses else shape_off(said | ({"names": b["true_labels"]} if "shapes" in args.true else {}), b)
-            motion, movers = motion_off(said, b) if "motion" in args.losses else (zero, zero)
+            motion, movers = motion_off(said, b, "shape" in args.losses) if "motion" in args.losses else (zero, zero)
             pairs = zero if "groups" in args.true or "pairs" not in args.losses else pairs_off(said, b)
             flat = depth_off(said, b) if "depth" in args.losses else zero
-            total = shape + motion + pairs + flat
+            drawn = drawn_off(said, b) if "drawn" in args.losses else zero
+            total = shape + motion + pairs + flat + drawn
             assert total.isfinite(), f"step {step}: loss {total.item()}"
             (total / args.batch).backward()
             if one < args.batch - 1:
@@ -355,7 +380,7 @@ def main():
                     parts[part] = parts.get(part, 0) + weight.grad.square().sum().item()
             print("gradients by part", {part: f"{total ** 0.5:.1e}" for part, total in parts.items()}, flush=True)
             nearest = (said["tags"].permute(0, 2, 3, 1)[checked_pixels(b)] @ said["middles"].T / LIKENESS).softmax(-1).amax(-1).mean()
-            print(f"step {step}: depth {flat.item():.4f} shape {shape.item():.4f} motion {motion.item():.4f} (movers {movers.item():.4f}) pairs {pairs.item():.4f} groups {said['middles'].shape[0]}, share in its nearest group {nearest.item():.2f}, tag gradient {0 if model.pixels.tag.output.weight.grad is None else model.pixels.tag.output.weight.grad.norm().item():.2e}, gradient {gradient.item():.2e}, {(time.time() - started) / (step + 1):.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
+            print(f"step {step}: depth {flat.item():.4f} drawn {drawn.item():.4f} shape {shape.item():.4f} motion {motion.item():.4f} (movers {movers.item():.4f}) pairs {pairs.item():.4f} groups {said['middles'].shape[0]}, share in its nearest group {nearest.item():.2f}, tag gradient {0 if model.pixels.tag.output.weight.grad is None else model.pixels.tag.output.weight.grad.norm().item():.2e}, gradient {gradient.item():.2e}, {(time.time() - started) / (step + 1):.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
         del said
 
 
