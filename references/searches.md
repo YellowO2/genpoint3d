@@ -1361,3 +1361,12 @@ Found: new rows in README.md, in Drawing a scene the way a modeller does and in 
 Seen, abstract or snippet only: Human-in-the-loop SceneScript 2503.11806, BIMScript 2608.21447, DualPrim 2603.16133, Articulation in Prime 2605.18645, 2607.05568, survey 2612.17181; CRISP 2512.14696 (about 50 flat boxes per scene for a person to walk on), code out.
 Not found: a network giving planes, cylinders and boxes, unseen parts too, for a street from video; a score on thin poles for any shape-list model; the full 120K HumanPrim.
 Not checked: Structured3D and Infinigen again; SS3DM mesh names against its masks; supplements; nothing was run.
+
+## 26 Dec 2026: which frozen reader for objects as shapes with places and turns
+
+Question: which 2025-2026 backbone's features best give objects as 3D shapes with poses over a video from one moving camera, and is any clearly better than Pi4?
+How: references/ first, arXiv API and web searches, TeX of about 16 papers in part, licence and speed pages of the repos.
+Found: the table in README.md, Which frozen reader for objects as shapes with places and turns.
+Seen, abstract or in part: U4DR 2612.01487 (frozen DINOv3, trained mixer, depth and camera; small one trained on a 16 GB GPU), Crossbow 2612.15486 (sharper details on frozen D4RT), Genception 2607.09024 (video generator as the base), MoCA3D 2603.19538 (frozen DINOv3, one picture, given box), SpaRRTa 2601.11729 (VGGT best with a spatial probe, not with a linear one), 2608.29929 (car make and model: DINOv3 far above depth models), MetricTrail 2611.07555.
+Not found: any probe of Pi4; the same object decoder on Pi4, DA3, VGGT-Omega and DINOv3; a Pi4 row in SpatialArena; size or basic shapes read off any of these.
+Not checked: licence of 4RC and of the Open-d4rt weights; supplements; nothing was run.

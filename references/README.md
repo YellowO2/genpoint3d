@@ -984,6 +984,21 @@ Numbers in mda/summary.md.
 | Splat and Distill | 2026-02 | same idea, ViT-B: ADE20K mIoU DINOv2 40.78, FiT3D 48.29, MEF 45.14, SnD 50.01; VOC 83.00, 85.08, 80.82, 85.75 | ICLR 2026 | adds; correspondence-only fine-tuning (MEF) loses VOC | 2602.06032, splat_distill/ |
 | Lexicon3D, Probing3D, Feat2GS | 2024 | probes of 2D encoders; no DUSt3R, VGGT or depth model on a segmentation task | NeurIPS, CVPR 2024 | do not answer it | 2409.03757, 2404.08636, 2412.09606 |
 
+### Which frozen reader for objects as shapes with places and turns (26 Dec 2026)
+
+No paper read tests Pi4's features, or compares readers, on object shape, size or pose over a video.
+
+| name | date | what it is | trust | verdict | link |
+| --- | --- | --- | --- | --- | --- |
+| MoCA4D | 2026-11 | frozen DA3, one query per boxed object, turn and move per frame: MOVi-F rotation error 2.88 deg, SM4RT 3.96 | arXiv; no code found | closest to a slot with a place and turn; it is given the box | 2611.34370, moca4d/ |
+| VGGT-Det | 2026-03 | frozen VGGT, 256 object queries, 3D boxes: ScanNet mAP@0.25 46.9 | CVPR 2026 | DETR on a frozen reader works; static rooms, no DINO test | 2603.00912, vggt_det/ |
+| GeoUP | 2026-08 | same detector, 12 blocks fresh or from VGGT's weights: nuScenes mAP 52.1 to 54.6 | arXiv; controlled | geometry weights help 3D boxes; tuned, not frozen | 2608.13147, geoup/ |
+| Entity3R | 2026-11 | VGGT-Omega plus DINOv3, encoders frozen or tuned: VIPSeg 63.3 to 71.2, Waymo 35.1 to 40.3 | arXiv | tuning the reader helps masks | 2611.35909, entity3r/ |
+| SegVGGT | 2026-03 | VGGT frozen or LoRA: ScanNet200 23.4 to 31.9 mAP | ECCV 2026 | same | 2603.19926, segvggt/ |
+| PhyVGGT | 2026-11 | part queries on frozen VGGT: turn by a rigid fit on matches 60.4%, guessed directly 2.0% (Arti4D) | arXiv | the turn is in the matches, hard to read straight out | 2611.22244, phyvggt/ |
+| Probe of 3D in video models | 2025-12 | frozen features, CO3Dv2 point error: DINOv2 0.559, V-JEPA 0.439, WAN2.1-14B 0.284, Fast3R 0.262 | CVPR 2026 | geometry models lead; whole scene, not objects | 2512.19949, video_probe3d/ |
+| Probe of 14 image and language models | 2026-03 | YCB-Video object turn: all about 0.70 R2, Qwen's vision part included | arXiv; no geometry model in it | does not pick a reader | 2603.06459 |
+
 ## Training data and generators
 
 | name | date | what it is | trust | verdict | link |
