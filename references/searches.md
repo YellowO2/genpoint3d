@@ -1352,3 +1352,12 @@ Found: the last six rows of the table in README.md, Depth or shape as surfaces, 
 Seen, search snippet only: MonoPlane 2411.01226, SurfelSplat 2604.08370, SuperDec 2504.00992 (from points), DualPrim 2603.16133, MonoGlass3D 2509.05599, Kluger 2403.10452, PlaneDepth 2210.01612; UrbanQGS, README only.
 Not found: a network giving a quadric or cylinder per pixel or per region from pictures, with depth by the ray's hit; a score on thin things in any of these; a separate score on flat ground in the new six.
 Not checked: GeoDepth's paper (download refused); point-cloud primitive networks (SPFN, ParSeNet, HPNet, known from memory); supplements beyond Q-SLAM's; nothing was run.
+
+## 26 Dec 2026: a scene given out as a list of simple shapes, and data that stores shapes
+
+Question: which models turn video or pictures into shapes an engine can load, unseen parts included; how are shape lists scored; which shapes are enough and how many per object; which data stores shapes or meshes, streets first?
+How: references/ first, about 11 web searches and 18 arXiv queries, TeX in part of SceneScript, Fast SceneScript, Δynamics, PrITTI, SuperFit, PrimitiveAnything, Light-SQ, SuperDec, KITTI-360, SS3DM, UrbanVerse, MetaUrban; Hugging Face and GitHub pages.
+Found: new rows in README.md, in Drawing a scene the way a modeller does and in Training data and generators.
+Seen, abstract or snippet only: Human-in-the-loop SceneScript 2503.11806, BIMScript 2608.21447, DualPrim 2603.16133, Articulation in Prime 2605.18645, 2607.05568, survey 2612.17181; CRISP 2512.14696 (about 50 flat boxes per scene for a person to walk on), code out.
+Not found: a network giving planes, cylinders and boxes, unseen parts too, for a street from video; a score on thin poles for any shape-list model; the full 120K HumanPrim.
+Not checked: Structured3D and Infinigen again; SS3DM mesh names against its masks; supplements; nothing was run.

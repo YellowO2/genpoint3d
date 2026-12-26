@@ -841,8 +841,14 @@ Static scene for physics, what the papers say (20 Dec 2026): engines get either 
 | SceneWright | 2026-11 | benchmark, 50 synthetic outdoor scenes for coding agents; best 0.654 overall, geometry of the best tier 0.44 to 0.54 | arXiv; TeX in part | agents alone are weak on metric shape | 2611.40692 |
 | LiP-Map | 2026-02 | planes with edges tied to 2D lines, fitted per scene in 6 to 8 min; line F-score 0.443 to 0.474 against LIMAP 0.114 to 0.216 | arXiv; TeX in part; code, no licence | quickest fit to try | 2602.01296, lipmap/ |
 | XD-MAP | 2026-01 | street poles as cylinders and signs as planes, one fit per object over the drive from laser points and masks | CVPR workshop; TeX in part; no code | closest to our wobbly pole | 2601.14477, xd_map/ |
-| SuperFit | 2025-12 | one 8-number primitive for cylinders, cones, bent and tapered bars; clean meshes | arXiv; TeX in part; code out | single objects | 2512.09201 |
+| SuperFit | 2025-12 | one 8-number primitive for cylinders, cones, bent and tapered bars; IoU 88.7 with 24 shapes; boxes only 82.3, superquadrics 76.5 at about 20 | arXiv; TeX in part; code out | which shape is enough; clean single meshes | 2512.09201, superfit/ |
 | MeshCoder | 2025-08 | object point cloud to Blender Python; IoU 86.23 on lamps | arXiv; tables only; code MIT | single objects | 2508.14879 |
+| Fast SceneScript | 2025-12 | SceneScript decoding about 5 times faster, same accuracy | arXiv; TeX in part | rooms, points in | 2512.05597, scenescript/ |
+| Δynamics | 2026-05 | 10 frames to a MuJoCo file of up to 6 spheres, cylinders and boxes; real clips mask IoU 0.26 as it comes, 0.65 after fitting | CVPR 2026; TeX in part; no code link | nearest to video in, playable shapes out; table tops | 2605.20576, delta_dynamics/ |
+| PrimitiveAnything | 2025-05 | whole object's points to boxes, cylinders, ellipsoids; learned from 120K objects split by hand, 30.9 shapes each | SIGGRAPH 2025; TeX in part; code, weights, test set GPL-3.0 | single objects; far less exact than fitting | 2505.04622, primitive_anything/ |
+| Light-SQ | 2025-09 | superquadrics fitted to clean meshes, IoU 0.861 with 61 | arXiv; tables only; no code (SuperFit says) | single objects | 2509.24986 |
+| PrITTI | 2025-06 | makes up streets as boxes and ellipsoids; DETR-style slots per class on KITTI-360 | arXiv; TeX in part | the decoder and loss, not from video | 2506.19117, kitti360/ |
+| SceneScript | 2024-03 | room as wall, door, window and box commands; from pictures only, F1 0.661 at 5 cm, with points 0.903 | ECCV 2024; TeX in part; points version's weights CC BY-NC | the scoring recipe; rooms only | 2403.13064, scenescript/ |
 | SpatialLM | 2025-06 | room point cloud to walls, doors and boxes as text; code and weights | NeurIPS 2025; TeX in part | rooms only | 2506.07491, spatiallm/ |
 
 ## Depth and camera
@@ -1005,7 +1011,12 @@ Numbers in mda/summary.md.
 | CARLA 1.0 | 2026-11 | own UE5 fork, Town01-15, depth, instance masks | open (licence not rechecked) | streets; no mesh or SMPL export | - |
 | SimWorld | 2025 | UE5 procedural city, RGB, depth, segmentation | Apache-2.0 | streets; pose and mesh export not confirmed | - |
 | UnrealZoo | 2024-12 | about 100 UE worlds through UnrealCV | Marketplace asset licences | scene variety | 2412.20977 |
-| UrbanVerse | 2025-10 | Isaac Sim, over 100K urban assets with physics, 160 scenes | ICLR 2026; release not checked | maybe streets with PhysX | 2510.15018 |
+| UrbanVerse | 2025-10 | streets rebuilt from city tours, about 375 scenes in OpenUSD, every object its own file; 102K street assets at real size | ICLR 2026; HF, CC BY 4.0 and ODC-BY; about 1.2 TB; needs Isaac Sim | whole objects; videos must be rendered | 2510.15018, urbanverse/ |
+| SS3DM | 2024-10 | CARLA with the town meshes (8 OBJ, 1.0 to 6.6 GB, named parts), 28 drives, 81K pictures, depth, instance masks | NeurIPS 2024; HF, not gated, 166.9 GB; CC BY-NC-ND on the card | quickest street truth as meshes | 2410.21739, ss3dm/ |
+| KITTI-360 | 2021-09 | real suburbs, 73.7 km; every thing a box or ellipsoid in 3D, poles too, one id over the drive | free after registration, CC BY-NC-SA 3.0 | only real streets with shapes as truth; a pole is its box | 2109.13410, kitti360/ |
+| MetaUrban, URBAN-SIM | 2024-07 | made-up sidewalks and streets with 10,000 street objects; pictures, depth, classes | ICLR 2025; Apache-2.0 | a generator, endless streets | 2407.08725 |
+| SpatialLM data | 2025-06 | rooms as points with walls, doors and boxes as text | HF, CC BY-NC 4.0, 535.8 GB | rooms | 2506.07491, spatiallm/ |
+| Aria Synthetic Environments | 2024-03 | 100K rooms: video, depth, instance masks, layout commands; object boxes not public as of Sep 2024 | Meta; how to get it not checked | rooms, video with commands | 2403.13064, scenescript/ |
 | MatrixCity | 2023 | UE5 City Sample, static | CC BY-NC | city look, no motion | - |
 | Matrix-Game, Hunyuan-GameCraft, Aether | 2025 | world models trained on GTA5, Cyberpunk, Horizon captures | data not released | no | - |
 | PhysInOne | 2026-04 | UE5 Chaos, friction, density, restitution | data licence unclear | best physics values; 107 TB | 2604.09415 |
