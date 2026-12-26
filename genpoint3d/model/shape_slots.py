@@ -1,6 +1,7 @@
 import argparse
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from pathlib import Path
 
 import mujoco
 import numpy as np
@@ -8,6 +9,7 @@ import open3d as o3d
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+import trimesh
 from scipy.optimize import linear_sum_assignment
 
 from genpoint3d.inputs.surface import true_mesh
@@ -18,10 +20,13 @@ from genpoint3d.model.world import built, corners
 GSO = SCRATCH.parent / "data/gso"
 FRAMES, PATCHES, NOTE = 24, 24, 1024
 SLOTS, PIECES, LAYERS, WIDTH, HEADS = 32, 8, 6, 256, 8
-SAMPLES, MATCH_SAMPLES, MATCH_POINTS, PLACE_POINTS, SEEN_POINTS = 64, 16, 128, 128, 256
-FLOOR_HALF, FLOOR_OFF, SEEN_STRIDE = 10.0, 0.02, 4
+SAMPLES, FRAME_SAMPLES, FRAME_POINTS = 64, 128, 256
+MATCH_STRIDE, MATCH_SAMPLES, MATCH_POINTS, MATCH_TRUTH = 4, 16, 64, 512
+SEEN_POINTS, SEEN_STRIDE, RAY_POINTS = 256, 4, 16
+FLOOR_RADIUS, FLOOR_OFF, FLOOR_THICK = 10.0, 0.02, 0.1
+RATE, WARM_UP = 3e-4, 100
 METRES, SIZE, SIZE_RANGE, FAR = 10.0, 0.5, 5.0, 1.0
-WEIGHTS = dict(there=1.0, shape=1.0, place=1.0, seen=1.0, fewer=0.01)
+WEIGHTS = dict(there=1.0, shape=1.0, place=1.0, seen=1.0, free=1.0, fewer=0.01)
 PIECE_SAMPLES = 512
 KNOBS, HAIRLINE, STRAIGHT = 8, 0.05, 2e-4
 START = torch.tensor([0, 0, 0, 0, -3, 0, 0, -2, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.0])
@@ -201,10 +206,6 @@ class ShapeSlots(nn.Module):
         return [Said(there[b], Shapes.said(raw[b]), turns[b], shifts[b]) for b in range(len(notes))]
 
 
-def moved(points, turns, shifts):
-    return torch.einsum("gtij,gpj->gtpi", turns, points) + shifts[:, :, None]
-
-
 # box: Pi4 camera head / where the camera is, every frame
 def camera_numbers(name):
     kept = MOVI / f"{name}.pi4camera384.npy"
@@ -224,12 +225,10 @@ def true_groups(name):
     world = np.load(SCRATCH / "cache/movi_motion" / f"{name}.npz")["poses"][0, 0]
     floor_turn = meshes["turn"][0] @ world[:3, :3].T
     floor_shift = poses[0, 0, :3, 3] - floor_turn @ world[:3, 3]
-    spread = np.random.default_rng(0).uniform(-FLOOR_HALF, FLOOR_HALF, (surface.shape[1], 3)) * [1, 1, 0]
-    spread[:4] = FLOOR_HALF * np.array([[1, 1, 0], [1, -1, 0], [-1, -1, 0], [-1, 1, 0]])
+    rng = np.random.default_rng(0)
+    out, around = FLOOR_RADIUS * np.sqrt(rng.random(surface.shape[1])), 2 * np.pi * rng.random(surface.shape[1])
+    disc = np.stack([out * np.cos(around), out * np.sin(around), np.zeros_like(out)], -1)
     middle = surface.mean(1)
-    turns = np.concatenate([poses[..., :3, :3], np.tile(np.eye(3), (1, FRAMES, 1, 1))])
-    shifts = np.concatenate([poses[..., :3, 3] + np.einsum("gtij,gj->gti", poses[..., :3, :3], middle), np.tile(floor_shift, (1, FRAMES, 1))])
-    points = np.concatenate([surface - middle[:, None], (spread @ floor_turn.T)[None]])
 
     camera, some = np.load(MOVI / f"{name}.camera.npz"), slice(SEEN_STRIDE // 2, None, SEEN_STRIDE)
     depth, labels = (np.load(MOVI / f"{name}.{kind}384.npy") for kind in ("depth", "labels"))
@@ -240,9 +239,16 @@ def true_groups(name):
     x, y = np.broadcast_arrays(x[:, None], y[:, :, None])
     seen = np.stack([x, y, np.ones_like(x)], -1) * depth[:, some, some, None]
     seen = np.einsum("tij,thwj->thwi", to_camera[:, :3, :3], seen) + to_camera[:, None, None, :3, 3]
-    on_floor = np.abs((seen - floor_shift) @ floor_turn) < [FLOOR_HALF, FLOOR_HALF, FLOOR_OFF]
-    known = (labels[:, some, some] > 0) | on_floor.all(-1)
-    truth = dict(points=points, turns=turns, shifts=shifts, seen=seen.reshape(FRAMES, -1, 3), known=known.reshape(FRAMES, -1).astype(float))
+    flat = (seen - floor_shift) @ floor_turn
+    on_floor = (np.abs(flat[..., 2]) < FLOOR_OFF) & (np.linalg.norm(flat[..., :2], axis=-1) < FLOOR_RADIUS)
+    floor_middle = flat[on_floor].mean(0) * [1, 1, 0]
+    on_floor &= np.linalg.norm((flat - floor_middle)[..., :2], axis=-1) < FLOOR_RADIUS
+    known = (labels[:, some, some] > 0) | on_floor
+
+    truth = dict(points=np.concatenate([surface - middle[:, None], (disc @ floor_turn.T)[None]]),
+                 turns=np.concatenate([poses[..., :3, :3], np.tile(np.eye(3), (1, FRAMES, 1, 1))]),
+                 shifts=np.concatenate([poses[..., :3, 3] + np.einsum("gtij,gj->gti", poses[..., :3, :3], middle), np.tile(floor_shift + floor_turn @ floor_middle, (1, FRAMES, 1))]),
+                 seen=seen.reshape(FRAMES, -1, 3), known=known.reshape(FRAMES, -1).astype(float), eye=to_camera[:, :3, 3], floor_turn=floor_turn)
     truth = {k: torch.from_numpy(v).float().cuda() for k, v in truth.items()}
     return truth | dict(size=truth["points"].norm(dim=-1).amax(-1))
 
@@ -256,26 +262,43 @@ def nearest_used(away, used):
 
 
 # box: Shape loss: its surface against the true surface
-def shape_error(shapes, points, size, samples=SAMPLES):
-    made, shown = shapes.surface(samples)
-    back = torch.cdist(made, points, compute_mode="donot_use_mm_for_euclid_dist").amin(-1)
-    back = (back * shown).sum(-1) / shown.sum(-1).clamp_min(1e-6)
-    return (back + nearest_used(shapes.distance(points).abs(), shapes.used[:, None]).mean(-1)) / size
+def shape_error(shapes, skin, turns, true_turns, points, size, frame_samples, frame_points):
+    made, shown = skin
+    from_true = turns.transpose(-1, -2) @ true_turns
+    frames, device = from_true.shape[1], points.device
+    some = torch.randint(points.shape[1], (frames, frame_points), device=device)
+    asked = torch.einsum("gtij,gtpj->gtpi", from_true, points[:, some])
+    onto = nearest_used(shapes.distance(asked.flatten(1, 2)).abs(), shapes.used[:, None]).mean(-1)
+    some = torch.randint(made.shape[1], (frames, frame_samples), device=device)
+    made, shown = torch.einsum("gtji,gtpj->gtpi", from_true, made[:, some]), shown[:, some]
+    with torch.no_grad():
+        near = torch.cdist(made, points[:, None], compute_mode="use_mm_for_euclid_dist").argmin(-1)
+    back = (made - points[torch.arange(len(points), device=device)[:, None, None], near]).norm(dim=-1)
+    return (onto + (back * shown).sum((1, 2)) / shown.sum((1, 2)).clamp_min(1e-6)) / size
 
 
-# box: Place loss: true points moved by its place + turn
-def place_error(turns, shifts, truth, groups):
-    points = truth["points"][groups, :PLACE_POINTS]
-    return (moved(points, turns, shifts) - moved(points, truth["turns"][groups], truth["shifts"][groups])).norm(dim=-1).mean((1, 2))
+# box: Place loss: its centre against the true centre
+def place_error(shifts, true_shifts):
+    return (shifts - true_shifts).norm(dim=-1).mean(-1)
+
+
+def distance_in_scene(said, points):
+    own = torch.einsum("tpi,gtij->gtpj", points, said.turns) - torch.einsum("gti,gtij->gtj", said.shifts, said.turns)[:, :, None]
+    return said.shapes.distance(own.flatten(1, 2)).transpose(0, 1).flatten(1).unflatten(0, points.shape[:2])
 
 
 # box: Seen loss: every seen pixel must land on a shape, at the true depth
 def seen_error(said, truth):
     pick = torch.multinomial(truth["known"], SEEN_POINTS, replacement=True)
-    seen = truth["seen"].gather(1, pick[..., None].expand(-1, -1, 3))
-    own = torch.einsum("tpi,gtij->gtpj", seen, said.turns) - torch.einsum("gti,gtij->gtj", said.shifts, said.turns)[:, :, None]
-    away = said.shapes.distance(own.flatten(1, 2)).abs().transpose(0, 1).flatten(1)
-    return nearest_used(away, said.shapes.used.flatten()).mean()
+    seen, eye, used = truth["seen"].gather(1, pick[..., None].expand(-1, -1, 3)), truth["eye"][:, None], said.shapes.used.flatten()
+    on = nearest_used(distance_in_scene(said, seen).abs(), used).mean()
+    with torch.no_grad():
+        along = (torch.arange(RAY_POINTS, device=seen.device) + torch.rand(*seen.shape[:2], RAY_POINTS, device=seen.device)) / RAY_POINTS
+        before = eye[:, :, None] + along[..., None] * (seen - eye)[:, :, None]
+        deep = (used * -distance_in_scene(said, before.flatten(1, 2))).amax(-1).unflatten(1, (-1, RAY_POINTS))
+        deepest = before.gather(2, deep.argmax(-1)[..., None, None].expand(-1, -1, 1, 3))[:, :, 0]
+    in_front = (used * (-distance_in_scene(said, deepest)).clamp_min(0)).amax(-1).mean()
+    return on, in_front
 
 
 # box: Match (Hungarian): each slot to one true group of glued shapes
@@ -283,8 +306,9 @@ def seen_error(said, truth):
 def match(said, truth):
     slots, groups = len(said.there), len(truth["points"])
     a, g = (i.flatten() for i in torch.meshgrid(torch.arange(slots, device="cuda"), torch.arange(groups, device="cuda"), indexing="ij"))
-    cost = WEIGHTS["shape"] * shape_error(said.shapes.picked(a), truth["points"][g, :MATCH_POINTS], truth["size"][g], MATCH_SAMPLES)
-    cost = cost + WEIGHTS["place"] * place_error(said.turns[a], said.shifts[a], truth, g) - WEIGHTS["there"] * said.there[a].sigmoid()
+    made, shown = said.shapes.surface(MATCH_SAMPLES)
+    shape = shape_error(said.shapes.picked(a), (made[a], shown[a]), said.turns[a, ::MATCH_STRIDE], truth["turns"][g, ::MATCH_STRIDE], truth["points"][g, :MATCH_TRUTH], truth["size"][g], MATCH_POINTS, MATCH_POINTS)
+    cost = WEIGHTS["shape"] * shape + WEIGHTS["place"] * place_error(said.shifts[a], truth["shifts"][g]) - WEIGHTS["there"] * said.there[a].sigmoid()
     rows, columns = linear_sum_assignment(cost.view(slots, groups).cpu())
     return torch.from_numpy(rows).cuda(), torch.from_numpy(columns).cuda()
 
@@ -295,12 +319,25 @@ def losses(said, truth):
     is_there = torch.zeros_like(said.there)
     is_there[slots] = 1
     mine = Said(said.there[slots], said.shapes.picked(slots), said.turns[slots], said.shifts[slots])
-    return dict(there=F.binary_cross_entropy_with_logits(said.there, is_there),
-                shape=shape_error(mine.shapes, truth["points"][groups], truth["size"][groups]).mean(),
-                place=place_error(mine.turns, mine.shifts, truth, groups).mean(),
-                seen=seen_error(mine, truth),
+    seen, free = seen_error(mine, truth)
+    shape = shape_error(mine.shapes, mine.shapes.surface(SAMPLES), mine.turns, truth["turns"][groups], truth["points"][groups], truth["size"][groups], FRAME_SAMPLES, FRAME_POINTS)
+    return dict(there=F.binary_cross_entropy_with_logits(said.there, is_there), shape=shape.mean(),
+                place=place_error(mine.shifts, truth["shifts"][groups]).mean(), seen=seen, free=free,
                 # box: Fewer shapes: a small cost per shape used
-                fewer=mine.shapes.used.sum(-1).mean()), groups
+                fewer=mine.shapes.used.sum(-1).mean()), mine, groups
+
+
+def turned_since_start(turns):
+    return turns @ turns[:, :1].transpose(-1, -2)
+
+
+@torch.no_grad()
+def score(said, truth):
+    shapes = replace(said.shapes, used=(said.shapes.used > 0.5).float())
+    made, mine, groups = losses(replace(said, shapes=shapes), truth)
+    off = turned_since_start(mine.turns).transpose(-1, -2) @ turned_since_start(truth["turns"][groups])
+    angle = ((off.diagonal(dim1=-2, dim2=-1).sum(-1) - 1) / 2).clamp(-1, 1).acos().rad2deg()
+    return dict(place=made["place"], shape=made["shape"], seen=made["seen"], free=made["free"], turning=angle.mean(), there=(said.there > 0).sum().float(), groups=torch.tensor(float(len(groups))))
 
 
 # box: Scene list (code) loads into MuJoCo
@@ -328,38 +365,46 @@ class TrueShapes:
         return TrueShapes(self.points[slots], [self.meshes[i] for i in slots], self.used[slots])
 
     def distance(self, points):
-        return torch.stack([torch.from_numpy(m.compute_distance(p.cpu().numpy()).numpy()) for m, p in zip(self.meshes, points)]).to(points)[..., None]
+        return torch.stack([torch.from_numpy(m.compute_signed_distance(p.cpu().numpy()).numpy()) for m, p in zip(self.meshes, points)]).to(points)[..., None]
 
     def surface(self, samples):
-        some = self.points[:, :samples]
-        return some, torch.ones_like(some[..., 0])
+        return self.points, torch.ones_like(self.points[..., 0])
 
 
-def solid(corners, walls):
+def solid(mesh):
     scene = o3d.t.geometry.RaycastingScene()
-    scene.add_triangles(corners.astype(np.float32), np.asarray(walls, np.uint32))
+    scene.add_triangles(mesh.vertices.astype(np.float32), mesh.faces.astype(np.uint32))
     return scene
 
 
 def zero_check(name):
     truth, meshes = true_groups(name), np.load(MOVI / f"{name}.meshes.npz")
-    solids = []
-    for asset, scale, turn, points in zip(meshes["asset"], meshes["scale"], meshes["turn"], np.load(MOVI / f"{name}.surface.npy")):
-        mesh = true_mesh(str(asset), float(scale), str(GSO))
-        solids.append(solid(mesh.vertices @ turn.T - points.mean(0), mesh.faces))
-    solids.append(solid(truth["points"][-1, :4].cpu().numpy(), [[0, 1, 2], [0, 2, 3]]))
-    order = torch.randperm(len(solids), device="cuda")
-    said = Said(torch.full((len(order),), 20.0, device="cuda"), TrueShapes(truth["points"], solids, torch.ones(len(order), 1, device="cuda")).picked(order), truth["turns"][order], truth["shifts"][order])
-    made, groups = losses(said, truth)
-    print(f"zero check {name}: {len(order)} groups, all matched to themselves: {torch.equal(groups, order)}; " + " ".join(f"{k} {v:.4f}" for k, v in made.items()))
+    floor = trimesh.creation.cylinder(FLOOR_RADIUS, FLOOR_THICK)
+    floor.apply_translation([0, 0, -FLOOR_THICK / 2])
+    whole = [true_mesh(str(asset), float(scale), str(GSO)).copy() for asset, scale in zip(meshes["asset"], meshes["scale"])] + [floor]
+    middles = [*np.load(MOVI / f"{name}.surface.npy").mean(1), np.zeros(3)]
+    any_axes = turn_from_6d(torch.randn(len(whole), 6, device="cuda"))
+    for mesh, turn, middle, axes in zip(whole, [*meshes["turn"], truth["floor_turn"].cpu().numpy()], middles, any_axes.cpu().numpy()):
+        mesh.vertices = (mesh.vertices @ turn.T - middle) @ axes
+    order = torch.randperm(len(whole), device="cuda")
+    shapes = TrueShapes(truth["points"] @ any_axes, [solid(m) for m in whole], torch.ones(len(whole), 1, device="cuda"))
+    said = Said(torch.full((len(whole),), 20.0, device="cuda"), shapes.picked(order), (truth["turns"] @ any_axes[:, None])[order], truth["shifts"][order])
+    made, _, groups = losses(said, truth)
+    print(f"zero check {name}: {len(order)} groups, all matched to themselves: {torch.equal(groups, order)}; " + printed(made))
 
 
-def memorise(names, steps):
+def printed(numbers):
+    return " ".join(f"{k} {v:.4f}" for k, v in numbers.items())
+
+
+def memorise(names, steps, every, out):
+    out.mkdir(parents=True)
     camera = torch.stack([camera_numbers(n) for n in names]).cuda()
     notes = torch.from_numpy(np.stack([np.load(MOVI / f"{n}.pi4motion384.npy") for n in names])).cuda().float().flatten(2, 3)
     truths = [true_groups(n) for n in names]
     model = ShapeSlots().cuda()
-    learns = torch.optim.AdamW(model.parameters(), lr=3e-4, weight_decay=0)
+    learns = torch.optim.AdamW(model.parameters(), lr=RATE, weight_decay=0)
+    warm_up = torch.optim.lr_scheduler.LambdaLR(learns, lambda step: min(1, (step + 1) / WARM_UP))
     torch.cuda.empty_cache()
     torch.cuda.reset_peak_memory_stats()
     for step in range(steps):
@@ -373,8 +418,17 @@ def memorise(names, steps):
         total.backward()
         size = nn.utils.clip_grad_norm_(model.parameters(), 1.0, error_if_nonfinite=True)
         learns.step()
+        warm_up.step()
         torch.cuda.synchronize()
-        print(f"step {step} total {total:.4f} " + " ".join(f"{k} {v:.4f}" for k, v in made.items()) + f" grad {size:.2f} {time.time() - begun:.2f}s {torch.cuda.max_memory_allocated() / 2**20:.0f}MiB", flush=True)
+        print(f"step {step} total {total:.4f} " + printed(made) + f" grad {size:.2f} {time.time() - begun:.2f}s {torch.cuda.max_memory_allocated() / 2**20:.0f}MiB", flush=True)
+        if (step + 1) % every == 0:
+            with torch.no_grad():
+                each = [score(s, t) for s, t in zip(model(notes, camera), truths)]
+            line = f"step {step + 1} " + printed({k: torch.stack([e[k].cpu() for e in each]).mean() for k in each[0]})
+            print("score", line, flush=True)
+            with open(out / "scores.txt", "a") as kept:
+                kept.write(line + "\n")
+            torch.save(model.state_dict(), out / f"step{step + 1}.pt")
     print(f"{sum(p.numel() for p in model.parameters()) / 1e6:.1f}M weights")
     return said
 
@@ -390,6 +444,8 @@ if __name__ == "__main__":
     args.add_argument("clips", nargs="+")
     args.add_argument("--zero", action="store_true")
     args.add_argument("--steps", type=int)
+    args.add_argument("--every", type=int, default=500)
+    args.add_argument("--out", type=Path)
     args.add_argument("--scene", action="store_true")
     args = args.parse_args()
     torch.manual_seed(0)
@@ -397,6 +453,6 @@ if __name__ == "__main__":
         for clip in args.clips:
             zero_check(clip)
     else:
-        said = memorise(args.clips, args.steps)
+        said = memorise(args.clips, args.steps, args.every, args.out)
         if args.scene:
             load(said[0], -1)
