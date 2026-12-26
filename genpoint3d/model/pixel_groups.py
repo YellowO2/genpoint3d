@@ -134,8 +134,9 @@ def followed(seen, paths):
 
 # box: Position head: each group's frames look at each other (attention along the clip): its note, where its middle was, and the time; a frame where it is not seen reads the frames where it is; how it turned; whether it moves at all, a gate that lets its visible middle through, shut at the start and either open or shut when the model is used; and how far its middle went beyond that
 class PositionHead(nn.Module):
-    def __init__(self):
+    def __init__(self, gated):
         super().__init__()
+        self.gated = gated
         self.read, self.place, self.unseen = nn.Sequential(nn.LayerNorm(MOTION), nn.Linear(MOTION, WIDTH)), nn.Linear(3, WIDTH), nn.Parameter(torch.zeros(WIDTH))
         self.along = nn.TransformerEncoder(nn.TransformerEncoderLayer(WIDTH, 4, 4 * WIDTH, dropout=0.0, activation="gelu", batch_first=True, norm_first=True), 2, enable_nested_tensor=False)
         self.say, self.gate = nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, 9)), nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, 1))
@@ -146,14 +147,16 @@ class PositionHead(nn.Module):
         tokens = torch.where(seen[..., None], self.read(notes), self.unseen) + self.place(paths / 10) + self.time[:notes.shape[1]]
         along = self.along(tokens)
         said, moving = self.say(along), self.gate(along.mean(1))[:, 0]
+        if not self.gated:
+            return turned(said[..., 3:]), said[..., :3], None
         opened = torch.sigmoid(moving) if self.training else (moving > 0).float()
         return turned(said[..., 3:]), opened[:, None, None] * followed(seen, paths) + said[..., :3], moving
 
 
 class PixelGroups(nn.Module):
-    def __init__(self, brain, true=()):
+    def __init__(self, brain, true=(), gated=False):
         super().__init__()
-        self.pixels, self.position, self.true = PixelHead(brain), PositionHead(), set(true)
+        self.pixels, self.position, self.true = PixelHead(brain), PositionHead(gated), set(true)
 
     def forward(self, b):
         with torch.set_grad_enabled(self.training and "groups" not in self.true):
@@ -306,8 +309,8 @@ def scores(model, b):
     torn = int(((shared[:, movers] / size[movers].clamp_min(1)) >= TORN).sum(0).ge(2).sum())
     labels = b["true_labels"][some][:, None].expand_as(known)
     each = sorted(round(off[known & (labels == one)].median().item(), 2) for one in movers.nonzero()[:, 0] if (known & (labels == one)).any())
-    truly = truly_moving(said, b)
-    gate = {"movers opened": (said["moving"][truly] > 0).float().mean().nan_to_num().item(), "still shut": (said["moving"][~truly] <= 0).float().mean().item(),
+    truly = truly_moving(said, b) if said["moving"] is not None else None
+    gate = {} if truly is None else {"movers opened": (said["moving"][truly] > 0).float().mean().nan_to_num().item(), "still shut": (said["moving"][~truly] <= 0).float().mean().item(),
             "movers logit": said["moving"][truly].mean().nan_to_num().item(), "still logit": said["moving"][~truly].mean().item()}
     drawn, drawn_labels = drawn_wrong(said, b)
     drawn_moving = b["moved"][drawn_labels]
@@ -333,6 +336,7 @@ def main():
     p.add_argument("--optimiser", type=Path)
     p.add_argument("--many", type=int, default=0)
     p.add_argument("--batch", type=int, default=1)
+    p.add_argument("--gate", action="store_true")
     p.add_argument("--losses", nargs="+", default=["shape", "depth", "motion", "pairs"], choices=["shape", "motion", "pairs", "depth", "drawn"])
     args = p.parse_args()
     torch.manual_seed(0)
@@ -345,7 +349,7 @@ def main():
         cached = sorted(path.name.split(".")[0] for path in (OUT / "said").glob(f"*.{FRAMES}.pt") if path.name.split(".")[0] not in args.streets)
         held, learned = cached[-HELD:], args.streets + cached[:-HELD][:args.many]
         (args.out / "held.txt").write_text("\n".join(held))
-    model = PixelGroups(brain, args.true).cuda()
+    model = PixelGroups(brain, args.true, args.gate).cuda()
     if args.init:
         saved, shapes = {k: v for k, v in torch.load(args.init).items() if k.startswith(tuple(args.parts))}, {k: v.shape for k, v in model.state_dict().items()}
         changed = [k for k, v in saved.items() if k in shapes and shapes[k] != v.shape]
@@ -379,7 +383,7 @@ def main():
             if args.many:
                 for word, names in (("unseen", held), ("learned", learned[len(args.streets):][:HELD])):
                     said_of = [scores(model, with_truth(None, None, name)) for name in names]
-                    print(f"step {step} {len(names)} {word} streets:", {k: round(sum(one[k] for one in said_of) / len(said_of), 4) for k in ("movers opened", "still shut", "movers logit", "still logit", "depth within 5%", "drawn still within 5%", "drawn movers median", "moving off m", "moving seen m", "moving seen %", "moving hidden m", "still off m", "still off %", "groups", "movers torn")},
+                    print(f"step {step} {len(names)} {word} streets:", {k: round(sum(one[k] for one in said_of) / len(said_of), 4) for k in ("movers opened", "still shut", "movers logit", "still logit")[:4 * args.gate] + ("depth within 5%", "drawn still within 5%", "drawn movers median", "moving off m", "moving seen m", "moving seen %", "moving hidden m", "still off m", "still off %", "groups", "movers torn")},
                           "movers found", f"{sum(int(one['movers found'].split('/')[0]) for one in said_of)}/{sum(int(one['movers found'].split('/')[1]) for one in said_of)}", flush=True)
             torch.save(model.state_dict(), args.out / f"model_{step}.pt")
             torch.save(optimiser.state_dict(), args.out / f"optimiser_{step}.pt")
