@@ -668,6 +668,10 @@ def turning_error(turns, true_turns):
     return torch.atan2(sin, cos)
 
 
+def turning_error_squared(turns, true_turns):
+    return (turned_since_start(turns) - turned_since_start(true_turns)).square().sum((-1, -2)) / 2
+
+
 # box: One scale per clip (training only): the least-squares factor from our places to the true ones
 def aligned(said, truth, shaped=True):
     seen = said.there.detach().sigmoid()
@@ -719,22 +723,22 @@ def outline_errors(mine, truth, groups):
     return dict(cover=(off[..., :RAYS].clamp_min(0).mean(-1) * shown).sum() / shown.sum().clamp_min(1), stay=((-off[..., RAYS:]).clamp_min(0) * air).mean())
 
 
-def pose_errors(pose, truth, slots, groups):
+def pose_errors(pose, truth, slots, groups, squared_turning=False):
     is_there = torch.zeros_like(pose.there)
     is_there[slots] = 1
     mask = dict(mask=mask_errors(pose.masks[slots], truth, groups).mean()) if pose.masks is not None else {}
-    return mask | dict(there=F.binary_cross_entropy_with_logits(pose.there, is_there), place=place_error(pose.shifts[slots], truth["shifts"][groups]).mean(), turning=turning_error(pose.turns[slots], truth["turns"][groups]).mean())
+    return mask | dict(there=F.binary_cross_entropy_with_logits(pose.there, is_there), place=place_error(pose.shifts[slots], truth["shifts"][groups]).mean(), turning=(turning_error_squared if squared_turning else turning_error)(pose.turns[slots], truth["turns"][groups]).mean())
 
 
 # box: Losses (training only)
-def losses(said, truth, copy=False, scale_free=False, outline=False, shaped=True):
+def losses(said, truth, copy=False, scale_free=False, outline=False, shaped=True, squared_turning=False):
     said, slots, groups = aligned(said, truth, shaped) if scale_free else (said, *match(said, truth, shaped))
     mine = Said(said.there[slots], said.shapes.picked(slots), said.turns[slots], said.shifts[slots], masks=said.masks if said.masks is None else said.masks[slots])
     shape = {} if not shaped else copy_losses(mine.shapes, mine.turns, truth, groups) if copy else shape_errors(mine.shapes, mine.turns, truth, groups, 1, FRAME_POINTS)
     outlines = outline_errors(mine, truth, groups) if outline else {}
-    pose = pose_errors(said, truth, slots, groups)
+    pose = pose_errors(said, truth, slots, groups, squared_turning)
     # box: The same place, turning, there and mask losses after every earlier decoder layer, on the last layer's match (training only)
-    early = [pose_errors(e, truth, slots, groups) for e in said.early]
+    early = [pose_errors(e, truth, slots, groups, squared_turning) for e in said.early]
     return pose | {f"early_{k}": sum(e[k] for e in early) for k in pose if early} | {k: v.mean() for k, v in shape.items()} | outlines, mine, groups
 
 
@@ -986,7 +990,7 @@ def train(args):
     for step, batch in zip(range(begun + 1, args.steps + 1), loader):
         waited = time.time() - ended
         notes, cameras, truths = on_gpu(*batch)
-        each = [losses(s, t, args.copy, args.scale_free, args.outline, not args.no_shapes)[0] for s, t in zip(model(notes, cameras), truths)]
+        each = [losses(s, t, args.copy, args.scale_free, args.outline, not args.no_shapes, args.squared_turning)[0] for s, t in zip(model(notes, cameras), truths)]
         made = {k: torch.stack([e[k] for e in each]).mean() for k in weights}
         total = sum(weights[k] * v * (1 if k in poses else min(1, step / SHAPES_IN)) for k, v in made.items())
         learns.zero_grad()
@@ -1040,6 +1044,7 @@ if __name__ == "__main__":
     args.add_argument("--blind", action="store_true")
     args.add_argument("--scale_free", action="store_true")
     args.add_argument("--outline", action="store_true")
+    args.add_argument("--squared_turning", action="store_true")
     for option in OPTIONS:
         args.add_argument(f"--{option}", action="store_true")
     args.add_argument("--no_shapes", action="store_true")
