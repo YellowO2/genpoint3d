@@ -1370,3 +1370,11 @@ Found: the table in README.md, Which frozen reader for objects as shapes with pl
 Seen, abstract or in part: U4DR 2612.01487 (frozen DINOv3, trained mixer, depth and camera; small one trained on a 16 GB GPU), Crossbow 2612.15486 (sharper details on frozen D4RT), Genception 2607.09024 (video generator as the base), MoCA3D 2603.19538 (frozen DINOv3, one picture, given box), SpaRRTa 2601.11729 (VGGT best with a spatial probe, not with a linear one), 2608.29929 (car make and model: DINOv3 far above depth models), MetricTrail 2611.07555.
 Not found: any probe of Pi4; the same object decoder on Pi4, DA3, VGGT-Omega and DINOv3; a Pi4 row in SpatialArena; size or basic shapes read off any of these.
 Not checked: licence of 4RC and of the Open-d4rt weights; supplements; nothing was run.
+
+## 26 Dec 2026: the best learned network for a few simple solid shapes
+
+Question: which trained, one-pass model of 2025-2026 turns an object or scene into a few simple solid shapes best, and how is it trained? Does Δynamics have code now?
+How: references/ first, arXiv and web searches, GitHub; TeX of about 8 papers, the training code of SuperDec, SuperFlex and Fine-to-Coarse.
+Found: SuperFlex 2607.01015 is the best with code and weights; SuperDec 2504.00992, Fine-to-Coarse Cuboid and I2CD 2610.03453 have summaries; the rest are rows in README.md, Drawing a scene the way a modeller does.
+Not found: a learned version of SuperFit's shape (SuperFrustum); code for Δynamics, SuperStream's shape training, SuperDyn, SuperArt or I2CD; a direct comparison of SuperFlex and SuperFit; a learned one that takes video.
+Not checked: supplements in full; nothing was run, no weights downloaded.

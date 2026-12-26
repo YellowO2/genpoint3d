@@ -9,3 +9,5 @@ A 3B vision-language model reads 10 frames and writes a MuJoCo scene file: spher
 - Score: play the scene, compare masks (IoU) and flow (EPE), plus the error of each number.
 
 For us: the only one here that goes from video to a playable list of simple shapes in one pass. Table tops, not streets; one pass alone drifts over the clip.
+
+Code: none as of 26 Dec 2026 (project page iandrover.github.io/2026_dynamics links only arXiv; nothing on GitHub).
