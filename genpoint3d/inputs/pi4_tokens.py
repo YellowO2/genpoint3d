@@ -1,4 +1,4 @@
-# Pi4's tokens for each cached clip: what its encoder says, and the motion tokens its track head reads
+# Pi4's tokens for each cached clip: what its encoder says, the motion tokens its track head reads, and where its camera head puts the camera
 import argparse
 import time
 
@@ -11,7 +11,7 @@ from pi4.models.layers import patch_positions
 from genpoint3d.model.data import KUBRIC_VAL, MOVI, movi_clips, pi4_size
 
 MAX_SIZE = 384
-KINDS = ("pi4enc", "pi4motion")
+KINDS = ("pi4enc", "pi4motion", "pi4camera")
 
 
 def pi4_input(frames, max_size):
@@ -41,12 +41,16 @@ def pi4_tokens(model, images, kinds):
     B, T, _, H, W = images.shape
     with torch.autocast("cuda", dtype=torch.bfloat16):
         saved = pi4_encoded(model, images)
-        if "pi4motion" in kinds:
+        camera = {}
+        if {"pi4motion", "pi4camera"} & set(kinds):
             positions = patch_positions(B * T, H // 16, W // 16, images.device)
             tokens, initial = model.geometry_decoder(saved["pi4enc"][:, 5:], positions, B, T)
             motion = model.motion_decoder(initial, tokens, positions, B, T)[:, 5:]
             saved["pi4motion"] = motion.reshape(T, H // 16, W // 16, -1)
-    return saved
+            with torch.autocast("cuda", enabled=False):
+                poses = model.camera_head(tokens, positions).double()
+            camera = dict(pi4camera=(torch.linalg.inv(poses[0]) @ poses).float())
+    return {kind: said.half() for kind, said in saved.items()} | camera
 
 
 def saved_tokens(model, folder, name, kinds):
@@ -57,7 +61,7 @@ def saved_tokens(model, folder, name, kinds):
     tokens = pi4_tokens(model, images, kinds)
     for kind, path in paths.items():
         if not path.exists():
-            written(path, lambda f: np.save(f, tokens[kind].half().cpu().numpy()))
+            written(path, lambda f: np.save(f, tokens[kind].cpu().numpy()))
     return True
 
 
