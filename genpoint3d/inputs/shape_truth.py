@@ -107,9 +107,9 @@ def keep_solids(assets, gso):
     for asset in assets:
         path = OUT / "solid" / f"{asset}.npz"
         if not path.exists():
-            _, centre, grow, _, _, target = solid_body(asset, gso)
+            _, centre, grow, _, solid, _ = solid_body(asset, gso)
             path.parent.mkdir(parents=True, exist_ok=True)
-            np.savez(path, sdf=target.reshape(GRID, GRID, GRID).cpu().numpy().astype(np.float32), centre=centre, grow=grow)
+            np.savez(path, vertices=(solid.vertices / grow + centre).astype(np.float32), faces=solid.faces.astype(np.int32))
 
 
 def fit(asset, kind, rounds, gso):

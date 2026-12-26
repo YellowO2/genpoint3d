@@ -12,24 +12,26 @@ import torch.nn.functional as F
 import trimesh
 from scipy.optimize import linear_sum_assignment
 
-from genpoint3d.inputs.surface import true_mesh
 from genpoint3d.model.data import MOVI, SCRATCH
 from genpoint3d.model.pi4_layers import BLOCKS, Pi4Extended
 from genpoint3d.model.world import built, corners
 
-GSO = SCRATCH.parent / "data/gso"
+SOLIDS = SCRATCH.parent / "data/shape_truth/solid"
 FRAMES, PATCHES, NOTE = 24, 24, 1024
-SLOTS, PIECES, LAYERS, WIDTH, HEADS = 32, 8, 6, 256, 8
-SAMPLES, FRAME_SAMPLES, FRAME_POINTS = 64, 128, 256
-MATCH_STRIDE, MATCH_SAMPLES, MATCH_POINTS, MATCH_TRUTH = 4, 16, 64, 512
+SLOTS, LAYERS, WIDTH, HEADS = 32, 6, 256, 8
+SURFACE, AROUND, MARGIN = 16384, 100_000, 0.1
+FRAME_POINTS, SCORE_POINTS, MATCH_POINTS, MATCH_STRIDE = 512, 4096, 64, 4
 FLOOR_RADIUS, FLOOR_THICK = 10.0, 0.1
 RATE, WARM_UP = 3e-4, 100
-METRES, SIZE, SIZE_RANGE, FAR = 10.0, 0.5, 5.0, 1.0
-WEIGHTS = dict(there=1.0, shape=1.0, place=1.0, fewer=0.01)
+METRES, SIZE, SIZE_RANGE = 10.0, 0.5, 5.0
+SHAPE_WEIGHTS = dict(surface=3.2, inside=0.2, overlap=5.0, used=0.02, fewer=1.26)
+WEIGHTS = dict(there=1.0, place=1.0) | SHAPE_WEIGHTS
+CLOSE, SOFT, SHARING, WITHIN = 0.05, 1e-3, 0.01, 0.1
+OWNS_ENOUGH = 24 / 4096
 PIECE_SAMPLES = 512
 CHECK_SHAPES, CHECK_ROUNDS, CHECK_POINTS, CHECK_SAMPLES, CHECK_SPREAD, CHECK_WORST = 16, 25, 256, 16384, 3.0, 0.35
 KNOBS, HAIRLINE, STRAIGHT = 8, 0.05, 2e-4
-START = torch.tensor([0, 0, 0, 0, -3, 0, 0, -2, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.0])
+START = torch.tensor([[0, 0, 0, 0, -3, 0, 0, -2, 1, 0, 0, 0, 1, 0, x + more, y + more, z + more, 2.0] for more in (0, 0.1) for x in (-0.25, 0.25) for y in (-0.25, 0.25) for z in (-0.25, 0.25)])
 
 
 def turn_from_6d(six):
@@ -165,8 +167,7 @@ class Shapes:
             off = self.distance(points)
             own = torch.eye(self.used.shape[1], dtype=bool, device=at.device).repeat_interleave(samples, 0)
             landed = (~own | (off.abs() < slack)).all(-1)
-            area = (area.sum(-1) / area.sum((1, 2))[:, None]).repeat_interleave(samples, 1)
-        return points, landed * area * self.used.repeat_interleave(samples, 1) * (1 - self.used[:, None] * (~own & (off < -slack))).prod(-1)
+        return points, landed
 
     @torch.no_grad()
     def pieces(self):
@@ -218,9 +219,9 @@ class ShapeSlots(nn.Module):
         self.camera = nn.Linear(9, WIDTH)
         self.layers = nn.ModuleList(DecoderLayer() for _ in range(LAYERS))
         self.norm = nn.LayerNorm(WIDTH)
-        self.there, self.shapes, self.place = head(1), head(PIECES * len(START)), head(9)
+        self.there, self.shapes, self.place = head(1), head(START.numel()), head(9)
         with torch.no_grad():
-            self.shapes[-1].bias.copy_(START.repeat(PIECES))
+            self.shapes[-1].bias.copy_(START.flatten())
             self.place[-1].bias.copy_(torch.tensor([1.0, 0, 0, 0, 1, 0, 0, 0, 1]))
 
     def forward(self, notes, camera):
@@ -236,7 +237,7 @@ class ShapeSlots(nn.Module):
         turns, shifts = turn_from_6d(place[..., :6]), METRES * place[..., 6:]
         # box: There or not
         there = self.there(whole)[..., 0]
-        raw = self.shapes(whole).unflatten(-1, (PIECES, -1))
+        raw = self.shapes(whole).unflatten(-1, START.shape)
         return [Said(there[b], Shapes.said(raw[b]), turns[b], shifts[b]) for b in range(len(notes))]
 
 
@@ -254,45 +255,90 @@ def camera_numbers(name):
     return torch.cat([poses[:, :3, 0], poses[:, :3, 1], poses[:, :3, 3]], -1)
 
 
-def true_groups(name):
-    poses, surface, meshes = np.load(MOVI / f"{name}.poses.npy"), np.load(MOVI / f"{name}.surface.npy"), np.load(MOVI / f"{name}.meshes.npz")
+def true_solids(name):
+    meshes = np.load(MOVI / f"{name}.meshes.npz")
     world = np.load(SCRATCH / "cache/movi_motion" / f"{name}.npz")["poses"][0, 0]
     floor_turn = meshes["turn"][0] @ world[:3, :3].T
-    floor_shift = poses[0, 0, :3, 3] - floor_turn @ world[:3, 3]
+    floor = trimesh.creation.cylinder(FLOOR_RADIUS, FLOOR_THICK)
+    floor.vertices = (floor.vertices - [0, 0, FLOOR_THICK / 2]) @ floor_turn.T
+    solids = []
+    for asset, scale, turn, surface in zip(meshes["asset"], meshes["scale"], meshes["turn"], np.load(MOVI / f"{name}.surface.npy")):
+        kept = np.load(SOLIDS / f"{asset}.npz")
+        solids.append(trimesh.Trimesh(kept["vertices"] * scale @ turn.T - surface.mean(0), kept["faces"], process=False))
+    return solids + [floor], floor_turn, world
+
+
+def raycast(mesh):
+    scene = o3d.t.geometry.RaycastingScene()
+    scene.add_triangles(mesh.vertices.astype(np.float32), mesh.faces.astype(np.uint32))
+    return scene
+
+
+def true_groups(name):
+    poses, middle = np.load(MOVI / f"{name}.poses.npy"), np.load(MOVI / f"{name}.surface.npy").mean(1)
+    solids, floor_turn, world = true_solids(name)
     rng = np.random.default_rng(0)
-    out, around = FLOOR_RADIUS * np.sqrt(rng.random(surface.shape[1])), 2 * np.pi * rng.random(surface.shape[1])
-    disc = np.stack([out * np.cos(around), out * np.sin(around), np.zeros_like(out)], -1)
-    middle = surface.mean(1)
-    truth = dict(points=np.concatenate([surface - middle[:, None], (disc @ floor_turn.T)[None]]),
+    around = []
+    for mesh in solids:
+        margin = MARGIN * mesh.extents.max()
+        around.append(rng.uniform(mesh.bounds[0] - margin, mesh.bounds[1] + margin, (AROUND, 3)).astype(np.float32))
+    truth = dict(points=np.stack([trimesh.sample.sample_surface(mesh, SURFACE, seed=0)[0] for mesh in solids]),
+                 around=np.stack(around),
+                 inside=np.stack([raycast(mesh).compute_occupancy(at).numpy() for mesh, at in zip(solids, around)]),
                  turns=np.concatenate([poses[..., :3, :3], np.tile(np.eye(3), (1, FRAMES, 1, 1))]),
-                 shifts=np.concatenate([poses[..., :3, 3] + np.einsum("gtij,gj->gti", poses[..., :3, :3], middle), np.tile(floor_shift, (1, FRAMES, 1))]),
-                 floor_turn=floor_turn)
+                 shifts=np.concatenate([poses[..., :3, 3] + np.einsum("gtij,gj->gti", poses[..., :3, :3], middle),
+                                        np.tile(poses[0, 0, :3, 3] - floor_turn @ world[:3, 3], (1, FRAMES, 1))]))
     truth = {k: torch.from_numpy(v).float().cuda() for k, v in truth.items()}
-    return truth | dict(size=truth["points"].norm(dim=-1).amax(-1))
+    return truth | dict(size=2 * truth["points"].norm(dim=-1).amax(-1))
 
 
-def nearest_used(away, used):
-    near, order = away.sort(-1)
-    on = used.expand_as(away).gather(-1, order)
-    missed = (1 - on).cumprod(-1)
-    before = torch.cat([torch.ones_like(on[..., :1]), missed[..., :-1]], -1)
-    return (near * on * before).sum(-1) + missed[..., -1] * (near[..., -1] + FAR)
+def filled(off, used):
+    each = (used[:, None] * (-off / SOFT).sigmoid()).clamp_max(0.9999)
+    return 1 - (1 - each).log().sum(-1).exp()
 
 
-# box: Shape loss: its surface against the true surface
-def shape_error(shapes, skin, turns, true_turns, points, size, frame_samples, frame_points):
-    made, shown = skin
-    from_true = turns.transpose(-1, -2) @ true_turns
-    frames, device = from_true.shape[1], points.device
-    some = torch.randint(points.shape[1], (frames, frame_points), device=device)
-    asked = torch.einsum("gtij,gtpj->gtpi", from_true, points[:, some])
-    onto = nearest_used(shapes.distance(asked.flatten(1, 2)).abs(), shapes.used[:, None]).mean(-1)
-    some = torch.randint(made.shape[1], (frames, frame_samples), device=device)
-    made, shown = torch.einsum("gtji,gtpj->gtpi", from_true, made[:, some]), shown[:, some]
-    with torch.no_grad():
-        near = torch.cdist(made, points[:, None], compute_mode="use_mm_for_euclid_dist").argmin(-1)
-    back = (made - points[torch.arange(len(points), device=device)[:, None, None], near]).norm(dim=-1)
-    return (onto + (back * shown).sum((1, 2)) / shown.sum((1, 2)).clamp_min(1e-6)) / size
+def overlap_share(made, true):
+    both = (made * true).sum(-1)
+    return both / (made + true - made * true).sum(-1).clamp_min(1)
+
+
+def ask(pool, groups, some, from_true):
+    return torch.einsum("gtij,gtpj->gtpi", from_true, pool[groups[:, None, None], some]).flatten(1, 2)
+
+
+# box: Shape loss: points on the true surface against its shapes, and points in and around it, solid or air
+def shape_errors(shapes, turns, truth, groups, stride, count):
+    from_true = turns[:, ::stride].transpose(-1, -2) @ truth["turns"][groups, ::stride]
+    size, frames, device = truth["size"][groups][:, None, None], from_true.shape[1], turns.device
+    some = torch.randint(SURFACE, (frames, count), device=device)
+    off = shapes.distance(ask(truth["points"], groups, some, from_true)) / size
+    # box: Each true point goes to its nearest shape
+    owned = (-leaked(off) / SHARING).softmax(-1)
+    share_owned = owned.mean(1)
+    surface = (owned.detach() * leaked(off)).sum(-1).mean(-1)
+    some = torch.randint(AROUND, (frames, count), device=device)
+    off = shapes.distance(ask(truth["around"], groups, some, from_true)) / size
+    inside = truth["inside"][groups[:, None, None], some].flatten(1)
+    crowd = ((shapes.used[:, None] > 0.5) * (-(off + CLOSE) / SOFT).sigmoid()).sum(-1)
+    return dict(surface=surface,
+                inside=-(overlap_share(filled(off, shapes.used), inside) + 1e-6).log(),
+                overlap=(crowd - 1).clamp_min(0).mean(-1),
+                # box: Used or not: does it own enough of the points
+                used=F.binary_cross_entropy(shapes.used, (share_owned > OWNS_ENOUGH).float(), reduction="none").mean(-1),
+                # box: Fewer shapes: a small cost per shape's share of the points
+                fewer=(share_owned + 0.01).sqrt().mean(-1).square())
+
+
+def leaked(off):
+    return torch.where(off > 0, off, -WITHIN * off)
+
+
+@torch.no_grad()
+def iou(shapes, turns, truth, groups):
+    from_true = turns.transpose(-1, -2) @ truth["turns"][groups]
+    some = torch.randint(AROUND, (from_true.shape[1], SCORE_POINTS), device=turns.device)
+    made = ((shapes.distance(ask(truth["around"], groups, some, from_true)) < 0) & (shapes.used[:, None] > 0.5)).any(-1).float()
+    return overlap_share(made, truth["inside"][groups[:, None, None], some].flatten(1))
 
 
 # box: Place loss: its centre against the true centre
@@ -305,9 +351,8 @@ def place_error(shifts, true_shifts):
 def match(said, truth):
     slots, groups = len(said.there), len(truth["points"])
     a, g = (i.flatten() for i in torch.meshgrid(torch.arange(slots, device="cuda"), torch.arange(groups, device="cuda"), indexing="ij"))
-    made, shown = said.shapes.surface(MATCH_SAMPLES)
-    shape = shape_error(said.shapes.picked(a), (made[a], shown[a]), said.turns[a, ::MATCH_STRIDE], truth["turns"][g, ::MATCH_STRIDE], truth["points"][g, :MATCH_TRUTH], truth["size"][g], MATCH_POINTS, MATCH_POINTS)
-    cost = WEIGHTS["shape"] * shape + WEIGHTS["place"] * place_error(said.shifts[a], truth["shifts"][g]) - WEIGHTS["there"] * said.there[a].sigmoid()
+    shape = shape_errors(said.shapes.picked(a), said.turns[a], truth, g, MATCH_STRIDE, MATCH_POINTS)
+    cost = sum(SHAPE_WEIGHTS[k] * v for k, v in shape.items()) + WEIGHTS["place"] * place_error(said.shifts[a], truth["shifts"][g]) - WEIGHTS["there"] * said.there[a].sigmoid()
     rows, columns = linear_sum_assignment(cost.view(slots, groups).cpu())
     return torch.from_numpy(rows).cuda(), torch.from_numpy(columns).cuda()
 
@@ -318,11 +363,8 @@ def losses(said, truth):
     is_there = torch.zeros_like(said.there)
     is_there[slots] = 1
     mine = Said(said.there[slots], said.shapes.picked(slots), said.turns[slots], said.shifts[slots])
-    shape = shape_error(mine.shapes, mine.shapes.surface(SAMPLES), mine.turns, truth["turns"][groups], truth["points"][groups], truth["size"][groups], FRAME_SAMPLES, FRAME_POINTS)
-    return dict(there=F.binary_cross_entropy_with_logits(said.there, is_there), shape=shape.mean(),
-                place=place_error(mine.shifts, truth["shifts"][groups]).mean(),
-                # box: Fewer shapes: a small cost per shape used
-                fewer=mine.shapes.used.sum(-1).mean()), mine, groups
+    shape = shape_errors(mine.shapes, mine.turns, truth, groups, 1, FRAME_POINTS)
+    return dict(there=F.binary_cross_entropy_with_logits(said.there, is_there), place=place_error(mine.shifts, truth["shifts"][groups]).mean()) | {k: v.mean() for k, v in shape.items()}, mine, groups
 
 
 def turned_since_start(turns):
@@ -331,11 +373,10 @@ def turned_since_start(turns):
 
 @torch.no_grad()
 def score(said, truth):
-    shapes = replace(said.shapes, used=(said.shapes.used > 0.5).float())
-    made, mine, groups = losses(replace(said, shapes=shapes), truth)
+    made, mine, groups = losses(said, truth)
     off = turned_since_start(mine.turns).transpose(-1, -2) @ turned_since_start(truth["turns"][groups])
     angle = ((off.diagonal(dim1=-2, dim2=-1).sum(-1) - 1) / 2).clamp(-1, 1).acos().rad2deg()
-    return dict(place=made["place"], shape=made["shape"], turning=angle.mean(), there=(said.there > 0).sum().float(), groups=torch.tensor(float(len(groups))))
+    return dict(place=made["place"], iou=iou(mine.shapes, mine.turns, truth, groups).mean(), surface=made["surface"], used=(mine.shapes.used > 0.5).sum(-1).float().mean(), turning=angle.mean(), there=(said.there > 0).sum().float(), groups=torch.tensor(float(len(groups))))
 
 
 # box: Scene list (code) loads into MuJoCo
@@ -355,51 +396,37 @@ def into_mujoco(said, frame):
 
 @dataclass
 class TrueShapes:
-    points: torch.Tensor
-    meshes: list
+    scenes: list
     used: torch.Tensor
 
     def picked(self, slots):
-        return TrueShapes(self.points[slots], [self.meshes[i] for i in slots], self.used[slots])
+        return TrueShapes([self.scenes[i] for i in slots], self.used[slots])
 
     def distance(self, points):
-        return torch.stack([torch.from_numpy(m.compute_signed_distance(p.cpu().numpy()).numpy()) for m, p in zip(self.meshes, points)]).to(points)[..., None]
-
-    def surface(self, samples):
-        return self.points, torch.ones_like(self.points[..., 0])
-
-
-def solid(mesh):
-    scene = o3d.t.geometry.RaycastingScene()
-    scene.add_triangles(mesh.vertices.astype(np.float32), mesh.faces.astype(np.uint32))
-    return scene
+        return torch.stack([torch.from_numpy(s.compute_signed_distance(p.cpu().numpy()).numpy()) for s, p in zip(self.scenes, points)]).to(points)[..., None]
 
 
 def zero_check(name):
-    truth, meshes = true_groups(name), np.load(MOVI / f"{name}.meshes.npz")
-    floor = trimesh.creation.cylinder(FLOOR_RADIUS, FLOOR_THICK)
-    floor.apply_translation([0, 0, -FLOOR_THICK / 2])
-    whole = [true_mesh(str(asset), float(scale), str(GSO)).copy() for asset, scale in zip(meshes["asset"], meshes["scale"])] + [floor]
-    middles = [*np.load(MOVI / f"{name}.surface.npy").mean(1), np.zeros(3)]
-    any_axes = turn_from_6d(torch.randn(len(whole), 6, device="cuda"))
-    for mesh, turn, middle, axes in zip(whole, [*meshes["turn"], truth["floor_turn"].cpu().numpy()], middles, any_axes.cpu().numpy()):
-        mesh.vertices = (mesh.vertices @ turn.T - middle) @ axes
-    order = torch.randperm(len(whole), device="cuda")
-    shapes = TrueShapes(truth["points"] @ any_axes, [solid(m) for m in whole], torch.ones(len(whole), 1, device="cuda"))
-    said = Said(torch.full((len(whole),), 20.0, device="cuda"), shapes.picked(order), (truth["turns"] @ any_axes[:, None])[order], truth["shifts"][order])
+    truth, solids = true_groups(name), true_solids(name)[0]
+    any_axes = turn_from_6d(torch.randn(len(solids), 6, device="cuda"))
+    for mesh, axes in zip(solids, any_axes.cpu().numpy()):
+        mesh.vertices = mesh.vertices @ axes
+    order = torch.randperm(len(solids), device="cuda")
+    shapes = TrueShapes([raycast(m) for m in solids], torch.ones(len(solids), 1, device="cuda"))
+    said = Said(torch.full((len(solids),), 20.0, device="cuda"), shapes.picked(order), (truth["turns"] @ any_axes[:, None])[order], truth["shifts"][order])
     made, _, groups = losses(said, truth)
-    print(f"zero check {name}: {len(order)} groups, all matched to themselves: {torch.equal(groups, order)}; " + printed(made))
+    print(f"zero check {name}: {len(order)} groups, all matched to themselves: {torch.equal(groups, order)}; " + printed(made | score(said, truth)))
 
 
 @torch.no_grad()
 def distance_check():
     short, long, landed = [], [], []
     for _ in range(CHECK_ROUNDS):
-        raw = START.cuda() + CHECK_SPREAD * torch.randn(CHECK_SHAPES, 1, len(START), device="cuda")
+        raw = START[:1].cuda() + CHECK_SPREAD * torch.randn(CHECK_SHAPES, 1, START.shape[1], device="cuda")
         raw[0, 0, :KNOBS] = torch.tensor([4.7, 2.0, -7.0, 0, -3, 0, 30, -30])
         shapes = replace(Shapes.said(raw), used=torch.ones(CHECK_SHAPES, 1, device="cuda"))
         made, shown = shapes.surface(CHECK_SAMPLES)
-        made = torch.where(shown[..., None] > 0, made, made[torch.arange(CHECK_SHAPES), shown.argmax(-1)][:, None])
+        made = torch.where(shown[..., None] > 0, made, made[torch.arange(CHECK_SHAPES), shown.float().argmax(-1)][:, None])
         reach = (made - shapes.shifts).norm(dim=-1).amax(-1)
         asked = shapes.shifts + (2.5 * torch.rand(CHECK_SHAPES, CHECK_POINTS, 3, device="cuda") - 1.25) * reach[:, None, None]
         off = shapes.distance(asked)[..., 0].abs() - torch.cdist(asked, made).amin(-1)
