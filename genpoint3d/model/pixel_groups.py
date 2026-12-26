@@ -25,6 +25,7 @@ MOTION, WIDTH = 1024, 256
 CHECKED = 8000
 PAIRS = 2048
 COUNTS = 200
+SHUT = -4.0
 BIG, FOUND, TORN = 200, 0.5, 0.2
 TRAINED_LR = 0.1
 FREE_LR = 0.03
@@ -124,20 +125,29 @@ def time_code(frames, width):
     return torch.stack([angle.sin(), angle.cos()], -1).flatten(1)
 
 
-# box: Position head: each group's frames look at each other (attention along the clip): its note, where its middle was, and the time; a frame where it is not seen reads the frames where it is; how it turned and how far its middle went; every group starts standing still
+# each group's visible middle in every frame, a frame where it is not seen taking the nearest frame where it is
+def followed(seen, paths):
+    frames = torch.arange(seen.shape[1], device=seen.device)
+    gap = (frames[:, None] - frames[None]).abs().float()[None].expand(len(seen), -1, -1).masked_fill(~seen[:, None], torch.inf)
+    return torch.gather(paths, 1, gap.argmin(-1)[..., None].expand(-1, -1, 3))
+
+
+# box: Position head: each group's frames look at each other (attention along the clip): its note, where its middle was, and the time; a frame where it is not seen reads the frames where it is; how it turned; whether it moves at all, a gate that lets its visible middle through, shut at the start and either open or shut when the model is used; and how far its middle went beyond that
 class PositionHead(nn.Module):
     def __init__(self):
         super().__init__()
         self.read, self.place, self.unseen = nn.Sequential(nn.LayerNorm(MOTION), nn.Linear(MOTION, WIDTH)), nn.Linear(3, WIDTH), nn.Parameter(torch.zeros(WIDTH))
         self.along = nn.TransformerEncoder(nn.TransformerEncoderLayer(WIDTH, 4, 4 * WIDTH, dropout=0.0, activation="gelu", batch_first=True, norm_first=True), 2, enable_nested_tensor=False)
-        self.say = nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, 9))
-        nn.init.zeros_(self.say[-1].weight); nn.init.zeros_(self.say[-1].bias)
+        self.say, self.gate = nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, 9)), nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, 1))
+        nn.init.zeros_(self.say[-1].weight); nn.init.zeros_(self.say[-1].bias); nn.init.constant_(self.gate[-1].bias, SHUT)
         self.register_buffer("time", time_code(FRAMES, WIDTH), persistent=False)
 
     def forward(self, notes, seen, paths):
         tokens = torch.where(seen[..., None], self.read(notes), self.unseen) + self.place(paths / 10) + self.time[:notes.shape[1]]
-        said = self.say(self.along(tokens))
-        return turned(said[..., 3:]), said[..., :3]
+        along = self.along(tokens)
+        said, moving = self.say(along), self.gate(along.mean(1))[:, 0]
+        opened = torch.sigmoid(moving) if self.training else (moving > 0).float()
+        return turned(said[..., 3:]), opened[:, None, None] * followed(seen, paths) + said[..., :3], moving
 
 
 class PixelGroups(nn.Module):
@@ -159,10 +169,10 @@ class PixelGroups(nn.Module):
             tags = F.normalize(torch.randn(int(b["true_labels"].max()) + 1, tags.shape[1], device=tags.device), dim=1)[b["true_labels"]].permute(0, 3, 1, 2)
         names, middles = middles_of(b["true_labels"], tags) if "groups" in self.true else sorted_by_rule(tags)
         notes, seen, paths, pivots = group_notes(names, points, len(middles), b["motion"])
-        turn, went = self.position(notes, seen, paths) if "moves" not in self.true else (turned(self.moves[b["index"]][:len(middles), :, 3:]), self.moves[b["index"]][:len(middles), :, :3])
+        turn, went, moving = self.position(notes, seen, paths) if "moves" not in self.true else (turned(self.moves[b["index"]][:len(middles), :, 3:]), self.moves[b["index"]][:len(middles), :, :3], None)
         if "standing" in self.true:
-            turn, went = torch.eye(3, device=turn.device).expand_as(turn), torch.zeros_like(went)
-        return dict(depth=depth - shift, sure=sure, tags=tags, points=points, names=names, middles=middles, pivots=pivots, seen=seen, turn=turn, went=went, cameras=cameras)
+            turn, went, moving = torch.eye(3, device=turn.device).expand_as(turn), torch.zeros_like(went), None
+        return dict(moving=moving, depth=depth - shift, sure=sure, tags=tags, points=points, names=names, middles=middles, pivots=pivots, seen=seen, turn=turn, went=went, cameras=cameras)
 
 
 # each pixel carried from its own frame into every frame by the move of each group; the pixel's own point is held, so a wrong move teaches only the groups and the position head, never the depth
@@ -208,6 +218,15 @@ def motion_off(said, b, weighted):
     moving = b["moved"][b["true_labels"][some]][:, None].expand_as(known)[known]
     off = (off * lifted.exp() - SLACK * lifted)[known]
     return (off.mean() + each_piece(off, b["true_labels"][some][:, None].expand_as(known)[known], COUNTS)) / 2, off[moving].mean().detach()
+
+
+# box: the gate loss: whether each group moves at all, taught from whether most of its pixels truly move; movers and still groups weigh the same
+def gate_off(said, b):
+    count, valid = len(said["moving"]), b["depth"] > 0
+    names = said["names"][valid]
+    truly = torch.zeros(count, device=names.device).index_add(0, names, b["moved"][b["true_labels"][valid]].float()) / torch.bincount(names, minlength=count).clamp_min(1) > 0.5
+    each = F.binary_cross_entropy_with_logits(said["moving"], truly.float(), reduction="none")
+    return torch.stack([each[truly].mean(), each[~truly].mean()]).nanmean()
 
 
 # box: the pairs loss: each pixel's tag is pulled to the tags of all the pixels on the same moving thing, or, for a still thing, on any still thing, and pushed from the rest (supervised contrastive); only motion tells things apart, so a mover gathers whole, and what never moves may stay together
@@ -373,7 +392,8 @@ def main():
             pairs = zero if "groups" in args.true or "pairs" not in args.losses else pairs_off(said, b)
             flat = depth_off(said, b) if "depth" in args.losses else zero
             drawn = drawn_off(said, b) if "drawn" in args.losses else zero
-            total = shape + motion + pairs + flat + drawn
+            gate = gate_off(said, b) if "motion" in args.losses and said["moving"] is not None else zero
+            total = shape + motion + pairs + flat + drawn + gate
             assert total.isfinite(), f"step {step}: loss {total.item()}"
             (total / args.batch).backward()
             if one < args.batch - 1:
@@ -387,7 +407,7 @@ def main():
                     parts[part] = parts.get(part, 0) + weight.grad.square().sum().item()
             print("gradients by part", {part: f"{total ** 0.5:.1e}" for part, total in parts.items()}, flush=True)
             nearest = (said["tags"].permute(0, 2, 3, 1)[checked_pixels(b)] @ said["middles"].T / LIKENESS).softmax(-1).amax(-1).mean()
-            print(f"step {step}: depth {flat.item():.4f} drawn {drawn.item():.4f} shape {shape.item():.4f} motion {motion.item():.4f} (movers {movers.item():.4f}) pairs {pairs.item():.4f} groups {said['middles'].shape[0]}, share in its nearest group {nearest.item():.2f}, tag gradient {0 if model.pixels.tag.output.weight.grad is None else model.pixels.tag.output.weight.grad.norm().item():.2e}, gradient {gradient.item():.2e}, {(time.time() - started) / (step + 1):.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
+            print(f"step {step}: depth {flat.item():.4f} drawn {drawn.item():.4f} shape {shape.item():.4f} motion {motion.item():.4f} (movers {movers.item():.4f}) gate {gate.item():.4f} pairs {pairs.item():.4f} groups {said['middles'].shape[0]}, share in its nearest group {nearest.item():.2f}, tag gradient {0 if model.pixels.tag.output.weight.grad is None else model.pixels.tag.output.weight.grad.norm().item():.2e}, gradient {gradient.item():.2e}, {(time.time() - started) / (step + 1):.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
         del said
 
 
