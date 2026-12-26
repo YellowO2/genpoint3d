@@ -30,7 +30,7 @@ SLOTS, LAYERS, WIDTH, HEADS = 32, 6, 256, 8
 SURFACE, AROUND, MARGIN = 16384, 32768, 0.1
 FRAME_POINTS, SCORE_POINTS, MATCH_POINTS, MATCH_STRIDE = 512, 4096, 64, 4
 FLOOR_RADIUS, FLOOR_THICK = 10.0, 1.0
-RATE, WARM_UP, SCORED = 3e-4, 100, 5
+RATE, WARM_UP, SCORED = 3e-4, 100, 50
 AVERAGE = 0.999
 METRES, SIZE, SIZE_RANGE = 10.0, 0.5, 5.0
 PI4_METRES = 6.5
@@ -757,11 +757,13 @@ def printed(numbers):
 
 @torch.no_grad()
 def scores(model, batches, scale_free):
-    each = []
+    each = {"": [], "_scaled": []} if scale_free else {"": []}
     for batch in batches:
         notes, cameras, truths = on_gpu(*batch)
-        each += [{k: v.item() for k, v in score(s, t, scale_free).items()} for s, t in zip(model(notes, cameras), truths)]
-    return printed({k: np.nanmean([e[k] for e in each]) for k in each[0]}) + " iou per clip " + " ".join(f"{e['iou']:.3f}" for e in each)
+        for s, t in zip(model(notes, cameras), truths):
+            for kind, clips in each.items():
+                clips.append({k: v.item() for k, v in score(s, t, kind == "_scaled").items()})
+    return {kind: printed({k: np.nanmean([c[k] for c in clips]) for k in clips[0]}) + " iou per clip " + " ".join(f"{c['iou']:.3f}" for c in clips) for kind, clips in each.items()}
 
 
 def blind_scores(args):
@@ -774,7 +776,8 @@ def blind_scores(args):
     others = [torch.cat(x).roll(1, 0).split(args.batch) for x in (notes, cameras)]
     for said_from, given in dict(own_notes=(notes, cameras), zeroed_notes=([torch.zeros_like(n) for n in notes], cameras), another_clips_notes=others).items():
         torch.manual_seed(0)
-        print(f"score {args.init} {said_from} {scores(model, zip(*given, truths), args.scale_free)}", flush=True)
+        for kind, numbers in scores(model, zip(*given, truths), args.scale_free).items():
+            print(f"score {args.init} {said_from}{kind} {numbers}", flush=True)
 
 
 def rate_share(step, steps):
@@ -818,7 +821,7 @@ def train(args):
         total = sum(weights[k] * v for k, v in made.items())
         learns.zero_grad()
         total.backward()
-        size = nn.utils.clip_grad_norm_(model.parameters(), 1.0, error_if_nonfinite=True)
+        size = nn.utils.clip_grad_norm_(model.parameters(), args.clip, error_if_nonfinite=True)
         learns.step()
         rate.step()
         averaged.update_parameters(model)
@@ -826,10 +829,11 @@ def train(args):
         print(f"step {step} total {total:.4f} " + printed(made) + f" grad {size:.2f} {time.time() - ended:.2f}s, {waited:.2f}s of it waiting for clips, {torch.cuda.max_memory_allocated() / 2**20:.0f}MiB", flush=True)
         if step % args.every == 0:
             for part, batches in scored.items():
-                line = f"step {step} {part} " + scores(averaged.module, batches, args.scale_free)
-                print("score", line, flush=True)
-                with open(args.out / "scores.txt", "a") as kept:
-                    kept.write(line + "\n")
+                for kind, numbers in scores(averaged.module, batches, args.scale_free).items():
+                    line = f"step {step} {part}{kind} {numbers}"
+                    print("score", line, flush=True)
+                    with open(args.out / "scores.txt", "a") as kept:
+                        kept.write(line + "\n")
             torch.save(averaged.module.state_dict(), args.out / f"step{step}.pt")
             torch.save(dict(model=model.state_dict(), averaged=averaged.state_dict(), learns=learns.state_dict(), rate=rate.state_dict(), step=step), args.out / f"step{step}.resume.pt")
         ended = time.time()
@@ -857,6 +861,7 @@ if __name__ == "__main__":
     args.add_argument("--workers", type=int, default=8)
     args.add_argument("--zero", action="store_true")
     args.add_argument("--steps", type=int)
+    args.add_argument("--clip", type=float, default=50.0)
     args.add_argument("--every", type=int, default=500)
     args.add_argument("--out", type=Path)
     args.add_argument("--scene", action="store_true")
