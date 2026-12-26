@@ -220,11 +220,15 @@ def motion_off(said, b, weighted):
     return (off.mean() + each_piece(off, b["true_labels"][some][:, None].expand_as(known)[known], COUNTS)) / 2, off[moving].mean().detach()
 
 
-# box: the gate loss: whether each group moves at all, taught from whether most of its pixels truly move; movers and still groups weigh the same
-def gate_off(said, b):
+def truly_moving(said, b):
     count, valid = len(said["moving"]), b["depth"] > 0
     names = said["names"][valid]
-    truly = torch.zeros(count, device=names.device).index_add(0, names, b["moved"][b["true_labels"][valid]].float()) / torch.bincount(names, minlength=count).clamp_min(1) > 0.5
+    return torch.zeros(count, device=names.device).index_add(0, names, b["moved"][b["true_labels"][valid]].float()) / torch.bincount(names, minlength=count).clamp_min(1) > 0.5
+
+
+# box: the gate loss: whether each group moves at all, taught from whether most of its pixels truly move; movers and still groups weigh the same
+def gate_off(said, b):
+    truly = truly_moving(said, b)
     each = F.binary_cross_entropy_with_logits(said["moving"], truly.float(), reduction="none")
     return torch.stack([each[truly].mean(), each[~truly].mean()]).nanmean()
 
@@ -302,6 +306,9 @@ def scores(model, b):
     torn = int(((shared[:, movers] / size[movers].clamp_min(1)) >= TORN).sum(0).ge(2).sum())
     labels = b["true_labels"][some][:, None].expand_as(known)
     each = sorted(round(off[known & (labels == one)].median().item(), 2) for one in movers.nonzero()[:, 0] if (known & (labels == one)).any())
+    truly = truly_moving(said, b)
+    gate = {"movers opened": (said["moving"][truly] > 0).float().mean().nan_to_num().item(), "still shut": (said["moving"][~truly] <= 0).float().mean().item(),
+            "movers logit": said["moving"][truly].mean().nan_to_num().item(), "still logit": said["moving"][~truly].mean().item()}
     drawn, drawn_labels = drawn_wrong(said, b)
     drawn_moving = b["moved"][drawn_labels]
     flat, gaps = said["tags"].permute(0, 2, 3, 1), []
@@ -310,7 +317,7 @@ def scores(model, b):
         middle = F.normalize(flat[mine].mean(0), dim=0)
         near = F.max_pool2d(mine.float()[:, None], 31, 1, 15)[:, 0].bool() & ~mine & valid
         gaps.append(((flat[mine] @ middle).mean() - (flat[near] @ middle).mean()).item())
-    return {"each mover off m": each, "mover tag gap": round(sum(gaps) / len(gaps), 3), "depth within 5%": within.float().mean().item(), "sure %": sure.float().mean().item(), "groups": int(names.max()) + 1,
+    return gate | {"each mover off m": each, "mover tag gap": round(sum(gaps) / len(gaps), 3), "depth within 5%": within.float().mean().item(), "sure %": sure.float().mean().item(), "groups": int(names.max()) + 1,
             "movers found": f"{int((best[movers] >= FOUND).sum())}/{int(movers.sum())}", "movers torn": torn, "drawn still within 5%": (drawn[~drawn_moving] < 0.05).float().mean().item(), "drawn still median": drawn[~drawn_moving].median().item(), "drawn movers median": drawn[drawn_moving].median().nan_to_num().item(),
             "moving off m": off[known & moving].median().item(), "moving seen m": off[known & moving & seen].median().nan_to_num().item(), "moving hidden m": off[known & moving & ~seen].median().nan_to_num().item(), "still off m": off[known & ~moving].median().item()}
 
@@ -372,7 +379,7 @@ def main():
             if args.many:
                 for word, names in (("unseen", held), ("learned", learned[len(args.streets):][:HELD])):
                     said_of = [scores(model, with_truth(None, None, name)) for name in names]
-                    print(f"step {step} {len(names)} {word} streets:", {k: round(sum(one[k] for one in said_of) / len(said_of), 4) for k in ("depth within 5%", "drawn still within 5%", "drawn movers median", "moving off m", "moving seen m", "moving hidden m", "still off m", "groups", "movers torn")},
+                    print(f"step {step} {len(names)} {word} streets:", {k: round(sum(one[k] for one in said_of) / len(said_of), 4) for k in ("movers opened", "still shut", "movers logit", "still logit", "depth within 5%", "drawn still within 5%", "drawn movers median", "moving off m", "moving seen m", "moving hidden m", "still off m", "groups", "movers torn")},
                           "movers found", f"{sum(int(one['movers found'].split('/')[0]) for one in said_of)}/{sum(int(one['movers found'].split('/')[1]) for one in said_of)}", flush=True)
             torch.save(model.state_dict(), args.out / f"model_{step}.pt")
             torch.save(optimiser.state_dict(), args.out / f"optimiser_{step}.pt")
