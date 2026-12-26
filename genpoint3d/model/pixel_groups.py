@@ -25,7 +25,7 @@ import torch.nn.functional as F
 from genpoint3d.model.kept_once import lens, nearest_wins
 from genpoint3d.model.matches import Matches
 from genpoint3d.model.object_reader import SKY, turned
-from genpoint3d.model.one_brain import MAP_CHANNELS, PATCH, WHICH, Picture, gathered, sharpened_from
+from genpoint3d.model.one_brain import MAP_CHANNELS, STREETS_UNSEEN, PATCH, WHICH, Picture, gathered, sharpened_from
 from genpoint3d.model.one_shape import NEAREST, POLE, SLACK, each_piece, moments, moves, street
 from genpoint3d.model.pi4_layers import BLOCKS, Pi4Extended
 
@@ -316,10 +316,10 @@ def shape_and_place_off(said, b):
     return each_piece(shape, group, 1), each_piece(place, group, 1)
 
 
-# how bent things come out: the 10-90% spread of the log depth error inside each pole in each frame, and inside each 16 px tile of the biggest thing (the ground), away from outlines and within 60 m; a straight answer at the wrong distance spreads nothing
+# how bent things come out: the 10-90% spread of the log depth error inside each pole in each frame, and inside each 16 px tile of the biggest thing (the ground), away from outlines (a 3x3 window) and within 60 m; a straight answer at the wrong distance spreads nothing; and the depth within 5% once the street's own median error is taken out, so a whole street sliding in distance is told apart from a worse shape
 def bends(depth, b):
     labels = b["true_labels"]
-    inside = (F.max_pool2d(labels[:, None].float(), 5, 1, 2) == -F.max_pool2d(-labels[:, None].float(), 5, 1, 2))[:, 0] & (b["depth"] > 0) & (b["depth"] < 60)
+    inside = (F.max_pool2d(labels[:, None].float(), 3, 1, 1) == -F.max_pool2d(-labels[:, None].float(), 3, 1, 1))[:, 0] & (b["depth"] > 0) & (b["depth"] < 60)
     off = depth - b["depth"].clamp_min(1e-6).log()
     on_poles, poles = (b["true_kinds"][labels] == POLE) & inside, []
     for t, one in torch.unique(torch.stack((on_poles.nonzero()[:, 0], labels[on_poles]), 1), dim=0).tolist():
@@ -330,8 +330,14 @@ def bends(depth, b):
     T, height, width = off.shape
     tiles = torch.where(inside & (labels == ground), off, torch.nan)[:, :height // 16 * 16, :width // 16 * 16].reshape(T, height // 16, 16, width // 16, 16).permute(0, 1, 3, 2, 4).reshape(-1, 256)
     tiles = tiles[(~tiles.isnan()).sum(1) >= 100]
-    floor = (tiles.nanquantile(0.9, dim=1) - tiles.nanquantile(0.1, dim=1)).median().item() if len(tiles) else float("nan")
-    return {"pole bend %": 100 * float(torch.tensor(poles).median()) if poles else float("nan"), "floor bend %": 100 * floor}
+    valid = b["depth"] > 0
+    slide = off[valid].median()
+    return {"pole bends": poles, "floor bends": (tiles.nanquantile(0.9, dim=1) - tiles.nanquantile(0.1, dim=1)).tolist(), "street slide %": 100 * slide.item(), "depth within 5% slide out": ((off[valid] - slide).abs() < 0.05).float().mean().item()}
+
+
+def pooled(said_of, key):
+    every = torch.tensor([one for said in said_of for one in said[key]])
+    return f"{100 * every.median().item():.2f} over {len(every)}" if len(every) else "none"
 
 
 @torch.no_grad()
@@ -396,7 +402,7 @@ def main():
     if args.many:
         assert "moves" not in args.true
         cached = sorted(path.name.split(".")[0] for path in (OUT / "said").glob(f"*.{FRAMES}.pt") if path.name.split(".")[0] not in args.streets)
-        held, learned = cached[-HELD:], args.streets + cached[:-HELD][:args.many]
+        held, learned = [name for name in STREETS_UNSEEN if name in cached], args.streets + [name for name in cached if name not in STREETS_UNSEEN][:args.many]
         (args.out / "held.txt").write_text("\n".join(held))
     model = PixelGroups(brain, args.true, args.gate).cuda()
     if args.init:
@@ -427,11 +433,12 @@ def main():
         if step % args.every == 0:
             model.eval()
             for name, b in zip(args.streets, clips):
-                print(f"step {step} {name}:", {k: round(v, 4) if isinstance(v, float) else v for k, v in scores(model, b).items()}, flush=True)
+                print(f"step {step} {name}:", {k: round(v, 4) if isinstance(v, float) else v for k, v in scores(model, b).items() if k not in ("pole bends", "floor bends")}, flush=True)
             if args.many:
                 for word, names in (("unseen", held), ("learned", learned[len(args.streets):][:HELD])):
                     said_of = [scores(model, with_truth(None, None, name)) for name in names]
-                    print(f"step {step} {len(names)} {word} streets:", {k: round(float(torch.tensor([float(one[k]) for one in said_of]).nanmean()), 4) for k in ("movers opened", "still shut", "movers logit", "still logit")[:4 * args.gate] + ("depth within 5%", "depth within 5% each", "drawn still within 5%", "drawn movers median", "moving off m", "moving seen m", "moving seen %", "moving hidden m", "still off m", "still off %", "groups", "mixed %", "movers mixed %", "still mixed %", "movers torn", "pole bend %", "floor bend %")},
+                    print(f"step {step} {len(names)} {word} streets:", {k: round(float(torch.tensor([float(one[k]) for one in said_of]).nanmean()), 4) for k in ("movers opened", "still shut", "movers logit", "still logit")[:4 * args.gate] + ("depth within 5%", "depth within 5% each", "drawn still within 5%", "drawn movers median", "moving off m", "moving seen m", "moving seen %", "moving hidden m", "still off m", "still off %", "groups", "mixed %", "movers mixed %", "still mixed %", "movers torn", "depth within 5% slide out", "street slide %")},
+                          "pole bend % (pooled)", pooled(said_of, "pole bends"), "floor bend % (pooled)", pooled(said_of, "floor bends"),
                           "movers found", f"{sum(int(one['movers found'].split('/')[0]) for one in said_of)}/{sum(int(one['movers found'].split('/')[1]) for one in said_of)}", flush=True)
             torch.save(model.state_dict(), args.out / f"model_{step}.pt")
             torch.save(optimiser.state_dict(), args.out / f"optimiser_{step}.pt")
