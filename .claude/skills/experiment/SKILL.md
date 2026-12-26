@@ -73,3 +73,4 @@ Each is in results.tsv with its evidence.
 - A backward pass runs in video time, not on the clip played backwards.
 - A state that starts at zero must mean "unknown", not a value.
 - In free flight a body keeps its angular momentum, not its spin.
+- A tool's measured time is checked against the time its paper or repo reports for the same job; far slower means our setup is at fault, not the hardware (SuperFit: one fit alone matched the paper, 8 sharing a GPU without MPS took turns and one step went from 1 s to 330 s).
