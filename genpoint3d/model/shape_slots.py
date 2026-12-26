@@ -1,6 +1,8 @@
 import argparse
+import itertools
 import time
 from dataclasses import dataclass, replace
+from functools import cache
 from pathlib import Path
 
 import mujoco
@@ -11,7 +13,10 @@ import torch.nn as nn
 import torch.nn.functional as F
 import trimesh
 from scipy.optimize import linear_sum_assignment
+from torch.utils.data import DataLoader, Dataset
 
+from genpoint3d.data.clips import Truth
+from genpoint3d.evaluate import score as tracking
 from genpoint3d.model.data import MOVI, SCRATCH
 from genpoint3d.model.pi4_layers import BLOCKS, Pi4Extended
 from genpoint3d.model.world import built, corners
@@ -19,13 +24,14 @@ from genpoint3d.model.world import built, corners
 SOLIDS = SCRATCH.parent / "data/shape_truth/solid"
 FRAMES, PATCHES, NOTE = 24, 24, 1024
 SLOTS, LAYERS, WIDTH, HEADS = 32, 6, 256, 8
-SURFACE, AROUND, MARGIN = 16384, 100_000, 0.1
+SURFACE, AROUND, MARGIN = 16384, 32768, 0.1
 FRAME_POINTS, SCORE_POINTS, MATCH_POINTS, MATCH_STRIDE = 512, 4096, 64, 4
 FLOOR_RADIUS, FLOOR_THICK = 10.0, 1.0
-RATE, WARM_UP = 3e-4, 100
+RATE, WARM_UP, SCORED = 3e-4, 100, 5
 METRES, SIZE, SIZE_RANGE = 10.0, 0.5, 5.0
 SHAPE_WEIGHTS = dict(surface=3.2, inside=0.2, overlap=5.0, used=0.02, fewer=1.26)
 WEIGHTS = dict(there=1.0, place=1.0, turning=1.0) | SHAPE_WEIGHTS
+BODY_TRACKS, FLOOR_TRACKS, FPS, AWAY = 512, 4096, 12.0, 1e6
 CLOSE, SOFT, SHARING, WITHIN = 0.05, 1e-3, 0.01, 0.1
 OWNS_ENOUGH = 24 / 4096
 MOVES = 2.0
@@ -243,17 +249,26 @@ class ShapeSlots(nn.Module):
 
 
 # box: Pi4 camera head / where the camera is, every frame
-def camera_numbers(name):
-    kept = MOVI / f"{name}.pi4camera384.npy"
-    if not kept.exists():
-        brain = Pi4Extended().cuda().eval()
+def keep_cameras(names):
+    missing = [n for n in names if not (MOVI / f"{n}.pi4camera384.npy").exists()]
+    brain = Pi4Extended().cuda().eval() if missing else None
+    for name in missing:
         seen = torch.from_numpy(np.load(MOVI / f"{name}.pi4enc384.npy")).cuda().float()
         positions = BLOCKS.patch_positions(FRAMES, PATCHES, PATCHES, seen.device)
         with torch.no_grad():
             poses = brain.camera(brain.geometry(seen, positions), positions).double()
-        np.save(kept, (torch.linalg.inv(poses[0]) @ poses).float().cpu().numpy())
-    poses = torch.from_numpy(np.load(kept))
+        np.save(MOVI / f"{name}.pi4camera384.npy", (torch.linalg.inv(poses[0]) @ poses).float().cpu().numpy())
+
+
+def camera_numbers(name):
+    poses = torch.from_numpy(np.load(MOVI / f"{name}.pi4camera384.npy"))
     return torch.cat([poses[:, :3, 0], poses[:, :3, 1], poses[:, :3, 3]], -1)
+
+
+@cache
+def asset_surface(asset):
+    kept = np.load(SOLIDS / f"{asset}.npz")
+    return trimesh.sample.sample_surface(trimesh.Trimesh(kept["vertices"], kept["faces"], process=False), SURFACE, seed=0)[0].astype(np.float32)
 
 
 def true_solids(name):
@@ -262,11 +277,12 @@ def true_solids(name):
     floor_turn = meshes["turn"][0] @ world[:3, :3].T
     floor = trimesh.creation.cylinder(FLOOR_RADIUS, FLOOR_THICK)
     floor.vertices = (floor.vertices - [0, 0, FLOOR_THICK / 2]) @ floor_turn.T
-    solids = []
+    solids, surfaces = [], []
     for asset, scale, turn, surface in zip(meshes["asset"], meshes["scale"], meshes["turn"], np.load(MOVI / f"{name}.surface.npy")):
         kept = np.load(SOLIDS / f"{asset}.npz")
         solids.append(trimesh.Trimesh(kept["vertices"] * scale @ turn.T - surface.mean(0), kept["faces"], process=False))
-    return solids + [floor], floor_turn, world
+        surfaces.append(asset_surface(asset) * scale @ turn.T - surface.mean(0))
+    return solids + [floor], surfaces + [trimesh.sample.sample_surface(floor, SURFACE, seed=0)[0]], floor_turn, world
 
 
 def raycast(mesh):
@@ -277,7 +293,7 @@ def raycast(mesh):
 
 def true_groups(name):
     poses, middle = np.load(MOVI / f"{name}.poses.npy"), np.load(MOVI / f"{name}.surface.npy").mean(1)
-    solids, floor_turn, world = true_solids(name)
+    solids, surfaces, floor_turn, world = true_solids(name)
     rng = np.random.default_rng(0)
     around = []
     for mesh, axes in zip(solids, [np.eye(3)] * (len(solids) - 1) + [floor_turn]):
@@ -285,14 +301,74 @@ def true_groups(name):
         low, high = own.min(0), own.max(0)
         margin = MARGIN * (high - low).max()
         around.append((rng.uniform(low - margin, high + margin, (AROUND, 3)) @ axes.T).astype(np.float32))
-    truth = dict(points=np.stack([trimesh.sample.sample_surface(mesh, SURFACE, seed=0)[0] for mesh in solids]),
+    truth = dict(points=np.stack(surfaces),
                  around=np.stack(around),
-                 inside=np.stack([raycast(mesh).compute_occupancy(at).numpy() for mesh, at in zip(solids, around)]),
+                 inside=np.stack([raycast(mesh).compute_occupancy(at, nthreads=1).numpy() for mesh, at in zip(solids, around)]),
                  turns=np.concatenate([poses[..., :3, :3], np.tile(np.eye(3), (1, FRAMES, 1, 1))]),
                  shifts=np.concatenate([poses[..., :3, 3] + np.einsum("gtij,gj->gti", poses[..., :3, :3], middle),
                                         np.tile(poses[0, 0, :3, 3] - floor_turn @ world[:3, 3], (1, FRAMES, 1))]))
-    truth = {k: torch.from_numpy(v).float().cuda() for k, v in truth.items()}
+    truth = {k: torch.from_numpy(v).float() for k, v in truth.items()}
     return truth | dict(size=2 * truth["points"].norm(dim=-1).amax(-1))
+
+
+def true_tracks(name, truth):
+    camera, solids = np.load(MOVI / f"{name}.camera.npz"), true_solids(name)[0]
+    floor = len(solids) - 1
+    group = np.concatenate([np.repeat(np.arange(floor), BODY_TRACKS), np.full(FLOOR_TRACKS, floor)])
+    at = np.concatenate([truth["points"][:-1, :BODY_TRACKS].flatten(0, 1), truth["points"][-1, :FLOOR_TRACKS]])
+    turns, shifts, to_cam = truth["turns"].numpy(), truth["shifts"].numpy(), camera["extrinsics"]
+    world = np.einsum("ntij,nj->tni", turns[group], at) + shifts[group].swapaxes(0, 1)
+    cam = tracking.transform(world, to_cam).astype(np.float32)
+    pixels = cam @ camera["intrinsics"].swapaxes(1, 2)
+    pixels = pixels[..., :2] / pixels[..., 2:]
+    visible = (cam[..., 2] > 0) & (pixels >= 0).all(-1) & (pixels < camera["hw"][::-1]).all(-1)
+    for t, eye in enumerate(np.linalg.inv(to_cam)[:, :3, 3]):
+        scene = raycast(trimesh.util.concatenate([trimesh.Trimesh(m.vertices @ turns[g, t].T + shifts[g, t], m.faces, process=False) for g, m in enumerate(solids)]))
+        visible[t] &= scene.cast_rays(np.concatenate([np.broadcast_to(eye, world[t].shape), world[t] - eye], -1).astype(np.float32))["t_hit"].numpy() > 0.9999
+    asked = visible.any(0)
+    return dict(world=torch.from_numpy(world[:, asked]).float(), tracks=Truth(cam[:, asked], visible[:, asked], to_cam, camera["intrinsics"][0], tuple(camera["hw"]), FPS, FRAMES, np.arange(asked.sum()), group[asked] + 1))
+
+
+# box: Training clips, read when their turn comes
+@dataclass
+class Clips(Dataset):
+    names: list
+    tracked: bool = False
+
+    def __len__(self):
+        return len(self.names)
+
+    def __getitem__(self, i):
+        name = self.names[i]
+        truth = true_groups(name)
+        truth |= true_tracks(name, truth) if self.tracked else {}
+        return torch.from_numpy(np.load(MOVI / f"{name}.pi4motion384.npy")).flatten(1, 2), camera_numbers(name), truth
+
+
+def on_disk(names):
+    clips = [MOVI / f"{n}.{kind}" for n in names for kind in ("pi4motion384.npy", "poses.npy", "surface.npy", "meshes.npz", "camera.npz")]
+    clips += [SCRATCH / "cache/movi_motion" / f"{n}.npz" for n in names]
+    solids = {SOLIDS / f"{asset}.npz" for n in names if (MOVI / f"{n}.meshes.npz").exists() for asset in np.load(MOVI / f"{n}.meshes.npz")["asset"]}
+    missing = [str(f) for f in (*clips, *sorted(solids)) if not f.exists()]
+    if missing:
+        raise FileNotFoundError(f"{len(missing)} files missing for {len(names)} clips: " + " ".join(missing[:20]))
+
+
+def together(clips):
+    notes, cameras, truths = zip(*clips)
+    return torch.stack(notes), torch.stack(cameras), truths
+
+
+def to_gpu(truth):
+    return {k: v.cuda() if torch.is_tensor(v) else v for k, v in truth.items()}
+
+
+def on_gpu(notes, cameras, truths):
+    return notes.cuda().float(), cameras.cuda(), [to_gpu(t) for t in truths]
+
+
+def shuffled_forever(count):
+    return itertools.chain.from_iterable(torch.randperm(count).tolist() for _ in itertools.count())
 
 
 def filled(off, owns):
@@ -384,6 +460,22 @@ def losses(said, truth):
     return dict(there=F.binary_cross_entropy_with_logits(said.there, is_there), place=place_error(mine.shifts, truth["shifts"][groups]).mean(), turning=turning_error(mine.turns, truth["turns"][groups]).mean()) | {k: v.mean() for k, v in shape.items()}, mine, groups
 
 
+# box: Tracking APD: each point rides on our nearest used shape at the frame it is first seen
+@torch.no_grad()
+def apd(said, truth):
+    world, true = truth["world"], truth["tracks"]
+    points = torch.arange(world.shape[1], device="cuda")
+    start = torch.from_numpy(true.visible.argmax(0)).cuda()
+    at = world[start, points]
+    own = torch.einsum("snji,snj->sni", said.turns[:, start], at - said.shifts[:, start])
+    away = said.shapes.distance(own).abs() + AWAY * ((said.shapes.used <= 0.5) | (said.there <= 0)[:, None])[:, None]
+    slot = away.amin(-1).argmin(0)
+    ours = (torch.einsum("ntij,nj->tni", said.turns[slot], own[slot, points]) + said.shifts[slot].transpose(0, 1)).cpu().numpy()
+    floor = true.segment == len(truth["points"])
+    bodies, ground = (tracking.score(ours[:, some], true.visible[:, some], true.world_to_cam, replace(true, tracks=true.tracks[:, some], visible=true.visible[:, some], points=np.arange(some.sum()), segment=true.segment[some]), "true", False) for some in (~floor, floor))
+    return {f"apd_{k}": torch.tensor(v) for k, v in dict(static=bodies["static"], moving_seen=bodies["moving_seen"], moving_hidden=bodies["moving_hidden"], floor=ground["static"]).items()}
+
+
 @torch.no_grad()
 def score(said, truth):
     made, mine, groups = losses(said, truth)
@@ -391,7 +483,7 @@ def score(said, truth):
     each_iou, floor = iou(mine.shapes, mine.turns, truth, groups), groups == len(truth["points"]) - 1
     never_turning = turning_error(torch.eye(3, device="cuda").expand_as(true_turns), true_turns).rad2deg()
     moving = never_turning.amax(-1) > MOVES
-    return dict(place=made["place"], iou=each_iou[~floor].mean(), floor_iou=each_iou[floor].mean(), surface=made["surface"], used=(mine.shapes.used > 0.5).sum(-1).float().mean(), turning=turning_error(mine.turns, true_turns)[moving].mean().rad2deg(), never_turning=never_turning[moving].mean(), moving=moving.sum().float(), there=(said.there > 0).sum().float(), groups=torch.tensor(float(len(groups))))
+    return dict(place=made["place"], iou=each_iou[~floor].mean(), floor_iou=each_iou[floor].mean(), surface=made["surface"], used=(mine.shapes.used > 0.5).sum(-1).float().mean(), turning=turning_error(mine.turns, true_turns)[moving].mean().rad2deg(), never_turning=never_turning[moving].mean(), moving=moving.sum().float(), there=(said.there > 0).sum().float(), groups=torch.tensor(float(len(groups)))) | apd(said, truth)
 
 
 # box: Scene list (code) loads into MuJoCo
@@ -422,7 +514,7 @@ class TrueShapes:
 
 
 def zero_check(name):
-    truth, solids = true_groups(name), true_solids(name)[0]
+    truth, solids = to_gpu(Clips([name], tracked=True)[0][2]), true_solids(name)[0]
     any_axes = turn_from_6d(torch.randn(len(solids), 6, device="cuda"))
     for mesh, axes in zip(solids, any_axes.cpu().numpy()):
         mesh.vertices = mesh.vertices @ axes
@@ -457,23 +549,35 @@ def printed(numbers):
     return " ".join(f"{k} {v:.4f}" for k, v in numbers.items())
 
 
-def memorise(names, steps, every, out, init):
-    out.mkdir(parents=True)
-    camera = torch.stack([camera_numbers(n) for n in names]).cuda()
-    notes = torch.from_numpy(np.stack([np.load(MOVI / f"{n}.pi4motion384.npy") for n in names])).cuda().float().flatten(2, 3)
-    truths = [true_groups(n) for n in names]
+@torch.no_grad()
+def scores(model, batches):
+    each = []
+    for batch in batches:
+        notes, cameras, truths = on_gpu(*batch)
+        each += [{k: v.item() for k, v in score(s, t).items()} for s, t in zip(model(notes, cameras), truths)]
+    return printed({k: np.nanmean([e[k] for e in each]) for k in each[0]}) + " iou per clip " + " ".join(f"{e['iou']:.3f}" for e in each)
+
+
+def train(args):
+    names, val = args.clips[:args.many], args.val
+    on_disk(names + val)
+    args.out.mkdir(parents=True)
+    keep_cameras(names + val)
+    loader = DataLoader(Clips(names), args.batch, sampler=shuffled_forever(len(names)), num_workers=args.workers, collate_fn=together, pin_memory=True)
+    scored = {part: list(DataLoader(Clips(some, tracked=True), args.batch, num_workers=args.workers, collate_fn=together)) for part, some in dict(train=names[:SCORED], val=val).items() if some}
     model = ShapeSlots().cuda()
-    if init:
-        model.load_state_dict(torch.load(init))
+    if args.init:
+        model.load_state_dict(torch.load(args.init))
+    print(f"{len(names)} clips, {sum(p.numel() for p in model.parameters()) / 1e6:.1f}M weights", flush=True)
     learns = torch.optim.AdamW(model.parameters(), lr=RATE, weight_decay=0)
     warm_up = torch.optim.lr_scheduler.LambdaLR(learns, lambda step: min(1, (step + 1) / WARM_UP))
     torch.cuda.empty_cache()
     torch.cuda.reset_peak_memory_stats()
-    for step in range(steps):
-        torch.cuda.synchronize()
-        begun = time.time()
-        said = model(notes, camera)
-        each = [losses(s, t)[0] for s, t in zip(said, truths)]
+    ended = time.time()
+    for step, batch in zip(range(1, args.steps + 1), loader):
+        waited = time.time() - ended
+        notes, cameras, truths = on_gpu(*batch)
+        each = [losses(s, t)[0] for s, t in zip(model(notes, cameras), truths)]
         made = {k: torch.stack([e[k] for e in each]).mean() for k in WEIGHTS}
         total = sum(WEIGHTS[k] * v for k, v in made.items())
         learns.zero_grad()
@@ -482,29 +586,37 @@ def memorise(names, steps, every, out, init):
         learns.step()
         warm_up.step()
         torch.cuda.synchronize()
-        print(f"step {step} total {total:.4f} " + printed(made) + f" grad {size:.2f} {time.time() - begun:.2f}s {torch.cuda.max_memory_allocated() / 2**20:.0f}MiB", flush=True)
-        if (step + 1) % every == 0:
-            with torch.no_grad():
-                each = [score(s, t) for s, t in zip(model(notes, camera), truths)]
-            line = f"step {step + 1} " + printed({k: torch.stack([e[k].cpu() for e in each]).mean() for k in each[0]})
-            line += " iou per clip " + " ".join(f"{e['iou'].mean():.3f}" for e in each) if len(each) > 1 else ""
-            print("score", line, flush=True)
-            with open(out / "scores.txt", "a") as kept:
-                kept.write(line + "\n")
-            torch.save(model.state_dict(), out / f"step{step + 1}.pt")
-    print(f"{sum(p.numel() for p in model.parameters()) / 1e6:.1f}M weights")
-    return said
+        print(f"step {step} total {total:.4f} " + printed(made) + f" grad {size:.2f} {time.time() - ended:.2f}s, {waited:.2f}s of it waiting for clips, {torch.cuda.max_memory_allocated() / 2**20:.0f}MiB", flush=True)
+        if step % args.every == 0:
+            for part, batches in scored.items():
+                line = f"step {step} {part} " + scores(model, batches)
+                print("score", line, flush=True)
+                with open(args.out / "scores.txt", "a") as kept:
+                    kept.write(line + "\n")
+            torch.save(model.state_dict(), args.out / f"step{step}.pt")
+        ended = time.time()
+    return model
 
 
-def load(said, frame):
-    scene = into_mujoco(said, frame)
+@torch.no_grad()
+def load(model, name, frame):
+    notes, cameras, _ = on_gpu(*together([Clips([name])[0]]))
+    scene = into_mujoco(model(notes, cameras)[0], frame)
     print(f"MuJoCo holds {scene.nbody - 1} bodies of {scene.ngeom - 1} shapes; gravity {scene.opt.gravity.round(2)}")
     mujoco.mj_step(scene, mujoco.MjData(scene))
+
+
+def listed(names):
+    return [n for name in names for n in (Path(name).read_text().split() if name.endswith(".txt") else [name])]
 
 
 if __name__ == "__main__":
     args = argparse.ArgumentParser()
     args.add_argument("clips", nargs="+")
+    args.add_argument("--val", nargs="+", default=[])
+    args.add_argument("--many", type=int)
+    args.add_argument("--batch", type=int, default=5)
+    args.add_argument("--workers", type=int, default=8)
     args.add_argument("--zero", action="store_true")
     args.add_argument("--steps", type=int)
     args.add_argument("--every", type=int, default=500)
@@ -512,12 +624,13 @@ if __name__ == "__main__":
     args.add_argument("--scene", action="store_true")
     args.add_argument("--init", type=Path)
     args = args.parse_args()
+    args.clips, args.val = listed(args.clips), listed(args.val)
     torch.manual_seed(0)
     if args.zero:
         distance_check()
         for clip in args.clips:
             zero_check(clip)
     else:
-        said = memorise(args.clips, args.steps, args.every, args.out, args.init)
+        model = train(args)
         if args.scene:
-            load(said[0], -1)
+            load(model, args.clips[0], -1)
