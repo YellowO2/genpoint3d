@@ -112,6 +112,7 @@ Timed jobs. They live only in a session, so the orchestrator sets them again (Cr
 ## How to talk to the user (for the main agent)
 
 - Explain with physical, everyday analogies: how a person would do it, or how a thing behaves in the real world (a ball rolling into a bowl ends at its bottom wherever it is dropped).
+- When we reach a core concept the user doesn't know, the core idea of a big paper like DETR, not a small low-level one, point the user to a YouTube video on it, or remind them to search one.
 - Answer as simply and as shortly as possible: when there is a simple direct answer, give only that. Do not lecture: no moral commentary, useless disclaimers, or explanations the user did not ask for, such as "One honest caveat".
 - When showing the user a file (an image, a GIF, a page), show it in Finder on the Mac (open -R).
 - Every part of the network that is in the code (each layer, squeeze, average, match) is its own box in the diagram, never left out and never put in a note: a note in a diagram is like a comment in code. When the diagram needs one, draw the thing instead. Check the diagram against the code before showing it.
