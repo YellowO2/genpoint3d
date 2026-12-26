@@ -41,7 +41,6 @@ SHUT = -4.0
 OUTLINE = 0.05
 SURE_START = 0.0
 PAIRS_WEIGHT = 0.2
-NEAR = 4.0
 BIG, FOUND, TORN = 200, 0.5, 0.2
 TRAINED_LR = 0.1
 FREE_LR = 0.03
@@ -235,7 +234,7 @@ def motion_off(said, b):
     off = each[torch.arange(len(each), device=each.device), :, said["names"][some]]
     moving = b["moved"][b["true_labels"][some]][:, None].expand_as(known)[known]
     off = off[known]
-    return (off.mean() + each_piece(off, b["true_labels"][some][:, None].expand_as(known)[known], COUNTS)) / 2, off[moving].mean().detach()
+    return (off.mean() + each_piece(off, b["true_labels"][some][:, None].expand_as(known)[known], 1)) / 2, off[moving].mean().detach()
 
 
 def truly_moving(said, b):
@@ -251,17 +250,15 @@ def gate_off(said, b):
     return torch.stack([each[truly].mean(), each[~truly].mean()]).nanmean()
 
 
-# box: the pairs loss, the user's rule: a group may be finer than a game object but never wider; each pixel's tag is pulled to the tags of pixels on the same thing, on a mover all of it, on a still thing only those within NEAR metres, and pushed from every other thing (supervised contrastive); pixels of the same still thing farther apart are neither pulled nor pushed, so a big thing may split
+# box: the pairs loss, the user's rule: a group is never wider than a game object; each pixel's tag is pulled to the tags of pixels on the same thing and pushed from every other thing (supervised contrastive)
 def pairs_off(said, b):
     some = tuple(one[:PAIRS] for one in checked_pixels(b, even=True))
     frame, row, column = some
     place = (frame * b["depth"].shape[1] + row) * b["depth"].shape[2] + column
     body = b["true_labels"][some]
     moving, usable = b["moved"][body], b["moves_known"][body, frame]
-    one = body[:, None] == body[None]
-    near = moving[:, None] | (torch.cdist(*[true_points(b, some)] * 2) < NEAR)
-    fair = usable[:, None] & usable[None] & (place[:, None] != place[None]) & (~one | near)
-    same = fair & one
+    fair = usable[:, None] & usable[None] & (place[:, None] != place[None])
+    same = fair & (body[:, None] == body[None])
     tags = said["tags"].permute(0, 2, 3, 1)[some]
     alike = (tags @ tags.T / LIKENESS).masked_fill(~fair, -torch.inf).log_softmax(-1)
     off, counted = -alike.masked_fill(~same, 0).sum(1) / same.sum(1).clamp_min(1), same.any(1)
@@ -271,7 +268,7 @@ def pairs_off(said, b):
 # box: the drawn-depth loss: every group's pixels, carried by its moves into every other frame and drawn there as a game engine draws, the nearest in front, against that frame's true depth map away from its outlines (where even the truth drawn disagrees); it teaches the depth and the position head together
 def drawn_off(said, b):
     off, labels = drawn_wrong(said, b)
-    return (off.mean() + each_piece(off, labels, COUNTS)) / 2
+    return (off.mean() + each_piece(off, labels, 1)) / 2
 
 
 def drawn_wrong(said, b):
@@ -298,7 +295,7 @@ def drawn_wrong(said, b):
 def depth_off(said, b, even):
     valid = b["depth"] > 0
     off = (said["depth"] - b["depth"].clamp_min(1e-6).log()).abs()[valid]
-    return (off.mean() + each_piece(off, b["true_labels"][valid], COUNTS)) / 2 if even else off.mean()
+    return (off.mean() + each_piece(off, b["true_labels"][valid], 1)) / 2 if even else off.mean()
 
 
 # box: the shape and place losses, the user's: in each frame, seen from that frame's camera so only depth answers for them; shape: each group's points in a frame from its own centre against the true points of the same pixels from their centre, as much as each pixel is sure (DUSt3R); place: each group's centre against the true centre of its pixels, paid by each of its pixels, weighted as the shape is; every group over the whole clip weighs the same
@@ -315,7 +312,7 @@ def shape_and_place_off(said, b):
     lifted = F.softplus(said["sure"][there])
     shape = shape * lifted.exp() - SLACK * lifted
     place = ((our_middle - true_middle).norm(dim=-1) / true_middle.norm(dim=-1).clamp_min(NEAREST)).log1p()[piece]
-    return each_piece(shape, group, COUNTS), each_piece(place, group, COUNTS)
+    return each_piece(shape, group, 1), each_piece(place, group, 1)
 
 
 @torch.no_grad()
