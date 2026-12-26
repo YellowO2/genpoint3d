@@ -26,7 +26,6 @@ THIN, LONG = 5, 40
 LEAST = 50
 PLAIN = 0.3
 SPECK = 15
-SMALL = 40
 PULL, PUSH, PULL_ACROSS, PUSH_ACROSS = 0.15, 1.1, 0.3, 1.0
 NEAREST = 5
 ALIKE = 0.8
@@ -261,7 +260,7 @@ def alike_neighbours(tags):
     return sum(one.int() for one in (down, across, down.roll(1, 1), across.roll(1, 2))).flatten()
 
 
-# box: the rule that makes the groups; a pixel the map is unsure of starts no group and makes no group big enough, and joins the most alike group at the end
+# box: the rule that makes the groups; a pixel the map is unsure of starts no group, and joins the most alike group at the end
 def gathered(tags, unsure=None):
     each, neighbours, found, dice = tags.transpose(0, 1).flatten(1).T, alike_neighbours(tags), [], torch.Generator(tags.device).manual_seed(0)
     sure = torch.ones_like(neighbours, dtype=torch.bool) if unsure is None else ~unsure.flatten()
@@ -281,9 +280,7 @@ def gathered(tags, unsure=None):
     if not found:
         return torch.zeros(len(tags), *tags.shape[2:], dtype=torch.long, device=tags.device)
     nearest = lambda middles: torch.stack([(some @ middles.T).argmax(1) for some in each.chunk(len(tags))])
-    found = torch.stack(found); names = nearest(found)
-    big = torch.stack([torch.bincount(one[kept], minlength=len(found)) for one, kept in zip(names, sure.reshape(len(names), -1))]).amax(0) >= SMALL
-    return (nearest(found[big]) if big.any() else names).reshape(len(tags), *tags.shape[2:])
+    return nearest(torch.stack(found)).reshape(len(tags), *tags.shape[2:])
 
 
 def overlap(names, labels):
