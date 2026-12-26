@@ -227,6 +227,11 @@ def pairs_off(said, b):
 
 # box: the drawn-depth loss: every group's pixels, carried by its moves into every other frame and drawn there as a game engine draws, the nearest in front, against that frame's true depth map; it teaches the depth and the position head together
 def drawn_off(said, b):
+    off, labels = drawn_wrong(said, b)
+    return (off.mean() + each_piece(off, labels, COUNTS)) / 2
+
+
+def drawn_wrong(said, b):
     turn, went, pivots = said["turn"], said["went"], said["pivots"]
     moves = torch.eye(4, device=turn.device).repeat(*turn.shape[:2], 1, 1)
     moves[..., :3, :3], moves[..., :3, 3] = turn, pivots[:, None] + went - torch.einsum("gtij,gj->gti", turn, pivots)
@@ -241,8 +246,7 @@ def drawn_off(said, b):
         drawn = nearest_wins(said["depth"][at], at, said["names"][at], moves, cameras, back, b["true_rays"], focal, middle, [frame])[0][0]
         graded = there[frame] & drawn.isfinite()
         wrong.append(((drawn[graded].clamp_min(1e-3).log() - b["depth"][frame][graded].log()).abs(), b["true_labels"][frame][graded]))
-    off, labels = map(torch.cat, zip(*wrong))
-    return (off.mean() + each_piece(off, labels, COUNTS)) / 2
+    return tuple(map(torch.cat, zip(*wrong)))
 
 
 # box: the depth loss: every pixel's depth, with its distance, against the true depth map
@@ -279,6 +283,8 @@ def scores(model, b):
     torn = int(((shared[:, movers] / size[movers].clamp_min(1)) >= TORN).sum(0).ge(2).sum())
     labels = b["true_labels"][some][:, None].expand_as(known)
     each = sorted(round(off[known & (labels == one)].median().item(), 2) for one in movers.nonzero()[:, 0] if (known & (labels == one)).any())
+    drawn, drawn_labels = drawn_wrong(said, b)
+    drawn_moving = b["moved"][drawn_labels]
     flat, gaps = said["tags"].permute(0, 2, 3, 1), []
     for one in movers.nonzero()[:, 0]:
         mine = b["true_labels"] == one
@@ -286,7 +292,8 @@ def scores(model, b):
         near = F.max_pool2d(mine.float()[:, None], 31, 1, 15)[:, 0].bool() & ~mine & valid
         gaps.append(((flat[mine] @ middle).mean() - (flat[near] @ middle).mean()).item())
     return {"each mover off m": each, "mover tag gap": round(sum(gaps) / len(gaps), 3), "depth within 5%": within.float().mean().item(), "sure %": sure.float().mean().item(), "groups": int(names.max()) + 1,
-            "movers found": f"{int((best[movers] >= FOUND).sum())}/{int(movers.sum())}", "movers torn": torn, "moving off m": off[known & moving].median().item(), "moving seen m": off[known & moving & seen].median().nan_to_num().item(), "moving hidden m": off[known & moving & ~seen].median().nan_to_num().item(), "still off m": off[known & ~moving].median().item()}
+            "movers found": f"{int((best[movers] >= FOUND).sum())}/{int(movers.sum())}", "movers torn": torn, "drawn still within 5%": (drawn[~drawn_moving] < 0.05).float().mean().item(), "drawn still median": drawn[~drawn_moving].median().item(), "drawn movers median": drawn[drawn_moving].median().nan_to_num().item(),
+            "moving off m": off[known & moving].median().item(), "moving seen m": off[known & moving & seen].median().nan_to_num().item(), "moving hidden m": off[known & moving & ~seen].median().nan_to_num().item(), "still off m": off[known & ~moving].median().item()}
 
 
 def main():
@@ -346,7 +353,7 @@ def main():
             if args.many:
                 for word, names in (("unseen", held), ("learned", learned[len(args.streets):][:HELD])):
                     said_of = [scores(model, with_truth(None, None, name)) for name in names]
-                    print(f"step {step} {len(names)} {word} streets:", {k: round(sum(one[k] for one in said_of) / len(said_of), 4) for k in ("depth within 5%", "moving off m", "moving seen m", "moving hidden m", "still off m", "groups", "movers torn")},
+                    print(f"step {step} {len(names)} {word} streets:", {k: round(sum(one[k] for one in said_of) / len(said_of), 4) for k in ("depth within 5%", "drawn still within 5%", "drawn movers median", "moving off m", "moving seen m", "moving hidden m", "still off m", "groups", "movers torn")},
                           "movers found", f"{sum(int(one['movers found'].split('/')[0]) for one in said_of)}/{sum(int(one['movers found'].split('/')[1]) for one in said_of)}", flush=True)
             torch.save(model.state_dict(), args.out / f"model_{step}.pt")
             torch.save(optimiser.state_dict(), args.out / f"optimiser_{step}.pt")
