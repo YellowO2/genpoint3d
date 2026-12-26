@@ -31,7 +31,7 @@ SURFACE, AROUND, MARGIN = 16384, 32768, 0.1
 FRAME_POINTS, SCORE_POINTS, MATCH_POINTS, MATCH_STRIDE = 512, 4096, 64, 4
 FLOOR_RADIUS, FLOOR_THICK = 10.0, 1.0
 RATE, WARM_UP, SCORED = 3e-4, 100, 50
-AVERAGE = 0.999
+AVERAGE, BAR = 0.999, 0.9
 METRES, SIZE, SIZE_RANGE = 10.0, 0.5, 5.0
 PI4_METRES = 6.5
 SHAPE_WEIGHTS = dict(surface=3.2, inside=0.2, overlap=5.0, used=0.02, fewer=1.26)
@@ -212,14 +212,22 @@ class Shapes:
 
 
 @dataclass
+class Pose:
+    there: torch.Tensor
+    turns: torch.Tensor
+    shifts: torch.Tensor
+
+
+@dataclass
 class Said:
     there: torch.Tensor
     shapes: Shapes
     turns: torch.Tensor
     shifts: torch.Tensor
+    early: tuple = ()
 
     def scaled(self, by):
-        return replace(self, shapes=self.shapes.scaled(by), shifts=self.shifts * by)
+        return replace(self, shapes=self.shapes.scaled(by), shifts=self.shifts * by, early=tuple(replace(e, shifts=e.shifts * by) for e in self.early))
 
 
 # box: Decoder layer, x 6 layers
@@ -278,17 +286,20 @@ class ShapeSlots(nn.Module):
         with torch.autocast("cuda", dtype=torch.bfloat16):
             read = (self.notes(notes) + self.patch + self.camera(camera)[:, :, None]).flatten(0, 1)
             slots = (self.queries + self.frame).expand(len(notes), -1, -1, -1)
+            after = []
             for layer in self.layers:
                 slots = layer(slots, read)
-        slots = self.norm(slots.float()).transpose(1, 2)
-        whole = slots.mean(2)
+                after.append(slots)
+        slots = self.norm(torch.stack(after).float()).transpose(2, 3)
+        whole = slots.mean(3)
         # box: Place + turn per frame, for the whole group
         place = self.place(slots)
         turns, shifts = turn_from_6d(place[..., :6]), along_rays(place[..., 6:], camera) if self.ray_place else METRES * place[..., 6:]
         # box: There or not
         there = self.there(whole)[..., 0]
-        raw = self.shapes(whole).unflatten(-1, START.shape)
-        return [Said(there[b], Shapes.said(raw[b]), turns[b], shifts[b]) for b in range(len(notes))]
+        raw = self.shapes(whole[-1]).unflatten(-1, START.shape)
+        each = [[Pose(*layer) for layer in zip(there[:, b], turns[:, b], shifts[:, b])] for b in range(len(notes))]
+        return [Said(last.there, Shapes.said(raw[b]), last.turns, last.shifts, tuple(early)) for b, (*early, last) in enumerate(each)]
 
 
 def kept_model(path):
@@ -618,15 +629,21 @@ def outline_errors(mine, truth, groups):
     return dict(cover=(off[..., :RAYS].clamp_min(0).mean(-1) * shown).sum() / shown.sum().clamp_min(1), stay=((-off[..., RAYS:]).clamp_min(0) * air).mean())
 
 
+def pose_errors(pose, truth, slots, groups):
+    is_there = torch.zeros_like(pose.there)
+    is_there[slots] = 1
+    return dict(there=F.binary_cross_entropy_with_logits(pose.there, is_there), place=place_error(pose.shifts[slots], truth["shifts"][groups]).mean(), turning=turning_error(pose.turns[slots], truth["turns"][groups]).mean())
+
+
 # box: Losses (training only)
 def losses(said, truth, copy=False, scale_free=False, outline=False):
     said, slots, groups = aligned(said, truth) if scale_free else (said, *match(said, truth))
-    is_there = torch.zeros_like(said.there)
-    is_there[slots] = 1
     mine = Said(said.there[slots], said.shapes.picked(slots), said.turns[slots], said.shifts[slots])
     shape = copy_losses(mine.shapes, mine.turns, truth, groups) if copy else shape_errors(mine.shapes, mine.turns, truth, groups, 1, FRAME_POINTS)
     outlines = outline_errors(mine, truth, groups) if outline else {}
-    return dict(there=F.binary_cross_entropy_with_logits(said.there, is_there), place=place_error(mine.shifts, truth["shifts"][groups]).mean(), turning=turning_error(mine.turns, truth["turns"][groups]).mean()) | {k: v.mean() for k, v in shape.items()} | outlines, mine, groups
+    # box: The same place, turning and there losses after every earlier decoder layer, on the last layer's match (training only)
+    early = [pose_errors(e, truth, slots, groups) for e in said.early]
+    return pose_errors(said, truth, slots, groups) | {f"early_{k}": sum(e[k] for e in early) for k in WEIGHTS if early} | {k: v.mean() for k, v in shape.items()} | outlines, mine, groups
 
 
 # box: Tracking APD: each point rides on our nearest used shape at the frame it is first seen
@@ -763,7 +780,8 @@ def scores(model, batches, scale_free):
         for s, t in zip(model(notes, cameras), truths):
             for kind, clips in each.items():
                 clips.append({k: v.item() for k, v in score(s, t, kind == "_scaled").items()})
-    return {kind: printed({k: np.nanmean([c[k] for c in clips]) for k in clips[0]}) + " iou per clip " + " ".join(f"{c['iou']:.3f}" for c in clips) for kind, clips in each.items()}
+    means = {kind: {k: np.nanmean([c[k] for c in clips]) for k in clips[0]} for kind, clips in each.items()}
+    return {kind: (means[kind], printed(means[kind]) + " iou per clip " + " ".join(f"{c['iou']:.3f}" for c in clips)) for kind, clips in each.items()}
 
 
 def blind_scores(args):
@@ -776,8 +794,8 @@ def blind_scores(args):
     others = [torch.cat(x).roll(1, 0).split(args.batch) for x in (notes, cameras)]
     for said_from, given in dict(own_notes=(notes, cameras), zeroed_notes=([torch.zeros_like(n) for n in notes], cameras), another_clips_notes=others).items():
         torch.manual_seed(0)
-        for kind, numbers in scores(model, zip(*given, truths), args.scale_free).items():
-            print(f"score {args.init} {said_from}{kind} {numbers}", flush=True)
+        for kind, (_, line) in scores(model, zip(*given, truths), args.scale_free).items():
+            print(f"score {args.init} {said_from}{kind} {line}", flush=True)
 
 
 def rate_share(step, steps):
@@ -803,12 +821,12 @@ def train(args):
     learns = torch.optim.AdamW(model.parameters(), lr=RATE, weight_decay=0)
     rate = torch.optim.lr_scheduler.LambdaLR(learns, lambda step: rate_share(step, args.steps))
     averaged = AveragedModel(model, multi_avg_fn=average_in)
-    begun, weights = 0, WEIGHTS | (COPY_WEIGHTS if args.copy else SHAPE_WEIGHTS) | (OUTLINE_WEIGHTS if args.outline else {})
+    begun, reached, weights = 0, 0, WEIGHTS | {f"early_{k}": v for k, v in WEIGHTS.items()} | (COPY_WEIGHTS if args.copy else SHAPE_WEIGHTS) | (OUTLINE_WEIGHTS if args.outline else {})
     if args.resume:
         left = torch.load(args.init.with_suffix(".resume.pt"))
         for part, name in ((model, "model"), (averaged, "averaged"), (learns, "learns"), (rate, "rate")):
             part.load_state_dict(left[name])
-        begun = left["step"]
+        begun, reached = left["step"], left["reached"]
         torch.manual_seed(begun)
     torch.cuda.empty_cache()
     torch.cuda.reset_peak_memory_stats()
@@ -829,13 +847,21 @@ def train(args):
         print(f"step {step} total {total:.4f} " + printed(made) + f" grad {size:.2f} {time.time() - ended:.2f}s, {waited:.2f}s of it waiting for clips, {torch.cuda.max_memory_allocated() / 2**20:.0f}MiB", flush=True)
         if step % args.every == 0:
             for part, batches in scored.items():
-                for kind, numbers in scores(averaged.module, batches, args.scale_free).items():
-                    line = f"step {step} {part}{kind} {numbers}"
+                began = time.time()
+                each_kind = scores(averaged.module, batches, args.scale_free)
+                print(f"scored {part} in {time.time() - began:.0f}s", flush=True)
+                if part == "train":
+                    reached = reached + 1 if min(each_kind[""][0][k] for k in ("apd_moving_seen", "apd_moving_hidden")) >= BAR else 0
+                for kind, (_, line) in each_kind.items():
+                    line = f"step {step} {part}{kind} {line}"
                     print("score", line, flush=True)
                     with open(args.out / "scores.txt", "a") as kept:
                         kept.write(line + "\n")
             torch.save(averaged.module.state_dict(), args.out / f"step{step}.pt")
-            torch.save(dict(model=model.state_dict(), averaged=averaged.state_dict(), learns=learns.state_dict(), rate=rate.state_dict(), step=step), args.out / f"step{step}.resume.pt")
+            torch.save(dict(model=model.state_dict(), averaged=averaged.state_dict(), learns=learns.state_dict(), rate=rate.state_dict(), step=step, reached=reached), args.out / f"step{step}.resume.pt")
+            if args.stop_at_bar and reached >= 2:
+                print(f"moving APD at least {BAR} on two scorings in a row, stopped at step {step}", flush=True)
+                break
         ended = time.time()
     return averaged.module
 
@@ -862,6 +888,7 @@ if __name__ == "__main__":
     args.add_argument("--zero", action="store_true")
     args.add_argument("--steps", type=int)
     args.add_argument("--clip", type=float, default=50.0)
+    args.add_argument("--stop_at_bar", action="store_true")
     args.add_argument("--every", type=int, default=500)
     args.add_argument("--out", type=Path)
     args.add_argument("--scene", action="store_true")
