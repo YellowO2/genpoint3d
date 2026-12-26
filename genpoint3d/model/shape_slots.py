@@ -13,7 +13,7 @@ import trimesh
 from scipy.optimize import linear_sum_assignment
 
 from genpoint3d.inputs.surface import true_mesh
-from genpoint3d.model.data import MOVI, SCRATCH, copied_from
+from genpoint3d.model.data import MOVI, SCRATCH
 from genpoint3d.model.pi4_layers import BLOCKS, Pi4Extended
 from genpoint3d.model.world import built, corners
 
@@ -22,11 +22,10 @@ FRAMES, PATCHES, NOTE = 24, 24, 1024
 SLOTS, PIECES, LAYERS, WIDTH, HEADS = 32, 8, 6, 256, 8
 SAMPLES, FRAME_SAMPLES, FRAME_POINTS = 64, 128, 256
 MATCH_STRIDE, MATCH_SAMPLES, MATCH_POINTS, MATCH_TRUTH = 4, 16, 64, 512
-SEEN_POINTS, SEEN_STRIDE, RAY_POINTS = 256, 4, 16
-FLOOR_RADIUS, FLOOR_OFF, FLOOR_THICK = 10.0, 0.02, 0.1
+FLOOR_RADIUS, FLOOR_THICK = 10.0, 0.1
 RATE, WARM_UP = 3e-4, 100
 METRES, SIZE, SIZE_RANGE, FAR = 10.0, 0.5, 5.0, 1.0
-WEIGHTS = dict(there=1.0, shape=1.0, place=1.0, seen=1.0, free=1.0, fewer=0.01)
+WEIGHTS = dict(there=1.0, shape=1.0, place=1.0, fewer=0.01)
 PIECE_SAMPLES = 512
 CHECK_SHAPES, CHECK_ROUNDS, CHECK_POINTS, CHECK_SAMPLES, CHECK_SPREAD, CHECK_WORST = 16, 25, 256, 16384, 3.0, 0.35
 KNOBS, HAIRLINE, STRAIGHT = 8, 0.05, 2e-4
@@ -264,26 +263,10 @@ def true_groups(name):
     out, around = FLOOR_RADIUS * np.sqrt(rng.random(surface.shape[1])), 2 * np.pi * rng.random(surface.shape[1])
     disc = np.stack([out * np.cos(around), out * np.sin(around), np.zeros_like(out)], -1)
     middle = surface.mean(1)
-
-    camera, some = np.load(MOVI / f"{name}.camera.npz"), slice(SEEN_STRIDE // 2, None, SEEN_STRIDE)
-    depth, labels = (np.load(MOVI / f"{name}.{kind}384.npy") for kind in ("depth", "labels"))
-    height, width = depth.shape[1:]
-    K, to_camera = camera["intrinsics"], np.linalg.inv(camera["extrinsics"])
-    x = (copied_from(width, camera["hw"][1])[None, some] - K[:, :1, 2]) / K[:, :1, 0]
-    y = (copied_from(height, camera["hw"][0])[None, some] - K[:, 1:2, 2]) / K[:, 1:2, 1]
-    x, y = np.broadcast_arrays(x[:, None], y[:, :, None])
-    seen = np.stack([x, y, np.ones_like(x)], -1) * depth[:, some, some, None]
-    seen = np.einsum("tij,thwj->thwi", to_camera[:, :3, :3], seen) + to_camera[:, None, None, :3, 3]
-    flat = (seen - floor_shift) @ floor_turn
-    on_floor = (np.abs(flat[..., 2]) < FLOOR_OFF) & (np.linalg.norm(flat[..., :2], axis=-1) < FLOOR_RADIUS)
-    floor_middle = flat[on_floor].mean(0) * [1, 1, 0]
-    on_floor &= np.linalg.norm((flat - floor_middle)[..., :2], axis=-1) < FLOOR_RADIUS
-    known = (labels[:, some, some] > 0) | on_floor
-
     truth = dict(points=np.concatenate([surface - middle[:, None], (disc @ floor_turn.T)[None]]),
                  turns=np.concatenate([poses[..., :3, :3], np.tile(np.eye(3), (1, FRAMES, 1, 1))]),
-                 shifts=np.concatenate([poses[..., :3, 3] + np.einsum("gtij,gj->gti", poses[..., :3, :3], middle), np.tile(floor_shift + floor_turn @ floor_middle, (1, FRAMES, 1))]),
-                 seen=seen.reshape(FRAMES, -1, 3), known=known.reshape(FRAMES, -1).astype(float), eye=to_camera[:, :3, 3], floor_turn=floor_turn)
+                 shifts=np.concatenate([poses[..., :3, 3] + np.einsum("gtij,gj->gti", poses[..., :3, :3], middle), np.tile(floor_shift, (1, FRAMES, 1))]),
+                 floor_turn=floor_turn)
     truth = {k: torch.from_numpy(v).float().cuda() for k, v in truth.items()}
     return truth | dict(size=truth["points"].norm(dim=-1).amax(-1))
 
@@ -317,25 +300,6 @@ def place_error(shifts, true_shifts):
     return (shifts - true_shifts).norm(dim=-1).mean(-1)
 
 
-def distance_in_scene(said, points):
-    own = torch.einsum("tpi,gtij->gtpj", points, said.turns) - torch.einsum("gti,gtij->gtj", said.shifts, said.turns)[:, :, None]
-    return said.shapes.distance(own.flatten(1, 2)).transpose(0, 1).flatten(1).unflatten(0, points.shape[:2])
-
-
-# box: Seen loss: every seen pixel must land on a shape, at the true depth
-def seen_error(said, truth):
-    pick = torch.multinomial(truth["known"], SEEN_POINTS, replacement=True)
-    seen, eye, used = truth["seen"].gather(1, pick[..., None].expand(-1, -1, 3)), truth["eye"][:, None], said.shapes.used.flatten()
-    on = nearest_used(distance_in_scene(said, seen).abs(), used).mean()
-    with torch.no_grad():
-        along = (torch.arange(RAY_POINTS, device=seen.device) + torch.rand(*seen.shape[:2], RAY_POINTS, device=seen.device)) / RAY_POINTS
-        before = eye[:, :, None] + along[..., None] * (seen - eye)[:, :, None]
-        deep = (used * -distance_in_scene(said, before.flatten(1, 2))).amax(-1).unflatten(1, (-1, RAY_POINTS))
-        deepest = before.gather(2, deep.argmax(-1)[..., None, None].expand(-1, -1, 1, 3))[:, :, 0]
-    in_front = (used * (-distance_in_scene(said, deepest)).clamp_min(0)).amax(-1).mean()
-    return on, in_front
-
-
 # box: Match (Hungarian): each slot to one true group of glued shapes
 @torch.no_grad()
 def match(said, truth):
@@ -354,10 +318,9 @@ def losses(said, truth):
     is_there = torch.zeros_like(said.there)
     is_there[slots] = 1
     mine = Said(said.there[slots], said.shapes.picked(slots), said.turns[slots], said.shifts[slots])
-    seen, free = seen_error(mine, truth)
     shape = shape_error(mine.shapes, mine.shapes.surface(SAMPLES), mine.turns, truth["turns"][groups], truth["points"][groups], truth["size"][groups], FRAME_SAMPLES, FRAME_POINTS)
     return dict(there=F.binary_cross_entropy_with_logits(said.there, is_there), shape=shape.mean(),
-                place=place_error(mine.shifts, truth["shifts"][groups]).mean(), seen=seen, free=free,
+                place=place_error(mine.shifts, truth["shifts"][groups]).mean(),
                 # box: Fewer shapes: a small cost per shape used
                 fewer=mine.shapes.used.sum(-1).mean()), mine, groups
 
@@ -372,7 +335,7 @@ def score(said, truth):
     made, mine, groups = losses(replace(said, shapes=shapes), truth)
     off = turned_since_start(mine.turns).transpose(-1, -2) @ turned_since_start(truth["turns"][groups])
     angle = ((off.diagonal(dim1=-2, dim2=-1).sum(-1) - 1) / 2).clamp(-1, 1).acos().rad2deg()
-    return dict(place=made["place"], shape=made["shape"], seen=made["seen"], free=made["free"], turning=angle.mean(), there=(said.there > 0).sum().float(), groups=torch.tensor(float(len(groups))))
+    return dict(place=made["place"], shape=made["shape"], turning=angle.mean(), there=(said.there > 0).sum().float(), groups=torch.tensor(float(len(groups))))
 
 
 # box: Scene list (code) loads into MuJoCo
