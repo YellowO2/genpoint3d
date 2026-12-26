@@ -89,17 +89,33 @@ def outside_surface(parts, sketcher):
     return meshes, np.concatenate(points), np.concatenate(labels)
 
 
-def fit(asset, kind, rounds, gso):
-    settings(kind, rounds)
+def solid_body(asset, gso):
     body = true_mesh(asset, 1.0, str(gso))
     low, high = body.bounds
     centre, grow = (low + high) / 2, 2 * MARGIN / (high - low).max()
     source = OUT / "bodies" / f"{asset}.obj"
-    source.parent.mkdir(parents=True, exist_ok=True)
-    body.export(source)
-    start = time.time()
+    if not source.exists():
+        source.parent.mkdir(parents=True, exist_ok=True)
+        body.export(source)
     sketcher = Sketcher(resolution=GRID, n_dims=3)
     solid, target, _ = cd_based_process_mesh_to_sdf(str(source), sketcher)
+    return body, centre, grow, sketcher, solid, target
+
+
+def keep_solids(assets, gso):
+    settings("cuboid", 1)
+    for asset in assets:
+        path = OUT / "solid" / f"{asset}.npz"
+        if not path.exists():
+            _, centre, grow, _, _, target = solid_body(asset, gso)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            np.savez(path, sdf=target.reshape(GRID, GRID, GRID).cpu().numpy().astype(np.float32), centre=centre, grow=grow)
+
+
+def fit(asset, kind, rounds, gso):
+    settings(kind, rounds)
+    start = time.time()
+    body, centre, grow, sketcher, solid, target = solid_body(asset, gso)
     Stats.reset()
     best, _ = resfit(solid)
     done = []
@@ -207,20 +223,24 @@ def show(clip, kinds, gso):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("clips", nargs="+")
-    p.add_argument("--kind", choices=list(KINDS), action="append", required=True)
+    p.add_argument("--kind", choices=list(KINDS), action="append", default=[])
     p.add_argument("--rounds", type=int, default=10)
     p.add_argument("--gso", type=Path, default=Path.home() / "data/gso")
     p.add_argument("--share", type=int, nargs=2, default=(0, 1), metavar=("K", "N"))
     p.add_argument("--assets", nargs="+")
+    p.add_argument("--solid", action="store_true")
     p.add_argument("--show", action="store_true")
     args = p.parse_args()
     k, n = args.share
     assets = sorted(args.assets or {a for clip in args.clips for a in clip_assets(clip)})
-    for kind in args.kind:
-        fit_all(assets[k::n], kind, args.rounds, args.gso)
+    if args.solid:
+        keep_solids(assets[k::n], args.gso)
     if args.show:
         for clip in args.clips:
             show(clip, args.kind, args.gso)
+        return
+    for kind in args.kind:
+        fit_all(assets[k::n], kind, args.rounds, args.gso)
 
 
 if __name__ == "__main__":
