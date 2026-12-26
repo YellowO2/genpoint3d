@@ -280,9 +280,11 @@ def true_groups(name):
     solids, floor_turn, world = true_solids(name)
     rng = np.random.default_rng(0)
     around = []
-    for mesh in solids:
-        margin = MARGIN * mesh.extents.max()
-        around.append(rng.uniform(mesh.bounds[0] - margin, mesh.bounds[1] + margin, (AROUND, 3)).astype(np.float32))
+    for mesh, axes in zip(solids, [np.eye(3)] * (len(solids) - 1) + [floor_turn]):
+        own = mesh.vertices @ axes
+        low, high = own.min(0), own.max(0)
+        margin = MARGIN * (high - low).max()
+        around.append((rng.uniform(low - margin, high + margin, (AROUND, 3)) @ axes.T).astype(np.float32))
     truth = dict(points=np.stack([trimesh.sample.sample_surface(mesh, SURFACE, seed=0)[0] for mesh in solids]),
                  around=np.stack(around),
                  inside=np.stack([raycast(mesh).compute_occupancy(at).numpy() for mesh, at in zip(solids, around)]),
