@@ -41,7 +41,7 @@ Seen point-frames use the official formula, while hidden and future point-frames
 
 ## Agents
 
-The user and the orchestrator design the model. The orchestrator writes the model's code itself, in the conversation, so the user sees every change.
+The user and the orchestrator design the model. An opus56 agent writes the model's code from the whiteboard, and the orchestrator reviews it. Any place the code departs from the diagram is flagged to the user, so the user can follow what is happening.
 
 | Agent | Owns | What it is for |
 |---|---|---|
