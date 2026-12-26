@@ -19,8 +19,8 @@ from torch.utils.data import DataLoader, Dataset
 
 from genpoint3d.data.clips import Truth
 from genpoint3d.evaluate import score as tracking
-from genpoint3d.model.data import MOVI, SCRATCH
-from genpoint3d.model.pi4_layers import BLOCKS, Pi4Extended
+from genpoint3d.model.data import MOVI, SCRATCH, listed
+from genpoint3d.model.pi4_layers import BLOCKS, LastPasses, Pi4Extended
 from genpoint3d.model.world import built, corners
 
 SOLIDS = SCRATCH.parent / "data/shape_truth/solid"
@@ -30,11 +30,10 @@ SLOTS, LAYERS, WIDTH, HEADS = 32, 6, 256, 8
 SURFACE, AROUND, MARGIN = 16384, 32768, 0.1
 FRAME_POINTS, SCORE_POINTS, MATCH_POINTS, MATCH_STRIDE = 512, 4096, 64, 4
 FLOOR_RADIUS, FLOOR_THICK = 10.0, 1.0
-RATE, WARM_UP, SCORED = 3e-4, 100, 50
+RATE, PI4_RATE, WARM_UP, SHAPES_IN, SCORED, SCORED_EARLY = 3e-4, 1e-4, 100, 1000, 50, (100, 300)
 AVERAGE, BAR = 0.999, 0.9
 PER_CLIP = ("iou", "mask_iou", "apd_moving_seen", "apd_moving_hidden", "turning", "body_place_cm", "body_place_scaled_cm", "direction", "distance", "distance_scaled")
 METRES, SIZE, SIZE_RANGE = 10.0, 0.5, 5.0
-PI4_METRES = 6.5
 SHAPE_WEIGHTS = dict(surface=3.2, inside=0.2, overlap=5.0, used=0.02, fewer=1.26)
 COPY_WEIGHTS = dict(box=5.0, knobs=1.0, used=1.0)
 WEIGHTS = dict(there=1.0, place=1.0, turning=1.0)
@@ -262,7 +261,8 @@ def head(out):
     return nn.Sequential(nn.Linear(WIDTH, WIDTH), nn.GELU(), nn.Linear(WIDTH, out))
 
 
-OPTIONS = ("whole_video", "mask_loss")
+OPTIONS = ("whole_video", "mask_loss", "last_passes")
+NOTES = {False: ("pi4motion384",), True: ("pi4late384", "pi4geometry384")}
 
 
 class ShapeSlots(nn.Module):
@@ -282,11 +282,14 @@ class ShapeSlots(nn.Module):
         self.there, self.shapes, self.place = head(1), head(START.numel()), head(9)
         if "mask_loss" in options:
             self.mask_key = nn.Linear(WIDTH, WIDTH)
+        if "last_passes" in options:
+            self.last_passes = LastPasses()
         with torch.no_grad():
             self.shapes[-1].bias.copy_(START.flatten())
             self.place[-1].bias.copy_(torch.tensor([1.0, 0, 0, 0, 1, 0, 0, 0, 1]))
 
     def forward(self, notes, camera):
+        notes = self.last_passes(*notes) if "last_passes" in self.options else notes[0]
         with torch.autocast("cuda", dtype=torch.bfloat16):
             read = (self.notes(notes) + self.patch + self.camera(camera)[:, :, None])
             if "whole_video" in self.options:
@@ -443,6 +446,7 @@ class Clips(Dataset):
     boxed: bool = False
     outlined: bool = False
     shaped: bool = True
+    last_passes: bool = False
 
     def __len__(self):
         return len(self.names)
@@ -452,11 +456,12 @@ class Clips(Dataset):
         truth = true_groups(name, self.boxed, self.shaped)
         truth |= true_tracks(name, truth) if self.tracked else {}
         truth |= true_outlines(name, len(truth["points"]) - 1) if self.outlined else {}
-        return torch.from_numpy(np.load(MOVI / f"{name}.pi4motion384.npy")).flatten(1, 2), camera_numbers(name), truth
+        notes = [torch.from_numpy(np.load(MOVI / f"{name}.{kind}.npy")).flatten(1, -2) for kind in NOTES[self.last_passes]]
+        return notes, camera_numbers(name), truth
 
 
-def on_disk(names, folders):
-    clips = [MOVI / f"{n}.{kind}" for n in names for kind in ("pi4motion384.npy", "poses.npy", "surface.npy", "meshes.npz", "camera.npz", "labels384.npy")]
+def on_disk(names, folders, last_passes=False):
+    clips = [MOVI / f"{n}.{kind}" for n in names for kind in (*(f"{note}.npy" for note in NOTES[last_passes]), "poses.npy", "surface.npy", "meshes.npz", "camera.npz", "labels384.npy")]
     clips += [SCRATCH / "cache/movi_motion" / f"{n}.npz" for n in names]
     assets = {folder / f"{asset}.npz" for folder in folders for n in names if (MOVI / f"{n}.meshes.npz").exists() for asset in np.load(MOVI / f"{n}.meshes.npz")["asset"]}
     missing = [str(f) for f in (*clips, *sorted(assets)) if not f.exists()]
@@ -466,7 +471,7 @@ def on_disk(names, folders):
 
 def together(clips):
     notes, cameras, truths = zip(*clips)
-    return torch.stack(notes), torch.stack(cameras), truths
+    return [torch.stack(n) for n in zip(*notes)], torch.stack(cameras), truths
 
 
 def to_gpu(truth):
@@ -474,7 +479,7 @@ def to_gpu(truth):
 
 
 def on_gpu(notes, cameras, truths):
-    return notes.cuda().float(), cameras.cuda(), [to_gpu(t) for t in truths]
+    return [n.cuda() for n in notes], cameras.cuda(), [to_gpu(t) for t in truths]
 
 
 def shuffled_forever(count):
@@ -850,12 +855,13 @@ def scores(model, batches, scale_free, shaped=True):
 def blind_scores(args):
     if len(args.clips) < 2:
         raise ValueError("another clip's notes need at least 2 clips")
-    on_disk(args.clips, [SOLIDS])
-    keep_cameras(args.clips)
     model = kept_model(args.init)
-    notes, cameras, truths = zip(*DataLoader(Clips(args.clips, tracked=True), args.batch, num_workers=args.workers, collate_fn=together))
-    others = [torch.cat(x).roll(1, 0).split(args.batch) for x in (notes, cameras)]
-    for said_from, given in dict(own_notes=(notes, cameras), zeroed_notes=([torch.zeros_like(n) for n in notes], cameras), another_clips_notes=others).items():
+    late = "last_passes" in model.options
+    on_disk(args.clips, [SOLIDS], late)
+    keep_cameras(args.clips)
+    notes, cameras, truths = zip(*DataLoader(Clips(args.clips, tracked=True, last_passes=late), args.batch, num_workers=args.workers, collate_fn=together))
+    others = list(zip(*[torch.cat(n).roll(1, 0).split(args.batch) for n in zip(*notes)])), torch.cat(cameras).roll(1, 0).split(args.batch)
+    for said_from, given in dict(own_notes=(notes, cameras), zeroed_notes=([[torch.zeros_like(n) for n in given] for given in notes], cameras), another_clips_notes=others).items():
         torch.manual_seed(0)
         for kind, (_, line) in scores(model, zip(*given, truths), args.scale_free).items():
             print(f"score {args.init} {said_from}{kind} {line}", flush=True)
@@ -884,21 +890,24 @@ def keep_scores(model, scored, step, args):
 
 def train(args):
     names, val = args.clips[:args.many], args.val
-    on_disk(names + val, [SOLIDS])
-    on_disk(names, [CUBOIDS] if args.copy else [])
+    on_disk(names + val, [SOLIDS], args.last_passes)
+    on_disk(names, [CUBOIDS] if args.copy else [], args.last_passes)
     args.out.mkdir(parents=True)
     keep_cameras(names + val)
-    loader = DataLoader(Clips(names, boxed=args.copy, outlined=args.outline, shaped=not args.no_shapes), args.batch, sampler=shuffled_forever(len(names)), num_workers=args.workers, collate_fn=together, pin_memory=True)
-    scored = {part: list(DataLoader(Clips(some, tracked=True, shaped=not args.no_shapes), args.batch, num_workers=args.workers, collate_fn=together)) for part, some in dict(train=names[:SCORED], val=val).items() if some}
+    loader = DataLoader(Clips(names, boxed=args.copy, outlined=args.outline, shaped=not args.no_shapes, last_passes=args.last_passes), args.batch, sampler=shuffled_forever(len(names)), num_workers=args.workers, collate_fn=together, pin_memory=True)
+    scored = {part: list(DataLoader(Clips(some, tracked=True, shaped=not args.no_shapes, last_passes=args.last_passes), args.batch, num_workers=args.workers, collate_fn=together)) for part, some in dict(train=names[:SCORED], val=val).items() if some}
     model = ShapeSlots([name for name in OPTIONS if getattr(args, name)]).cuda()
     if args.init:
-        model.load_state_dict(torch.load(args.init))
+        given = model.load_state_dict(torch.load(args.init), strict=False)
+        assert not given.unexpected_keys and all("last_passes" in k for k in given.missing_keys), given
     print(f"{len(names)} clips, {sum(p.numel() for p in model.parameters()) / 1e6:.1f}M weights", flush=True)
-    learns = torch.optim.AdamW(model.parameters(), lr=RATE, weight_decay=0)
+    ours, pi4 = ([p for k, p in model.named_parameters() if k.startswith("last_passes.") == last and p.requires_grad] for last in (False, True))
+    learns = torch.optim.AdamW([dict(params=ours, lr=RATE)] + ([dict(params=pi4, lr=PI4_RATE)] if pi4 else []), weight_decay=0)
     rate = torch.optim.lr_scheduler.LambdaLR(learns, lambda step: rate_share(step, args.steps))
     averaged = AveragedModel(model, multi_avg_fn=average_in)
     poses = WEIGHTS | (dict(mask=MASK_WEIGHT) if args.mask_loss else {})
-    begun, reached, weights = 0, 0, poses | {f"early_{k}": v for k, v in poses.items()} | ({} if args.no_shapes else COPY_WEIGHTS if args.copy else SHAPE_WEIGHTS) | (OUTLINE_WEIGHTS if args.outline else {})
+    poses |= {f"early_{k}": v for k, v in poses.items()}
+    begun, reached, weights = 0, 0, poses | ({} if args.no_shapes else COPY_WEIGHTS if args.copy else SHAPE_WEIGHTS) | (OUTLINE_WEIGHTS if args.outline else {})
     if args.resume:
         left = torch.load(args.init.with_suffix(".resume.pt"))
         for part, name in ((model, "model"), (averaged, "averaged"), (learns, "learns"), (rate, "rate")):
@@ -917,7 +926,7 @@ def train(args):
         notes, cameras, truths = on_gpu(*batch)
         each = [losses(s, t, args.copy, args.scale_free, args.outline, not args.no_shapes)[0] for s, t in zip(model(notes, cameras), truths)]
         made = {k: torch.stack([e[k] for e in each]).mean() for k in weights}
-        total = sum(weights[k] * v for k, v in made.items())
+        total = sum(weights[k] * v * (1 if k in poses else min(1, step / SHAPES_IN)) for k, v in made.items())
         learns.zero_grad()
         total.backward()
         size = nn.utils.clip_grad_norm_(model.parameters(), args.clip, error_if_nonfinite=True)
@@ -926,7 +935,7 @@ def train(args):
         averaged.update_parameters(model)
         torch.cuda.synchronize()
         print(f"step {step} total {total:.4f} " + printed(made) + f" grad {size:.2f} {time.time() - ended:.2f}s, {waited:.2f}s of it waiting for clips, {torch.cuda.max_memory_allocated() / 2**20:.0f}MiB", flush=True)
-        if step % args.every == 0:
+        if step % args.every == 0 or step in SCORED_EARLY:
             each_part = keep_scores(averaged.module, scored, step, args)
             reached = reached + 1 if min(each_part["train"][k] for k in ("apd_moving_seen", "apd_moving_hidden")) >= BAR else 0
             torch.save(averaged.module.state_dict(), args.out / f"step{step}.pt")
@@ -944,10 +953,6 @@ def load(model, name, frame):
     scene = into_mujoco(model(notes, cameras)[0], frame)
     print(f"MuJoCo holds {scene.nbody - 1} bodies of {scene.ngeom - 1} shapes; gravity {scene.opt.gravity.round(2)}")
     mujoco.mj_step(scene, mujoco.MjData(scene))
-
-
-def listed(names):
-    return [n for name in names for n in (Path(name).read_text().split() if name.endswith(".txt") else [name])]
 
 
 if __name__ == "__main__":
