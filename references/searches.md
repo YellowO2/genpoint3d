@@ -1382,3 +1382,15 @@ Not checked: supplements in full; nothing was run, no weights downloaded.
 ## How Pi4 and SuperStream were trained to give their output (27 Dec 2026)
 
 Question: how each is trained end to end, and what in it could help train shapes in slots from video. How: their own TeX and code; no new search. Found: in superstream, pi4 and pi3 summaries. Not found: Pi4's and SuperStream's own training code (not out); any work read here that trains shapes in slots with moves straight from video. Not checked: MoGe-2, Depth Pro and VGGT-Omega sources were downloaded but are not summarised.
+
+## An object's turn that carries to new clips, without a depth map (27 Dec 2026)
+
+Question: how the best methods get an unseen object's turn over time from video, and why our reader does not carry over.
+
+How: references/ first (VPT, MoSE3, PhyVGGT, MoCA4D, GoTrack, Co-op, CamTrace, DROID, COG4D, ProxyPose), then 3 web searches, then the TeX of PnP-Transformer and SALC.
+
+Found: the turn is solved from matched points, not regressed from a summary, in nearly all of them; the depth of the points comes from the object's shape in VPT, GoTrack, Co-op and CamTrace. Direct tests of regression against a solve: VPT, MoSE3, PhyVGGT, SALC. Counter-example: MoCA4D regresses it frame to frame, but from explicit matches of the two frames.
+
+Not found: slots that predict their own simple shapes and solve the turn from tracks on them without depth; a test of how a wrong own shape bends the solved turn over a whole clip.
+
+Seen in the search, not read: IUP-Pose 2603.19625, MonoTracker (BMVC 2025), RGBTrack 2506.17119, 2605.18645 (articulated, superquadrics), ObjectForesight 2601.05237. No code was read.
