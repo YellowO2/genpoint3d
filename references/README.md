@@ -125,7 +125,7 @@ The projects above are not repeated below.
 | TTT3R | 2025-09 | test-time training for long sequences | code out | long-video data point | 2509.26645, ttt3r/ |
 | VGGT-Long | 2025-07 | VGGT in chunks for long video | code out | 8 GB option | 2507.16443, ttt3r/ |
 | SIRE | 2025-03 | 2D tracks lifted to a per-track SE(3) path with rigidity weights; trained on CO3D | arXiv; no repo found | per track, no objects | 2503.07739, sire/ |
-| D4RT | 2026 | query-decoder 4D model, over 1B parameters, private data; TAPVid-3D first 48 frames AJ 21.2, APD 28.3 (ADT 24.0, 31.9), as copied in ARROW's table | DeepMind; no code or weights | numbers secondhand, 48 frames only | - |
+| D4RT | 2026 | query-decoder 4D model, over 1B parameters, private data; TAPVid-3D first 48 frames AJ 21.2, APD 28.3 (ADT 24.0, 31.9), as copied in ARROW's table | DeepMind; no code or weights, but OpenD4RT (Lijiaxin0111/Open-d4rt) has both; d4rt/summary.md | numbers secondhand, 48 frames only | - |
 | SM4RT, pi^4, 4RROW, V-DPM, TraceAnything, Any4D, Track4World, TrackCraft3R | 2025-26 | 4D and tracking models that report TAPVid-3D, WorldTrack or Kubric | named only | not read | - |
 | Occupancy world models (SparseWorld, DIO, UNO) | 2025 | a grid per frame for driving | not read | no: heavy, no point identity | 2510.17482 |
 | Shape of Motion, MoSca, OmniMotion | 2023-24 | per-video fits that move points by shared motions | not read | per video, not learned | - |

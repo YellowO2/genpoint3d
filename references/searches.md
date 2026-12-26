@@ -1394,3 +1394,11 @@ Found: the turn is solved from matched points, not regressed from a summary, in 
 Not found: slots that predict their own simple shapes and solve the turn from tracks on them without depth; a test of how a wrong own shape bends the solved turn over a whole clip.
 
 Seen in the search, not read: IUP-Pose 2603.19625, MonoTracker (BMVC 2025), RGBTrack 2506.17119, 2605.18645 (articulated, superquadrics), ObjectForesight 2601.05237. No code was read.
+
+## How D4RT gets motion that carries over, for one query per shape (27 Dec 2026)
+
+Question: what each query reads, how time enters, what is trained, and which ablations mattered.
+
+How: D4RT's TeX, OpenD4RT's code (found on GitHub), and our summaries of Aion, 4RROW, ARROW, PhyState and Pi4. No new web search.
+
+Found: d4rt/summary.md. Not found: any D4RT ablation on moving things, or with a frozen encoder.
