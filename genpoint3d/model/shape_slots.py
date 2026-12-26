@@ -913,7 +913,7 @@ def train(args):
         for part, name in ((model, "model"), (averaged, "averaged"), (learns, "learns"), (rate, "rate")):
             part.load_state_dict(left[name])
         begun, reached = left["step"], left["reached"]
-        torch.manual_seed(begun)
+        torch.manual_seed(begun + args.seed)
     if begun == 0:
         began = time.time()
         keep_scores(model, scored, 0, args)
@@ -973,6 +973,7 @@ if __name__ == "__main__":
     args.add_argument("--scene", action="store_true")
     args.add_argument("--init", type=Path)
     args.add_argument("--resume", action="store_true")
+    args.add_argument("--seed", type=int, default=0)
     args.add_argument("--copy", action="store_true")
     args.add_argument("--blind", action="store_true")
     args.add_argument("--scale_free", action="store_true")
@@ -982,7 +983,7 @@ if __name__ == "__main__":
     args.add_argument("--no_shapes", action="store_true")
     args = args.parse_args()
     args.clips, args.val = listed(args.clips), listed(args.val)
-    torch.manual_seed(0)
+    torch.manual_seed(args.seed)
     if args.zero:
         distance_check()
         for clip in args.clips:

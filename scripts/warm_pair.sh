@@ -1,16 +1,17 @@
 set -euo pipefail
 module load cuda/12.2.2
 cd "$(dirname "$0")/.."
-export PYTHONPATH=$PWD
+export PYTHONPATH=$PWD PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 NAME=$1 WARM=$2 STEPS=$3
 shift 3
-CLIPS=genpoint3d/inputs/train1462.txt
-VAL=genpoint3d/inputs/val20.txt
 mkdir -p outputs/$NAME
-LAST=$(ls outputs/$NAME | sort -n | tail -1)
-FOUND=$(find outputs/$NAME -name 'step*.resume.pt' -printf '%f %p\n' | sort -V | tail -1 | cut -d' ' -f2)
-case "$FOUND" in *"/step$STEPS.resume.pt") echo "finished already"; exit 0 ;; esac
-RESUME=
-[ -z "$FOUND" ] || { WARM=${FOUND%.resume.pt}.pt; RESUME=--resume; }
 case " $* " in *" --last_passes "*) bash scripts/warm_tokens.sh ;; esac
-python -u -m genpoint3d.model.shape_slots $CLIPS --val $VAL --batch 8 --workers 14 --steps $STEPS --every 1000 --init $WARM $RESUME --out outputs/$NAME/$((${LAST:-0} + 1)) "$@"
+for _ in 1 2 3 4 5; do
+  TRY=$(($(ls outputs/$NAME | sort -n | tail -1) + 1))
+  FOUND=$(find outputs/$NAME -name 'step*.resume.pt' -printf '%f %p\n' | sort -V | tail -1 | cut -d' ' -f2)
+  case "$FOUND" in *"/step$STEPS.resume.pt") echo "finished"; exit 0 ;; esac
+  RESUME=
+  [ -z "$FOUND" ] || { WARM=${FOUND%.resume.pt}.pt; RESUME=--resume; }
+  python -u -m genpoint3d.model.shape_slots genpoint3d/inputs/train1462.txt --val genpoint3d/inputs/val20.txt --batch 8 --workers 14 --steps $STEPS --every 1000 --init $WARM $RESUME --seed $TRY --out outputs/$NAME/$TRY "$@" || echo "try $TRY stopped, code $?"
+done
+exit 1
