@@ -8,14 +8,13 @@ from pathlib import Path
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch.utils.checkpoint import checkpoint
 
 from genpoint3d.model.kept_once import lens, nearest_wins
 from genpoint3d.model.matches import Matches
 from genpoint3d.model.object_reader import SKY, turned
 from genpoint3d.model.one_brain import MAP_CHANNELS, PATCH, WHICH, Picture, gathered, sharpened_from
 from genpoint3d.model.one_shape import NEAREST, SLACK, each_piece, moments, moves, shapes_off, street
-from genpoint3d.model.pi4_layers import BLOCKS, POINT, Pi4Extended
+from genpoint3d.model.pi4_layers import BLOCKS, Pi4Extended
 
 STREETS = ["scene_002052", "scene_003155"]
 HELD = 20
@@ -62,33 +61,23 @@ def with_truth(brain, matches, name):
     return b
 
 
-# box: Pixel head: Pi4's own depth and confidence heads, learning, read the frozen brain's geometry and motion notes and, at each step of the sharpening, the picture itself; for every pixel its depth, its tag, and one confidence for both; the tag has its own copy of Pi4's depth head, reading the notes, the motion notes and the picture, as version 10's map did, so it cannot bend the depth
+# box: Pixel head: Pi4's own depth decoder, learning, reads the frozen brain's geometry and motion notes and, at each step of the sharpening, the picture itself; one linear projection each on its last features gives every pixel its depth (Pi4's own), its tag and one confidence for both, as D4RT's heads share its one decoder
 class PixelHead(nn.Module):
     def __init__(self, brain):
         super().__init__()
-        self.head, self.sure, self.picture = BLOCKS.ConvPyramid(MAP_CHANNELS, 3), POINT.ConfidenceHead(), Picture()
-        self.head.load_state_dict(brain.depth.state_dict()); self.sure.load_state_dict(brain.confidence.state_dict())
-        self.sharp = nn.Sequential(nn.Conv2d(MAP_CHANNELS[-1], MAP_CHANNELS[-1], 3, padding=1), nn.GELU(), nn.Conv2d(MAP_CHANNELS[-1], 1, 1))
-        nn.init.zeros_(self.sharp[-1].weight); nn.init.zeros_(self.sharp[-1].bias)
-        self.tag, self.tag_picture, self.tag_motion = BLOCKS.ConvPyramid(MAP_CHANNELS, 3), Picture(), nn.Linear(MOTION, MOTION)
-        self.tag.load_state_dict(brain.depth.state_dict())
-        self.tag.output = nn.Conv2d(MAP_CHANNELS[-1], WHICH, 1)
-        self.motion = nn.Linear(MOTION, MOTION)
-        nn.init.zeros_(self.motion.weight); nn.init.zeros_(self.motion.bias)
+        self.head, self.picture, self.motion = BLOCKS.ConvPyramid(MAP_CHANNELS, 3), Picture(), nn.Linear(MOTION, MOTION)
+        self.head.load_state_dict(brain.depth.state_dict())
+        self.sure, self.tag = nn.Conv2d(MAP_CHANNELS[-1], 1, 1), nn.Conv2d(MAP_CHANNELS[-1], WHICH, 1)
+        for zero in (self.motion.weight, self.motion.bias, self.sure.weight, self.sure.bias):
+            nn.init.zeros_(zero)
 
     def forward(self, notes, motion, pictures):
         with torch.autocast("cuda", dtype=torch.bfloat16):
             pyramid = BLOCKS.feature_pyramid(notes.float() + self.motion(motion.float()), *pictures.shape[2:], 5)
-            first = self.head.res_blocks[0](self.head.input_blocks[0](pyramid[0]))
-            made = sharpened_from(self.head, first, pyramid, self.picture(pictures))
-            said = (self.sure(first, pyramid) + self.sharp(made))[:, 0], checkpoint(self.tagged, notes, motion, pictures, use_reentrant=False)
+            made = sharpened_from(self.head, self.head.res_blocks[0](self.head.input_blocks[0](pyramid[0])), pyramid, self.picture(pictures))
         with torch.autocast("cuda", enabled=False):
-            depth = self.head.output(made.float())[:, 2]
-        return depth, said[0].float(), F.normalize(said[1].float(), dim=1)
-
-    def tagged(self, notes, motion, pictures):
-        told = BLOCKS.feature_pyramid(notes.float() + self.tag_motion(motion.float()), *pictures.shape[2:], 5)
-        return self.tag.output(sharpened_from(self.tag, self.tag.res_blocks[0](self.tag.input_blocks[0](told[0])), told, self.tag_picture(pictures)))
+            made = made.float()
+            return self.head.output(made)[:, 2], self.sure(made)[:, 0], F.normalize(self.tag(made), dim=1)
 
 
 # box: Groups (code): the old rule sorts the pixels by their tags, all of them in training, only the sure ones when the model is used; each group's own tag is the middle of its pixels' tags
@@ -342,7 +331,6 @@ def main():
     p.add_argument("--true", nargs="*", default=[], choices=["groups", "tags", "points", "depth", "cameras", "moves", "shapes", "standing"])
     p.add_argument("--init", type=Path)
     p.add_argument("--parts", nargs="+", default=[""])
-    p.add_argument("--tags", type=Path)
     p.add_argument("--optimiser", type=Path)
     p.add_argument("--many", type=int, default=0)
     p.add_argument("--batch", type=int, default=1)
@@ -367,15 +355,13 @@ def main():
         assert all(k.startswith("position.") for k in changed), changed
         print("position head left new, changed shape:", changed)
         model.load_state_dict({k: v for k, v in saved.items() if k not in shapes or shapes[k] == v.shape}, strict=False)
-    if args.tags:
-        model.load_state_dict({k: v for k, v in torch.load(args.tags).items() if k.startswith("pixels.tag")}, strict=False)
     for index, b in enumerate(clips):
         b["index"] = str(index)
     model.moves = nn.ParameterDict({b["index"]: torch.zeros(int(b["true_labels"].max()) + 1, FRAMES, 9, device="cuda") for b in clips})
     del brain, matches
     torch.cuda.empty_cache()
-    gentle = ("pixels.head.", "pixels.sure.", "pixels.motion.")
-    learning = [(name, p) for name, p in model.named_parameters() if ("groups" not in args.true or name.startswith("position.")) and not name.startswith("moves.") and not (args.tags and name.startswith("pixels.tag"))]
+    gentle = ("pixels.head.", "pixels.motion.")
+    learning = [(name, p) for name, p in model.named_parameters() if ("groups" not in args.true or name.startswith("position.")) and not name.startswith("moves.")]
     trained = [p for name, p in learning if name.startswith(gentle)]
     position = [p for name, p in learning if name.startswith("position.")]
     new = [p for name, p in learning if not name.startswith(gentle + ("position.",))]
@@ -429,7 +415,7 @@ def main():
                     parts[part] = parts.get(part, 0) + weight.grad.square().sum().item()
             print("gradients by part", {part: f"{total ** 0.5:.1e}" for part, total in parts.items()}, flush=True)
             nearest = (said["tags"].permute(0, 2, 3, 1)[checked_pixels(b)] @ said["middles"].T / LIKENESS).softmax(-1).amax(-1).mean()
-            print(f"step {step}: depth {flat.item():.4f} drawn {drawn.item():.4f} shape {shape.item():.4f} motion {motion.item():.4f} (movers {movers.item():.4f}) gate {gate.item():.4f} pairs {pairs.item():.4f} groups {said['middles'].shape[0]}, share in its nearest group {nearest.item():.2f}, tag gradient {0 if model.pixels.tag.output.weight.grad is None else model.pixels.tag.output.weight.grad.norm().item():.2e}, gradient {gradient.item():.2e}, {(time.time() - started) / (step + 1):.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
+            print(f"step {step}: depth {flat.item():.4f} drawn {drawn.item():.4f} shape {shape.item():.4f} motion {motion.item():.4f} (movers {movers.item():.4f}) gate {gate.item():.4f} pairs {pairs.item():.4f} groups {said['middles'].shape[0]}, share in its nearest group {nearest.item():.2f}, tag gradient {0 if model.pixels.tag.weight.grad is None else model.pixels.tag.weight.grad.norm().item():.2e}, gradient {gradient.item():.2e}, {(time.time() - started) / (step + 1):.2f} s a step, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
         del said
 
 
