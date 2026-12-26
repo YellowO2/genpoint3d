@@ -39,6 +39,12 @@ Training recipe (training_data, design_lessons, tables/training_mixture.tex)
 - Data: MOVi-E and MOVi-F 0.12% each of the geometry mixture (4.34% each of motion); Kubric 0.12%; GameRealm 4.50%; OmniWorld 8.28%.
 - Encoder lr: 1e-4 faster early but worse later; 1e-5 beats freezing (local point loss -8.1%, camera -4.5%).
 
+- Order: DINOv3 start; encoder, looped decoder and the point, camera and patch-matching heads together; then refiner, metric scale and Internet video, each stage from the last one's weights; then motion on frozen geometry; confidence last. Training code is not out (the repo is inference only).
+- Why the output is split into rays, depth, camera and one scale (method, Output Factorization): "allowing local geometry to be learned without requiring global placement to be equally accurate".
+- Patch matching is there "to support learning at initialization, when relative-pose optimization is difficult".
+- Encoder layers 11 and 17 together beat the final layer; lens augmentation on 60% of sequences, the same over all frames.
+- Motion: conditioning the motion decoder on geometry features lowers 2D error by 7.17 px, 8.10 px on wide baselines. Training mix 70.2% tracking, 19.8% static geometry, 10% real masks.
+
 Losses (method, Training Objectives)
 
 - Points: local points normalised by the sequence mean norm, scale aligned by ROE (no shift), depth-weighted L1 with a bounded inverse-depth weight; point-gradient matching (PGM); a relative-point loss (points moved into every other camera, seen or not; weight x10 gives point -5.4%, camera -2.3%); cross-view consistency; ray loss L1 on (rx, ry) against true intrinsics; patch-matching NLL; metric scale squared error on log(1+m). Coarse and refined points both supervised.
@@ -56,4 +62,4 @@ New heads (motion, confidence) are trained with the geometry frozen. Nothing on 
 
 How much was read
 
-TeX: method, tables/geometry_results.tex, tables/tracking_evaluation_results.tex, tracking_evaluation, limitations (17 Dec 2026). README licence table. 22 Dec 2026: design_lessons, training_data, tables/training_mixture.tex, the loss part of method; repo pi4/models/decoder.py and layers.py; the gate buffers checked on the released weights on omen. 26 Dec 2026: the refiner in method, design_lessons and refiner.py.
+TeX: method, tables/geometry_results.tex, tables/tracking_evaluation_results.tex, tracking_evaluation, limitations (17 Dec 2026). README licence table. 22 Dec 2026: design_lessons, training_data, tables/training_mixture.tex, the loss part of method; repo pi4/models/decoder.py and layers.py; the gate buffers checked on the released weights on omen. 26 Dec 2026: the refiner in method, design_lessons and refiner.py. 27 Dec 2026: method, training_data and design_lessons whole.

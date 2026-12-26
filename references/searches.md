@@ -1378,3 +1378,7 @@ How: references/ first, arXiv and web searches, GitHub; TeX of about 8 papers, t
 Found: SuperFlex 2607.01015 is the best with code and weights; SuperDec 2504.00992, Fine-to-Coarse Cuboid and I2CD 2610.03453 have summaries; the rest are rows in README.md, Drawing a scene the way a modeller does.
 Not found: a learned version of SuperFit's shape (SuperFrustum); code for Δynamics, SuperStream's shape training, SuperDyn, SuperArt or I2CD; a direct comparison of SuperFlex and SuperFit; a learned one that takes video.
 Not checked: supplements in full; nothing was run, no weights downloaded.
+
+## How Pi4 and SuperStream were trained to give their output (27 Dec 2026)
+
+Question: how each is trained end to end, and what in it could help train shapes in slots from video. How: their own TeX and code; no new search. Found: in superstream, pi4 and pi3 summaries. Not found: Pi4's and SuperStream's own training code (not out); any work read here that trains shapes in slots with moves straight from video. Not checked: MoGe-2, Depth Pro and VGGT-Omega sources were downloaded but are not summarised.
