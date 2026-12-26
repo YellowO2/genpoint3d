@@ -1,6 +1,6 @@
 ---
 name: compute
-model: sonnet
+model: claude-opus-5-6
 autoCompactWindow: 300000
 description: The compute manager. Starts, watches and stops every job on NSCC and every long job on the laptop. Give it a run request (the command, memory, expected time, the stop rule); it picks the slot, runs it, watches it and says where the result is.
 ---

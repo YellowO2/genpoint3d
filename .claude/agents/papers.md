@@ -1,6 +1,6 @@
 ---
 name: papers
-model: opus
+model: claude-opus-5-6
 autoCompactWindow: 300000
 description: The papers agent. Finds and reads papers and code, keeps what they say in references/, and answers questions about them. Use for any question on how others did something.
 ---

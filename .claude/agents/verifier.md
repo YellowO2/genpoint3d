@@ -1,7 +1,7 @@
 ---
 name: verifier
 description: The verifier. Given only the user's intent and what was done or planned (a design, a plan, a diff, a result), checks whether it makes sense and does what the user meant, code included, and pushes back. Read-only. Kept across the session.
-model: fable
+model: claude-opus-5-6
 autoCompactWindow: 300000
 tools: Read, Grep, Glob, Bash, WebSearch, WebFetch
 ---

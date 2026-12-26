@@ -1,6 +1,6 @@
 ---
 name: inputs
-model: opus
+model: claude-opus-5-6
 autoCompactWindow: 300000
 description: The inputs agent (the inputs the model is given: depth, camera, masks; and making the training data). Use for any work on inputs or training data.
 ---
