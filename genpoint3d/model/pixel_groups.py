@@ -41,7 +41,6 @@ SHUT = -4.0
 OUTLINE = 0.05
 SURE_START = 0.0
 PAIRS_WEIGHT = 0.2
-TILE = 64
 NEAR = 4.0
 BIG, FOUND, TORN = 200, 0.5, 0.2
 TRAINED_LR = 0.1
@@ -302,23 +301,21 @@ def depth_off(said, b, even):
     return (off.mean() + each_piece(off, b["true_labels"][valid], COUNTS)) / 2 if even else off.mean()
 
 
-# box: the shape and place losses, the user's: in each frame, seen from that frame's camera so only depth answers for them; a group bigger than a tile of the picture is cut along the picture's fixed grid of tiles, each piece graded on its own; shape: each piece's points from its own centre against the true points of the same pixels from their centre, as much as each pixel is sure (DUSt3R), every piece the same, half, and every group over the whole clip the same, half, so a big thing's tiles share at most half; place: each piece's centre against the true centre of its pixels, paid by each of its pixels, weighted as the shape is
+# box: the shape and place losses, the user's: in each frame, seen from that frame's camera so only depth answers for them; shape: each group's points in a frame from its own centre against the true points of the same pixels from their centre, as much as each pixel is sure (DUSt3R); place: each group's centre against the true centre of its pixels, paid by each of its pixels, weighted as the shape is; every group over the whole clip weighs the same
 def shape_and_place_off(said, b):
     there = (b["depth"] > 0) & (b["true_kinds"][b["true_labels"]] != SKY)
     rays = F.pad(b["true_rays"], (0, 0, 0, 0, 0, 1), value=1.0).permute(0, 2, 3, 1)[there]
     ours, truly = rays * said["depth"][there].exp()[:, None], rays * b["depth"][there][:, None]
-    count, (frame, row, column) = int(said["names"].max()) + 1, there.nonzero(as_tuple=True)
-    group = frame * count + said["names"][there]
-    big = torch.bincount(group)[group] > TILE * TILE
-    cell = torch.where(big, (row // TILE) * ((b["depth"].shape[2] + TILE - 1) // TILE) + column // TILE + 1, 0)
-    piece, group = torch.unique(group * (int(cell.max()) + 1) + cell, return_inverse=True)[1], said["names"][there]
+    group = said["names"][there]
+    piece = there.nonzero(as_tuple=True)[0] * (int(said["names"].max()) + 1) + group
+    piece = piece.unique(return_inverse=True)[1]
     size = torch.bincount(piece)
-    our_middle, true_middle = [torch.zeros(len(size), 3, device=rays.device).index_add(0, piece, points) / size.clamp_min(1)[:, None] for points in (ours, truly)]
+    our_middle, true_middle = [torch.zeros(len(size), 3, device=rays.device).index_add(0, piece, points) / size[:, None] for points in (ours, truly)]
     shape = (((ours - our_middle[piece]) - (truly - true_middle[piece])).norm(dim=-1) / truly.norm(dim=-1).clamp_min(NEAREST)).log1p()
     lifted = F.softplus(said["sure"][there])
     shape = shape * lifted.exp() - SLACK * lifted
     place = ((our_middle - true_middle).norm(dim=-1) / true_middle.norm(dim=-1).clamp_min(NEAREST)).log1p()[piece]
-    return (each_piece(shape, piece, COUNTS) + each_piece(shape, group, COUNTS)) / 2, (each_piece(place, piece, COUNTS) + each_piece(place, group, COUNTS)) / 2
+    return each_piece(shape, group, COUNTS), each_piece(place, group, COUNTS)
 
 
 @torch.no_grad()
