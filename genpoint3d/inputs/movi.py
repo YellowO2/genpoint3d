@@ -25,13 +25,12 @@ import tensorflow_datasets as tfds  # noqa: E402
 from genpoint3d.data.KubricSequenceDataset import _distance_to_depth  # noqa: E402
 from genpoint3d.data.kubric_models import FLIP, poses, turns  # noqa: E402
 from genpoint3d.inputs.surface import surface_points  # noqa: E402
+from genpoint3d.model.data import KUBRIC_VAL, MOVI, SCRATCH  # noqa: E402
 
 RES = 384
 STRIDE = 4
 FIRST_TRAIN = 700
-OUT = Path.home() / "scratch" / "cache" / "movi_f384"
-KUBRIC_VAL = Path.home() / "scratch" / "cache" / "kubric_frames384"
-MOTION = Path.home() / "scratch" / "cache" / "movi_motion"
+MOTION = SCRATCH / "cache" / "movi_motion"
 GSO = Path.home() / "data" / "gso"
 FPS = 12
 SHARDS = "https://storage.googleapis.com/kubric-public/tfds/movi_f/{}/1.0.0/{}"
@@ -207,7 +206,7 @@ def main():
         p.error("--count is needed unless --motion")
     if args.first < FIRST_TRAIN < args.first + args.count:
         raise SystemExit(f"records below {FIRST_TRAIN} are the val and test clips' twins: make them apart from the train clips")
-    args.out = args.out or (KUBRIC_VAL if args.first < FIRST_TRAIN else OUT)
+    args.out = args.out or (KUBRIC_VAL if args.first < FIRST_TRAIN else MOVI)
     args.out.mkdir(parents=True, exist_ok=True)
     starts = shard_starts(args.root, "train")
     shards = range(np.searchsorted(starts, args.first, "right") - 1, np.searchsorted(starts, args.first + args.count, "left"))
