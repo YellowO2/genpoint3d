@@ -19,13 +19,13 @@ from superfit.utils.mesh_sdf import sdf_to_mesh
 from superfit.utils.stats import Stats
 
 from genpoint3d.inputs.surface import true_mesh
-from viewer.save import save
+from viewer.save import save_meshes
 
 KINDS = {"superfrustum": 0, "cuboid": 1}
 GRID = 128
 MARGIN = 0.9
 SEEN = 20_000
-FLOOR_STEP = 0.1
+FLOOR_THICK = 0.02
 FLOOR_EDGE = 1.0
 CACHE = Path.home() / "scratch/cache/movi_f384"
 MOTION = Path.home() / "scratch/cache/movi_motion"
@@ -117,7 +117,7 @@ def fit(asset, kind, rounds, gso):
     near = trimesh.sample.sample_surface(body, SEEN, seed=0)[0]
     chamfer = (cKDTree(near).query(to_body(seen))[0].mean() + cKDTree(to_body(seen)).query(near)[0].mean()) / 2
     found = dict(asset=asset, kind=kind, rounds=rounds, seconds=seconds, iou=iou, chamfer=chamfer, count=len(parts), program=str(program),
-                 round_objective=[d["best_obj"] for d in done], round_measure=[d["best_recon_measure"] for d in done], round_seconds=[d["total_time"] for d in done],
+                 round_objective=[float(d["best_obj"]) for d in done], round_measure=[float(d["best_recon_measure"]) for d in done], round_seconds=[float(d["total_time"]) for d in done],
                  seen=to_body(seen).astype(np.float32), label=label.astype(np.int16),
                  vertices=np.concatenate([to_body(m.vertices) for m in meshes]).astype(np.float32),
                  faces=np.concatenate([m.faces for m in meshes]).astype(np.int32),
@@ -146,21 +146,34 @@ def clip_assets(clip):
     return list(np.load(CACHE / f"{clip}.meshes.npz")["asset"])
 
 
-def colour_wheel(n, shift):
-    hue = (np.arange(n) / max(n, 1) * 0.6 + shift) % 1
-    return (255 * (0.55 + 0.4 * np.stack([np.cos(2 * np.pi * (hue - k / 3)) for k in range(3)], -1))).clip(0, 255).astype(np.uint8)
+def body_colour(hue):
+    return 255 * (0.55 + 0.4 * np.cos(2 * np.pi * (hue - np.arange(3) / 3)))
 
 
-def floor_points(clip, meshes, poses):
+def floor_panel(clip, meshes, poses):
     motion = np.load(MOTION / f"{clip}.npz")
     world = motion["poses"][0, 0]
     turn = meshes["turn"][0] @ world[:3, :3].T
     shift = poses[0, 0, :3, 3] - turn @ world[:3, 3]
     spots = motion["poses"][:, :, :2, 3].reshape(-1, 2)
     low, high = spots.min(0) - FLOOR_EDGE, spots.max(0) + FLOOR_EDGE
-    x, y = np.meshgrid(np.arange(low[0], high[0], FLOOR_STEP), np.arange(low[1], high[1], FLOOR_STEP))
-    flat = np.stack([x.ravel(), y.ravel(), np.zeros(x.size)], -1)
-    return flat @ turn.T + shift
+    panel = trimesh.creation.box(extents=[*(high - low), FLOOR_THICK])
+    panel.apply_translation([*(low + high) / 2, -FLOOR_THICK / 2])
+    panel.vertices = panel.vertices @ turn.T + shift
+    return panel
+
+
+def fitted_pieces(found, scale):
+    if found["kind"] == "cuboid":
+        pieces = []
+        for centre, turn, half in zip(found["box_centre"], found["box_turn"], found["box_half"]):
+            place = np.eye(4)
+            place[:3, :3], place[:3, 3] = turn, centre * scale
+            pieces.append(trimesh.creation.box(extents=2 * half * scale, transform=place))
+        return pieces
+    corners = np.split(found["vertices"] * scale, np.cumsum(found["vertex_counts"])[:-1])
+    walls = np.split(found["faces"], np.cumsum(found["face_counts"])[:-1])
+    return [trimesh.Trimesh(c, w) for c, w in zip(corners, walls)]
 
 
 def show(clip, kinds, gso):
@@ -169,22 +182,26 @@ def show(clip, kinds, gso):
     K = camera["intrinsics"][0].copy()
     K[:2] *= pictures.shape[1] / camera["hw"][0]
     cameras = np.linalg.inv(camera["extrinsics"])
-    floor = floor_points(clip, meshes, poses)
-    placed = lambda o, t, points: points @ (poses[o, t, :3, :3] @ meshes["turn"][o]).T + poses[o, t, :3, 3]
+    body_poses = poses.copy()
+    body_poses[:, :, :3, :3] = poses[:, :, :3, :3] @ meshes["turn"][:, None]
+    floor = floor_panel(clip, meshes, poses)
+    still = np.tile(np.eye(4), (1, len(cameras), 1, 1))
     hues = np.arange(len(meshes["asset"])) / len(meshes["asset"])
-    views = {"truth": [(o, (trimesh.sample.sample_surface(true_mesh(a, float(s), str(gso)), SEEN, seed=0)[0], np.tile(colour_wheel(1, h), (SEEN, 1))))
-                       for o, (a, s, h) in enumerate(zip(meshes["asset"], meshes["scale"], hues))]}
+    bodies = {"truth": []}
+    for o, (a, s, h) in enumerate(zip(meshes["asset"], meshes["scale"], hues)):
+        body = true_mesh(a, float(s), str(gso))
+        bodies["truth"].append((o, body, np.tile(body_colour(h), (len(body.vertices), 1))))
     for kind in kinds:
-        views[kind] = []
+        bodies[kind] = []
         for o, (a, s, h) in enumerate(zip(meshes["asset"], meshes["scale"], hues)):
             if (OUT / kind / f"{a}.npz").exists():
-                found = np.load(OUT / kind / f"{a}.npz")
-                views[kind].append((o, (found["seen"] * s, colour_wheel(int(found["count"]), h)[found["label"]])))
-        print(f"{clip} {kind} draws {len(views[kind])} of {len(hues)} bodies", flush=True)
-    for name, bodies in views.items():
-        points = [np.concatenate([floor] + [placed(o, t, p) for o, (p, _) in bodies]) for t in range(len(cameras))]
-        colours = [np.concatenate([np.full((len(floor), 3), GREY, np.uint8)] + [c for _, (_, c) in bodies]) for _ in range(len(cameras))]
-        save(SHOW / clip / f"{name}.npz", points, colours, cameras, K, pictures)
+                pieces = fitted_pieces(np.load(OUT / kind / f"{a}.npz"), float(s))
+                shades = [np.tile(body_colour(h) * (1 - 0.35 * (k % 2)), (len(p.vertices), 1)) for k, p in enumerate(pieces)]
+                bodies[kind].append((o, trimesh.util.concatenate(pieces), np.concatenate(shades)))
+        print(f"{clip} {kind} draws {len(bodies[kind])} of {len(hues)} bodies", flush=True)
+    for name, drawn in bodies.items():
+        save_meshes(SHOW / clip / f"{name}.npz", [floor] + [m for _, m, _ in drawn], [np.full((len(floor.vertices), 3), GREY)] + [c for _, _, c in drawn],
+                    np.concatenate([still, body_poses[[o for o, _, _ in drawn]]]), cameras, K, pictures)
 
 
 def main():
