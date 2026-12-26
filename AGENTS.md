@@ -8,20 +8,6 @@ Out: that scene represented in a physics engine, like how a game is represented.
 
 The user is a researcher at NTU Singapore working on state-of-the-art 4D reconstruction and world models. The research project should be done by Jan 2027. The design is docs/design.md. The user writes design.md, so the user understands it: agents propose text and never edit it, unless the user asks them to.
 
-## The user's losses (keep to these)
-
-The user's words, verbatim (26 Dec 2026):
-- "our motion predicts where a center, predicts a position for that rigid object. It's position and rotation, right? So we also then produce a shape of the object itself."
-- "as long as we grade it relative to the center it predicts, then as long as we grade it relative to the object, such that we are predicting the shape of the object itself, then it shouldn't experience this cheating case severely, because the cheating case only helps to cheat if you can't accurately guess the position of the object"
-- "I'm just judging the shape of the object instead of the edges, okay? Like I'm ignoring the edges noise already because I know those can be removed by confidence."
-- "the truth is, as humans, even when you look at one frame, we know that the traffic pole isn't a smeared mass for the parts that can't be seen"
-
-What it means: a depth graded pixel by pixel lets the model cheat when it is unsure how far an object is: it smears the object over the distances it might be at, so some points always land near. A person instead commits to one clean shape at one guessed distance. So the losses are:
-- Shape: in each frame, each object's points measured from its own predicted centre, against the true points of the same pixels measured from their true centre. A clean shape at the wrong distance pays nothing here.
-- Place: the object's centre against the true centre, graded on its own, so a wrong distance pays once.
-- Motion: the object's move and turn, graded by carrying the true points into the other frames.
-- No per-pixel depth loss. Edge pixels are left to the confidence, filtered out afterwards.
-
 ## Experiments
 
 Before any run or check, load the experiment skill.
