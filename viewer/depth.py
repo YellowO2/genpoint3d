@@ -78,18 +78,22 @@ def da3(name, pictures):
     return said.depth[0].double().numpy(), said.intrinsics[0].double().numpy().mean(0)
 
 
-def moge(name, pictures):
+def moge(name, pictures, refine_steps=3):
     from moge.model.v3 import MoGeModel
     model = MoGeModel.from_pretrained("microsoft/moge-3-vitl").cuda().eval()
-    said = [model.infer(torch.from_numpy(one).permute(2, 0, 1).cuda().float() / 255) for one in pictures]
+    said = [model.infer(torch.from_numpy(one).permute(2, 0, 1).cuda().float() / 255, refine_steps=refine_steps) for one in pictures]
     depth = torch.stack([one["depth"] for one in said]).double().cpu().numpy()
     K = said[0]["intrinsics"].double().cpu().numpy() * [[pictures.shape[2]], [pictures.shape[1]], [1]]
     return depth, K
 
 
+def moge_rough(name, pictures):
+    return moge(name, pictures, 0)
+
+
 @torch.no_grad()
 def main():
-    models = {one.__name__: one for one in (true, pi4, pi4_full, pi4_shown, depth_pro_2, da3, moge)}
+    models = {one.__name__: one for one in (true, pi4, pi4_full, pi4_shown, depth_pro_2, da3, moge, moge_rough)}
     p = argparse.ArgumentParser()
     p.add_argument("--clip", required=True); p.add_argument("--model", choices=models, required=True); p.add_argument("--out", type=Path, default=HOME / "outputs/show")
     p.add_argument("--sure", type=float, nargs="+", help="for a model that says its confidence: one file for each least confidence kept")
