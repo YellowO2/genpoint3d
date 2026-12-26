@@ -12,5 +12,5 @@ FOUND=$(find outputs/$NAME -name 'step*.resume.pt' -printf '%f %p\n' | sort -V |
 case "$FOUND" in *"/step$STEPS.resume.pt") echo "finished already"; exit 0 ;; esac
 RESUME=
 [ -z "$FOUND" ] || { WARM=${FOUND%.resume.pt}.pt; RESUME=--resume; }
-case " $* " in *" --last_passes "*) python -u -m genpoint3d.inputs.pi4_tokens $CLIPS $VAL --kinds pi4late pi4geometry ;; esac
+case " $* " in *" --last_passes "*) bash scripts/warm_tokens.sh ;; esac
 python -u -m genpoint3d.model.shape_slots $CLIPS --val $VAL --batch 8 --workers 14 --steps $STEPS --every 1000 --init $WARM $RESUME --out outputs/$NAME/$((${LAST:-0} + 1)) "$@"
