@@ -6,7 +6,7 @@ In: a video from one moving camera, e.g. a 30sec walk down a street.
 
 Out: that scene represented in a physics engine, like how a game is represented.
 
-The user is a researcher at NTU Singapore working on state-of-the-art 4D reconstruction and world models. The research project should be done by Jan 2027, but it is all or nothing: either we make what we want, or nothing worth producing. No fallback system is scored or kept for the deadline, and the deadline is never a reason to settle for less. Tracking is what we focus on; forecasting is basic for now, since its errors compound however fine the shapes. The design is docs/design.md. The user writes design.md, so the user understands it: agents propose text and never edit it, unless the user asks them to.
+The user is a researcher at NTU Singapore working on state-of-the-art 4D reconstruction and world models. The research project should be done by Jan 2027, but it is all or nothing: either we make what we want, or nothing worth producing. No fallback system is scored or kept for the deadline, and the deadline is never a reason to settle for less. Tracking is what we focus on; forecasting is basic for now, since its errors compound however fine the shapes. The design is on the user's whiteboard (https://claude.ai/artifact/19zw1A3aCjSmKPGvou719S) and in genpoint3d/model; there is no design document, the old one was outdated and deleted.
 
 ## Experiments
 
@@ -66,8 +66,6 @@ genpoint3d/model/     — version 12, the only model we have: shape_slots (a fro
 genpoint3d/external/  — other people's models we compare with: TAPIP3D, and 3D-Fixer fine-tuned by us (external/fixer)
 genpoint3d/inputs/    — making the inputs and the training data
 scripts/              — job scripts and downloads still in use
-docs/design.md        — the design
-docs/design.html      — the older designs as one page, six drawings, up to version 10 and the plan after it; not kept up for now, the user thinks on the whiteboard (How to talk to the user)
 viewer/               — everything for looking at results, one standard renderer (Rerun): never write another. Shapes are drawn as solid meshes, never points: on omen, slots.py saves a shape-slots model's scene and the true meshes (`python viewer/slots.py f000700 <step.pt>`), opened with view.py like any other result. view.py opens any saved results side by side on the Mac (`.venv/bin/python viewer/view.py local/show/<clip>/*.npz`); on omen, depth.py saves what a depth model says of a street (true, pi4_full, pi4_shown, depth_pro_2, da3, moge, moge_rough), in the one file format of save.py, to ~/outputs/show/<clip>/, copied to local/show/<clip>/
 docs/models.html      — the other models we build on or compare to, drawn the same way (Pi4, LaRI, DA3, Depth Pro 2, 3D-Fixer, MIDI-3D, 4DAnything, TRELLIS.2, DETR)
 references/README.md  — papers read
@@ -117,7 +115,7 @@ Timed jobs. They live only in a session, so the orchestrator sets them again (Cr
 - Answer as simply and as shortly as possible: when there is a simple direct answer, give only that. Do not lecture: no moral commentary, useless disclaimers, or explanations the user did not ask for, such as "One honest caveat".
 - When showing the user a file (an image, a GIF, a page), show it in Finder on the Mac (open -R).
 - Every part of the network that is in the code (each layer, squeeze, average, match) is its own box in the diagram, never left out and never put in a note: a note in a diagram is like a comment in code. When the diagram needs one, draw the thing instead. Check the diagram against the code before showing it.
-- Draw only on the user's whiteboard, which the user thinks with: https://claude.ai/artifact/19zw1A3aCjSmKPGvou719S. An opus56 agent edits it, which is faster. Leave docs/design.html alone for now. A design change corrects what is already drawn there, never a second version beside it, with the changes marked in red; the user's own boxes stay where they are.
+- Draw only on the user's whiteboard, which the user thinks with: https://claude.ai/artifact/19zw1A3aCjSmKPGvou719S. An opus56 agent edits it, which is faster. A design change corrects what is already drawn there, never a second version beside it, with the changes marked in red; the user's own boxes stay where they are.
 - When a background result comes in on a topic the user is not on now, say only that it finished. Bring it up once the current thought is settled, so the train of thought is not broken.
 - The user's phrasing can be unclear. When not sure what the user means, restate their point in one line and ask, before answering or acting on a guess. Another agent asks the orchestrator, who asks the user.
 - When the user's reply suggests they understood something differently from what was meant, say so and settle it before acting.

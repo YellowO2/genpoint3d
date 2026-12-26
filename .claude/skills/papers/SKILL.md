@@ -27,7 +27,7 @@ Short, plain, for this project:
 - what it does, in 2 to 3 lines
 - its key numbers, each with its table or section
 - short quotes (under 15 words) with their section
-- what it means for our design (docs/design.md): what to use, what to test, what it rules out
+- what it means for our design (the whiteboard and genpoint3d/model): what to use, what to test, what it rules out
 - how much was read (whole paper, which appendices, which code files)
 
 Then add or update its row in references/README.md: name, arXiv id, one-line point, and the path to the summary.
