@@ -315,8 +315,8 @@ def main():
                 unseen = [scores(model, with_truth(None, None, name)) for name in held]
                 print(f"step {step} {len(held)} unseen streets:", {k: round(sum(one[k] for one in unseen) / len(unseen), 4) for k in ("depth within 5%", "moving off m", "still off m", "groups", "movers torn")},
                       "movers found", f"{sum(int(one['movers found'].split('/')[0]) for one in unseen)}/{sum(int(one['movers found'].split('/')[1]) for one in unseen)}", flush=True)
-            torch.save(model.state_dict(), args.out / ("model.pt" if step % 500 else f"model_{step}.pt"))
-            torch.save(optimiser.state_dict(), args.out / ("optimiser.pt" if step % 500 else f"optimiser_{step}.pt"))
+            torch.save(model.state_dict(), args.out / f"model_{step}.pt")
+            torch.save(optimiser.state_dict(), args.out / f"optimiser_{step}.pt")
             model.train()
         if step == args.steps:
             break
