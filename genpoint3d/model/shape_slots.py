@@ -940,7 +940,7 @@ def train(args):
         rate.step()
         averaged.update_parameters(model)
         torch.cuda.synchronize()
-        print(f"step {step} total {total:.4f} " + printed(made) + f" grad {size:.2f} {time.time() - ended:.2f}s, {waited:.2f}s of it waiting for clips, {torch.cuda.max_memory_allocated() / 2**20:.0f}MiB", flush=True)
+        print(f"step {step} total {total:.4f} " + printed(made) + f" rate {rate.get_last_lr()[-1]:.2e} grad {size:.2f} {time.time() - ended:.2f}s, {waited:.2f}s of it waiting for clips, {torch.cuda.max_memory_allocated() / 2**20:.0f}MiB", flush=True)
         if step % args.every == 0 or step in SCORED_EARLY:
             each_part = keep_scores(averaged.module, scored, step, args)
             reached = reached + 1 if min(each_part["train"][k] for k in ("apd_moving_seen", "apd_moving_hidden")) >= BAR else 0
