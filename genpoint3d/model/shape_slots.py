@@ -28,6 +28,7 @@ RATE, WARM_UP = 3e-4, 100
 METRES, SIZE, SIZE_RANGE, FAR = 10.0, 0.5, 5.0, 1.0
 WEIGHTS = dict(there=1.0, shape=1.0, place=1.0, seen=1.0, free=1.0, fewer=0.01)
 PIECE_SAMPLES = 512
+CHECK_SHAPES, CHECK_ROUNDS, CHECK_POINTS, CHECK_SAMPLES, CHECK_SPREAD, CHECK_WORST = 16, 25, 256, 16384, 3.0, 0.35
 KNOBS, HAIRLINE, STRAIGHT = 8, 0.05, 2e-4
 START = torch.tensor([0, 0, 0, 0, -3, 0, 0, -2, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.0])
 
@@ -50,15 +51,36 @@ def length(x, y):
     return (x * x + y * y + 1e-12).sqrt()
 
 
-def unbent(x, z, high, bend):
-    side = torch.where(bend >= 0, 1.0, -1.0)
+def arc(high, bend):
     angle = (bend.abs() + STRAIGHT) * torch.pi / 2
-    x, half, sin, cos = x * side, high / 2, angle.sin(), angle.cos()
-    middle = half * cos / sin
+    return torch.where(bend >= 0, 1.0, -1.0), angle, high / 2, high / 2 / angle.sin()
+
+
+def half_width(size, dilate, taper):
+    return size[..., 0] / 2 + (taper - 1).clamp_min(0) * size[..., :2].amin(-1) / 2 + dilate
+
+
+def no_hole(knobs):
+    wide, deep, _, _, dilate, taper, _, hollow = knobs.unbind(-1)
+    return (hollow < HAIRLINE) | (hollow * taper.clamp_min(1) * torch.minimum(wide, deep) / 2 < dilate)
+
+
+def bent(points, knobs):
+    x, y, z = points.unbind(-1)
+    side, angle, half, radius = arc(knobs[..., 2], knobs[..., 6])
+    past = z - torch.maximum(torch.minimum(z, half), -half)
+    at, out = (z - past) / half * angle, radius + x * side
+    return torch.stack([(radius * angle.cos() - out * at.cos() + past * at.sin()) * side, y, out * at.sin() + past * at.cos()], -1)
+
+
+def unbent(x, z, high, bend):
+    side, angle, half, radius = arc(high, bend)
+    x, sin, cos = x * side, angle.sin(), angle.cos()
+    middle = radius * cos
     out = x - middle
     at = torch.atan2(z, -out)
     along = (at / angle).clamp(-1, 1) * half
-    ring = length(out, z) - half / sin
+    ring = length(out, z) - radius
     over, under = z - half, z + half
     new_x = torch.where(at > angle, over * sin - x * cos, torch.where(at < -angle, -x * cos - under * sin, ring))
     new_z = torch.where(at > angle, half + x * sin + over * cos, torch.where(at < -angle, under * cos - x * sin - half, along))
@@ -78,13 +100,17 @@ def polygon_distance(x, z, polygon):
 
 def superfrustum(points, knobs):
     x, y, z = points.unbind(-1)
-    wide, deep, high, roundness, dilate, taper, bend, hollow = knobs.unbind(-1)
-    x, z = unbent(x, z, high, bend)
+    x, z = unbent(x, z, knobs[..., 2], knobs[..., 6])
+    return straight(x, y, z, knobs)
+
+
+def straight(x, y, z, knobs):
+    wide, deep, high, roundness, dilate, taper, _, hollow = knobs.unbind(-1)
     inner, half = torch.minimum(wide, deep) / 2, high / 2
     r = roundness * inner
     qx, qy = x.abs() - wide / 2 + r, y.abs() - deep / 2 + r
     flat = length(qx.clamp_min(0), qy.clamp_min(0)) + torch.maximum(qx, qy).clamp_max(0) - r
-    top, closed = (taper - 1) * inner, hollow < HAIRLINE
+    top, closed = (taper - 1) * inner, no_hole(knobs)
     hole_top = torch.where(closed, -3 * inner, -inner + (top + inner) * hollow)
     hole_bottom = torch.where(closed, -3 * inner, -inner * (1 - hollow))
     return polygon_distance(flat, z, [(hole_top, half), (hole_bottom, -half), (torch.zeros_like(half), -half), (top, half)]) - dilate
@@ -102,7 +128,9 @@ class Shapes:
     def said(cls, raw):
         size = SIZE * (SIZE_RANGE * squashed(raw[..., :3] / SIZE_RANGE)).exp()
         roundness, dilate, taper, bend, hollow = raw[..., 3:KNOBS].unbind(-1)
-        knobs = [share(roundness), share(dilate) * size.amin(-1) / 2, 2 * share(taper), 2 * squashed(bend), share(hollow)]
+        dilate, taper = share(dilate) * size.amin(-1) / 2, 2 * share(taper)
+        most = torch.atan2(size[..., 2] / 2, half_width(size, dilate, taper)) / (torch.pi / 2)
+        knobs = [share(roundness), dilate, taper, squashed(bend) * most, share(hollow)]
         return cls(torch.cat([size, torch.stack(knobs, -1)], -1), turn_from_6d(raw[..., 8:14]), raw[..., 14:17], raw[..., 17].sigmoid())
 
     def picked(self, slots):
@@ -115,24 +143,31 @@ class Shapes:
     def surface(self, samples):
         knobs = self.knobs[:, :, None]
         with torch.no_grad():
-            size = self.knobs[..., :3] + 2 * self.knobs[..., 4:5]
+            dilate, taper, hollow = self.knobs[..., 4], self.knobs[..., 5], knobs[..., 7]
+            inner = self.knobs[..., :2].amin(-1)
+            size = self.knobs[..., :3] + 2 * dilate[..., None]
+            size[..., :2] += (taper - 1).clamp_min(0)[..., None] * inner[..., None]
             area = size.prod(-1, keepdim=True) / size
             face = torch.multinomial(area.flatten(0, 1), samples, replacement=True).view(*area.shape[:2], samples, 1)
             cube = torch.rand(*face.shape[:3], 3, device=size.device) * 2 - 1
             at = cube.scatter(-1, face, cube.gather(-1, face).sign()) * size[:, :, None] / 2
+            in_hole = ~no_hole(knobs) & (torch.rand(at.shape[:-1], device=at.device) < hollow / (1 + hollow))
+            hole = (knobs[..., :2] - ((1 - hollow) * inner[..., None])[..., None]) / size[:, :, None, :2]
+            at[..., :2] *= torch.where(in_hole[..., None], hole, 1)
         for _ in range(5):
             at = at.detach().requires_grad_()
             with torch.enable_grad():
-                off = superfrustum(at, knobs)
+                off = straight(*at.unbind(-1), knobs)
                 slope, = torch.autograd.grad(off.sum(), at, retain_graph=True)
             at = at.detach() - off[..., None] * slope / slope.square().sum(-1, keepdim=True).clamp_min(0.1)
-        points = (at @ self.turns.transpose(-1, -2) + self.shifts[:, :, None]).flatten(1, 2)
+        points = (bent(at, knobs) @ self.turns.transpose(-1, -2) + self.shifts[:, :, None]).flatten(1, 2)
         with torch.no_grad():
             slack = 1e-3 * self.knobs[:, None, :, :3].amax(-1)
             off = self.distance(points)
             own = torch.eye(self.used.shape[1], dtype=bool, device=at.device).repeat_interleave(samples, 0)
             landed = (~own | (off.abs() < slack)).all(-1)
-        return points, landed * self.used.repeat_interleave(samples, 1) * (1 - self.used[:, None] * (~own & (off < -slack))).prod(-1)
+            area = (area.sum(-1) / area.sum((1, 2))[:, None]).repeat_interleave(samples, 1)
+        return points, landed * area * self.used.repeat_interleave(samples, 1) * (1 - self.used[:, None] * (~own & (off < -slack))).prod(-1)
 
     @torch.no_grad()
     def pieces(self):
@@ -393,6 +428,26 @@ def zero_check(name):
     print(f"zero check {name}: {len(order)} groups, all matched to themselves: {torch.equal(groups, order)}; " + printed(made))
 
 
+@torch.no_grad()
+def distance_check():
+    short, long, landed = [], [], []
+    for _ in range(CHECK_ROUNDS):
+        raw = START.cuda() + CHECK_SPREAD * torch.randn(CHECK_SHAPES, 1, len(START), device="cuda")
+        raw[0, 0, :KNOBS] = torch.tensor([4.7, 2.0, -7.0, 0, -3, 0, 30, -30])
+        shapes = replace(Shapes.said(raw), used=torch.ones(CHECK_SHAPES, 1, device="cuda"))
+        made, shown = shapes.surface(CHECK_SAMPLES)
+        made = torch.where(shown[..., None] > 0, made, made[torch.arange(CHECK_SHAPES), shown.argmax(-1)][:, None])
+        reach = (made - shapes.shifts).norm(dim=-1).amax(-1)
+        asked = shapes.shifts + (2.5 * torch.rand(CHECK_SHAPES, CHECK_POINTS, 3, device="cuda") - 1.25) * reach[:, None, None]
+        off = shapes.distance(asked)[..., 0].abs() - torch.cdist(asked, made).amin(-1)
+        short.append((-off / reach[:, None]).amax(-1))
+        long.append((off / reach[:, None]).amax(-1))
+        landed.append((shown > 0).float().mean(-1))
+    short, long, landed = torch.cat(short), torch.cat(long), torch.cat(landed)
+    print(f"distance check: {len(short)} extreme shapes against the nearest of their own surface, in shares of their reach: too near by at most {short.max():.3f} (half by {short.median():.3f}), too far by at most {long.max():.3f} (half by {long.median():.3f}); samples landed at least {landed.min():.2f}", flush=True)
+    assert short.max() < CHECK_WORST
+
+
 def printed(numbers):
     return " ".join(f"{k} {v:.4f}" for k, v in numbers.items())
 
@@ -450,6 +505,7 @@ if __name__ == "__main__":
     args = args.parse_args()
     torch.manual_seed(0)
     if args.zero:
+        distance_check()
         for clip in args.clips:
             zero_check(clip)
     else:
