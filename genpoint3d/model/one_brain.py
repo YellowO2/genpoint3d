@@ -30,7 +30,6 @@ PULL, PUSH, PULL_ACROSS, PUSH_ACROSS = 0.15, 1.1, 0.3, 1.0
 NEAREST = 5
 ALIKE = 0.8
 MOVED = 0.1
-ALIKE_NEIGHBOURS = 0.9
 PASS = 0.98
 SHARP = 0.1
 VAL = [f"f{i:06d}" for i in range(980, 1000)]
@@ -255,32 +254,23 @@ def losses(model, b, ts):
     return terms
 
 
-def alike_neighbours(tags):
-    down, across = [(tags * tags.roll(-1, side)).sum(1) > ALIKE_NEIGHBOURS for side in (2, 3)]
-    return sum(one.int() for one in (down, across, down.roll(1, 1), across.roll(1, 2))).flatten()
-
-
 # box: the rule that makes the groups; a pixel the map is unsure of starts no group, and joins the most alike group at the end
 def gathered(tags, unsure=None):
-    each, neighbours, found, dice = tags.transpose(0, 1).flatten(1).T, alike_neighbours(tags), [], torch.Generator(tags.device).manual_seed(0)
-    sure = torch.ones_like(neighbours, dtype=torch.bool) if unsure is None else ~unsure.flatten()
-    for enough in (4, 2):
-        left = each[(neighbours >= enough) & sure]
-        for middle in found:
-            left = left[left @ middle <= ALIKE]
-        while len(left) >= SPECK:
-            seeds = left[torch.randperm(len(left), generator=dice, device=tags.device)[:128]]
-            middle = seeds[(seeds @ left.T > ALIKE).sum(1).argmax()]
-            for _ in range(3):
-                middle = F.normalize(left[left @ middle > ALIKE].mean(0), dim=0)
-            mine = left @ middle > ALIKE
-            if mine.sum() < SPECK:
-                break
-            found.append(middle); left = left[~mine]
+    each, found, dice = tags.transpose(0, 1).flatten(1).T, [], torch.Generator(tags.device).manual_seed(0)
+    left = each if unsure is None else each[~unsure.flatten()]
+    while len(left) >= SPECK:
+        seeds = left[torch.randperm(len(left), generator=dice, device=tags.device)[:128]]
+        middle = seeds[(seeds @ left.T > ALIKE).sum(1).argmax()]
+        for _ in range(3):
+            middle = F.normalize(left[left @ middle > ALIKE].mean(0), dim=0)
+        mine = left @ middle > ALIKE
+        if mine.sum() < SPECK:
+            break
+        found.append(middle); left = left[~mine]
     if not found:
         return torch.zeros(len(tags), *tags.shape[2:], dtype=torch.long, device=tags.device)
-    nearest = lambda middles: torch.stack([(some @ middles.T).argmax(1) for some in each.chunk(len(tags))])
-    return nearest(torch.stack(found)).reshape(len(tags), *tags.shape[2:])
+    found = torch.stack(found)
+    return torch.stack([(some @ found.T).argmax(1) for some in each.chunk(len(tags))]).reshape(len(tags), *tags.shape[2:])
 
 
 def overlap(names, labels):
