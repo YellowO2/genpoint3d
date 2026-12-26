@@ -7,8 +7,7 @@ import torch
 import trimesh
 from skimage.measure import marching_cubes
 
-from genpoint3d.inputs.surface import true_mesh
-from genpoint3d.model.shape_slots import FLOOR_RADIUS, FLOOR_THICK, GSO, MOVI, ShapeSlots, camera_numbers, match, true_groups
+from genpoint3d.model.shape_slots import MOVI, ShapeSlots, camera_numbers, match, true_groups, true_solids
 from save import save_meshes
 
 GRID = 64
@@ -20,17 +19,6 @@ def posed(turns, shifts):
     poses = np.tile(np.eye(4), (*turns.shape[:2], 1, 1))
     poses[..., :3, :3], poses[..., :3, 3] = turns, shifts
     return poses
-
-
-def true_bodies(name, truth):
-    meshes = np.load(MOVI / f"{name}.meshes.npz")
-    floor = trimesh.creation.cylinder(FLOOR_RADIUS, FLOOR_THICK, sections=96)
-    floor.apply_translation([0, 0, -FLOOR_THICK / 2])
-    whole = [true_mesh(str(asset), float(scale), str(GSO)).copy() for asset, scale in zip(meshes["asset"], meshes["scale"])] + [floor]
-    middles = [*np.load(MOVI / f"{name}.surface.npy").mean(1), np.zeros(3)]
-    for mesh, turn, middle in zip(whole, [*meshes["turn"], truth["floor_turn"].cpu().numpy()], middles):
-        mesh.vertices = mesh.vertices @ turn.T - middle
-    return whole
 
 
 def shape_meshes(shapes):
@@ -65,7 +53,7 @@ def main():
             ours.append(trimesh.util.concatenate(pieces))
             ours_colours.append(np.concatenate([np.tile(np.array(colour) * (1 - 0.35 * (k % 2)), (len(p.vertices), 1)) for k, p in enumerate(pieces)]))
         ours_poses = posed(said.turns[slots].cpu().numpy(), said.shifts[slots].cpu().numpy())
-        every_true = true_bodies(name, truth)
+        every_true = true_solids(name)[0]
         true_meshes = [every_true[g] for g in groups.tolist()]
         true_poses = posed(truth["turns"][groups].cpu().numpy(), truth["shifts"][groups].cpu().numpy())
     cameras = np.linalg.inv(np.load(MOVI / f"{name}.camera.npz")["extrinsics"])
