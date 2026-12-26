@@ -32,6 +32,7 @@ FRAME_POINTS, SCORE_POINTS, MATCH_POINTS, MATCH_STRIDE = 512, 4096, 64, 4
 FLOOR_RADIUS, FLOOR_THICK = 10.0, 1.0
 RATE, WARM_UP, SCORED = 3e-4, 100, 50
 AVERAGE, BAR = 0.999, 0.9
+PER_CLIP = ("iou", "apd_moving_seen", "apd_moving_hidden", "turning", "body_place_cm")
 METRES, SIZE, SIZE_RANGE = 10.0, 0.5, 5.0
 PI4_METRES = 6.5
 SHAPE_WEIGHTS = dict(surface=3.2, inside=0.2, overlap=5.0, used=0.02, fewer=1.26)
@@ -781,7 +782,7 @@ def scores(model, batches, scale_free):
             for kind, clips in each.items():
                 clips.append({k: v.item() for k, v in score(s, t, kind == "_scaled").items()})
     means = {kind: {k: np.nanmean([c[k] for c in clips]) for k in clips[0]} for kind, clips in each.items()}
-    return {kind: (means[kind], printed(means[kind]) + " iou per clip " + " ".join(f"{c['iou']:.3f}" for c in clips)) for kind, clips in each.items()}
+    return {kind: (means[kind], printed(means[kind]) + "".join(f" {k} per clip " + " ".join(f"{c[k]:.3f}" for c in clips) for k in PER_CLIP)) for kind, clips in each.items()}
 
 
 def blind_scores(args):
