@@ -1,4 +1,4 @@
-# a depth model's answer on a street clip, saved for view.py (runs on omen, each model in its own venv: true and pi4 in fyp, pi4_full and pi4_shown in pi4, depth_pro_2 in dp2, da3 in vipe)
+# a depth model's answer on a street clip, saved for view.py (runs on omen, each model in its own venv: true and pi4 in fyp, pi4_full and pi4_shown in pi4, depth_pro_2 in dp2, da3 in vipe, moge in fyp with ~/src/MoGe on the path)
 import argparse
 import json
 import sys
@@ -78,9 +78,18 @@ def da3(name, pictures):
     return said.depth[0].double().numpy(), said.intrinsics[0].double().numpy().mean(0)
 
 
+def moge(name, pictures):
+    from moge.model.v2 import MoGeModel
+    model = MoGeModel.from_pretrained("microsoft/moge-2-vits-normal").cuda().eval()
+    said = [model.infer(torch.from_numpy(one).permute(2, 0, 1).cuda().float() / 255) for one in pictures]
+    depth = torch.stack([one["depth"] for one in said]).double().cpu().numpy()
+    K = said[0]["intrinsics"].double().cpu().numpy() * [[pictures.shape[2]], [pictures.shape[1]], [1]]
+    return depth, K
+
+
 @torch.no_grad()
 def main():
-    models = {one.__name__: one for one in (true, pi4, pi4_full, pi4_shown, depth_pro_2, da3)}
+    models = {one.__name__: one for one in (true, pi4, pi4_full, pi4_shown, depth_pro_2, da3, moge)}
     p = argparse.ArgumentParser()
     p.add_argument("--clip", required=True); p.add_argument("--model", choices=models, required=True); p.add_argument("--out", type=Path, default=HOME / "outputs/show")
     p.add_argument("--sure", type=float, nargs="+", help="for a model that says its confidence: one file for each least confidence kept")
