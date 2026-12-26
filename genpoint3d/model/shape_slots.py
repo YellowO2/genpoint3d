@@ -442,12 +442,14 @@ def printed(numbers):
     return " ".join(f"{k} {v:.4f}" for k, v in numbers.items())
 
 
-def memorise(names, steps, every, out):
+def memorise(names, steps, every, out, init):
     out.mkdir(parents=True)
     camera = torch.stack([camera_numbers(n) for n in names]).cuda()
     notes = torch.from_numpy(np.stack([np.load(MOVI / f"{n}.pi4motion384.npy") for n in names])).cuda().float().flatten(2, 3)
     truths = [true_groups(n) for n in names]
     model = ShapeSlots().cuda()
+    if init:
+        model.load_state_dict(torch.load(init))
     learns = torch.optim.AdamW(model.parameters(), lr=RATE, weight_decay=0)
     warm_up = torch.optim.lr_scheduler.LambdaLR(learns, lambda step: min(1, (step + 1) / WARM_UP))
     torch.cuda.empty_cache()
@@ -493,6 +495,7 @@ if __name__ == "__main__":
     args.add_argument("--every", type=int, default=500)
     args.add_argument("--out", type=Path)
     args.add_argument("--scene", action="store_true")
+    args.add_argument("--init", type=Path)
     args = args.parse_args()
     torch.manual_seed(0)
     if args.zero:
@@ -500,6 +503,6 @@ if __name__ == "__main__":
         for clip in args.clips:
             zero_check(clip)
     else:
-        said = memorise(args.clips, args.steps, args.every, args.out)
+        said = memorise(args.clips, args.steps, args.every, args.out, args.init)
         if args.scene:
             load(said[0], -1)
