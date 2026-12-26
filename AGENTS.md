@@ -69,7 +69,7 @@ scripts/              — job scripts and downloads still in use
 docs/design.md        — the design
 docs/design.html      — the older designs as one page, six drawings, up to version 10 and the plan after it; not kept up for now, the user thinks on the whiteboard (How to talk to the user)
 docs/versions.html    — every version of the design we tried, how it did and why we left it; add one when the design changes
-viewer/               — everything for looking at results, one standard renderer (Rerun): never write another. view.py opens any saved results side by side on the Mac (`.venv/bin/python viewer/view.py local/show/<clip>/*.npz`); on omen, depth.py saves what a depth model says of a street (true, pi4_full, pi4_shown, depth_pro_2, da3, moge, moge_rough), in the one file format of save.py, to ~/outputs/show/<clip>/, copied to local/show/<clip>/
+viewer/               — everything for looking at results, one standard renderer (Rerun): never write another. Shapes are drawn as solid meshes, never points: on omen, slots.py saves a shape-slots model's scene and the true meshes (`python viewer/slots.py f000700 <step.pt>`), opened with view.py like any other result. view.py opens any saved results side by side on the Mac (`.venv/bin/python viewer/view.py local/show/<clip>/*.npz`); on omen, depth.py saves what a depth model says of a street (true, pi4_full, pi4_shown, depth_pro_2, da3, moge, moge_rough), in the one file format of save.py, to ~/outputs/show/<clip>/, copied to local/show/<clip>/
 docs/models.html      — the other models we build on or compare to, drawn the same way (Pi4, LaRI, DA3, Depth Pro 2, 3D-Fixer, MIDI-3D, 4DAnything, TRELLIS.2, DETR)
 references/README.md  — papers read
 results.tsv           — every run and check

@@ -34,6 +34,21 @@ def logged(name, saved):
         rr.log("picture", rr.Image(pictures[t]).compress(jpeg_quality=90))
 
 
+def logged_meshes(name, saved):
+    rr.log(name, rr.ViewCoordinates.RDF, static=True)
+    corner_ends, wall_ends = np.cumsum(saved["corner_counts"]), np.cumsum(saved["wall_counts"])
+    for body, (corner_end, corner_count, wall_end, wall_count) in enumerate(zip(corner_ends, saved["corner_counts"], wall_ends, saved["wall_counts"])):
+        corners = slice(corner_end - corner_count, corner_end)
+        rr.log(f"{name}/body{body}", rr.Mesh3D(vertex_positions=saved["corners"][corners], vertex_normals=saved["normals"][corners], vertex_colors=saved["corner_colours"][corners], triangle_indices=saved["walls"][wall_end - wall_count:wall_end]), static=True)
+    height, width = saved["pictures"].shape[1:3]
+    for t, camera in enumerate(saved["cameras"]):
+        rr.set_time("frame", sequence=t)
+        for body, pose in enumerate(saved["poses"][:, t]):
+            rr.log(f"{name}/body{body}", rr.Transform3D(translation=pose[:3, 3], mat3x3=pose[:3, :3]))
+        rr.log(f"{name}/camera", rr.Transform3D(translation=camera[:3, 3], mat3x3=camera[:3, :3]), rr.Pinhole(image_from_camera=saved["K"], resolution=[width, height], image_plane_distance=1))
+        rr.log("picture", rr.Image(saved["pictures"][t]).compress(jpeg_quality=90))
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("results", type=Path, nargs="+"); p.add_argument("--out", type=Path, help="write a .rrd here instead of opening the window")
@@ -46,7 +61,8 @@ def main():
     rr.save(args.out) if args.out else rr.spawn(executable_path=str(Path(sys.executable).parent / "rerun"))
     rr.send_blueprint(layout)
     for name, path in zip(names, args.results):
-        logged(name, np.load(path))
+        saved = np.load(path)
+        logged_meshes(name, saved) if "walls" in saved else logged(name, saved)
 
 
 if __name__ == "__main__":
