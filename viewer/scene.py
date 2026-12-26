@@ -32,13 +32,14 @@ def main():
     truly, _, known = truly_carried(b, some)
     pictures = ((b["picture"].permute(0, 2, 3, 1) + 1) * 127.5).byte()
     colours = pictures[some].cpu().numpy()
+    sure = said["sure"][some].cpu().numpy()
     corner, next_one = b["true_rays"][0, :, 0, 0].tolist(), b["true_rays"][0, :, 1, 1].tolist()
     fx, fy = [1 / (far - near) for near, far in zip(corner, next_one)]
     K = np.array([[fx, 0, 0.5 - corner[0] * fx], [0, fy, 0.5 - corner[1] * fy], [0, 0, 1]])
     stood = F.pad(said["cameras"], (0, 0, 0, 1)).cpu().numpy()
     stood[:, 3, 3] = 1
     pictures = pictures.cpu().numpy()
-    save(args.out / args.clip / f"ours_{args.model.parent.name}.npz", [ours[:, t].cpu().numpy() for t in range(frames)], [colours] * frames, stood, K, pictures)
+    save(args.out / args.clip / f"ours_{args.model.parent.name}.npz", [ours[:, t].cpu().numpy() for t in range(frames)], [colours] * frames, stood, K, pictures, sure=[sure] * frames)
     save(args.out / args.clip / "truth.npz", [truly[known[:, t], t].cpu().numpy() for t in range(frames)], [colours[known[:, t].cpu().numpy()] for t in range(frames)], stood, K, pictures)
     print(f"{args.clip}: {len(some[0])} pixels, {int(said['names'].max()) + 1} groups")
 

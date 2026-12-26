@@ -3,9 +3,9 @@ import numpy as np
 FARTHEST = 60
 
 
-def save(path, points, colours, cameras, K, pictures):
+def save(path, points, colours, cameras, K, pictures, **per_point):
     path.parent.mkdir(parents=True, exist_ok=True)
-    np.savez(path, points=np.concatenate(points).astype(np.float32), colours=np.concatenate(colours).astype(np.uint8), counts=[len(one) for one in points], cameras=cameras, K=K, pictures=pictures)
+    np.savez(path, points=np.concatenate(points).astype(np.float32), colours=np.concatenate(colours).astype(np.uint8), counts=[len(one) for one in points], cameras=cameras, K=K, pictures=pictures, **{k: np.concatenate(v).astype(np.float32) for k, v in per_point.items()})
 
 
 # every pixel put at its depth, seen from the first camera
