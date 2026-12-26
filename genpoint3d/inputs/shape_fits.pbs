@@ -30,7 +30,7 @@ if [ "$MPS" = 1 ]; then
 fi
 mkdir -p $ROOT/shape_fits_logs
 i=0
-for alpha in $ALPHAS; do
+for alpha in ${ALPHAS//:/ }; do
   for g in $(seq 0 $((GPUS * PER_GPU - 1))); do
     CUDA_VISIBLE_DEVICES=$((g % GPUS)) python -m genpoint3d.inputs.shape_truth --kind cuboid --rounds 4 --gso $ROOT/data/gso --assets $ASSETS $([ $alpha = default ] || echo --alpha $alpha) > $ROOT/shape_fits_logs/${PBS_JOBID:-local}_$i.log 2>&1 &
     i=$((i + 1))
