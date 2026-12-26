@@ -1,5 +1,6 @@
 import argparse
 import itertools
+import math
 import time
 from dataclasses import dataclass, replace
 from functools import cache
@@ -13,6 +14,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 import trimesh
 from scipy.optimize import linear_sum_assignment
+from torch.optim.swa_utils import AveragedModel
 from torch.utils.data import DataLoader, Dataset
 
 from genpoint3d.data.clips import Truth
@@ -29,6 +31,7 @@ SURFACE, AROUND, MARGIN = 16384, 32768, 0.1
 FRAME_POINTS, SCORE_POINTS, MATCH_POINTS, MATCH_STRIDE = 512, 4096, 64, 4
 FLOOR_RADIUS, FLOOR_THICK = 10.0, 1.0
 RATE, WARM_UP, SCORED = 3e-4, 100, 5
+AVERAGE = 0.999
 METRES, SIZE, SIZE_RANGE = 10.0, 0.5, 5.0
 SHAPE_WEIGHTS = dict(surface=3.2, inside=0.2, overlap=5.0, used=0.02, fewer=1.26)
 COPY_WEIGHTS = dict(box=5.0, knobs=1.0, used=1.0)
@@ -629,6 +632,14 @@ def scores(model, batches):
     return printed({k: np.nanmean([e[k] for e in each]) for k in each[0]}) + " iou per clip " + " ".join(f"{e['iou']:.3f}" for e in each)
 
 
+def rate_share(step, steps):
+    return min(1, (step + 1) / WARM_UP) * (1 + math.cos(math.pi * step / steps)) / 2
+
+
+def average_in(kept, new, count):
+    torch._foreach_lerp_(kept, new, 1 - min(AVERAGE, (1 + count.item()) / (10 + count.item())))
+
+
 def train(args):
     names, val = args.clips[:args.many], args.val
     on_disk(names + val, [SOLIDS])
@@ -642,12 +653,13 @@ def train(args):
         model.load_state_dict(torch.load(args.init))
     print(f"{len(names)} clips, {sum(p.numel() for p in model.parameters()) / 1e6:.1f}M weights", flush=True)
     learns = torch.optim.AdamW(model.parameters(), lr=RATE, weight_decay=0)
-    warm_up = torch.optim.lr_scheduler.LambdaLR(learns, lambda step: min(1, (step + 1) / WARM_UP))
+    rate = torch.optim.lr_scheduler.LambdaLR(learns, lambda step: rate_share(step, args.steps))
+    averaged = AveragedModel(model, multi_avg_fn=average_in)
     begun, weights = 0, WEIGHTS | (COPY_WEIGHTS if args.copy else SHAPE_WEIGHTS)
     if args.resume:
         left = torch.load(args.init.with_suffix(".resume.pt"))
-        learns.load_state_dict(left["learns"])
-        warm_up.load_state_dict(left["warm_up"])
+        for part, name in ((model, "model"), (averaged, "averaged"), (learns, "learns"), (rate, "rate")):
+            part.load_state_dict(left[name])
         begun = left["step"]
         torch.manual_seed(begun)
     torch.cuda.empty_cache()
@@ -663,19 +675,20 @@ def train(args):
         total.backward()
         size = nn.utils.clip_grad_norm_(model.parameters(), 1.0, error_if_nonfinite=True)
         learns.step()
-        warm_up.step()
+        rate.step()
+        averaged.update_parameters(model)
         torch.cuda.synchronize()
         print(f"step {step} total {total:.4f} " + printed(made) + f" grad {size:.2f} {time.time() - ended:.2f}s, {waited:.2f}s of it waiting for clips, {torch.cuda.max_memory_allocated() / 2**20:.0f}MiB", flush=True)
         if step % args.every == 0:
             for part, batches in scored.items():
-                line = f"step {step} {part} " + scores(model, batches)
+                line = f"step {step} {part} " + scores(averaged.module, batches)
                 print("score", line, flush=True)
                 with open(args.out / "scores.txt", "a") as kept:
                     kept.write(line + "\n")
-            torch.save(model.state_dict(), args.out / f"step{step}.pt")
-            torch.save(dict(learns=learns.state_dict(), warm_up=warm_up.state_dict(), step=step), args.out / f"step{step}.resume.pt")
+            torch.save(averaged.module.state_dict(), args.out / f"step{step}.pt")
+            torch.save(dict(model=model.state_dict(), averaged=averaged.state_dict(), learns=learns.state_dict(), rate=rate.state_dict(), step=step), args.out / f"step{step}.resume.pt")
         ended = time.time()
-    return model
+    return averaged.module
 
 
 @torch.no_grad()
