@@ -41,6 +41,7 @@ COPY_WEIGHTS = dict(box=5.0, knobs=1.0, used=1.0)
 WEIGHTS = dict(there=1.0, place=1.0, turning=1.0)
 MASK_WEIGHT, MASK = 1.0, 96
 LENS, PI4_METRES, AROUND_IT = 1.094, 6.0, 5
+LOOK_POINTS, LOOK_BLOCKS, LOOKS, NEAREST = 32, 4, 3, 0.1
 FIXED_PATHS = Path(__file__).parents[1] / "inputs/fixed_paths.npy"
 OUTLINE_WEIGHTS = dict(cover=1.0, stay=1.0)
 LABELS, ON_BODY, OUTLINE_FRAMES, RAYS, ALONG, ABOUT = 384, 512, 8, 32, 16, 256
@@ -173,6 +174,11 @@ class Shapes:
         return replace(self, knobs=torch.where(grows, self.knobs * by, self.knobs), shifts=self.shifts * by)
 
     @torch.no_grad()
+    def some_surface(self, count):
+        some = torch.multinomial(on(self.used).repeat_interleave(count, -1).float(), count)
+        return self.surface(count)[0][torch.arange(len(some), device=some.device)[:, None], some]
+
+    @torch.no_grad()
     def about(self, count):
         some = torch.multinomial(on(self.used).float(), count, replacement=True)
         each = torch.arange(len(some), device=some.device)[:, None]
@@ -219,7 +225,7 @@ class Shapes:
 
 @dataclass
 class Pose:
-    there: torch.Tensor
+    there: torch.Tensor | None
     turns: torch.Tensor
     shifts: torch.Tensor
     masks: torch.Tensor | None = None
@@ -287,16 +293,79 @@ def head(out):
     return nn.Sequential(nn.Linear(WIDTH, WIDTH), nn.GELU(), nn.Linear(WIDTH, out))
 
 
-# box: The reference point: where a slot's place lands in each frame's picture (1 at the edge) and how far, through Pi4's camera
-def in_picture(shifts, camera):
+def from_camera(places, camera):
     first, second, at = camera[:, :, None].split(3, -1)
     turn = torch.stack([first, second, torch.linalg.cross(first, second)], -1)
-    seen = ((shifts - PI4_METRES * at)[..., None, :] @ turn)[..., 0, :]
+    return ((places - PI4_METRES * at)[..., None, :] @ turn)[..., 0, :]
+
+
+# box: The reference point: where a slot's place lands in each frame's picture (1 at the edge) and how far, through Pi4's camera
+def in_picture(shifts, camera):
+    seen = from_camera(shifts, camera)
     pixel = 2 * LENS * seen[..., :2] / seen[..., 2:].clamp_min(0.5)
     return torch.cat([pixel.clamp(-3, 3), (seen.norm(dim=-1, keepdim=True).clamp_min(0.5) / METRES).log()], -1)
 
 
-OPTIONS = ("whole_video", "mask_loss", "last_passes", "reference_point")
+class LookBlock(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.over_points, self.over_time = (nn.MultiheadAttention(WIDTH, HEADS, batch_first=True) for _ in range(2))
+        self.feed_forward = nn.Sequential(nn.Linear(WIDTH, 4 * WIDTH), nn.GELU(), nn.Linear(4 * WIDTH, WIDTH))
+        self.norms = nn.ModuleList(nn.LayerNorm(WIDTH) for _ in range(3))
+
+    def forward(self, x):
+        G, T, P, W = x.shape
+        # box: Self-attention over the points of one frame
+        y = self.norms[0](x).flatten(0, 1)
+        x = x + self.over_points(y, y, y, need_weights=False)[0].view(G, T, P, W)
+        # box: Self-attention over time, each point by itself
+        y = self.norms[1](x).transpose(1, 2).flatten(0, 1)
+        x = x + self.over_time(y, y, y, need_weights=False)[0].view(G, P, T, W).transpose(1, 2)
+        # box: Feed-forward
+        return x + self.feed_forward(self.norms[2](x))
+
+
+# box: Read the notes where the slot's own surface lands, then correct its place + turn, x 3 looks
+class LookAtSurface(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.notes = nn.Sequential(nn.LayerNorm(NOTE), nn.Linear(NOTE, WIDTH))
+        self.nothing_seen = nn.Parameter(torch.randn(WIDTH))
+        self.where = nn.Linear(8, WIDTH)
+        self.frame = nn.Parameter(torch.randn(FRAMES, 1, WIDTH))
+        self.blocks = nn.ModuleList(LookBlock() for _ in range(LOOK_BLOCKS))
+        self.correct = nn.Sequential(nn.LayerNorm(WIDTH), *head(9))
+        nn.init.zeros_(self.correct[-1].weight)
+        with torch.no_grad():
+            self.correct[-1].bias.copy_(torch.tensor([1.0, 0, 0, 0, 1, 0, 0, 0, 0]))
+
+    def tokens(self, notes, camera, clip, points, turns, shifts):
+        ahead = torch.einsum("gtij,gpj->gtpi", turns, points)
+        seen, centre = from_camera(ahead + shifts[:, :, None], camera), from_camera(shifts[:, :, None], camera)
+        depth, size = seen[..., 2:].clamp_min(NEAREST), 2 * points.norm(dim=-1).amax(-1)[:, None, None, None]
+        at = 2 * LENS * seen[..., :2] / depth
+        front = -((seen - centre) * F.normalize(centre, dim=-1)).sum(-1, keepdim=True) / size
+        inside = (at.abs() < 1).all(-1, keepdim=True) & (seen[..., 2:] > NEAREST)
+        read = torch.cat([F.grid_sample(notes[b], at[clip == b].transpose(0, 1), padding_mode="border", align_corners=False).permute(2, 0, 3, 1) for b in clip.unique().tolist()])
+        where = torch.cat([(points[:, None] / size).expand_as(ahead), at.clamp(-2, 2), depth.log(), front, inside.float()], -1)
+        return torch.where(inside, read, self.nothing_seen) + self.where(where)
+
+    def forward(self, notes, camera, slots, clip, points, turns, shifts):
+        notes = self.notes(notes.float()).unflatten(2, (PATCHES, PATCHES)).permute(0, 1, 4, 2, 3)
+        looks = []
+        for _ in range(LOOKS):
+            turns, shifts = turns.detach(), shifts.detach()
+            x = torch.cat([slots[:, :, None], self.tokens(notes, camera[clip], clip, points, turns, shifts)], 2) + self.frame
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                for block in self.blocks:
+                    x = block(x)
+            by = self.correct(x[:, :, 0].float())
+            turns, shifts = turn_from_6d(by[..., :6]) @ turns, shifts + METRES * by[..., 6:]
+            looks.append((turns, shifts))
+        return looks
+
+
+OPTIONS = ("whole_video", "mask_loss", "last_passes", "reference_point", "surface_points")
 NOTES = {False: ("pi4motion384",), True: ("pi4late384", "pi4geometry384")}
 
 
@@ -321,6 +390,8 @@ class ShapeSlots(nn.Module):
             self.last_passes = LastPasses()
         if "reference_point" in options:
             self.look_around = nn.ModuleList(LookAround() for _ in range(LAYERS - 1))
+        if "surface_points" in options:
+            self.look_at_surface = LookAtSurface()
         with torch.no_grad():
             self.shapes[-1].bias.copy_(START.flatten())
             self.place[-1].bias.copy_(torch.tensor([1.0, 0, 0, 0, 1, 0, 0, 0, 1]))
@@ -350,6 +421,13 @@ class ShapeSlots(nn.Module):
         there = self.there(whole)[..., 0]
         raw = self.shapes(whole[-1]).unflatten(-1, START.shape)
         each = [[Pose(there[l, b], turns[l, b], shifts[l, b], masks[l][b]) for l in range(LAYERS)] for b in range(len(notes))]
+        if "surface_points" in self.options and (there[-1] > 0).any():
+            clip, slot = (there[-1] > 0).nonzero(as_tuple=True)
+            surface = Shapes.said(raw[clip, slot].detach()).some_surface(LOOK_POINTS)
+            for turned, placed in self.look_at_surface(notes, camera, slots[-1, clip, slot], clip, surface, turns[-1, clip, slot], shifts[-1, clip, slot]):
+                turned, placed = turns[-1].index_put((clip, slot), turned), shifts[-1].index_put((clip, slot), placed)
+                for b, said in enumerate(each):
+                    said[-1:] = [Pose(None, said[-1].turns, said[-1].shifts), replace(said[-1], turns=turned[b], shifts=placed[b])]
         return [Said(last.there, Shapes.said(raw[b]), last.turns, last.shifts, tuple(early), last.masks) for b, (*early, last) in enumerate(each)]
 
 
@@ -724,10 +802,9 @@ def outline_errors(mine, truth, groups):
 
 
 def pose_errors(pose, truth, slots, groups, squared_turning=False):
-    is_there = torch.zeros_like(pose.there)
-    is_there[slots] = 1
+    there = dict(there=F.binary_cross_entropy_with_logits(pose.there, torch.zeros_like(pose.there).index_fill(0, slots, 1))) if pose.there is not None else {}
     mask = dict(mask=mask_errors(pose.masks[slots], truth, groups).mean()) if pose.masks is not None else {}
-    return mask | dict(there=F.binary_cross_entropy_with_logits(pose.there, is_there), place=place_error(pose.shifts[slots], truth["shifts"][groups]).mean(), turning=(turning_error_squared if squared_turning else turning_error)(pose.turns[slots], truth["turns"][groups]).mean())
+    return mask | there | dict(place=place_error(pose.shifts[slots], truth["shifts"][groups]).mean(), turning=(turning_error_squared if squared_turning else turning_error)(pose.turns[slots], truth["turns"][groups]).mean())
 
 
 # box: Losses (training only)
@@ -739,7 +816,7 @@ def losses(said, truth, copy=False, scale_free=False, outline=False, shaped=True
     pose = pose_errors(said, truth, slots, groups, squared_turning)
     # box: The same place, turning, there and mask losses after every earlier decoder layer, on the last layer's match (training only)
     early = [pose_errors(e, truth, slots, groups, squared_turning) for e in said.early]
-    return pose | {f"early_{k}": sum(e[k] for e in early) for k in pose if early} | {k: v.mean() for k, v in shape.items()} | outlines, mine, groups
+    return pose | {f"early_{k}": sum(e[k] for e in early if k in e) for k in pose if early} | {k: v.mean() for k, v in shape.items()} | outlines, mine, groups
 
 
 # box: Tracking APD: each point rides on our nearest used shape at the frame it is first seen (with no shapes learned, on the slot matched to its own body)

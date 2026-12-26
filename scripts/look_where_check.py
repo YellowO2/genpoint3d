@@ -1,5 +1,6 @@
 import argparse
 import time
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -8,9 +9,9 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
 from genpoint3d.model.data import MOVI, listed
-from genpoint3d.model.shape_slots import FRAMES, HEADS, MASK, NOTE, PATCHES, RATE, WIDTH, Clips, Pose, far_turns, meshes_freed_early, on_gpu, rate_share, shuffled_forever, together, true_masks, turn_from_6d, turned_since_start, turning_error
+from genpoint3d.model.shape_slots import FRAMES, LENS, LOOK_BLOCKS, LOOK_POINTS, MASK, NEAREST, NOTE, PATCHES, RATE, WIDTH, Clips, LookBlock, Pose, far_turns, meshes_freed_early, on_gpu, rate_share, shuffled_forever, together, true_masks, turn_from_6d, turned_since_start, turning_error
 
-POINTS, BLOCKS, ROUNDS, LENS, NEAREST = 32, 4, 3, 1.094, 0.1
+ROUNDS, SIDE_OFF, DISTANCE_OFF = 3, 0.029, 0.078
 
 
 def camera_path(numbers):
@@ -37,22 +38,6 @@ def landing(points, turns, shifts, camera):
     return at, depth, front, inside
 
 
-class Block(nn.Module):
-    def __init__(self):
-        super().__init__()
-        self.over_points, self.over_time = (nn.MultiheadAttention(WIDTH, HEADS, batch_first=True) for _ in range(2))
-        self.feed_forward = nn.Sequential(nn.Linear(WIDTH, 4 * WIDTH), nn.GELU(), nn.Linear(4 * WIDTH, WIDTH))
-        self.norms = nn.ModuleList(nn.LayerNorm(WIDTH) for _ in range(3))
-
-    def forward(self, x):
-        G, T, P, W = x.shape
-        y = self.norms[0](x).flatten(0, 1)
-        x = x + self.over_points(y, y, y, need_weights=False)[0].view(G, T, P, W)
-        y = self.norms[1](x).transpose(1, 2).flatten(0, 1)
-        x = x + self.over_time(y, y, y, need_weights=False)[0].view(G, P, T, W).transpose(1, 2)
-        return x + self.feed_forward(self.norms[2](x))
-
-
 class LookWhere(nn.Module):
     def __init__(self):
         super().__init__()
@@ -60,7 +45,7 @@ class LookWhere(nn.Module):
         self.where = nn.Linear(8, WIDTH)
         self.frame = nn.Parameter(torch.randn(FRAMES, 1, WIDTH))
         self.body = nn.Parameter(torch.randn(WIDTH))
-        self.blocks = nn.ModuleList(Block() for _ in range(BLOCKS))
+        self.blocks = nn.ModuleList(LookBlock() for _ in range(LOOK_BLOCKS))
         self.correct = nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, WIDTH), nn.GELU(), nn.Linear(WIDTH, 6))
         nn.init.zeros_(self.correct[-1].weight)
         with torch.no_grad():
@@ -83,6 +68,18 @@ class LookWhere(nn.Module):
         return [turned_since_start(b @ turn) @ turn[:, :1] for b, turn in zip(by, turns)]
 
 
+def as_ours(truth, ball):
+    bodies = len(truth["points"]) - 1
+    draw = lambda *shape: torch.randn(*shape, device="cuda") * 0.5 ** 0.5
+    side, along = (draw(bodies, 1, n) + draw(bodies, FRAMES, n) for n in (3, 1))
+    shifts, points = truth["shifts"].clone(), truth["points"].clone()
+    away = shifts[:bodies].norm(dim=-1, keepdim=True)
+    shifts[:bodies] = shifts[:bodies] * (1 + DISTANCE_OFF * along) + away * SIDE_OFF * side
+    if ball:
+        points[:bodies] = F.normalize(points[:bodies], dim=-1) * points[:bodies].norm(dim=-1).mean(-1)[:, None, None]
+    return truth | dict(shifts=shifts, points=points)
+
+
 def never_turning(truths):
     return [t["turns"][:-1, :1].expand(-1, FRAMES, -1, -1) for t in truths]
 
@@ -94,7 +91,7 @@ def landed_check(batches):
         _, cameras, truths = on_gpu(*batch)
         for numbers, t in zip(cameras, truths):
             groups = torch.arange(len(t["points"]) - 1, device="cuda")
-            at, _, front, inside = landing(t["points"][:-1, :POINTS], t["turns"][:-1], t["shifts"][:-1], camera_path(numbers))
+            at, _, front, inside = landing(t["points"][:-1, :LOOK_POINTS], t["turns"][:-1], t["shifts"][:-1], camera_path(numbers))
             cell = ((at + 1) / 2 * MASK).long().clamp(0, MASK - 1)
             mask = true_masks(t, groups)
             hit = mask[groups[:, None, None], torch.arange(FRAMES, device="cuda")[:, None], cell[..., 1], cell[..., 0]]
@@ -104,13 +101,13 @@ def landed_check(batches):
 
 
 @torch.no_grad()
-def scored(model, batches, blind):
+def scored(model, batches, blind, given):
     found = [[] for _ in range(ROUNDS)]
     for batch in batches:
-        (notes,), cameras, truths = on_gpu(*batch)
+        (notes,), cameras, truths = given(*on_gpu(*batch))
         turns = never_turning(truths)
         for kept in found:
-            turns = model(notes.float() * (not blind), cameras, truths, turns, torch.arange(POINTS, device="cuda"))
+            turns = model(notes.float() * (not blind), cameras, truths, turns, torch.arange(LOOK_POINTS, device="cuda"))
             for made, t in zip(turns, truths):
                 groups = torch.arange(len(made), device="cuda")
                 kept.append({k: v.item() for k, v in far_turns(Pose(None, made, None), t, groups).items()})
@@ -127,7 +124,11 @@ if __name__ == "__main__":
     args.add_argument("--batch", type=int, default=4)
     args.add_argument("--workers", type=int, default=4)
     args.add_argument("--blind", action="store_true")
+    args.add_argument("--wrong_place", action="store_true")
+    args.add_argument("--ball", action="store_true")
+    args.add_argument("--out", type=Path)
     args = args.parse_args()
+    given = lambda notes, cameras, truths: (notes, cameras, [as_ours(t, args.ball) for t in truths] if args.wrong_place else truths)
     torch.manual_seed(0)
     names = listed(args.train)
     read = lambda some: list(DataLoader(ClipsInMetres(some, shaped=False), args.batch, collate_fn=together))
@@ -139,9 +140,9 @@ if __name__ == "__main__":
     loader = DataLoader(ClipsInMetres(names, shaped=False), args.batch, sampler=shuffled_forever(len(names)), num_workers=args.workers, worker_init_fn=meshes_freed_early, collate_fn=together)
     began = time.time()
     for step, batch in zip(range(1, args.steps + 1), loader):
-        (notes,), cameras, truths = on_gpu(*batch)
+        (notes,), cameras, truths = given(*on_gpu(*batch))
         true = torch.cat([t["turns"][:-1] for t in truths])
-        turns, picked, off = never_turning(truths), torch.randperm(4096, device="cuda")[:POINTS], []
+        turns, picked, off = never_turning(truths), torch.randperm(4096, device="cuda")[:LOOK_POINTS], []
         learns.zero_grad()
         for _ in range(ROUNDS):
             made = model(notes.float() * (not args.blind), cameras, truths, turns, picked)
@@ -155,4 +156,6 @@ if __name__ == "__main__":
             print(f"step {step} turning " + " ".join(f"{o.item():.3f}" for o in off) + f" {time.time() - began:.0f}s {torch.cuda.max_memory_allocated() / 2**20:.0f}MiB", flush=True)
         if step % args.every == 0:
             for part, batches in parts.items():
-                print(f"score step {step} {part} {'blind ' if args.blind else ''}{scored(model, batches, args.blind)}", flush=True)
+                print(f"score step {step} {part} {'blind ' if args.blind else ''}{scored(model, batches, args.blind, given)}", flush=True)
+            if args.out:
+                torch.save(model.state_dict(), args.out)
