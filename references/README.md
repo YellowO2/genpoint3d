@@ -134,7 +134,7 @@ The projects above are not repeated below.
 
 | name | date | what it is | trust | verdict | link |
 | --- | --- | --- | --- | --- | --- |
-| MoGe-3 | 2026-07 | point map plus a sparse 3D refiner; thin things straighter; local delta0.01 55.9 vs MoGe-2 46.6 | TeX read; weights out, non-commercial | best seen side on poles, no objects | 2607.17967, moge3/ |
+| MoGe-3 | 2026-07 | point map plus a sparse 3D refiner; thin things straighter; local delta0.01 55.9 vs MoGe-2 46.6; the 3D step does it, not the losses (2D refiner, same losses, 47.0); Pi4 has the same refiner | TeX read; weights out, non-commercial | best seen side on poles, no objects | 2607.17967, moge3/ |
 | Scenes as Objects | 2026-06 | 2 to 8 images to object token groups that render the scene; anchors placed from VGGT points | NeurIPS 2026; TeX read in parts; repo up | objects as units, but placed from depth | 2606.29513, scenes_as_objects/ |
 | SurGe | 2026-05 | blames bent poles on convolutional decoders; neighbourhood attention and a point gradient loss | TeX read in parts | decoder choice for thin things | 2605.31577, surge/ |
 | OCH3R | 2026-05 | one image to depth, category, object coordinates and whole objects in one pass; object heads raise depth delta1 88.2 to 95.6 | TeX read; no code found | depth beside objects, not from them | 2605.13018, och3r/ |

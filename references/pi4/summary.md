@@ -44,10 +44,16 @@ Losses (method, Training Objectives)
 - Points: local points normalised by the sequence mean norm, scale aligned by ROE (no shift), depth-weighted L1 with a bounded inverse-depth weight; point-gradient matching (PGM); a relative-point loss (points moved into every other camera, seen or not; weight x10 gives point -5.4%, camera -2.3%); cross-view consistency; ray loss L1 on (rx, ry) against true intrinsics; patch-matching NLL; metric scale squared error on log(1+m). Coarse and refined points both supervised.
 - Camera: rotation angle plus L1 translation over all distinct camera pairs (relative poses, no reference frame); reference-free beats reference-frame regression. The point scale is stop-gradient on the camera translation path: camera loss -10.9%, points +0.2%.
 
+The sparse refiner (method, Sparse geometry refinement; repo pi4/models/refiner.py)
+
+- "Following MoGe3": a sparse 3D U-Net on (row, column, round(256 log depth)), 3 rounds, each a change of log depth with the rays kept. Fed by the geometry decoder's features. One view at a time, no step across views. Runs at inference too.
+- Trained with the point losses averaged over the rounds, beside the same losses on the coarse points; "reliable dense geometry" only.
+- The released MoGe-3 refiner put on their convolutional head's points with no training, its image features zeros or noise, still straightens thin things (pictures only), while point error rises 8.77% and 7.47% (design_lessons). So the shape comes from the 3D step, and the features keep it in the right place.
+
 Adding heads
 
 New heads (motion, confidence) are trained with the geometry frozen. Nothing on fine-tuning the geometry with a new head.
 
 How much was read
 
-TeX: method, tables/geometry_results.tex, tables/tracking_evaluation_results.tex, tracking_evaluation, limitations (17 Dec 2026). README licence table. 22 Dec 2026: design_lessons, training_data, tables/training_mixture.tex, the loss part of method; repo pi4/models/decoder.py and layers.py; the gate buffers checked on the released weights on omen.
+TeX: method, tables/geometry_results.tex, tables/tracking_evaluation_results.tex, tracking_evaluation, limitations (17 Dec 2026). README licence table. 22 Dec 2026: design_lessons, training_data, tables/training_mixture.tex, the loss part of method; repo pi4/models/decoder.py and layers.py; the gate buffers checked on the released weights on omen. 26 Dec 2026: the refiner in method, design_lessons and refiner.py.
