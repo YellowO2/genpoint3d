@@ -1,6 +1,7 @@
 import argparse
 import itertools
 import math
+import os
 import time
 from dataclasses import dataclass, replace
 from functools import cache
@@ -383,7 +384,7 @@ def true_boxes(name, floor_turn):
     return {k: torch.from_numpy(v).float() for k, v in boxes.items()}
 
 
-def solid_or_air(solids, floor_turn):
+def solid_or_air(name, solids, floor_turn):
     rng = np.random.default_rng(0)
     around = []
     for mesh, axes in zip(solids, [np.eye(3)] * (len(solids) - 1) + [floor_turn]):
@@ -391,7 +392,12 @@ def solid_or_air(solids, floor_turn):
         low, high = own.min(0), own.max(0)
         margin = MARGIN * (high - low).max()
         around.append((rng.uniform(low - margin, high + margin, (AROUND, 3)) @ axes.T).astype(np.float32))
-    return dict(around=np.stack(around), inside=np.stack([raycast(mesh).compute_occupancy(at, nthreads=1).numpy() for mesh, at in zip(solids, around)]))
+    kept = MOVI / f"{name}.inside{AROUND}.npy"
+    if not kept.exists():
+        half = kept.with_suffix(f".{os.uname().nodename}.{os.getpid()}.npy")
+        np.save(half, np.packbits(np.stack([raycast(mesh).compute_occupancy(at, nthreads=1).numpy() > 0.5 for mesh, at in zip(solids, around)]), axis=-1))
+        half.rename(kept)
+    return dict(around=np.stack(around), inside=np.unpackbits(np.load(kept), axis=-1).astype(np.float32))
 
 
 def true_groups(name, boxed, shaped):
@@ -401,7 +407,7 @@ def true_groups(name, boxed, shaped):
                  turns=np.concatenate([poses[..., :3, :3], np.tile(np.eye(3), (1, FRAMES, 1, 1))]),
                  shifts=np.concatenate([poses[..., :3, 3] + np.einsum("gtij,gj->gti", poses[..., :3, :3], middle),
                                         np.tile(poses[0, 0, :3, 3] - floor_turn @ world[:3, 3], (1, FRAMES, 1))]))
-    truth |= solid_or_air(solids, floor_turn) if shaped else {}
+    truth |= solid_or_air(name, solids, floor_turn) if shaped else {}
     truth = {k: torch.from_numpy(v).float() for k, v in truth.items()}
     truth["labels96"] = torch.from_numpy(np.load(MOVI / f"{name}.labels384.npy")[:, ::LABELS // MASK, ::LABELS // MASK].copy())
     return truth | dict(size=2 * truth["points"].norm(dim=-1).amax(-1)) | (true_boxes(name, floor_turn) if boxed else {})
