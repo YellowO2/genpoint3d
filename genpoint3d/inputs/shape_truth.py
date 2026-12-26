@@ -1,5 +1,6 @@
 # Training data: each body's true shape as a few of MuJoCo's own shapes (SuperFit, CVPR 2026), and its clips drawn with them
 import argparse
+import os
 import time
 from pathlib import Path
 
@@ -32,6 +33,7 @@ MOTION = Path.home() / "scratch/cache/movi_motion"
 OUT = Path.home() / "data/shape_truth"
 SHOW = Path.home() / "outputs/show"
 GREY = 170
+CLAIM_HOURS = 2
 
 
 def settings(kind, rounds):
@@ -147,14 +149,27 @@ def fit(asset, kind, rounds, gso):
     return found
 
 
+def claimed(claim):
+    if claim.exists() and time.time() - claim.stat().st_mtime > CLAIM_HOURS * 3600:
+        claim.unlink(missing_ok=True)
+    try:
+        os.close(os.open(claim, os.O_CREAT | os.O_EXCL))
+        return True
+    except FileExistsError:
+        return False
+
+
 def fit_all(assets, kind, rounds, gso):
+    (OUT / kind).mkdir(parents=True, exist_ok=True)
     for asset in assets:
         path = OUT / kind / f"{asset}.npz"
-        if path.exists():
+        claim = OUT / kind / f"{asset}.claim"
+        if path.exists() or not claimed(claim):
             continue
         found = fit(asset, kind, rounds, gso)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        np.savez(path, **found)
+        np.savez(OUT / kind / f"{asset}.part.npz", **found)
+        os.replace(OUT / kind / f"{asset}.part.npz", path)
+        claim.unlink()
         print(f"{kind} {asset} shapes {found['count']} iou {found['iou']:.3f} chamfer {100 * found['chamfer']:.2f}% of longest side {found['seconds']:.0f} s objective by round {np.round(found['round_objective'], 3).tolist()}", flush=True)
 
 
@@ -222,25 +237,23 @@ def show(clip, kinds, gso):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("clips", nargs="+")
+    p.add_argument("clips", nargs="*")
     p.add_argument("--kind", choices=list(KINDS), action="append", default=[])
     p.add_argument("--rounds", type=int, default=10)
     p.add_argument("--gso", type=Path, default=Path.home() / "data/gso")
-    p.add_argument("--share", type=int, nargs=2, default=(0, 1), metavar=("K", "N"))
-    p.add_argument("--assets", nargs="+")
+    p.add_argument("--assets", type=Path)
     p.add_argument("--solid", action="store_true")
     p.add_argument("--show", action="store_true")
     args = p.parse_args()
-    k, n = args.share
-    assets = sorted(args.assets or {a for clip in args.clips for a in clip_assets(clip)})
+    assets = args.assets.read_text().split() if args.assets else sorted({a for clip in args.clips for a in clip_assets(clip)})
     if args.solid:
-        keep_solids(assets[k::n], args.gso)
+        keep_solids(assets, args.gso)
     if args.show:
         for clip in args.clips:
             show(clip, args.kind, args.gso)
         return
     for kind in args.kind:
-        fit_all(assets[k::n], kind, args.rounds, args.gso)
+        fit_all(assets, kind, args.rounds, args.gso)
 
 
 if __name__ == "__main__":

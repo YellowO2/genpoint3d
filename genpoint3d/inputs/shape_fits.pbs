@@ -1,0 +1,45 @@
+#!/bin/bash
+#PBS -N shape_fits
+#PBS -l select=1:ncpus=16:ngpus=1:mem=110gb
+#PBS -l walltime=02:00:00
+#PBS -q normal
+#PBS -P personal-yhuang01
+#PBS -j oe
+#PBS -o /home/users/ntu/yhuang01/shape_fits_pbs.log
+set -euo pipefail
+ROOT=$HOME/scratch
+VENV=$ROOT/venvs/superfit
+SRC=$ROOT/src
+ASSETS=${ASSETS:-$HOME/data/shape_truth/assets.txt}
+PER_GPU=${PER_GPU:-8}
+exec > >(tee -a $ROOT/shape_fits_${PBS_JOBID:-local}.live.log) 2>&1
+module load python/3.11.7-gcc11 cuda/12.8.1
+echo "job ${PBS_JOBID:-} on $(hostname), $(date)"
+if [ ! -f $VENV/ready ]; then
+  rm -rf $VENV
+  python -m venv $VENV
+  source $VENV/bin/activate
+  pip install -q -U pip
+  pip install -q torch==2.8.0 --index-url https://download.pytorch.org/whl/cu128
+  pip install -q numpy scipy sympy trimesh matplotlib pillow ninja geolipi==0.1.0 sysl3d==0.1.0 connected-components-3d libigl==2.6.3 fastsweep==0.2.0 drjit==1.0.1 distinctipy pot warp-lang
+  TORCH_CUDA_ARCH_LIST=8.0 MAX_JOBS=16 pip install -q --no-build-isolation $SRC/cubvh
+  cp -r $SRC/kaolin_stub/kaolin $VENV/lib/python3.11/site-packages/
+  touch $VENV/ready
+  echo "venv made, $(date)"
+fi
+source $VENV/bin/activate
+cd $ROOT/genpoint3d
+export PYTHONPATH=$PWD:$SRC/superfit OMP_NUM_THREADS=2 MKL_NUM_THREADS=2
+GPUS=$(nvidia-smi -L | wc -l)
+mkdir -p $ROOT/shape_fits_logs
+for i in $(seq 0 $((GPUS * PER_GPU - 1))); do
+  CUDA_VISIBLE_DEVICES=$((i % GPUS)) python -m genpoint3d.inputs.shape_truth --kind cuboid --rounds 4 --gso $ROOT/data/gso --assets $ASSETS > $ROOT/shape_fits_logs/${PBS_JOBID:-local}_$i.log 2>&1 &
+  sleep 20
+done
+while [ -n "$(jobs -r)" ]; do
+  echo "$(date +%T) fits $(ls $HOME/data/shape_truth/cuboid | grep -c '[^t].npz$') gpu $(nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader | tr '\n' ' ') ram $(free -g | awk 'NR==2{print $3}') GB"
+  sleep 300
+done
+grep -h "^cuboid" $ROOT/shape_fits_logs/${PBS_JOBID:-local}_*.log | wc -l
+grep -l Traceback $ROOT/shape_fits_logs/${PBS_JOBID:-local}_*.log || true
+echo "=== SHAPE FITS DONE ==="
