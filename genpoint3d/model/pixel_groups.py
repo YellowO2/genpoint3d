@@ -26,7 +26,7 @@ from genpoint3d.model.kept_once import lens, nearest_wins
 from genpoint3d.model.matches import Matches
 from genpoint3d.model.object_reader import SKY, turned
 from genpoint3d.model.one_brain import MAP_CHANNELS, PATCH, WHICH, Picture, gathered, sharpened_from
-from genpoint3d.model.one_shape import NEAREST, SLACK, each_piece, moments, moves, street
+from genpoint3d.model.one_shape import NEAREST, POLE, SLACK, each_piece, moments, moves, street
 from genpoint3d.model.pi4_layers import BLOCKS, Pi4Extended
 
 STREETS = ["scene_002052", "scene_003155"]
@@ -45,6 +45,7 @@ BIG, FOUND, TORN = 200, 0.5, 0.2
 TRAINED_LR = 0.1
 FREE_LR = 0.03
 POSITION_LR = 1e-3
+WARMUP = 100
 OUT = Path.home() / "outputs/pixel_groups"
 
 
@@ -315,6 +316,24 @@ def shape_and_place_off(said, b):
     return each_piece(shape, group, 1), each_piece(place, group, 1)
 
 
+# how bent things come out: the 10-90% spread of the log depth error inside each pole in each frame, and inside each 16 px tile of the biggest thing (the ground), away from outlines and within 60 m; a straight answer at the wrong distance spreads nothing
+def bends(depth, b):
+    labels = b["true_labels"]
+    inside = (F.max_pool2d(labels[:, None].float(), 5, 1, 2) == -F.max_pool2d(-labels[:, None].float(), 5, 1, 2))[:, 0] & (b["depth"] > 0) & (b["depth"] < 60)
+    off = depth - b["depth"].clamp_min(1e-6).log()
+    on_poles, poles = (b["true_kinds"][labels] == POLE) & inside, []
+    for t, one in torch.unique(torch.stack((on_poles.nonzero()[:, 0], labels[on_poles]), 1), dim=0).tolist():
+        mine = inside[t] & (labels[t] == one)
+        if mine.sum() >= 20:
+            poles.append((off[t][mine].quantile(0.9) - off[t][mine].quantile(0.1)).item())
+    ground = labels[b["depth"] > 0].mode().values
+    T, height, width = off.shape
+    tiles = torch.where(inside & (labels == ground), off, torch.nan)[:, :height // 16 * 16, :width // 16 * 16].reshape(T, height // 16, 16, width // 16, 16).permute(0, 1, 3, 2, 4).reshape(-1, 256)
+    tiles = tiles[(~tiles.isnan()).sum(1) >= 100]
+    floor = (tiles.nanquantile(0.9, dim=1) - tiles.nanquantile(0.1, dim=1)).median().item() if len(tiles) else float("nan")
+    return {"pole bend %": 100 * float(torch.tensor(poles).median()) if poles else float("nan"), "floor bend %": 100 * floor}
+
+
 @torch.no_grad()
 def scores(model, b):
     said = model(b)
@@ -350,7 +369,7 @@ def scores(model, b):
         middle = F.normalize(flat[mine].mean(0), dim=0)
         near = F.max_pool2d(mine.float()[:, None], 31, 1, 15)[:, 0].bool() & ~mine & valid
         gaps.append(((flat[mine] @ middle).mean() - (flat[near] @ middle).mean()).item())
-    return gate | {"each mover off m": each, "mover tag gap": round(sum(gaps) / len(gaps), 3), "depth within 5%": within.float().mean().item(), "depth within 5% each": within_each.mean().item(), "sure %": sure.float().mean().item(), "groups": int(names.max()) + 1, "mixed %": mixed.float().mean().item(), "movers mixed %": mixed[pixel_moves].float().mean().nan_to_num().item(), "still mixed %": mixed[~pixel_moves].float().mean().item(),
+    return gate | bends(said["depth"], b) | {"each mover off m": each, "mover tag gap": round(sum(gaps) / len(gaps), 3), "depth within 5%": within.float().mean().item(), "depth within 5% each": within_each.mean().item(), "sure %": sure.float().mean().item(), "groups": int(names.max()) + 1, "mixed %": mixed.float().mean().item(), "movers mixed %": mixed[pixel_moves].float().mean().nan_to_num().item(), "still mixed %": mixed[~pixel_moves].float().mean().item(),
             "movers found": f"{int((best[movers] >= FOUND).sum())}/{int(movers.sum())}", "movers torn": torn, "drawn still within 5%": (drawn[~drawn_moving] < 0.05).float().mean().item(), "drawn still median": drawn[~drawn_moving].median().item(), "drawn movers median": drawn[drawn_moving].median().nan_to_num().item(),
             "moving off m": off[known & moving].median().item(), "moving seen m": off[known & moving & seen].median().nan_to_num().item(), "moving seen %": (off / away.clamp_min(NEAREST))[known & moving & seen].median().nan_to_num().item(), "still off %": (off / away.clamp_min(NEAREST))[known & ~moving].median().item(), "moving hidden m": off[known & moving & ~seen].median().nan_to_num().item(), "still off m": off[known & ~moving].median().item()}
 
@@ -397,6 +416,7 @@ def main():
     position = [p for name, p in learning if name.startswith("position.")]
     new = [p for name, p in learning if not name.startswith(gentle + ("position.",))]
     optimiser = torch.optim.AdamW([{"params": trained, "lr": args.lr * TRAINED_LR}, {"params": new, "lr": args.lr}, {"params": position, "lr": POSITION_LR}, {"params": list(model.moves.parameters()), "lr": FREE_LR}])
+    warming = torch.optim.lr_scheduler.LambdaLR(optimiser, lambda step: min(1.0, (step + 1) / WARMUP))
     if args.optimiser:
         optimiser.load_state_dict(torch.load(args.optimiser))
     if args.many:
@@ -411,7 +431,7 @@ def main():
             if args.many:
                 for word, names in (("unseen", held), ("learned", learned[len(args.streets):][:HELD])):
                     said_of = [scores(model, with_truth(None, None, name)) for name in names]
-                    print(f"step {step} {len(names)} {word} streets:", {k: round(sum(one[k] for one in said_of) / len(said_of), 4) for k in ("movers opened", "still shut", "movers logit", "still logit")[:4 * args.gate] + ("depth within 5%", "depth within 5% each", "drawn still within 5%", "drawn movers median", "moving off m", "moving seen m", "moving seen %", "moving hidden m", "still off m", "still off %", "groups", "mixed %", "movers mixed %", "still mixed %", "movers torn")},
+                    print(f"step {step} {len(names)} {word} streets:", {k: round(float(torch.tensor([float(one[k]) for one in said_of]).nanmean()), 4) for k in ("movers opened", "still shut", "movers logit", "still logit")[:4 * args.gate] + ("depth within 5%", "depth within 5% each", "drawn still within 5%", "drawn movers median", "moving off m", "moving seen m", "moving seen %", "moving hidden m", "still off m", "still off %", "groups", "mixed %", "movers mixed %", "still mixed %", "movers torn", "pole bend %", "floor bend %")},
                           "movers found", f"{sum(int(one['movers found'].split('/')[0]) for one in said_of)}/{sum(int(one['movers found'].split('/')[1]) for one in said_of)}", flush=True)
             torch.save(model.state_dict(), args.out / f"model_{step}.pt")
             torch.save(optimiser.state_dict(), args.out / f"optimiser_{step}.pt")
@@ -437,7 +457,7 @@ def main():
             (total / args.batch).backward()
             if one < args.batch - 1:
                 del said
-        gradient = nn.utils.clip_grad_norm_(model.parameters(), float("inf")); optimiser.step()
+        gradient = nn.utils.clip_grad_norm_(model.parameters(), float("inf")); optimiser.step(); warming.step()
         if step % 10 == 0:
             parts = {}
             for name, weight in model.named_parameters():
