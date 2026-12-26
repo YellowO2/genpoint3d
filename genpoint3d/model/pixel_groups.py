@@ -1,6 +1,8 @@
 # box: version 11, the model on the whiteboard: the frozen Pi4 reads the video once; the pixel head gives every pixel a depth, a tag and one confidence; the old rule sorts the tags into groups, each one rigid body with a move in every frame; the losses grade the shapes and the motion, never the groups
 import argparse
 import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import torch
@@ -158,7 +160,7 @@ class PixelGroups(nn.Module):
         turn, went = self.position(notes, seen, paths) if "moves" not in self.true else (turned(self.moves[b["index"]][:len(middles), :, 3:]), self.moves[b["index"]][:len(middles), :, :3])
         if "standing" in self.true:
             turn, went = torch.eye(3, device=turn.device).expand_as(turn), torch.zeros_like(went)
-        return dict(depth=depth - shift, sure=sure, tags=tags, points=points, names=names, middles=middles, pivots=pivots, turn=turn, went=went)
+        return dict(depth=depth - shift, sure=sure, tags=tags, points=points, names=names, middles=middles, pivots=pivots, seen=seen, turn=turn, went=went)
 
 
 # each pixel carried from its own frame into every frame by the move of each group; the pixel's own point is held, so a wrong move teaches only the groups and the position head, never the depth
@@ -243,6 +245,7 @@ def scores(model, b):
     there, _, known = truly_carried(b, some)
     off = (carried(said, some)[torch.arange(CHECKED, device=valid.device), :, said["names"][some]] - there).norm(dim=-1)
     moving = b["moved"][b["true_labels"][some]][:, None].expand_as(known)
+    seen = said["seen"][said["names"][some]]
     names, count = said["names"], len(b["moved"])
     shared = torch.bincount((names * count + b["true_labels"]).flatten(), minlength=(int(names.max()) + 1) * count).reshape(-1, count).float()
     size = torch.bincount(b["true_labels"].flatten(), minlength=count).float()
@@ -258,7 +261,7 @@ def scores(model, b):
         near = F.max_pool2d(mine.float()[:, None], 31, 1, 15)[:, 0].bool() & ~mine & valid
         gaps.append(((flat[mine] @ middle).mean() - (flat[near] @ middle).mean()).item())
     return {"each mover off m": each, "mover tag gap": round(sum(gaps) / len(gaps), 3), "depth within 5%": within.float().mean().item(), "sure %": sure.float().mean().item(), "groups": int(names.max()) + 1,
-            "movers found": f"{int((best[movers] >= FOUND).sum())}/{int(movers.sum())}", "movers torn": torn, "moving off m": off[known & moving].median().item(), "still off m": off[known & ~moving].median().item()}
+            "movers found": f"{int((best[movers] >= FOUND).sum())}/{int(movers.sum())}", "movers torn": torn, "moving off m": off[known & moving].median().item(), "moving seen m": off[known & moving & seen].median().nan_to_num().item(), "moving hidden m": off[known & moving & ~seen].median().nan_to_num().item(), "still off m": off[known & ~moving].median().item()}
 
 
 def main():
@@ -306,7 +309,9 @@ def main():
     optimiser = torch.optim.AdamW([{"params": trained, "lr": args.lr * TRAINED_LR}, {"params": new, "lr": args.lr}, {"params": position, "lr": POSITION_LR}, {"params": list(model.moves.parameters()), "lr": FREE_LR}])
     if args.optimiser:
         optimiser.load_state_dict(torch.load(args.optimiser))
-    order = torch.randperm(len(learned)).tolist() if args.many else None
+    if args.many:
+        order, reader = torch.randperm(len(learned)).tolist(), ThreadPoolExecutor(4)
+        ahead = deque(reader.submit(with_truth, None, None, learned[order[seen % len(learned)]]) for seen in range(2 * args.batch))
     started = time.time()
     for step in range(args.steps + 1):
         if step % args.every == 0:
@@ -316,7 +321,7 @@ def main():
             if args.many:
                 for word, names in (("unseen", held), ("learned", learned[len(args.streets):][:HELD])):
                     said_of = [scores(model, with_truth(None, None, name)) for name in names]
-                    print(f"step {step} {len(names)} {word} streets:", {k: round(sum(one[k] for one in said_of) / len(said_of), 4) for k in ("depth within 5%", "moving off m", "still off m", "groups", "movers torn")},
+                    print(f"step {step} {len(names)} {word} streets:", {k: round(sum(one[k] for one in said_of) / len(said_of), 4) for k in ("depth within 5%", "moving off m", "moving seen m", "moving hidden m", "still off m", "groups", "movers torn")},
                           "movers found", f"{sum(int(one['movers found'].split('/')[0]) for one in said_of)}/{sum(int(one['movers found'].split('/')[1]) for one in said_of)}", flush=True)
             torch.save(model.state_dict(), args.out / f"model_{step}.pt")
             torch.save(optimiser.state_dict(), args.out / f"optimiser_{step}.pt")
@@ -326,7 +331,9 @@ def main():
         optimiser.zero_grad()
         for one in range(args.batch):
             seen = step * args.batch + one
-            b = with_truth(None, None, learned[order[seen % len(learned)]]) if args.many else clips[seen % len(clips)]
+            if args.many:
+                ahead.append(reader.submit(with_truth, None, None, learned[order[(seen + 2 * args.batch) % len(learned)]]))
+            b = ahead.popleft().result() if args.many else clips[seen % len(clips)]
             said = model(b)
             zero = torch.zeros((), device="cuda")
             shape = zero if "groups" in args.true or "shape" not in args.losses else shape_off(said | ({"names": b["true_labels"]} if "shapes" in args.true else {}), b)
