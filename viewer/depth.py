@@ -1,4 +1,4 @@
-# a depth model's answer on a street clip, saved for view.py (runs on omen, each model in its own venv: true and pi4 in fyp, pi4_full and pi4_shown in pi4, depth_pro_2 in dp2, da3 in vipe, moge in fyp with ~/src/MoGe on the path)
+# a depth model's answer on a street clip, saved for view.py (runs on omen, each model in its own venv: true and pi4 in fyp, pi4_full and pi4_shown in pi4, depth_pro_2 in dp2, da3 in vipe, moge (MoGe-3) in fyp with ~/moge_extra (its Triton 3.7.1 and FlexGEMM) and ~/src/MoGe first on the path)
 import argparse
 import json
 import sys
@@ -79,8 +79,8 @@ def da3(name, pictures):
 
 
 def moge(name, pictures):
-    from moge.model.v2 import MoGeModel
-    model = MoGeModel.from_pretrained("microsoft/moge-2-vits-normal").cuda().eval()
+    from moge.model.v3 import MoGeModel
+    model = MoGeModel.from_pretrained("microsoft/moge-3-vitl").cuda().eval()
     said = [model.infer(torch.from_numpy(one).permute(2, 0, 1).cuda().float() / 255) for one in pictures]
     depth = torch.stack([one["depth"] for one in said]).double().cpu().numpy()
     K = said[0]["intrinsics"].double().cpu().numpy() * [[pictures.shape[2]], [pictures.shape[1]], [1]]
