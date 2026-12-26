@@ -1,4 +1,5 @@
 import argparse
+import gc
 import itertools
 import math
 import os
@@ -488,6 +489,11 @@ def on_gpu(notes, cameras, truths):
     return [n.cuda() for n in notes], cameras.cuda(), [to_gpu(t) for t in truths]
 
 
+def meshes_freed_early(_):
+    gc.freeze()
+    gc.collect()
+
+
 def shuffled_forever(count):
     return itertools.chain.from_iterable(torch.randperm(count).tolist() for _ in itertools.count())
 
@@ -900,7 +906,7 @@ def train(args):
     on_disk(names, [CUBOIDS] if args.copy else [], args.last_passes)
     args.out.mkdir(parents=True)
     keep_cameras(names + val)
-    loader = DataLoader(Clips(names, boxed=args.copy, outlined=args.outline, shaped=not args.no_shapes, last_passes=args.last_passes), args.batch, sampler=shuffled_forever(len(names)), num_workers=args.workers, collate_fn=together, pin_memory=True)
+    loader = DataLoader(Clips(names, boxed=args.copy, outlined=args.outline, shaped=not args.no_shapes, last_passes=args.last_passes), args.batch, sampler=shuffled_forever(len(names)), num_workers=args.workers, worker_init_fn=meshes_freed_early, collate_fn=together, pin_memory=True)
     scored = {part: list(DataLoader(Clips(some, tracked=True, shaped=not args.no_shapes, last_passes=args.last_passes), args.batch, num_workers=args.workers, collate_fn=together)) for part, some in dict(train=names[:SCORED], val=val).items() if some}
     model = ShapeSlots([name for name in OPTIONS if getattr(args, name)]).cuda()
     if args.init:

@@ -8,7 +8,7 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
 from genpoint3d.model.data import MOVI, listed
-from genpoint3d.model.shape_slots import FRAMES, HEADS, MASK, NOTE, PATCHES, RATE, WIDTH, Clips, Pose, far_turns, on_gpu, rate_share, shuffled_forever, together, true_masks, turn_from_6d, turned_since_start, turning_error
+from genpoint3d.model.shape_slots import FRAMES, HEADS, MASK, NOTE, PATCHES, RATE, WIDTH, Clips, Pose, far_turns, meshes_freed_early, on_gpu, rate_share, shuffled_forever, together, true_masks, turn_from_6d, turned_since_start, turning_error
 
 POINTS, BLOCKS, ROUNDS, LENS, NEAREST = 32, 4, 3, 1.094, 0.1
 
@@ -136,7 +136,7 @@ if __name__ == "__main__":
     model = LookWhere().cuda()
     learns = torch.optim.AdamW(model.parameters(), lr=RATE, weight_decay=0)
     rate = torch.optim.lr_scheduler.LambdaLR(learns, lambda step: rate_share(step, args.steps))
-    loader = DataLoader(ClipsInMetres(names, shaped=False), args.batch, sampler=shuffled_forever(len(names)), num_workers=args.workers, collate_fn=together)
+    loader = DataLoader(ClipsInMetres(names, shaped=False), args.batch, sampler=shuffled_forever(len(names)), num_workers=args.workers, worker_init_fn=meshes_freed_early, collate_fn=together)
     began = time.time()
     for step, batch in zip(range(1, args.steps + 1), loader):
         (notes,), cameras, truths = on_gpu(*batch)
