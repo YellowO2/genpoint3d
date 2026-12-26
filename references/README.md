@@ -832,6 +832,8 @@ Static scene for physics, what the papers say (20 Dec 2026): engines get either 
 
 | name | date | what it is | trust | verdict | link |
 | --- | --- | --- | --- | --- | --- |
+| SuperArt | 2026-12 | shapes shared over an object's states, with screw motion for its joints; points in | arXiv; TeX in part; no code | idea only | 2612.10413 |
+| Compact CSG (DASH) | 2026-12 | adds and cuts shapes; IoU 0.9111 on V-HACD; a fit, not learned | arXiv; TeX in part | single clean meshes | 2612.10607 |
 | SuperStream | 2026-12 | each object as up to 16 bendable superquadrics, updated per frame; ADT IoU 0.420 with true depth and cameras | arXiv; TeX in part; base code out | maybe | 2612.34795, superstream/ |
 | Dr.Agent | 2026-12 | agents write shape programs, a differentiable renderer fits the numbers; 4.18 cm on one office; 8 to 12 h a scene | arXiv; TeX in part; no code | idea only | 2612.14084, dr_agent/ |
 | SimNet++ | 2026-12 | rooms to part programs with mass and joints, runs in MuJoCo; scene chamfer 4.07 cm from DA3 depth | arXiv; TeX in part; code soon | watch | 2612.13621, simnetpp/ |
@@ -839,12 +841,19 @@ Static scene for physics, what the papers say (20 Dec 2026): engines get either 
 | SceneAnything | 2026-11 | outdoor and indoor video to Blender with moving rigid things; USD 18 to 111 a scene; judged by looks | arXiv; TeX in part; no code | watch | 2611.25340, sceneanything/ |
 | MAVE | 2026-11 | film shot to a blockout of boxes and cylinders in 6 to 15 min for under USD 0.5 | arXiv; TeX in part; code MIT | quickest agent to try | 2611.22464, mave/ |
 | SceneWright | 2026-11 | benchmark, 50 synthetic outdoor scenes for coding agents; best 0.654 overall, geometry of the best tier 0.44 to 0.54 | arXiv; TeX in part | agents alone are weak on metric shape | 2611.40692 |
+| I2CD | 2026-10 | learned: one picture to up to 12 solid convex pieces that load in MuJoCo, 0.51 s; IoU 65.7% | arXiv; TeX in part; code promised | watch | 2610.03453, i2cd/ |
+| Superquadric inlier refinement | 2026-09 | RANSAC fit of superquadrics, not learned | arXiv; abstract; code | skip | 2609.35725 |
+| SuperFlex | 2026-07 | learned: object points to up to 16 bendable superquadrics in 0.008 s; IoU 0.72 with 5.6 shapes, 0.87 after a 5 s fit; trained on inside and outside | ECCV 2026; TeX in part; code and weights | best learned one with code; its loss is the reference | 2607.01015, superflex/ |
+| Prompting primitives | 2026-07 | no training: a VLM names the parts, then a fit; measures SuperFlex at 63 to 68% IoU | arXiv; TeX in part | outside check of SuperFlex | 2607.05568 |
+| Superquadric diffusion | 2026-06 | makes up new shapes from superquadrics | ICML 2026; abstract | not from input | 2606.08957 |
+| Fine-to-Coarse Cuboid | 2026-05 | learned: 128 cuboids forced down to 7 during training, with a volume loss; IoU 51.9% on ShapeNet | Eurographics 2026; code and weights, research only | how to prune by schedule; one network per class | fine_to_coarse_cuboid/ |
 | LiP-Map | 2026-02 | planes with edges tied to 2D lines, fitted per scene in 6 to 8 min; line F-score 0.443 to 0.474 against LIMAP 0.114 to 0.216 | arXiv; TeX in part; code, no licence | quickest fit to try | 2602.01296, lipmap/ |
 | XD-MAP | 2026-01 | street poles as cylinders and signs as planes, one fit per object over the drive from laser points and masks | CVPR workshop; TeX in part; no code | closest to our wobbly pole | 2601.14477, xd_map/ |
 | SuperFit | 2025-12 | one 8-number primitive for cylinders, cones, bent and tapered bars; IoU 88.7 with 24 shapes; boxes only 82.3, superquadrics 76.5 at about 20 | arXiv; TeX in part; code out | which shape is enough; clean single meshes | 2512.09201, superfit/ |
 | MeshCoder | 2025-08 | object point cloud to Blender Python; IoU 86.23 on lamps | arXiv; tables only; code MIT | single objects | 2508.14879 |
 | Fast SceneScript | 2025-12 | SceneScript decoding about 5 times faster, same accuracy | arXiv; TeX in part | rooms, points in | 2512.05597, scenescript/ |
-| Δynamics | 2026-05 | 10 frames to a MuJoCo file of up to 6 spheres, cylinders and boxes; real clips mask IoU 0.26 as it comes, 0.65 after fitting | CVPR 2026; TeX in part; no code link | nearest to video in, playable shapes out; table tops | 2605.20576, delta_dynamics/ |
+| Δynamics | 2026-05 | 10 frames to a MuJoCo file of up to 6 spheres, cylinders and boxes; real clips mask IoU 0.26 as it comes, 0.65 after fitting | CVPR 2026; TeX in part; no code on 26 Dec 2026 | nearest to video in, playable shapes out; table tops | 2605.20576, delta_dynamics/ |
+| SuperDec | 2025-04 | learned: object points to up to 16 superquadrics, surface distance only; IoU 0.59 with 5.8 shapes | ICCV 2025; TeX in part; code and weights | what SuperFlex builds on; simplest loss to read | 2504.00992, superdec/ |
 | PrimitiveAnything | 2025-05 | whole object's points to boxes, cylinders, ellipsoids; learned from 120K objects split by hand, 30.9 shapes each | SIGGRAPH 2025; TeX in part; code, weights, test set GPL-3.0 | single objects; far less exact than fitting | 2505.04622, primitive_anything/ |
 | Light-SQ | 2025-09 | superquadrics fitted to clean meshes, IoU 0.861 with 61 | arXiv; tables only; no code (SuperFit says) | single objects | 2509.24986 |
 | PrITTI | 2025-06 | makes up streets as boxes and ellipsoids; DETR-style slots per class on KITTI-360 | arXiv; TeX in part | the decoder and loss, not from video | 2506.19117, kitti360/ |
