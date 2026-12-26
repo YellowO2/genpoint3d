@@ -454,8 +454,9 @@ def keep_cameras(names):
         np.save(MOVI / f"{name}.pi4camera384.npy", (torch.linalg.inv(poses[0]) @ poses).float().cpu().numpy())
 
 
-def camera_numbers(name):
+def camera_numbers(name, origin=0):
     poses = torch.from_numpy(np.load(MOVI / f"{name}.pi4camera384.npy"))
+    poses = torch.linalg.inv(poses[origin]) @ poses
     return torch.cat([poses[:, :3, 0], poses[:, :3, 1], poses[:, :3, 3]], -1)
 
 
@@ -565,6 +566,11 @@ def true_outlines(name, bodies):
     return dict(labels=torch.from_numpy(labels), on_body=torch.from_numpy(on_body), shown=torch.from_numpy(shown), to_cam=torch.from_numpy(camera["extrinsics"]).float(), intrinsics=torch.from_numpy(intrinsics).float())
 
 
+def seen_from(truth, name, origin):
+    to_cam = torch.from_numpy(np.load(MOVI / f"{name}.camera.npz")["extrinsics"][origin]).float()
+    return truth | dict(turns=to_cam[:3, :3] @ truth["turns"], shifts=truth["shifts"] @ to_cam[:3, :3].T + to_cam[:3, 3])
+
+
 # box: Training clips, read when their turn comes
 @dataclass
 class Clips(Dataset):
@@ -574,6 +580,7 @@ class Clips(Dataset):
     outlined: bool = False
     shaped: bool = True
     last_passes: bool = False
+    any_origin: bool = False
 
     def __len__(self):
         return len(self.names)
@@ -584,7 +591,8 @@ class Clips(Dataset):
         truth |= true_tracks(name, truth) if self.tracked else {}
         truth |= true_outlines(name, len(truth["points"]) - 1) if self.outlined else {}
         notes = [torch.from_numpy(np.load(MOVI / f"{name}.{kind}.npy")).flatten(1, -2) for kind in NOTES[self.last_passes]]
-        return notes, camera_numbers(name), truth
+        origin = torch.randint(FRAMES, ()).item() if self.any_origin else 0
+        return notes, camera_numbers(name, origin), seen_from(truth, name, origin) if self.any_origin else truth
 
 
 def on_disk(names, folders, last_passes=False):
@@ -1036,7 +1044,7 @@ def train(args):
     on_disk(names, [CUBOIDS] if args.copy else [], args.last_passes)
     args.out.mkdir(parents=True)
     keep_cameras(names + val)
-    loader = DataLoader(Clips(names, boxed=args.copy, outlined=args.outline, shaped=not args.no_shapes, last_passes=args.last_passes), args.batch, sampler=shuffled_forever(len(names)), num_workers=args.workers, worker_init_fn=meshes_freed_early, collate_fn=together, pin_memory=True)
+    loader = DataLoader(Clips(names, boxed=args.copy, outlined=args.outline, shaped=not args.no_shapes, last_passes=args.last_passes, any_origin=args.any_origin), args.batch, sampler=shuffled_forever(len(names)), num_workers=args.workers, worker_init_fn=meshes_freed_early, collate_fn=together, pin_memory=True)
     scored = {part: list(DataLoader(Clips(some, tracked=True, shaped=not args.no_shapes, last_passes=args.last_passes), args.batch, num_workers=args.workers, collate_fn=together)) for part, some in dict(train=names[:SCORED], val=val).items() if some}
     model = ShapeSlots([name for name in OPTIONS if getattr(args, name)]).cuda()
     if args.init:
@@ -1044,8 +1052,11 @@ def train(args):
         given = model.load_state_dict(kept, strict=False)
         assert not given.unexpected_keys and set(given.missing_keys) == model.state_dict().keys() - ShapeSlots(options_of(kept)).state_dict().keys(), given
     print(f"{len(names)} clips, {sum(p.numel() for p in model.parameters()) / 1e6:.1f}M weights", flush=True)
-    ours, pi4 = ([p for k, p in model.named_parameters() if k.startswith("last_passes.") == last and p.requires_grad] for last in (False, True))
-    learns = torch.optim.AdamW([dict(params=ours, lr=RATE)] + ([dict(params=pi4, lr=PI4_RATE)] if pi4 else []), weight_decay=0)
+    groups = {}
+    for name, p in model.named_parameters():
+        if p.requires_grad:
+            groups.setdefault((PI4_RATE if name.startswith("last_passes.") else RATE, args.weight_decay if name.endswith("weight") and p.ndim > 1 else 0), []).append(p)
+    learns = torch.optim.AdamW([dict(params=params, lr=lr, weight_decay=decay) for (lr, decay), params in groups.items()])
     rate = torch.optim.lr_scheduler.LambdaLR(learns, lambda step: rate_share(step, args.steps))
     averaged = AveragedModel(model, multi_avg_fn=average_in)
     poses = WEIGHTS | (dict(mask=MASK_WEIGHT) if args.mask_loss else {})
@@ -1125,7 +1136,10 @@ if __name__ == "__main__":
     for option in OPTIONS:
         args.add_argument(f"--{option}", action="store_true")
     args.add_argument("--no_shapes", action="store_true")
+    args.add_argument("--weight_decay", type=float, default=0)
+    args.add_argument("--any_origin", action="store_true")
     args = args.parse_args()
+    assert not (args.any_origin and args.outline), "the outline loss reads cameras that stay at frame 0"
     args.clips, args.val = listed(args.clips), listed(args.val)
     torch.manual_seed(args.seed)
     if args.zero:
