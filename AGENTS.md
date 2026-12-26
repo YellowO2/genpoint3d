@@ -6,7 +6,7 @@ In: a video from one moving camera, e.g. a 30sec walk down a street.
 
 Out: that scene represented in a physics engine, like how a game is represented.
 
-The user is a researcher at NTU Singapore working on state-of-the-art 4D reconstruction and world models. The research project should be done by Jan 2027. The design is docs/design.md. The user writes design.md, so the user understands it: agents propose text and never edit it, unless the user asks them to.
+The user is a researcher at NTU Singapore working on state-of-the-art 4D reconstruction and world models. The research project should be done by Jan 2027, but it is all or nothing: either we make what we want, or nothing worth producing. No fallback system is scored or kept for the deadline, and the deadline is never a reason to settle for less. Tracking is what we focus on; forecasting is basic for now, since its errors compound however fine the shapes. The design is docs/design.md. The user writes design.md, so the user understands it: agents propose text and never edit it, unless the user asks them to.
 
 ## Experiments
 
