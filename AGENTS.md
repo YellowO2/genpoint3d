@@ -62,15 +62,14 @@ Use the verifier before something important and on a change that matters, giving
 ```
 genpoint3d/data/      — the train/val/test splits and loading the clips (shared, fixed)
 genpoint3d/evaluate/  — the metric, the standard test (shared, fixed)
-genpoint3d/model/ — version 10, what we have now: pi4_layers (Pi4 from its published weights), one_brain (Pi4 and our map), object_reader (the merged first version: the formatter, the object reader and its two heads), one_shape and kept_once (its training and scores; the stickers, how they are kept and drawn), brain_learns (the brain itself learns, for depth, lens and camera), matches (their moves from Pi4's matched points), world (the scene played on in MuJoCo), data (where the clips are); and shapes, which only version 4's build uses. Versions 5, 7 and 8 are deleted; the git tag version-10 has them
-genpoint3d/old_pipeline/ — version 4 (find, correct, build, predict, stage 1), what we build on next (drawing 6); its parts move into the new model one by one, with the user reviewing, and the folder goes once the new model scores as well
+genpoint3d/model/     — version 12, the only model we have: shape_slots (a frozen Pi4, the shape slots, its training and scores), pi4_layers (Pi4 from its published weights), world (the scene in MuJoCo, built and played on), data (where the clips are). The older versions are deleted; the git tags version-4, version-10 and version-11 have them
 genpoint3d/external/  — other people's models we compare with: TAPIP3D, and 3D-Fixer fine-tuned by us (external/fixer)
 genpoint3d/inputs/    — making the inputs and the training data
 scripts/              — job scripts and downloads still in use
 docs/design.md        — the design
-docs/design.html      — the design as one page, six drawings in one simple style: 1 the old pipeline (version 4), 2 version 5, 3 version 7 and 4 version 8, tested on the laptop (their code is deleted), 5 version 10, what we have now (checked against the code), 6 the plan: one model with version 4's skills inside it (proposed, not built); not kept up for now, the user thinks on the whiteboard (How to talk to the user)
+docs/design.html      — the older designs as one page, six drawings, up to version 10 and the plan after it; not kept up for now, the user thinks on the whiteboard (How to talk to the user)
 docs/versions.html    — every version of the design we tried, how it did and why we left it; add one when the design changes
-viewer/               — everything for looking at results, one standard renderer (Rerun): never write another. view.py opens any saved results side by side on the Mac (`.venv/bin/python viewer/view.py local/show/<clip>/*.npz`); on omen, depth.py saves what a depth model says of a street (true, pi4, depth_pro_2, da3) and scene.py what our model made of a clip; both write the one file format of save.py to ~/outputs/show/<clip>/, copied to local/show/<clip>/
+viewer/               — everything for looking at results, one standard renderer (Rerun): never write another. view.py opens any saved results side by side on the Mac (`.venv/bin/python viewer/view.py local/show/<clip>/*.npz`); on omen, depth.py saves what a depth model says of a street (true, pi4_full, pi4_shown, depth_pro_2, da3, moge, moge_rough), in the one file format of save.py, to ~/outputs/show/<clip>/, copied to local/show/<clip>/
 docs/models.html      — the other models we build on or compare to, drawn the same way (Pi4, LaRI, DA3, Depth Pro 2, 3D-Fixer, MIDI-3D, 4DAnything, TRELLIS.2, DETR)
 references/README.md  — papers read
 results.tsv           — every run and check

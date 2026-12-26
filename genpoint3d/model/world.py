@@ -1,7 +1,6 @@
 # box: our scene in the physics engine: the ground, and one free body for each thing that could move
 import mujoco
 import numpy as np
-import open3d as o3d
 from scipy.spatial import ConvexHull
 from scipy.spatial.transform import Rotation
 
@@ -9,30 +8,9 @@ GRAVITY = 10.0
 STEP = 1 / 480
 FRICTION = [0.5, 0.005, 0.0001]
 DENSITY = 300
-FLAT = 0.005
 CORNERS = 200
 LOOKED_BACK = 8
 INSIDE = 0.01
-
-
-# the biggest flat part of the still points; up is the side the cameras are on
-def ground(points, eye, far):
-    cloud = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(points.astype(np.float64)))
-    (*up, off), _ = cloud.segment_plane(FLAT * far, 3, 2000)
-    up, side = np.array(up), np.sign(np.dot(up, eye) + off)
-    return side * up, -side * off
-
-
-# a thing seen from one side is as deep as it is wide, and does not go under the ground
-def whole(seen, eye, up, floor):
-    view = seen.mean(0) - eye
-    view -= view @ up * up
-    view /= np.linalg.norm(view)
-    wide = np.subtract(*np.percentile(seen @ np.cross(up, view), [98, 2]))
-    deep = np.subtract(*np.percentile(seen @ view, [98, 2]))
-    points = np.concatenate([seen, seen + max(wide - deep, 0) * view])
-    height = points @ up - floor
-    return points + np.outer(np.clip(-height, 0, None), up)
 
 
 def corners(points):

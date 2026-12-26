@@ -1,4 +1,4 @@
-# a depth model's answer on a street clip, saved for view.py (runs on omen, each model in its own venv: true and pi4 in fyp, pi4_full and pi4_shown in pi4, depth_pro_2 in dp2, da3 in vipe, moge (MoGe-3) in fyp with ~/moge_extra (its Triton 3.7.1 and FlexGEMM) and ~/src/MoGe first on the path)
+# a depth model's answer on a street clip, saved for view.py (runs on omen, each model in its own venv: true in fyp, pi4_full and pi4_shown in pi4, depth_pro_2 in dp2, da3 in vipe, moge (MoGe-3) in fyp with ~/moge_extra (its Triton 3.7.1 and FlexGEMM) and ~/src/MoGe first on the path)
 import argparse
 import json
 import sys
@@ -10,7 +10,7 @@ import torch
 from save import FARTHEST, save_depth
 
 HOME = Path.home()
-SMALL, TRUTH, OURS, DA3 = HOME / "data/realdrivesim/small", HOME / "data/realdrivesim/truth", HOME / "outputs/one_brain/two_streets", HOME / "kept"
+SMALL, TRUTH, DA3 = HOME / "data/realdrivesim/small", HOME / "data/realdrivesim/truth", HOME / "kept"
 SIZE = 256, 512
 SEEN = 252, 504
 SURE = 0.05
@@ -28,12 +28,6 @@ def centred(focal, size):
 def true(name, pictures):
     small = np.load(SMALL / f"{name}.npz")
     return np.load(TRUTH / f"{name}.npz")["depth"].astype(np.float64), small["K"] * [[pictures.shape[2] / small["hw"][1]], [pictures.shape[1] / small["hw"][0]], [1]]
-
-
-def pi4(name, pictures):
-    said = torch.load(OURS / f"{name}.pt", map_location="cpu")
-    (left, across), (top, down) = said["lens"].tolist()
-    return said["rest"].double().exp().numpy(), np.array([[1 / across, 0, 0.5 - left / across], [0, 1 / down, 0.5 - top / down], [0, 0, 1]])
 
 
 # the published Pi4 whole: its depth after the sparse refiner; shown, as its own viewer shows it, without the pixels of low confidence or on depth and normal edges
@@ -93,7 +87,7 @@ def moge_rough(name, pictures):
 
 @torch.no_grad()
 def main():
-    models = {one.__name__: one for one in (true, pi4, pi4_full, pi4_shown, depth_pro_2, da3, moge, moge_rough)}
+    models = {one.__name__: one for one in (true, pi4_full, pi4_shown, depth_pro_2, da3, moge, moge_rough)}
     p = argparse.ArgumentParser()
     p.add_argument("--clip", required=True); p.add_argument("--model", choices=models, required=True); p.add_argument("--out", type=Path, default=HOME / "outputs/show")
     p.add_argument("--sure", type=float, nargs="+", help="for a model that says its confidence: one file for each least confidence kept")

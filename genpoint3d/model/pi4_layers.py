@@ -6,11 +6,9 @@ from pathlib import Path
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch.utils.checkpoint import checkpoint
 from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file
 
-SIZE = 384
 STEPS = 16
 PI4 = Path.home() / "src/Pi4/pi4/models"
 for package, folder in [("pi4_parts", PI4), ("pi4_parts.heads", PI4 / "heads")]:
@@ -46,31 +44,11 @@ class Pi4Extended(nn.Module):
         self.confidence = POINT.ConfidenceHead()
         self.confidence.load_state_dict(part(weights, "point_head.confidence."))
 
-    def geometry(self, start, positions, learning=STEPS):
-        run = checkpoint if learning == STEPS else lambda block, *given, use_reentrant: block(*given)
+    def geometry(self, start, positions):
         T, N, C = start.shape
         features = start.float()
         with torch.autocast("cuda", dtype=torch.bfloat16):
             for step in range(STEPS):
-                with torch.set_grad_enabled(torch.is_grad_enabled() and step >= STEPS - learning):
-                    features = run(self.frame_block, features.reshape(T, N, C), positions, None, self.frame_gates[step], use_reentrant=False)
-                    features = run(self.global_block, features.reshape(1, T * N, C), None, None, self.global_gates[step], use_reentrant=False)
+                features = self.frame_block(features.reshape(T, N, C), positions, None, self.frame_gates[step])
+                features = self.global_block(features.reshape(1, T * N, C), None, None, self.global_gates[step])
             return self.readout(features.reshape(T, N, C), positions).float()
-
-
-def every_move(camera_to_world):
-    return (torch.linalg.inv(camera_to_world)[:, None] @ camera_to_world[None]).flatten(0, 1)
-
-
-def turn_error(poses, world_to_camera):
-    turn = every_move(poses)[:, :3, :3].transpose(-1, -2) @ every_move(torch.linalg.inv(world_to_camera))[:, :3, :3]
-    return ((turn.diagonal(dim1=-2, dim2=-1).sum(-1) - 1) / 2).clamp(-1 + 1e-6, 1 - 1e-6).acos().mean()
-
-
-def depth_and_camera_errors(log_depth, poses, b):
-    valid = b["depth"] > 0
-    log_ratio = log_depth[valid] - b["depth"][valid].log()
-    shift = log_ratio.median()
-    depth_error = (log_ratio - shift).abs().mean()
-    move_error = (every_move(poses)[:, :3, 3] * (-shift.detach()).exp() - every_move(torch.linalg.inv(b["world_to_camera"]))[:, :3, 3]).norm(dim=-1).mean() / b["depth"][valid].median()
-    return depth_error, turn_error(poses, b["world_to_camera"]), move_error
