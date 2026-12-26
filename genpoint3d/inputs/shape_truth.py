@@ -34,9 +34,10 @@ OUT = Path.home() / "data/shape_truth"
 SHOW = Path.home() / "outputs/show"
 GREY = 170
 CLAIM_HOURS = 2
+SLOT_SHAPES = 16
 
 
-def settings(kind, rounds):
+def settings(kind, rounds, alpha):
     config.main_setting()
     config.set_config_ablation(KINDS[kind], fastmode=True)
     AlgorithmConfig.DATA_RESOLUTION = GRID
@@ -44,6 +45,8 @@ def settings(kind, rounds):
     AlgorithmConfig.RESFIT_MAX_ITER = rounds
     AlgorithmConfig.SMOOTHEN = False
     AlgorithmConfig.TORCH_COMPILE = False
+    if alpha is not None:
+        AlgorithmConfig.LOSS_PRIMITIVE_COUNT_ALPHA = alpha
     initialize_seeds(seed=42)
 
 
@@ -105,7 +108,7 @@ def solid_body(asset, gso):
 
 
 def keep_solids(assets, gso):
-    settings("cuboid", 1)
+    settings("cuboid", 1, None)
     for asset in assets:
         path = OUT / "solid" / f"{asset}.npz"
         if not path.exists():
@@ -114,8 +117,8 @@ def keep_solids(assets, gso):
             np.savez(path, vertices=(solid.vertices / grow + centre).astype(np.float32), faces=solid.faces.astype(np.int32))
 
 
-def fit(asset, kind, rounds, gso):
-    settings(kind, rounds)
+def fit(asset, kind, rounds, alpha, gso):
+    settings(kind, rounds, alpha)
     start = time.time()
     body, centre, grow, sketcher, solid, target = solid_body(asset, gso)
     Stats.reset()
@@ -127,14 +130,15 @@ def fit(asset, kind, rounds, gso):
     program = sampling_based_pruning(best, sketcher, pack)[0]
     seconds = time.time() - start
     parts = gather_primitives(program)
-    inside = th.stack([recursive_evaluate(part.tensor(), sketcher) for part in parts]).amin(0) < 0
+    each = th.stack([recursive_evaluate(part.tensor(), sketcher) for part in parts]) < 0
+    largest = each.flatten(1).sum(1).argsort(descending=True)[:SLOT_SHAPES]
     truth = target < 0
-    iou = float((inside & truth).sum() / (inside | truth).sum())
+    iou, iou16 = (float((inside & truth).sum() / (inside | truth).sum()) for inside in (each.any(0), each[largest].any(0)))
     meshes, seen, label = outside_surface(parts, sketcher)
     to_body = lambda points: points / grow + centre
     near = trimesh.sample.sample_surface(body, SEEN, seed=0)[0]
     chamfer = (cKDTree(near).query(to_body(seen))[0].mean() + cKDTree(to_body(seen)).query(near)[0].mean()) / 2
-    found = dict(asset=asset, kind=kind, rounds=rounds, seconds=seconds, iou=iou, chamfer=chamfer, count=len(parts), program=str(program),
+    found = dict(asset=asset, kind=kind, rounds=rounds, alpha=AlgorithmConfig.LOSS_PRIMITIVE_COUNT_ALPHA, seconds=seconds, iou=iou, iou16=iou16, chamfer=chamfer, count=len(parts), program=str(program),
                  round_objective=[float(d["best_obj"]) for d in done], round_measure=[float(d["best_recon_measure"]) for d in done], round_seconds=[float(d["total_time"]) for d in done],
                  seen=to_body(seen).astype(np.float32), label=label.astype(np.int16),
                  vertices=np.concatenate([to_body(m.vertices) for m in meshes]).astype(np.float32),
@@ -159,18 +163,19 @@ def claimed(claim):
         return False
 
 
-def fit_all(assets, kind, rounds, gso):
-    (OUT / kind).mkdir(parents=True, exist_ok=True)
+def fit_all(assets, kind, rounds, alpha, gso):
+    folder = OUT / (kind if alpha is None else f"{kind}_alpha{alpha:g}")
+    folder.mkdir(parents=True, exist_ok=True)
     for asset in assets:
-        path = OUT / kind / f"{asset}.npz"
-        claim = OUT / kind / f"{asset}.claim"
+        path = folder / f"{asset}.npz"
+        claim = folder / f"{asset}.claim"
         if path.exists() or not claimed(claim):
             continue
-        found = fit(asset, kind, rounds, gso)
-        np.savez(OUT / kind / f"{asset}.part.npz", **found)
-        os.replace(OUT / kind / f"{asset}.part.npz", path)
+        found = fit(asset, kind, rounds, alpha, gso)
+        np.savez(folder / f"{asset}.part.npz", **found)
+        os.replace(folder / f"{asset}.part.npz", path)
         claim.unlink()
-        print(f"{kind} {asset} shapes {found['count']} iou {found['iou']:.3f} chamfer {100 * found['chamfer']:.2f}% of longest side {found['seconds']:.0f} s objective by round {np.round(found['round_objective'], 3).tolist()}", flush=True)
+        print(f"{kind} {asset} alpha {found['alpha']:g} shapes {found['count']} iou {found['iou']:.3f} iou16 {found['iou16']:.3f} chamfer {100 * found['chamfer']:.2f}% of longest side {found['seconds']:.0f} s objective by round {np.round(found['round_objective'], 3).tolist()}", flush=True)
 
 
 def clip_assets(clip):
@@ -242,6 +247,7 @@ def main():
     p.add_argument("--rounds", type=int, default=10)
     p.add_argument("--gso", type=Path, default=Path.home() / "data/gso")
     p.add_argument("--assets", type=Path)
+    p.add_argument("--alpha", type=float)
     p.add_argument("--solid", action="store_true")
     p.add_argument("--show", action="store_true")
     args = p.parse_args()
@@ -253,7 +259,7 @@ def main():
             show(clip, args.kind, args.gso)
         return
     for kind in args.kind:
-        fit_all(assets, kind, args.rounds, args.gso)
+        fit_all(assets, kind, args.rounds, args.alpha, args.gso)
 
 
 if __name__ == "__main__":
