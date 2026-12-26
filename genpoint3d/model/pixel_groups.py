@@ -91,7 +91,11 @@ class PixelHead(nn.Module):
 # box: Groups (code): the old rule sorts the pixels by their tags, all of them in training, only the sure ones when the model is used; each group's own tag is the middle of its pixels' tags
 @torch.no_grad()
 def sorted_by_rule(tags, unsure=None):
-    names = gathered(tags, unsure).unique(return_inverse=True)[1]
+    return middles_of(gathered(tags, unsure).unique(return_inverse=True)[1], tags)
+
+
+@torch.no_grad()
+def middles_of(names, tags):
     middles = torch.zeros(int(names.max()) + 1, WHICH, device=tags.device).index_add(0, names.flatten(), tags.permute(0, 2, 3, 1).reshape(-1, WHICH))
     return names, F.normalize(middles, dim=1)
 
@@ -152,10 +156,7 @@ class PixelGroups(nn.Module):
         points = torch.einsum("tij,thwj->thwi", cameras[:, :, :3], F.pad(b["true_rays"], (0, 0, 0, 0, 0, 1), value=1.0).permute(0, 2, 3, 1) * (depth - shift).exp()[..., None]) + cameras[:, None, None, :, 3]
         if "tags" in self.true:
             tags = F.normalize(torch.randn(int(b["true_labels"].max()) + 1, tags.shape[1], device=tags.device), dim=1)[b["true_labels"]].permute(0, 3, 1, 2)
-        names, middles = sorted_by_rule(tags)
-        if "groups" in self.true:
-            names, count = b["true_labels"], int(b["true_labels"].max()) + 1
-            tags, middles = F.one_hot(names, count).permute(0, 3, 1, 2).float(), torch.eye(count, device=names.device)
+        names, middles = middles_of(b["true_labels"], tags) if "groups" in self.true else sorted_by_rule(tags)
         notes, seen, paths, pivots = group_notes(names, points, len(middles), b["motion"])
         turn, went = self.position(notes, seen, paths) if "moves" not in self.true else (turned(self.moves[b["index"]][:len(middles), :, 3:]), self.moves[b["index"]][:len(middles), :, :3])
         if "standing" in self.true:
