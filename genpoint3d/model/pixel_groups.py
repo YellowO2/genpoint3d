@@ -341,7 +341,7 @@ def scores(model, b):
     size = torch.bincount(b["true_labels"].flatten(), minlength=count).float()
     best = (shared / (shared.sum(1, keepdim=True) + size[None] - shared).clamp_min(1)).amax(0)
     movers = b["moved"] & (size >= BIG)
-    mixed = (shared.argmax(1)[names] != b["true_labels"])[valid].float().mean().item()
+    mixed, pixel_moves = (shared.argmax(1)[names] != b["true_labels"])[valid], b["moved"][b["true_labels"]][valid]
     torn = int(((shared[:, movers] / size[movers].clamp_min(1)) >= TORN).sum(0).ge(2).sum())
     labels = b["true_labels"][some][:, None].expand_as(known)
     each = sorted(round(off[known & (labels == one)].median().item(), 2) for one in movers.nonzero()[:, 0] if (known & (labels == one)).any())
@@ -356,7 +356,7 @@ def scores(model, b):
         middle = F.normalize(flat[mine].mean(0), dim=0)
         near = F.max_pool2d(mine.float()[:, None], 31, 1, 15)[:, 0].bool() & ~mine & valid
         gaps.append(((flat[mine] @ middle).mean() - (flat[near] @ middle).mean()).item())
-    return gate | {"each mover off m": each, "mover tag gap": round(sum(gaps) / len(gaps), 3), "depth within 5%": within.float().mean().item(), "depth within 5% each": within_each.mean().item(), "sure %": sure.float().mean().item(), "groups": int(names.max()) + 1, "mixed %": mixed,
+    return gate | {"each mover off m": each, "mover tag gap": round(sum(gaps) / len(gaps), 3), "depth within 5%": within.float().mean().item(), "depth within 5% each": within_each.mean().item(), "sure %": sure.float().mean().item(), "groups": int(names.max()) + 1, "mixed %": mixed.float().mean().item(), "movers mixed %": mixed[pixel_moves].float().mean().nan_to_num().item(), "still mixed %": mixed[~pixel_moves].float().mean().item(),
             "movers found": f"{int((best[movers] >= FOUND).sum())}/{int(movers.sum())}", "movers torn": torn, "drawn still within 5%": (drawn[~drawn_moving] < 0.05).float().mean().item(), "drawn still median": drawn[~drawn_moving].median().item(), "drawn movers median": drawn[drawn_moving].median().nan_to_num().item(),
             "moving off m": off[known & moving].median().item(), "moving seen m": off[known & moving & seen].median().nan_to_num().item(), "moving seen %": (off / away.clamp_min(NEAREST))[known & moving & seen].median().nan_to_num().item(), "still off %": (off / away.clamp_min(NEAREST))[known & ~moving].median().item(), "moving hidden m": off[known & moving & ~seen].median().nan_to_num().item(), "still off m": off[known & ~moving].median().item()}
 
@@ -417,7 +417,7 @@ def main():
             if args.many:
                 for word, names in (("unseen", held), ("learned", learned[len(args.streets):][:HELD])):
                     said_of = [scores(model, with_truth(None, None, name)) for name in names]
-                    print(f"step {step} {len(names)} {word} streets:", {k: round(sum(one[k] for one in said_of) / len(said_of), 4) for k in ("movers opened", "still shut", "movers logit", "still logit")[:4 * args.gate] + ("depth within 5%", "depth within 5% each", "drawn still within 5%", "drawn movers median", "moving off m", "moving seen m", "moving seen %", "moving hidden m", "still off m", "still off %", "groups", "mixed %", "movers torn")},
+                    print(f"step {step} {len(names)} {word} streets:", {k: round(sum(one[k] for one in said_of) / len(said_of), 4) for k in ("movers opened", "still shut", "movers logit", "still logit")[:4 * args.gate] + ("depth within 5%", "depth within 5% each", "drawn still within 5%", "drawn movers median", "moving off m", "moving seen m", "moving seen %", "moving hidden m", "still off m", "still off %", "groups", "mixed %", "movers mixed %", "still mixed %", "movers torn")},
                           "movers found", f"{sum(int(one['movers found'].split('/')[0]) for one in said_of)}/{sum(int(one['movers found'].split('/')[1]) for one in said_of)}", flush=True)
             torch.save(model.state_dict(), args.out / f"model_{step}.pt")
             torch.save(optimiser.state_dict(), args.out / f"optimiser_{step}.pt")
