@@ -25,7 +25,7 @@ FLOOR_RADIUS, FLOOR_THICK = 10.0, 0.1
 RATE, WARM_UP = 3e-4, 100
 METRES, SIZE, SIZE_RANGE = 10.0, 0.5, 5.0
 SHAPE_WEIGHTS = dict(surface=3.2, inside=0.2, overlap=5.0, used=0.02, fewer=1.26)
-WEIGHTS = dict(there=1.0, place=1.0) | SHAPE_WEIGHTS
+WEIGHTS = dict(there=1.0, place=1.0, turning=1.0) | SHAPE_WEIGHTS
 CLOSE, SOFT, SHARING, WITHIN = 0.05, 1e-3, 0.01, 0.1
 OWNS_ENOUGH = 24 / 4096
 PIECE_SAMPLES = 512
@@ -357,6 +357,19 @@ def match(said, truth):
     return torch.from_numpy(rows).cuda(), torch.from_numpy(columns).cuda()
 
 
+# box: Turn-change loss (training only)
+def turned_since_start(turns):
+    return turns @ turns[:, :1].transpose(-1, -2)
+
+
+def turning_error(turns, true_turns):
+    off = turned_since_start(turns).transpose(-1, -2) @ turned_since_start(true_turns)
+    twist = (off - off.transpose(-1, -2)) / 2
+    sin = (twist.square().sum((-1, -2)) / 2 + 1e-12).sqrt()
+    cos = (off.diagonal(dim1=-2, dim2=-1).sum(-1) - 1) / 2
+    return torch.atan2(sin, cos)
+
+
 # box: Losses (training only)
 def losses(said, truth):
     slots, groups = match(said, truth)
@@ -364,19 +377,13 @@ def losses(said, truth):
     is_there[slots] = 1
     mine = Said(said.there[slots], said.shapes.picked(slots), said.turns[slots], said.shifts[slots])
     shape = shape_errors(mine.shapes, mine.turns, truth, groups, 1, FRAME_POINTS)
-    return dict(there=F.binary_cross_entropy_with_logits(said.there, is_there), place=place_error(mine.shifts, truth["shifts"][groups]).mean()) | {k: v.mean() for k, v in shape.items()}, mine, groups
-
-
-def turned_since_start(turns):
-    return turns @ turns[:, :1].transpose(-1, -2)
+    return dict(there=F.binary_cross_entropy_with_logits(said.there, is_there), place=place_error(mine.shifts, truth["shifts"][groups]).mean(), turning=turning_error(mine.turns, truth["turns"][groups]).mean()) | {k: v.mean() for k, v in shape.items()}, mine, groups
 
 
 @torch.no_grad()
 def score(said, truth):
     made, mine, groups = losses(said, truth)
-    off = turned_since_start(mine.turns).transpose(-1, -2) @ turned_since_start(truth["turns"][groups])
-    angle = ((off.diagonal(dim1=-2, dim2=-1).sum(-1) - 1) / 2).clamp(-1, 1).acos().rad2deg()
-    return dict(place=made["place"], iou=iou(mine.shapes, mine.turns, truth, groups).mean(), surface=made["surface"], used=(mine.shapes.used > 0.5).sum(-1).float().mean(), turning=angle.mean(), there=(said.there > 0).sum().float(), groups=torch.tensor(float(len(groups))))
+    return dict(place=made["place"], iou=iou(mine.shapes, mine.turns, truth, groups).mean(), surface=made["surface"], used=(mine.shapes.used > 0.5).sum(-1).float().mean(), turning=made["turning"].rad2deg(), there=(said.there > 0).sum().float(), groups=torch.tensor(float(len(groups))))
 
 
 # box: Scene list (code) loads into MuJoCo
