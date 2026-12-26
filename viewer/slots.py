@@ -30,6 +30,9 @@ def shape_meshes(shapes):
         axes = [torch.linspace(-h, h, GRID, device=knobs.device) for h in half.tolist()]
         local = torch.stack(torch.meshgrid(*axes, indexing="ij"), -1).reshape(1, -1, 3)
         away = shapes.distance(local @ turn.T + shift)[0, :, piece].reshape(GRID, GRID, GRID).cpu().numpy()
+        if away.min() >= 0:
+            print(f"piece {piece} not drawn: a hollow shell with no thickness")
+            continue
         corners, walls, _, _ = marching_cubes(away, 0.0, spacing=tuple((2 * half / (GRID - 1)).tolist()))
         corners = (torch.from_numpy(corners.copy()).to(knobs) - half) @ turn.T + shift
         pieces.append(trimesh.Trimesh(corners.cpu().numpy(), walls))
