@@ -7,7 +7,7 @@ import torch
 import trimesh
 from skimage.measure import marching_cubes
 
-from genpoint3d.model.shape_slots import MOVI, Clips, ShapeSlots, match, on_gpu, together, true_solids
+from genpoint3d.model.shape_slots import MOVI, Clips, kept_model, match, on_gpu, together, true_solids
 from save import save_meshes
 
 GRID = 64
@@ -39,8 +39,7 @@ def shape_meshes(shapes):
 def main():
     name, path = sys.argv[1], Path(sys.argv[2])
     notes, cameras, (truth,) = on_gpu(*together([Clips([name])[0]]))
-    model = ShapeSlots().cuda().eval()
-    model.load_state_dict(torch.load(path))
+    model = kept_model(path).eval()
     with torch.no_grad():
         said = model(notes, cameras)[0]
         slots, groups = match(said, truth)

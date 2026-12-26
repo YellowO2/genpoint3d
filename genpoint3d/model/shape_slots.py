@@ -33,6 +33,7 @@ FLOOR_RADIUS, FLOOR_THICK = 10.0, 1.0
 RATE, WARM_UP, SCORED = 3e-4, 100, 5
 AVERAGE = 0.999
 METRES, SIZE, SIZE_RANGE = 10.0, 0.5, 5.0
+PI4_METRES = 6.5
 SHAPE_WEIGHTS = dict(surface=3.2, inside=0.2, overlap=5.0, used=0.02, fewer=1.26)
 COPY_WEIGHTS = dict(box=5.0, knobs=1.0, used=1.0)
 WEIGHTS = dict(there=1.0, place=1.0, turning=1.0)
@@ -246,9 +247,20 @@ def head(out):
     return nn.Sequential(nn.Linear(WIDTH, WIDTH), nn.GELU(), nn.Linear(WIDTH, out))
 
 
+# box: Place per frame as its pixel (over the focal length) and its distance along that pixel's ray, in that frame's camera
+def along_rays(raw, camera):
+    first, second, shift = camera[:, None].split(3, -1)
+    turn = torch.stack([first, second, torch.linalg.cross(first, second)], -1)
+    ray = F.normalize(F.pad(raw[..., :2], (0, 1), value=1.0), dim=-1)
+    return (turn @ (METRES * raw[..., 2:].exp() * ray)[..., None])[..., 0] + PI4_METRES * shift
+
+
 class ShapeSlots(nn.Module):
-    def __init__(self):
+    def __init__(self, ray_place=False):
         super().__init__()
+        self.ray_place = ray_place
+        if ray_place:
+            self.register_buffer("rays", torch.ones(1))
         # box: N slot queries
         self.queries = nn.Parameter(torch.randn(SLOTS, WIDTH))
         self.frame = nn.Parameter(torch.randn(FRAMES, 1, WIDTH))
@@ -272,11 +284,18 @@ class ShapeSlots(nn.Module):
         whole = slots.mean(2)
         # box: Place + turn per frame, for the whole group
         place = self.place(slots)
-        turns, shifts = turn_from_6d(place[..., :6]), METRES * place[..., 6:]
+        turns, shifts = turn_from_6d(place[..., :6]), along_rays(place[..., 6:], camera) if self.ray_place else METRES * place[..., 6:]
         # box: There or not
         there = self.there(whole)[..., 0]
         raw = self.shapes(whole).unflatten(-1, START.shape)
         return [Said(there[b], Shapes.said(raw[b]), turns[b], shifts[b]) for b in range(len(notes))]
+
+
+def kept_model(path):
+    kept = torch.load(path)
+    model = ShapeSlots("rays" in kept).cuda()
+    model.load_state_dict(kept)
+    return model
 
 
 # box: Pi4 camera head / where the camera is, every frame
@@ -688,6 +707,18 @@ def zero_check(name, scale_free, outline):
 
 
 @torch.no_grad()
+def ray_check(name):
+    _, cameras, truth = Clips([name], outlined=True)[0]
+    truth = to_gpu(truth)
+    here = torch.linalg.inv(truth["to_cam"])
+    true_camera = torch.cat([here[:, :3, 0], here[:, :3, 1], here[:, :3, 3] / PI4_METRES], -1)
+    seen = torch.einsum("tij,gtj->gti", truth["to_cam"][:, :3, :3], truth["shifts"]) + truth["to_cam"][:, :3, 3]
+    raw = torch.cat([seen[..., :2] / seen[..., 2:], (seen.norm(dim=-1, keepdim=True) / METRES).log()], -1)
+    through = {k: place_error(along_rays(raw[None], camera[None])[0], truth["shifts"]).mean() for k, camera in dict(true_camera=true_camera, pi4_camera=cameras.cuda()).items()}
+    print(f"ray check {name}: true pixels and distances back to places, error in metres: {printed(through)}; nearest depth {seen[..., 2].min():.2f}", flush=True)
+
+
+@torch.no_grad()
 def copy_check(name):
     truth = to_gpu(Clips([name], tracked=True, boxed=True)[0][2])
     centres, turns, halves, real = (truth[f"box_{k}"] for k in ("centres", "turns", "halves", "real"))
@@ -738,8 +769,7 @@ def blind_scores(args):
         raise ValueError("another clip's notes need at least 2 clips")
     on_disk(args.clips, [SOLIDS])
     keep_cameras(args.clips)
-    model = ShapeSlots().cuda()
-    model.load_state_dict(torch.load(args.init))
+    model = kept_model(args.init)
     notes, cameras, truths = zip(*DataLoader(Clips(args.clips, tracked=True), args.batch, num_workers=args.workers, collate_fn=together))
     others = [torch.cat(x).roll(1, 0).split(args.batch) for x in (notes, cameras)]
     for said_from, given in dict(own_notes=(notes, cameras), zeroed_notes=([torch.zeros_like(n) for n in notes], cameras), another_clips_notes=others).items():
@@ -763,7 +793,7 @@ def train(args):
     keep_cameras(names + val)
     loader = DataLoader(Clips(names, boxed=args.copy, outlined=args.outline), args.batch, sampler=shuffled_forever(len(names)), num_workers=args.workers, collate_fn=together, pin_memory=True)
     scored = {part: list(DataLoader(Clips(some, tracked=True), args.batch, num_workers=args.workers, collate_fn=together)) for part, some in dict(train=names[:SCORED], val=val).items() if some}
-    model = ShapeSlots().cuda()
+    model = ShapeSlots(args.ray_place).cuda()
     if args.init:
         model.load_state_dict(torch.load(args.init))
     print(f"{len(names)} clips, {sum(p.numel() for p in model.parameters()) / 1e6:.1f}M weights", flush=True)
@@ -836,6 +866,7 @@ if __name__ == "__main__":
     args.add_argument("--blind", action="store_true")
     args.add_argument("--scale_free", action="store_true")
     args.add_argument("--outline", action="store_true")
+    args.add_argument("--ray_place", action="store_true")
     args = args.parse_args()
     args.clips, args.val = listed(args.clips), listed(args.val)
     torch.manual_seed(0)
@@ -843,6 +874,8 @@ if __name__ == "__main__":
         distance_check()
         for clip in args.clips:
             copy_check(clip) if args.copy else zero_check(clip, args.scale_free, args.outline)
+            if args.ray_place:
+                ray_check(clip)
     elif args.blind:
         blind_scores(args)
     else:
