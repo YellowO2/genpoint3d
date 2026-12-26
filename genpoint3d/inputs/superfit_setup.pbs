@@ -1,0 +1,32 @@
+#!/bin/bash
+#PBS -N superfit_setup
+#PBS -l select=1:ncpus=16:ngpus=1:mem=64gb
+#PBS -l walltime=00:45:00
+#PBS -q normal
+#PBS -P personal-yhuang01
+#PBS -j oe
+#PBS -o /home/users/ntu/yhuang01/superfit_setup_pbs.log
+set -euo pipefail
+ROOT=$HOME/scratch
+VENV=$ROOT/venvs/superfit
+SRC=$ROOT/src
+exec > >(tee -a $ROOT/superfit_setup.live.log) 2>&1
+module load python/3.11.7-gcc11 cuda/12.8.1
+echo "job ${PBS_JOBID:-} on $(hostname), $(date)"
+rm -rf $VENV
+python -m venv $VENV
+source $VENV/bin/activate
+pip install -q -U pip setuptools wheel
+pip install -q torch==2.8.0 --index-url https://download.pytorch.org/whl/cu128
+pip install -q numpy scipy sympy trimesh matplotlib pillow ninja geolipi==0.1.0 sysl3d==0.1.0 connected-components-3d libigl==2.6.3 fastsweep==0.2.0 drjit==1.0.1 distinctipy pot warp-lang
+TORCH_CUDA_ARCH_LIST=8.0 MAX_JOBS=16 pip install -q --no-build-isolation $SRC/cubvh
+cp -r $SRC/kaolin_stub/kaolin $VENV/lib/python3.11/site-packages/
+cd $ROOT/genpoint3d
+export PYTHONPATH=$PWD:$SRC/superfit
+python -c "import cubvh, kaolin.non_commercial.flexicubes, superfit, geolipi, genpoint3d.inputs.shape_truth; print('imports ok')"
+echo "venv made, $(date)"
+head -1 $HOME/data/shape_truth/assets.txt > $ROOT/superfit_setup_asset.txt
+python -m genpoint3d.inputs.shape_truth --kind cuboid --rounds 4 --gso $ROOT/data/gso --assets $ROOT/superfit_setup_asset.txt
+rm $ROOT/superfit_setup_asset.txt
+touch $VENV/ready
+echo "=== SUPERFIT SETUP DONE $(date) ==="
