@@ -163,8 +163,12 @@ def claimed(claim):
         return False
 
 
+def fits_name(kind, alpha):
+    return kind if alpha is None else f"{kind}_alpha{alpha:g}"
+
+
 def fit_all(assets, kind, rounds, alpha, gso):
-    folder = OUT / (kind if alpha is None else f"{kind}_alpha{alpha:g}")
+    folder = OUT / fits_name(kind, alpha)
     folder.mkdir(parents=True, exist_ok=True)
     for asset in assets:
         path = folder / f"{asset}.npz"
@@ -212,7 +216,7 @@ def fitted_pieces(found, scale):
     return [trimesh.Trimesh(c, w) for c, w in zip(corners, walls)]
 
 
-def show(clip, kinds, gso):
+def show(clip, kinds, alpha, gso):
     meshes, poses, camera = np.load(CACHE / f"{clip}.meshes.npz"), np.load(CACHE / f"{clip}.poses.npy"), np.load(CACHE / f"{clip}.camera.npz")
     pictures = np.load(CACHE / f"{clip}.npy")
     K = camera["intrinsics"][0].copy()
@@ -227,7 +231,7 @@ def show(clip, kinds, gso):
     for o, (a, s, h) in enumerate(zip(meshes["asset"], meshes["scale"], hues)):
         body = true_mesh(a, float(s), str(gso))
         bodies["truth"].append((o, body, np.tile(body_colour(h), (len(body.vertices), 1))))
-    for kind in kinds:
+    for kind in map(fits_name, kinds, [alpha] * len(kinds)):
         bodies[kind] = []
         for o, (a, s, h) in enumerate(zip(meshes["asset"], meshes["scale"], hues)):
             if (OUT / kind / f"{a}.npz").exists():
@@ -256,7 +260,7 @@ def main():
         keep_solids(assets, args.gso)
     if args.show:
         for clip in args.clips:
-            show(clip, args.kind, args.gso)
+            show(clip, args.kind, args.alpha, args.gso)
         return
     for kind in args.kind:
         fit_all(assets, kind, args.rounds, args.alpha, args.gso)
