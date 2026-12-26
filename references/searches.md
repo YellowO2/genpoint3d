@@ -1343,3 +1343,12 @@ Found: the table in README.md, Depth or shape as surfaces, and a fixed set of st
 Seen, abstract or search snippet only: TriSplat 2605.26115, FLAT 2606.24876, FTSplat 2603.05932, MeRM 2611.35307, Slender3D (AAAI 2026), Milano normal integration 2507.06075, Building New York City with Agents 2612.07444, SynthDrive 2509.06798; SAM 3D Body (people, code, weights on request), code page only.
 Not found: any score of error along a pole for a plane or primitive method; a network giving curved pieces per patch; a test that swaps only the per-pixel output for per-patch pieces with the rest the same, apart from P3Depth.
 Not checked: supplements except part of ZeroPlane's; the code of any of these; nothing was run.
+
+## 26 Dec 2026: each pixel gives its surface, curved ones too, since P3Depth
+
+Question: who gives a simple surface (flat, cylinder, gently curved) per pixel or per region instead of depth; how do pixels on one surface agree; what does it gain on thin things and flat ground; outdoors?
+How: references/ first, arXiv API, 11 web searches; TeX of five papers in part, GeoDepth from its slides, code pages.
+Found: the last six rows of the table in README.md, Depth or shape as surfaces, and a fixed set of street things.
+Seen, search snippet only: MonoPlane 2411.01226, SurfelSplat 2604.08370, SuperDec 2504.00992 (from points), DualPrim 2603.16133, MonoGlass3D 2509.05599, Kluger 2403.10452, PlaneDepth 2210.01612; UrbanQGS, README only.
+Not found: a network giving a quadric or cylinder per pixel or per region from pictures, with depth by the ray's hit; a score on thin things in any of these; a separate score on flat ground in the new six.
+Not checked: GeoDepth's paper (download refused); point-cloud primitive networks (SPFN, ParSeNet, HPNet, known from memory); supplements beyond Q-SLAM's; nothing was run.

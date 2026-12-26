@@ -940,6 +940,13 @@ Numbers in p3depth/summary.md and moge1/summary.md.
 | Asset Harvester | 2026-04 | driving crops to whole cars and people as Gaussians | arXiv; TeX in part; code Apache-2.0, weights open | cars and people, about 16 GB | 2604.18468, asset_harvester/ |
 | Unposed-to-3D | 2026-04 | car photos to a whole car at real size | arXiv; tables only; no code link | cars only | 2604.19257, unposed_to_3d/ |
 
+| Q-SLAM | 2024-03 | one quadric fitted to each SAM piece, depth read back from it: 3.23 to 2.76 cm | CoRL 2024; TeX in part; no code link | nearest to one tag, one curved surface; fitted after, rooms, small pieces skipped | 2403.08125, q_slam/ |
+| QGS | 2024-11 | curved splats hit by the ray; F1 0.45 against 0.37 when held flat | ICCV 2025; TeX in part; code out, fitted per scene | curved beats flat; no groups | 2411.16392, qgs/ |
+| GeoDepth | 2025-06 | facing and distance per pixel, pushed to agree, on driving: KITTI Sq Rel 0.751 to 0.694 | CVPR 2025; slides only; no code found | planes alone give 0.740; agreement and edges do the rest | geodepth/ |
+| SuperPrimitive | 2023-12 | each SAM piece a shape from its normals, one scale each; camera error 0.153 against 0.208 flat | CVPR 2024; TeX in part; code out | curved beats flat; not a few numbers | 2312.05889, super_primitive/ |
+| RAFT-3D | 2020-12 | learned vectors softly group pixels, one least-squares motion per group; no masks needed | CVPR 2021; TeX in part; code BSD-3 | the soft tag, for motion not surfaces | 2012.00726, raft_3d/ |
+| Improved Convex Decomposition | 2024-05 | a room as 12 to 36 convex blocks, 4 to 6% off the true depth | arXiv; TeX in part; no code link | needs depth first; fails on thin things | 2405.19569, convex_decomposition/ |
+
 ### Keeping depth edges and thin things sharp from one image (23 Dec 2026)
 
 Numbers in mda/summary.md.
