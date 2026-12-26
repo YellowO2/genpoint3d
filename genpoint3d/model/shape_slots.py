@@ -22,6 +22,7 @@ from genpoint3d.model.pi4_layers import BLOCKS, Pi4Extended
 from genpoint3d.model.world import built, corners
 
 SOLIDS = SCRATCH.parent / "data/shape_truth/solid"
+CUBOIDS = SCRATCH.parent / "data/shape_truth/cuboid"
 FRAMES, PATCHES, NOTE = 24, 24, 1024
 SLOTS, LAYERS, WIDTH, HEADS = 32, 6, 256, 8
 SURFACE, AROUND, MARGIN = 16384, 32768, 0.1
@@ -30,7 +31,8 @@ FLOOR_RADIUS, FLOOR_THICK = 10.0, 1.0
 RATE, WARM_UP, SCORED = 3e-4, 100, 5
 METRES, SIZE, SIZE_RANGE = 10.0, 0.5, 5.0
 SHAPE_WEIGHTS = dict(surface=3.2, inside=0.2, overlap=5.0, used=0.02, fewer=1.26)
-WEIGHTS = dict(there=1.0, place=1.0, turning=1.0) | SHAPE_WEIGHTS
+COPY_WEIGHTS = dict(box=5.0, knobs=1.0, used=1.0)
+WEIGHTS = dict(there=1.0, place=1.0, turning=1.0)
 BODY_TRACKS, FLOOR_TRACKS, FPS, AWAY = 512, 4096, 12.0, 1e6
 CLOSE, SOFT, SHARING, WITHIN = 0.05, 1e-3, 0.01, 0.1
 OWNS_ENOUGH = 24 / 4096
@@ -39,6 +41,7 @@ PIECE_SAMPLES = 512
 CHECK_SHAPES, CHECK_ROUNDS, CHECK_POINTS, CHECK_SAMPLES, CHECK_SPREAD, CHECK_WORST = 16, 25, 256, 16384, 3.0, 0.35
 KNOBS, HAIRLINE, STRAIGHT = 8, 0.05, 2e-4
 START = torch.tensor([[0, 0, 0, 0, -3, 0, 0, -2, 1, 0, 0, 0, 1, 0, x + more, y + more, z + more, 2.0] for more in (0, 0.1) for x in (-0.25, 0.25) for y in (-0.25, 0.25) for z in (-0.25, 0.25)])
+SAME_BOX = torch.from_numpy(np.array([w for w in (np.eye(3)[list(order)] * signs for order in itertools.permutations(range(3)) for signs in itertools.product((1, -1), repeat=3)) if np.linalg.det(w) > 0])).float()
 
 
 def turn_from_6d(six):
@@ -141,8 +144,11 @@ class Shapes:
         knobs = [share(roundness), dilate, taper, squashed(bend) * most, share(hollow)]
         return cls(torch.cat([size, torch.stack(knobs, -1)], -1), turn_from_6d(raw[..., 8:14]), raw[..., 14:17], raw[..., 17].sigmoid())
 
+    def each(self, change):
+        return Shapes(change(self.knobs), change(self.turns), change(self.shifts), change(self.used))
+
     def picked(self, slots):
-        return Shapes(self.knobs[slots], self.turns[slots], self.shifts[slots], self.used[slots])
+        return self.each(lambda x: x[slots])
 
     def distance(self, points):
         own = torch.einsum("gpsi,gsij->gpsj", points[:, :, None] - self.shifts[:, None], self.turns)
@@ -291,7 +297,27 @@ def raycast(mesh):
     return scene
 
 
-def true_groups(name):
+# box: SuperFit's cuboids of each body, the largest where it has more than a slot can hold; the floor is one slab
+def true_boxes(name, floor_turn):
+    meshes = np.load(MOVI / f"{name}.meshes.npz")
+    centres, turns, halves = [], [], []
+    for asset, scale, turn, surface in zip(meshes["asset"], meshes["scale"], meshes["turn"], np.load(MOVI / f"{name}.surface.npy")):
+        fit = np.load(CUBOIDS / f"{asset}.npz")
+        large = np.argsort(-fit["box_half"].prod(-1))[:len(START)]
+        centres.append(fit["box_centre"][large] * scale @ turn.T - surface.mean(0))
+        turns.append(turn @ fit["box_turn"][large])
+        halves.append(fit["box_half"][large] * scale)
+    centres.append(np.array([[0, 0, -FLOOR_THICK / 2]]) @ floor_turn.T)
+    turns.append(floor_turn[None])
+    halves.append(np.array([[FLOOR_RADIUS, FLOOR_RADIUS, FLOOR_THICK / 2]]))
+    boxes = dict(box_centres=np.zeros((len(centres), len(START), 3)), box_turns=np.tile(np.eye(3), (len(centres), len(START), 1, 1)), box_halves=np.ones((len(centres), len(START), 3)), box_real=np.zeros((len(centres), len(START))))
+    for g, (centre, turn, half) in enumerate(zip(centres, turns, halves)):
+        for kept, given in zip(boxes.values(), (centre, turn, half, 1)):
+            kept[g, :len(centre)] = given
+    return {k: torch.from_numpy(v).float() for k, v in boxes.items()}
+
+
+def true_groups(name, boxed):
     poses, middle = np.load(MOVI / f"{name}.poses.npy"), np.load(MOVI / f"{name}.surface.npy").mean(1)
     solids, surfaces, floor_turn, world = true_solids(name)
     rng = np.random.default_rng(0)
@@ -308,7 +334,7 @@ def true_groups(name):
                  shifts=np.concatenate([poses[..., :3, 3] + np.einsum("gtij,gj->gti", poses[..., :3, :3], middle),
                                         np.tile(poses[0, 0, :3, 3] - floor_turn @ world[:3, 3], (1, FRAMES, 1))]))
     truth = {k: torch.from_numpy(v).float() for k, v in truth.items()}
-    return truth | dict(size=2 * truth["points"].norm(dim=-1).amax(-1))
+    return truth | dict(size=2 * truth["points"].norm(dim=-1).amax(-1)) | (true_boxes(name, floor_turn) if boxed else {})
 
 
 def true_tracks(name, truth):
@@ -334,22 +360,23 @@ def true_tracks(name, truth):
 class Clips(Dataset):
     names: list
     tracked: bool = False
+    boxed: bool = False
 
     def __len__(self):
         return len(self.names)
 
     def __getitem__(self, i):
         name = self.names[i]
-        truth = true_groups(name)
+        truth = true_groups(name, self.boxed)
         truth |= true_tracks(name, truth) if self.tracked else {}
         return torch.from_numpy(np.load(MOVI / f"{name}.pi4motion384.npy")).flatten(1, 2), camera_numbers(name), truth
 
 
-def on_disk(names):
+def on_disk(names, folders):
     clips = [MOVI / f"{n}.{kind}" for n in names for kind in ("pi4motion384.npy", "poses.npy", "surface.npy", "meshes.npz", "camera.npz")]
     clips += [SCRATCH / "cache/movi_motion" / f"{n}.npz" for n in names]
-    solids = {SOLIDS / f"{asset}.npz" for n in names if (MOVI / f"{n}.meshes.npz").exists() for asset in np.load(MOVI / f"{n}.meshes.npz")["asset"]}
-    missing = [str(f) for f in (*clips, *sorted(solids)) if not f.exists()]
+    assets = {folder / f"{asset}.npz" for folder in folders for n in names if (MOVI / f"{n}.meshes.npz").exists() for asset in np.load(MOVI / f"{n}.meshes.npz")["asset"]}
+    missing = [str(f) for f in (*clips, *sorted(assets)) if not f.exists()]
     if missing:
         raise FileNotFoundError(f"{len(missing)} files missing for {len(names)} clips: " + " ".join(missing[:20]))
 
@@ -409,6 +436,37 @@ def shape_errors(shapes, turns, truth, groups, stride, count):
                 fewer=(share_owned + 0.01).sqrt().mean(-1).square())
 
 
+# box: Copy loss (stage 1 only): a shape against a cuboid, by their corners and by their knobs
+def copy_errors(shapes, centres, axes, halves, size):
+    wide = shapes.knobs[..., :3]
+    ours = shapes.turns * wide[..., None, :] / 2
+    corners = ((shapes.shifts[..., None, :] - centres).square().sum(-1) + (ours[..., None, :, :] - axes).square().sum((-1, -2)) + 1e-12).sqrt()
+    roundness, dilate, taper, bend, hollow = shapes.knobs[..., 3:].unbind(-1)
+    plain = torch.stack([roundness, dilate / wide.amin(-1), taper - 1, bend, hollow], -1).abs()
+    return corners.mean(-1) / size, (wide / 2 / halves).log().abs().sum(-1) + plain.sum(-1)
+
+
+# box: Match inside a slot (Hungarian): each shape to one cuboid or to nothing, the cuboid named any of its 24 ways round
+@torch.no_grad()
+def match_boxes(shapes, centres, axes, halves, real, size):
+    ways = SAME_BOX.to(size)
+    corners, knobs = copy_errors(shapes.each(lambda x: x[:, :, None, None]), centres[:, None, :, None, ::MATCH_STRIDE], (axes[:, :, None, ::MATCH_STRIDE] @ ways[:, None])[:, None], torch.einsum("gki,wij->gkwj", halves, ways.abs())[:, None], size[:, None, None, None])
+    cost, way = (COPY_WEIGHTS["box"] * corners + COPY_WEIGHTS["knobs"] * knobs).min(-1)
+    cost = (cost - COPY_WEIGHTS["used"] * shapes.used[:, :, None]) * real[:, None]
+    shape = torch.from_numpy(np.stack([linear_sum_assignment(c.T)[1] for c in cost.cpu().numpy()])).to(way)
+    return shape, ways[way.gather(1, shape[:, None])[:, 0]]
+
+
+def copy_losses(shapes, turns, truth, groups):
+    from_true = (turns.transpose(-1, -2) @ truth["turns"][groups])[:, None]
+    centres, box_turns, halves, real = (truth[f"box_{k}"][groups] for k in ("centres", "turns", "halves", "real"))
+    centres, axes, size = (from_true @ centres[:, :, None, :, None])[..., 0], from_true @ (box_turns * halves[:, :, None])[:, :, None], truth["size"][groups]
+    shape, ways = match_boxes(shapes, centres, axes, halves, real, size)
+    paired = shapes.each(lambda x: x[torch.arange(len(x), device=x.device)[:, None], shape])
+    corners, knobs = copy_errors(paired, centres, axes @ ways[:, :, None], (halves[:, :, None] @ ways.abs())[:, :, 0], size[:, None])
+    return dict(box=(corners * real).sum(-1) / real.sum(-1), knobs=(knobs * real).sum(-1) / real.sum(-1), used=F.binary_cross_entropy(paired.used, real, reduction="none").mean(-1))
+
+
 def leaked(off):
     return torch.where(off > 0, off, -WITHIN * off)
 
@@ -451,12 +509,12 @@ def turning_error(turns, true_turns):
 
 
 # box: Losses (training only)
-def losses(said, truth):
+def losses(said, truth, copy=False):
     slots, groups = match(said, truth)
     is_there = torch.zeros_like(said.there)
     is_there[slots] = 1
     mine = Said(said.there[slots], said.shapes.picked(slots), said.turns[slots], said.shifts[slots])
-    shape = shape_errors(mine.shapes, mine.turns, truth, groups, 1, FRAME_POINTS)
+    shape = copy_losses(mine.shapes, mine.turns, truth, groups) if copy else shape_errors(mine.shapes, mine.turns, truth, groups, 1, FRAME_POINTS)
     return dict(there=F.binary_cross_entropy_with_logits(said.there, is_there), place=place_error(mine.shifts, truth["shifts"][groups]).mean(), turning=turning_error(mine.turns, truth["turns"][groups]).mean()) | {k: v.mean() for k, v in shape.items()}, mine, groups
 
 
@@ -526,6 +584,19 @@ def zero_check(name):
 
 
 @torch.no_grad()
+def copy_check(name):
+    truth = to_gpu(Clips([name], tracked=True, boxed=True)[0][2])
+    centres, turns, halves, real = (truth[f"box_{k}"] for k in ("centres", "turns", "halves", "real"))
+    groups, shapes = real.shape
+    any_axes, order = turn_from_6d(torch.randn(groups, 6, device="cuda")), torch.randperm(shapes, device="cuda")
+    ways = SAME_BOX.cuda()[torch.randint(len(SAME_BOX), (groups, shapes), device="cuda")]
+    knobs = torch.cat([2 * (halves[:, :, None] @ ways.abs())[:, :, 0], torch.tensor([0.0, 0, 1, 0, 0], device="cuda").expand(groups, shapes, 5)], -1)
+    said = Said(torch.full((groups,), 20.0, device="cuda"), Shapes(knobs, any_axes.transpose(-1, -2)[:, None] @ turns @ ways, centres @ any_axes, real).each(lambda x: x[:, order]), truth["turns"] @ any_axes[:, None], truth["shifts"])
+    made, _, matched = losses(said, truth, copy=True)
+    print(f"copy check {name}: SuperFit's cuboids said back, all matched to themselves: {torch.equal(matched, torch.arange(groups, device='cuda'))}; {printed(made)}; what they score, the most stage 1 can reach: {printed(score(said, truth))}", flush=True)
+
+
+@torch.no_grad()
 def distance_check():
     short, long, landed = [], [], []
     for _ in range(CHECK_ROUNDS):
@@ -560,10 +631,11 @@ def scores(model, batches):
 
 def train(args):
     names, val = args.clips[:args.many], args.val
-    on_disk(names + val)
+    on_disk(names + val, [SOLIDS])
+    on_disk(names, [CUBOIDS] if args.copy else [])
     args.out.mkdir(parents=True)
     keep_cameras(names + val)
-    loader = DataLoader(Clips(names), args.batch, sampler=shuffled_forever(len(names)), num_workers=args.workers, collate_fn=together, pin_memory=True)
+    loader = DataLoader(Clips(names, boxed=args.copy), args.batch, sampler=shuffled_forever(len(names)), num_workers=args.workers, collate_fn=together, pin_memory=True)
     scored = {part: list(DataLoader(Clips(some, tracked=True), args.batch, num_workers=args.workers, collate_fn=together)) for part, some in dict(train=names[:SCORED], val=val).items() if some}
     model = ShapeSlots().cuda()
     if args.init:
@@ -571,15 +643,22 @@ def train(args):
     print(f"{len(names)} clips, {sum(p.numel() for p in model.parameters()) / 1e6:.1f}M weights", flush=True)
     learns = torch.optim.AdamW(model.parameters(), lr=RATE, weight_decay=0)
     warm_up = torch.optim.lr_scheduler.LambdaLR(learns, lambda step: min(1, (step + 1) / WARM_UP))
+    begun, weights = 0, WEIGHTS | (COPY_WEIGHTS if args.copy else SHAPE_WEIGHTS)
+    if args.resume:
+        left = torch.load(args.init.with_suffix(".resume.pt"))
+        learns.load_state_dict(left["learns"])
+        warm_up.load_state_dict(left["warm_up"])
+        begun = left["step"]
+        torch.manual_seed(begun)
     torch.cuda.empty_cache()
     torch.cuda.reset_peak_memory_stats()
     ended = time.time()
-    for step, batch in zip(range(1, args.steps + 1), loader):
+    for step, batch in zip(range(begun + 1, args.steps + 1), loader):
         waited = time.time() - ended
         notes, cameras, truths = on_gpu(*batch)
-        each = [losses(s, t)[0] for s, t in zip(model(notes, cameras), truths)]
-        made = {k: torch.stack([e[k] for e in each]).mean() for k in WEIGHTS}
-        total = sum(WEIGHTS[k] * v for k, v in made.items())
+        each = [losses(s, t, args.copy)[0] for s, t in zip(model(notes, cameras), truths)]
+        made = {k: torch.stack([e[k] for e in each]).mean() for k in weights}
+        total = sum(weights[k] * v for k, v in made.items())
         learns.zero_grad()
         total.backward()
         size = nn.utils.clip_grad_norm_(model.parameters(), 1.0, error_if_nonfinite=True)
@@ -594,6 +673,7 @@ def train(args):
                 with open(args.out / "scores.txt", "a") as kept:
                     kept.write(line + "\n")
             torch.save(model.state_dict(), args.out / f"step{step}.pt")
+            torch.save(dict(learns=learns.state_dict(), warm_up=warm_up.state_dict(), step=step), args.out / f"step{step}.resume.pt")
         ended = time.time()
     return model
 
@@ -623,13 +703,15 @@ if __name__ == "__main__":
     args.add_argument("--out", type=Path)
     args.add_argument("--scene", action="store_true")
     args.add_argument("--init", type=Path)
+    args.add_argument("--resume", action="store_true")
+    args.add_argument("--copy", action="store_true")
     args = args.parse_args()
     args.clips, args.val = listed(args.clips), listed(args.val)
     torch.manual_seed(0)
     if args.zero:
         distance_check()
         for clip in args.clips:
-            zero_check(clip)
+            (copy_check if args.copy else zero_check)(clip)
     else:
         model = train(args)
         if args.scene:
