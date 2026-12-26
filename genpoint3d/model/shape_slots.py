@@ -939,7 +939,9 @@ def train(args):
             each_part = keep_scores(averaged.module, scored, step, args)
             reached = reached + 1 if min(each_part["train"][k] for k in ("apd_moving_seen", "apd_moving_hidden")) >= BAR else 0
             torch.save(averaged.module.state_dict(), args.out / f"step{step}.pt")
-            torch.save(dict(model=model.state_dict(), averaged=averaged.state_dict(), learns=learns.state_dict(), rate=rate.state_dict(), step=step, reached=reached), args.out / f"step{step}.resume.pt")
+            whole = args.out / f"step{step}.resume.pt"
+            torch.save(dict(model=model.state_dict(), averaged=averaged.state_dict(), learns=learns.state_dict(), rate=rate.state_dict(), step=step, reached=reached), whole.with_suffix(".half"))
+            whole.with_suffix(".half").rename(whole)
             if args.stop_at_bar and reached >= 2:
                 print(f"moving APD at least {BAR} on two scorings in a row, stopped at step {step}", flush=True)
                 break
