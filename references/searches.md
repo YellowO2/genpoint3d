@@ -1324,3 +1324,13 @@ How: the paper's TeX and the detectron2 code, the TeX of MaX-DeepLab, 2408.16504
 Found: panoptic_deeplab/summary.md. Same loss, but the paper gives middles to things only and learns with the whole network. Leaders use one query per mask; two papers still use middles, neither leads.
 Not found: Panoptic-DeepLab's score on poles; a test of middles on stuff.
 Not checked: leaderboards beyond the papers' tables; microscopy and laser-scan models, where middles and arrows may be commoner; nothing was run.
+
+## 26 Dec 2026: drawing out a scene in 3D the way a modeller does
+
+Question: has anyone rebuilt a scene from video as what a person makes in Blender (primitives, programs, clean meshes) instead of points; does it work on streets; how do people model?
+How: references/ first (AHa-3D, 4DCodeArena, Harness4D, GRASE, PlaneRCNN, PlaneTR), web searches on scene languages, CAD programs, artist meshes, Blender agents, superquadrics, line, plane and pole maps, and how modellers work; TeX read in part for the ones with a folder; GitHub pages for code and licence.
+Found: the table in README.md, Drawing a scene the way a modeller does. The strongest pick the parts first (an agent, a network or a mask) and then fit their few numbers over many frames.
+Seen, abstract only: Fast SceneScript 2512.05597, CAD-Recode, CADFit 2605.01171, PrimitiveCAD 2610.08698 (CAD parts); MeshFlow 2606.04621, TriFlow 2606.20131, MeshAxiom 2611.36484 (single objects); LEGO-Anything 2609.36380, NeoWorld-3 2610.27690, ReWorldBench 2611.36206; PrITTI 2506.19117 (makes up streets, not from video).
+How people model: tutorials (Adobe, Polycount) say start from a primitive, block out the big shapes, then refine by pulling out faces and edges; TEE 2601.22858 learns sequences of face extrusions, "similar to the way artists create meshes".
+Not found: a one-pass model from street video to primitives or a program; a paper here that measures error along thin poles, or XD-MAP's pole position error; a formal study of how modellers think.
+Not checked: supplements; the code of any of these; SceneCraft and BlenderAlchemy beyond their being the older base of the agents; nothing was run.

@@ -828,6 +828,23 @@ What the papers say, then: with a mesh and true depth, render-and-compare is equ
 
 Static scene for physics, what the papers say (20 Dec 2026): engines get either a few planes or cuboids (CRISP, AHa-3D, GRASE, Support2Sim, DreMa) or one fused mesh (VideoMimic NKSR, Vid2Sim TSDF, Video2Game marching cubes, PhysGen3D). Only CRISP measures the choice: planes beat TSDF and NKSR meshes on simulation success and speed. Gravity comes from GeoCalib (VideoMimic, GravHMR) or a fitted ground-plane normal (Support2Sim). The split from moving things is masks of the mover plus filtering; leaks of moving points into the static mesh are the named failure. Learned simulators (FIGNet, SDF-Sim, RiCo, RigidFormer, ORD-WM) take the static scene as kinematic mesh faces, one more SDF object, a ground plane or a fixed token; none was found trained on static geometry rebuilt from video, and none ablates it. NeRD keeps the engine's collision detection and learns only the solver.
 
+### Drawing a scene the way a modeller does: primitives, programs, agents in Blender (26 Dec 2026)
+
+| name | date | what it is | trust | verdict | link |
+| --- | --- | --- | --- | --- | --- |
+| SuperStream | 2026-12 | each object as up to 16 bendable superquadrics, updated per frame; ADT IoU 0.420 with true depth and cameras | arXiv; TeX in part; base code out | maybe | 2612.34795, superstream/ |
+| Dr.Agent | 2026-12 | agents write shape programs, a differentiable renderer fits the numbers; 4.18 cm on one office; 8 to 12 h a scene | arXiv; TeX in part; no code | idea only | 2612.14084, dr_agent/ |
+| SimNet++ | 2026-12 | rooms to part programs with mass and joints, runs in MuJoCo; scene chamfer 4.07 cm from DA3 depth | arXiv; TeX in part; code soon | watch | 2612.13621, simnetpp/ |
+| SuperDyn | 2026-11 | why learned superquadrics miss thin parts; recall 0.44 to 0.90 | arXiv; TeX in part; no code | read before using superquadrics | 2611.39972, superdyn/ |
+| SceneAnything | 2026-11 | outdoor and indoor video to Blender with moving rigid things; USD 18 to 111 a scene; judged by looks | arXiv; TeX in part; no code | watch | 2611.25340, sceneanything/ |
+| MAVE | 2026-11 | film shot to a blockout of boxes and cylinders in 6 to 15 min for under USD 0.5 | arXiv; TeX in part; code MIT | quickest agent to try | 2611.22464, mave/ |
+| SceneWright | 2026-11 | benchmark, 50 synthetic outdoor scenes for coding agents; best 0.654 overall, geometry of the best tier 0.44 to 0.54 | arXiv; TeX in part | agents alone are weak on metric shape | 2611.40692 |
+| LiP-Map | 2026-02 | planes with edges tied to 2D lines, fitted per scene in 6 to 8 min; line F-score 0.443 to 0.474 against LIMAP 0.114 to 0.216 | arXiv; TeX in part; code, no licence | quickest fit to try | 2602.01296, lipmap/ |
+| XD-MAP | 2026-01 | street poles as cylinders and signs as planes, one fit per object over the drive from laser points and masks | CVPR workshop; TeX in part; no code | closest to our wobbly pole | 2601.14477, xd_map/ |
+| SuperFit | 2025-12 | one 8-number primitive for cylinders, cones, bent and tapered bars; clean meshes | arXiv; TeX in part; code out | single objects | 2512.09201 |
+| MeshCoder | 2025-08 | object point cloud to Blender Python; IoU 86.23 on lamps | arXiv; tables only; code MIT | single objects | 2508.14879 |
+| SpatialLM | 2025-06 | room point cloud to walls, doors and boxes as text; code and weights | NeurIPS 2025; TeX in part | rooms only | 2506.07491, spatiallm/ |
+
 ## Depth and camera
 
 | name | date | what it is | trust | verdict | link |
