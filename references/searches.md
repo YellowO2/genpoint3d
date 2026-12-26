@@ -1334,3 +1334,12 @@ Seen, abstract only: Fast SceneScript 2512.05597, CAD-Recode, CADFit 2605.01171,
 How people model: tutorials (Adobe, Polycount) say start from a primitive, block out the big shapes, then refine by pulling out faces and edges; TEE 2601.22858 learns sequences of face extrusions, "similar to the way artists create meshes".
 Not found: a one-pass model from street video to primitives or a program; a paper here that measures error along thin poles, or XD-MAP's pole position error; a formal study of how modellers think.
 Not checked: supplements; the code of any of these; SceneCraft and BlenderAlchemy beyond their being the older base of the agents; nothing was run.
+
+## 26 Dec 2026: depth as surfaces, and a fixed set of street things
+
+Question: does giving out surfaces or primitives instead of per-pixel depth stop poles and roads bending; and what gives shapes for a fixed set of street object kinds, placed in the scene?
+How: references/ first (P3Depth, SurGe, MoGe-3, XD-MAP, LiP-Map, superquadric papers, Trac3R, SAM 3D), then web searches; TeX tables read in part, code and weight pages looked at.
+Found: the table in README.md, Depth or shape as surfaces, and a fixed set of street things. Surfaces help roads and walls; the plane papers drop thin things or name them as a limit. No one model does the fixed set of kinds.
+Seen, abstract or search snippet only: TriSplat 2605.26115, FLAT 2606.24876, FTSplat 2603.05932, MeRM 2611.35307, Slender3D (AAAI 2026), Milano normal integration 2507.06075, Building New York City with Agents 2612.07444, SynthDrive 2509.06798; SAM 3D Body (people, code, weights on request), code page only.
+Not found: any score of error along a pole for a plane or primitive method; a network giving curved pieces per patch; a test that swaps only the per-pixel output for per-patch pieces with the rest the same, apart from P3Depth.
+Not checked: supplements except part of ZeroPlane's; the code of any of these; nothing was run.

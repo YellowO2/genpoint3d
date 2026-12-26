@@ -926,6 +926,20 @@ Numbers in p3depth/summary.md and moge1/summary.md.
 | P3Depth | 2022-04 | pixels borrow plane coefficients from a seed pixel: A.Rel 0.142 to 0.116 | CVPR 2022; TeX read | sharing wins, the representation alone does not; weak on far things | 2204.02091, p3depth/ |
 | PlaneTR, PlaneRCNN | 2021, 2018 | depth from detected planes | ICCV 2021, CVPR 2019; tables read | never compared with plain depth | 2107.13108, 1812.04072 |
 
+### Depth or shape as surfaces, and a fixed set of street things (26 Dec 2026)
+
+| name | date | what it is | trust | verdict | link |
+| --- | --- | --- | --- | --- | --- |
+| Pixel-wise Planarity | 2026-09 | MoGe-2 plus a flatness head, flat pixels grown into planes; on streets 93.2% within 2 cm of the plane against ZeroPlane 44.5 | ECCV 2026; TeX in part; code and weights MIT | easiest to try for road and walls; thin things named as a limit | 2609.13246, planarity/ |
+| PLANA3R | 2025-10 | one flat piece per patch, no per-pixel output; NYUv2 Rel 0.132 against MASt3R 0.152 | NeurIPS 2025; TeX in part; code Apache-2.0, weights open | the per-patch idea, rooms only | 2510.18714, plana3r/ |
+| ZeroPlane | 2025-06 | one image to plane masks with facing and distance, some street training | CVPR 2025; TeX in part; code MIT, weights open | beaten on streets by Pixel-wise Planarity | 2506.02493, zeroplane/ |
+| Gamma-from-Mono | 2025-12 | one road plane plus height over depth per pixel | 3DV 2026; TeX in part; no code link | road only | 2512.04303, gamma_from_mono/ |
+| Plane2Depth | 2024-09 | depth mixed from learned planes; NYU 0.086 to 0.084 | arXiv; tables only | almost no gain | 2409.02494, plane2depth/ |
+| SuperQuadricOcc | 2025-11 | driving scene as 1600 superquadrics, scored on coarse voxels | arXiv; TeX in part; code out | too coarse | 2511.17361 |
+| SVII-3D | 2026-01 | about ten kinds of street thing found and placed by crossing rays; 0.118 and 0.137 m off | arXiv; TeX in part; no code link | place only, no shape | 2601.10535, svii3d/ |
+| Asset Harvester | 2026-04 | driving crops to whole cars and people as Gaussians | arXiv; TeX in part; code Apache-2.0, weights open | cars and people, about 16 GB | 2604.18468, asset_harvester/ |
+| Unposed-to-3D | 2026-04 | car photos to a whole car at real size | arXiv; tables only; no code link | cars only | 2604.19257, unposed_to_3d/ |
+
 ### Keeping depth edges and thin things sharp from one image (23 Dec 2026)
 
 Numbers in mda/summary.md.
