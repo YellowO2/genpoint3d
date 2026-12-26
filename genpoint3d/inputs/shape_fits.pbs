@@ -38,7 +38,7 @@ for alpha in ${ALPHAS//:/ }; do
   done
 done
 while [ -n "$(jobs -r)" ]; do
-  echo "$(date +%T) fits $(ls $HOME/data/shape_truth/cuboid* | grep -c '[^t].npz$') rounds $(cat $ROOT/shape_fits_logs/${PBS_JOBID:-local}_*.log | grep -c 'cur_iter:') gpu $(nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader | tr '\n' ' ') ram $(free -g | awk 'NR==2{print $3}') GB load $(cut -d' ' -f1 /proc/loadavg) of $(nproc) cpus"
+  echo "$(date +%T) fits $(ls $HOME/data/shape_truth/cuboid* | grep -c '[^t].npz$') rounds $(cat $ROOT/shape_fits_logs/${PBS_JOBID:-local}_*.log | grep -c 'cur_iter:') gpu $(nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader | tr '\n' ' ') ram $(free -g | awk 'NR==2{print $3}') GB load $(cut -d' ' -f1 /proc/loadavg) of $(env -u OMP_NUM_THREADS nproc) cpus"
   sleep 60
 done
 grep -h "^cuboid" $ROOT/shape_fits_logs/${PBS_JOBID:-local}_*.log
