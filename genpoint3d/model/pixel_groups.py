@@ -299,7 +299,7 @@ def depth_off(said, b, even):
     return (off.mean() + each_piece(off, b["true_labels"][valid], COUNTS)) / 2 if even else off.mean()
 
 
-# box: the shape and place losses, the user's: in each frame, seen from that frame's camera so only depth answers for them; a group bigger than a tile of the picture is cut along the picture's fixed grid of tiles, each piece graded on its own; shape: each piece's points from its own centre against the true points of the same pixels from their centre, as much as each pixel is sure (DUSt3R), every piece the same as all pixels together; place: each piece's centre against the true centre of its pixels, paid by each of its pixels, weighted as the shape is
+# box: the shape and place losses, the user's: in each frame, seen from that frame's camera so only depth answers for them; a group bigger than a tile of the picture is cut along the picture's fixed grid of tiles, each piece graded on its own; shape: each piece's points from its own centre against the true points of the same pixels from their centre, as much as each pixel is sure (DUSt3R), every piece the same, half, and every group the same, half, so a big thing's tiles share at most half; place: each piece's centre against the true centre of its pixels, paid by each of its pixels, weighted as the shape is
 def shape_and_place_off(said, b):
     there = (b["depth"] > 0) & (b["true_kinds"][b["true_labels"]] != SKY)
     rays = F.pad(b["true_rays"], (0, 0, 0, 0, 0, 1), value=1.0).permute(0, 2, 3, 1)[there]
@@ -308,14 +308,14 @@ def shape_and_place_off(said, b):
     group = frame * count + said["names"][there]
     big = torch.bincount(group)[group] > TILE * TILE
     cell = torch.where(big, (row // TILE) * ((b["depth"].shape[2] + TILE - 1) // TILE) + column // TILE + 1, 0)
-    piece = torch.unique(group * (int(cell.max()) + 1) + cell, return_inverse=True)[1]
+    piece, group = torch.unique(group * (int(cell.max()) + 1) + cell, return_inverse=True)[1], torch.unique(group, return_inverse=True)[1]
     size = torch.bincount(piece)
     our_middle, true_middle = [torch.zeros(len(size), 3, device=rays.device).index_add(0, piece, points) / size.clamp_min(1)[:, None] for points in (ours, truly)]
     shape = (((ours - our_middle[piece]) - (truly - true_middle[piece])).norm(dim=-1) / truly.norm(dim=-1).clamp_min(NEAREST)).log1p()
     lifted = F.softplus(said["sure"][there])
     shape = shape * lifted.exp() - SLACK * lifted
     place = ((our_middle - true_middle).norm(dim=-1) / true_middle.norm(dim=-1).clamp_min(NEAREST)).log1p()[piece]
-    return (shape.mean() + each_piece(shape, piece, COUNTS)) / 2, (place.mean() + each_piece(place, piece, COUNTS)) / 2
+    return (each_piece(shape, piece, COUNTS) + each_piece(shape, group, COUNTS)) / 2, (each_piece(place, piece, COUNTS) + each_piece(place, group, COUNTS)) / 2
 
 
 @torch.no_grad()
