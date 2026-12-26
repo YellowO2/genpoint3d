@@ -26,6 +26,7 @@ CHECKED = 8000
 PAIRS = 2048
 COUNTS = 200
 SHUT = -4.0
+OUTLINE = 0.05
 BIG, FOUND, TORN = 200, 0.5, 0.2
 TRAINED_LR = 0.1
 FREE_LR = 0.03
@@ -251,7 +252,7 @@ def pairs_off(said, b):
     return torch.stack([off[moving & counted].mean(), off[~moving & counted].mean()]).nanmean()
 
 
-# box: the drawn-depth loss: every group's pixels, carried by its moves into every other frame and drawn there as a game engine draws, the nearest in front, against that frame's true depth map; it teaches the depth and the position head together
+# box: the drawn-depth loss: every group's pixels, carried by its moves into every other frame and drawn there as a game engine draws, the nearest in front, against that frame's true depth map away from its outlines (where even the truth drawn disagrees); it teaches the depth and the position head together
 def drawn_off(said, b):
     off, labels = drawn_wrong(said, b)
     return (off.mean() + each_piece(off, labels, COUNTS)) / 2
@@ -264,13 +265,15 @@ def drawn_wrong(said, b):
     cameras = torch.linalg.inv(F.pad(said["cameras"], (0, 0, 0, 1)) + F.pad(torch.ones(1, device=turn.device), (3, 0)).diag()[None])
     back = torch.linalg.inv(moves) @ torch.linalg.inv(cameras)[None]
     there, wrong = (b["depth"] > 0) & (b["true_kinds"][b["true_labels"]] != SKY), []
+    far = torch.where(b["depth"] > 0, b["depth"], 1e9).log()[:, None]
+    inside = (F.max_pool2d(far, 3, 1, 1) + F.max_pool2d(-far, 3, 1, 1))[:, 0] < OUTLINE
     focal, middle = lens(b["true_rays"])
     for frame in range(len(there)):
         others = there.clone()
         others[frame] = False
         at = others.nonzero(as_tuple=True)
         drawn = nearest_wins(said["depth"][at], at, said["names"][at], moves, cameras, back, b["true_rays"], focal, middle, [frame])[0][0]
-        graded = there[frame] & drawn.isfinite()
+        graded = there[frame] & inside[frame] & drawn.isfinite()
         wrong.append(((drawn[graded].clamp_min(1e-3).log() - b["depth"][frame][graded].log()).abs(), b["true_labels"][frame][graded]))
     return tuple(map(torch.cat, zip(*wrong)))
 
