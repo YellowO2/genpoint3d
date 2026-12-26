@@ -40,6 +40,8 @@ SHAPE_WEIGHTS = dict(surface=3.2, inside=0.2, overlap=5.0, used=0.02, fewer=1.26
 COPY_WEIGHTS = dict(box=5.0, knobs=1.0, used=1.0)
 WEIGHTS = dict(there=1.0, place=1.0, turning=1.0)
 MASK_WEIGHT, MASK = 1.0, 96
+LENS, PI4_METRES, AROUND_IT = 1.094, 6.0, 5
+FIXED_PATHS = Path(__file__).parents[1] / "inputs/fixed_paths.npy"
 OUTLINE_WEIGHTS = dict(cover=1.0, stay=1.0)
 LABELS, ON_BODY, OUTLINE_FRAMES, RAYS, ALONG, ABOUT = 384, 512, 8, 32, 16, 256
 SCALES, ZERO_SCALE = (0.1, 10.0), 0.4
@@ -236,6 +238,28 @@ class Said:
         return replace(self, shapes=self.shapes.scaled(by), shifts=self.shifts * by, early=tuple(replace(e, shifts=e.shifts * by) for e in self.early))
 
 
+# box: Read the notes around the reference point: 5 x 5 places, a patch apart
+class LookAround(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.where = nn.Linear(3, WIDTH)
+        self.beside = nn.Parameter(torch.randn(AROUND_IT ** 2, WIDTH))
+        self.norm = nn.LayerNorm(WIDTH)
+        self.read_notes = nn.MultiheadAttention(WIDTH, HEADS, batch_first=True)
+        for start in (self.where.weight, self.where.bias, self.read_notes.out_proj.weight):
+            nn.init.zeros_(start)
+
+    def forward(self, slots, notes, points):
+        B, T, N, W = slots.shape
+        slots = slots + self.where(points)
+        steps = (torch.arange(AROUND_IT, device=slots.device) - AROUND_IT // 2) * 2 / PATCHES
+        beside = torch.cartesian_prod(steps, steps).flip(-1)
+        seen = F.grid_sample(notes.float().view(B * T, PATCHES, PATCHES, W).permute(0, 3, 1, 2), points[..., None, :2].flatten(0, 1) + beside, align_corners=False)
+        seen = seen.permute(0, 2, 3, 1).flatten(0, 1) + self.beside
+        x = self.norm(slots).view(B * T * N, 1, W)
+        return slots + self.read_notes(x, seen, seen, need_weights=False)[0].view(B, T, N, W)
+
+
 # box: Decoder layer, x 6 layers
 class DecoderLayer(nn.Module):
     def __init__(self, whole_video):
@@ -263,7 +287,16 @@ def head(out):
     return nn.Sequential(nn.Linear(WIDTH, WIDTH), nn.GELU(), nn.Linear(WIDTH, out))
 
 
-OPTIONS = ("whole_video", "mask_loss", "last_passes")
+# box: The reference point: where a slot's place lands in each frame's picture (1 at the edge) and how far, through Pi4's camera
+def in_picture(shifts, camera):
+    first, second, at = camera[:, :, None].split(3, -1)
+    turn = torch.stack([first, second, torch.linalg.cross(first, second)], -1)
+    seen = ((shifts - PI4_METRES * at)[..., None, :] @ turn)[..., 0, :]
+    pixel = 2 * LENS * seen[..., :2] / seen[..., 2:].clamp_min(0.5)
+    return torch.cat([pixel.clamp(-3, 3), (seen.norm(dim=-1, keepdim=True).clamp_min(0.5) / METRES).log()], -1)
+
+
+OPTIONS = ("whole_video", "mask_loss", "last_passes", "reference_point")
 NOTES = {False: ("pi4motion384",), True: ("pi4late384", "pi4geometry384")}
 
 
@@ -286,6 +319,8 @@ class ShapeSlots(nn.Module):
             self.mask_key = nn.Linear(WIDTH, WIDTH)
         if "last_passes" in options:
             self.last_passes = LastPasses()
+        if "reference_point" in options:
+            self.look_around = nn.ModuleList(LookAround() for _ in range(LAYERS - 1))
         with torch.no_grad():
             self.shapes[-1].bias.copy_(START.flatten())
             self.place[-1].bias.copy_(torch.tensor([1.0, 0, 0, 0, 1, 0, 0, 0, 1]))
@@ -298,8 +333,11 @@ class ShapeSlots(nn.Module):
                 read = read + self.frame
             slots = (self.queries + self.frame).expand(len(notes), -1, -1, -1)
             after = []
-            for layer in self.layers:
+            for i, layer in enumerate(self.layers):
                 slots = layer(slots, read)
+                if "reference_point" in self.options and i > 0:
+                    placed = METRES * self.place(self.norm(after[-1]))[..., 6:].detach().float()
+                    slots = self.look_around[i - 1](slots, read, in_picture(placed, camera))
                 after.append(slots)
         slots = self.norm(torch.stack(after).float()).transpose(2, 3)
         whole = slots.mean(3)
@@ -315,9 +353,13 @@ class ShapeSlots(nn.Module):
         return [Said(last.there, Shapes.said(raw[b]), last.turns, last.shifts, tuple(early), last.masks) for b, (*early, last) in enumerate(each)]
 
 
+def options_of(kept):
+    return [name for name in OPTIONS if f"with_{name}" in kept]
+
+
 def kept_model(path):
     kept = torch.load(path)
-    model = ShapeSlots([name for name in OPTIONS if f"with_{name}" in kept]).cuda()
+    model = ShapeSlots(options_of(kept)).cuda()
     model.load_state_dict(kept)
     return model
 
@@ -726,7 +768,14 @@ def sight_scores(mine, truth, groups):
     by = (true.norm(dim=-1) / ours.norm(dim=-1))[seen].median()
     off = lambda scale: 100 * ((scale * ours - eyes).norm(dim=-1)[seen] / away - 1).abs().mean()
     angle = torch.atan2(torch.linalg.cross(ours - eyes, true - eyes).norm(dim=-1), ((ours - eyes) * (true - eyes)).sum(-1)).rad2deg()
-    return dict(body_place_cm=100 * place_error(ours, true).mean(), body_place_scaled_cm=100 * place_error(by * ours, true).mean(), clip_scale=by, direction=angle[seen].mean(), distance=off(1), distance_scaled=off(by))
+    return dict(body_place_cm=100 * place_error(ours, true).mean(), body_place_no_video_cm=no_video_place(truth), body_place_scaled_cm=100 * place_error(by * ours, true).mean(), clip_scale=by, direction=angle[seen].mean(), distance=off(1), distance_scaled=off(by))
+
+
+# box: No-video place: what the same fixed paths for every clip score on place, matched to its groups: the score without any video
+def no_video_place(truth):
+    off = (torch.from_numpy(np.load(FIXED_PATHS)).to(truth["shifts"])[:, None] - truth["shifts"]).norm(dim=-1).mean(-1)
+    path, group = linear_sum_assignment(off.cpu())
+    return 100 * off[path, group][group < len(truth["points"]) - 1].mean()
 
 
 # box: Turning since frame 0, over the pairs of frames (0, t) that turn far, a body well seen in both; summed, so that clips pool
@@ -910,8 +959,9 @@ def train(args):
     scored = {part: list(DataLoader(Clips(some, tracked=True, shaped=not args.no_shapes, last_passes=args.last_passes), args.batch, num_workers=args.workers, collate_fn=together)) for part, some in dict(train=names[:SCORED], val=val).items() if some}
     model = ShapeSlots([name for name in OPTIONS if getattr(args, name)]).cuda()
     if args.init:
-        given = model.load_state_dict(torch.load(args.init), strict=False)
-        assert not given.unexpected_keys and all("last_passes" in k for k in given.missing_keys), given
+        kept = torch.load(args.init)
+        given = model.load_state_dict(kept, strict=False)
+        assert not given.unexpected_keys and set(given.missing_keys) == model.state_dict().keys() - ShapeSlots(options_of(kept)).state_dict().keys(), given
     print(f"{len(names)} clips, {sum(p.numel() for p in model.parameters()) / 1e6:.1f}M weights", flush=True)
     ours, pi4 = ([p for k, p in model.named_parameters() if k.startswith("last_passes.") == last and p.requires_grad] for last in (False, True))
     learns = torch.optim.AdamW([dict(params=ours, lr=RATE)] + ([dict(params=pi4, lr=PI4_RATE)] if pi4 else []), weight_decay=0)
