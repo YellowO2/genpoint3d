@@ -470,6 +470,7 @@ def memorise(names, steps, every, out):
             with torch.no_grad():
                 each = [score(s, t) for s, t in zip(model(notes, camera), truths)]
             line = f"step {step + 1} " + printed({k: torch.stack([e[k].cpu() for e in each]).mean() for k in each[0]})
+            line += " iou per clip " + " ".join(f"{e['iou'].mean():.3f}" for e in each) if len(each) > 1 else ""
             print("score", line, flush=True)
             with open(out / "scores.txt", "a") as kept:
                 kept.write(line + "\n")
