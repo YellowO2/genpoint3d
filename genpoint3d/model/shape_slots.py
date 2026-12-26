@@ -533,8 +533,9 @@ def apd(said, truth):
     slot = away.amin(-1).argmin(0)
     ours = (torch.einsum("ntij,nj->tni", said.turns[slot], own[slot, points]) + said.shifts[slot].transpose(0, 1)).cpu().numpy()
     floor = true.segment == len(truth["points"])
-    bodies, ground = (tracking.score(ours[:, some], true.visible[:, some], true.world_to_cam, replace(true, tracks=true.tracks[:, some], visible=true.visible[:, some], points=np.arange(some.sum()), segment=true.segment[some]), "true", False) for some in (~floor, floor))
-    return {f"apd_{k}": torch.tensor(v) for k, v in dict(static=bodies["static"], moving_seen=bodies["moving_seen"], moving_hidden=bodies["moving_hidden"], floor=ground["static"]).items()}
+    still = at.expand_as(world).cpu().numpy()
+    bodies, ground, bodies_still = (tracking.score(moved[:, some], true.visible[:, some], true.world_to_cam, replace(true, tracks=true.tracks[:, some], visible=true.visible[:, some], points=np.arange(some.sum()), segment=true.segment[some]), "true", False) for moved, some in ((ours, ~floor), (ours, floor), (still, ~floor)))
+    return {f"apd_{k}": torch.tensor(v) for k, v in dict(static=bodies["static"], moving_seen=bodies["moving_seen"], moving_seen_if_still=bodies_still["moving_seen"], moving_hidden=bodies["moving_hidden"], moving_hidden_if_still=bodies_still["moving_hidden"], floor=ground["static"]).items()}
 
 
 @torch.no_grad()
@@ -544,7 +545,8 @@ def score(said, truth):
     each_iou, floor = iou(mine.shapes, mine.turns, truth, groups), groups == len(truth["points"]) - 1
     never_turning = turning_error(torch.eye(3, device="cuda").expand_as(true_turns), true_turns).rad2deg()
     moving = never_turning.amax(-1) > MOVES
-    return dict(place=made["place"], iou=each_iou[~floor].mean(), floor_iou=each_iou[floor].mean(), surface=made["surface"], used=(mine.shapes.used > 0.5).sum(-1).float().mean(), turning=turning_error(mine.turns, true_turns)[moving].mean().rad2deg(), never_turning=never_turning[moving].mean(), moving=moving.sum().float(), there=(said.there > 0).sum().float(), groups=torch.tensor(float(len(groups)))) | apd(said, truth)
+    body_place_cm = 100 * place_error(mine.shifts, truth["shifts"][groups])[~floor].mean()
+    return dict(place=made["place"], body_place_cm=body_place_cm, iou=each_iou[~floor].mean(), floor_iou=each_iou[floor].mean(), surface=made["surface"], used=(mine.shapes.used > 0.5).sum(-1).float().mean(), turning=turning_error(mine.turns, true_turns)[moving].mean().rad2deg(), never_turning=never_turning[moving].mean(), moving=moving.sum().float(), there=(said.there > 0).sum().float(), groups=torch.tensor(float(len(groups)))) | apd(said, truth)
 
 
 # box: Scene list (code) loads into MuJoCo
@@ -630,6 +632,20 @@ def scores(model, batches):
         notes, cameras, truths = on_gpu(*batch)
         each += [{k: v.item() for k, v in score(s, t).items()} for s, t in zip(model(notes, cameras), truths)]
     return printed({k: np.nanmean([e[k] for e in each]) for k in each[0]}) + " iou per clip " + " ".join(f"{e['iou']:.3f}" for e in each)
+
+
+def blind_scores(args):
+    if len(args.clips) < 2:
+        raise ValueError("another clip's notes need at least 2 clips")
+    on_disk(args.clips, [SOLIDS])
+    keep_cameras(args.clips)
+    model = ShapeSlots().cuda()
+    model.load_state_dict(torch.load(args.init))
+    notes, cameras, truths = zip(*DataLoader(Clips(args.clips, tracked=True), args.batch, num_workers=args.workers, collate_fn=together))
+    others = [torch.cat(x).roll(1, 0).split(args.batch) for x in (notes, cameras)]
+    for said_from, given in dict(own_notes=(notes, cameras), zeroed_notes=([torch.zeros_like(n) for n in notes], cameras), another_clips_notes=others).items():
+        torch.manual_seed(0)
+        print(f"score {args.init} {said_from} {scores(model, zip(*given, truths))}", flush=True)
 
 
 def rate_share(step, steps):
@@ -718,6 +734,7 @@ if __name__ == "__main__":
     args.add_argument("--init", type=Path)
     args.add_argument("--resume", action="store_true")
     args.add_argument("--copy", action="store_true")
+    args.add_argument("--blind", action="store_true")
     args = args.parse_args()
     args.clips, args.val = listed(args.clips), listed(args.val)
     torch.manual_seed(0)
@@ -725,6 +742,8 @@ if __name__ == "__main__":
         distance_check()
         for clip in args.clips:
             (copy_check if args.copy else zero_check)(clip)
+    elif args.blind:
+        blind_scores(args)
     else:
         model = train(args)
         if args.scene:
