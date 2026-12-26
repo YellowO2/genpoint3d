@@ -140,16 +140,20 @@ class PositionHead(nn.Module):
         self.gated = gated
         self.read, self.place, self.unseen = nn.Sequential(nn.LayerNorm(MOTION), nn.Linear(MOTION, WIDTH)), nn.Linear(3, WIDTH), nn.Parameter(torch.zeros(WIDTH))
         self.along = nn.TransformerEncoder(nn.TransformerEncoderLayer(WIDTH, 4, 4 * WIDTH, dropout=0.0, activation="gelu", batch_first=True, norm_first=True), 2, enable_nested_tensor=False)
-        self.say, self.gate = nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, 9)), nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, 1))
-        nn.init.zeros_(self.say[-1].weight); nn.init.zeros_(self.say[-1].bias); nn.init.constant_(self.gate[-1].bias, SHUT)
+        self.say = nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, 9))
+        nn.init.zeros_(self.say[-1].weight); nn.init.zeros_(self.say[-1].bias)
+        if gated:
+            self.gate = nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, 1))
+            nn.init.constant_(self.gate[-1].bias, SHUT)
         self.register_buffer("time", time_code(FRAMES, WIDTH), persistent=False)
 
     def forward(self, notes, seen, paths):
         tokens = torch.where(seen[..., None], self.read(notes), self.unseen) + self.place(paths / 10) + self.time[:notes.shape[1]]
         along = self.along(tokens)
-        said, moving = self.say(along), self.gate(along.mean(1))[:, 0]
+        said = self.say(along)
         if not self.gated:
             return turned(said[..., 3:]), said[..., :3], None
+        moving = self.gate(along.mean(1))[:, 0]
         opened = torch.sigmoid(moving) if self.training else (moving > 0).float()
         return turned(said[..., 3:]), opened[:, None, None] * followed(seen, paths) + said[..., :3], moving
 
@@ -278,10 +282,11 @@ def drawn_wrong(said, b):
     return tuple(map(torch.cat, zip(*wrong)))
 
 
-# box: the depth loss: every pixel's depth, with its distance, against the true depth map
-def depth_off(said, b):
+# box: the depth loss: every pixel's depth, with its distance, against the true depth map; with even, every true object the same as all pixels together, as the motion loss picks them
+def depth_off(said, b, even):
     valid = b["depth"] > 0
-    return (said["depth"] - b["depth"].clamp_min(1e-6).log()).abs()[valid].mean()
+    off = (said["depth"] - b["depth"].clamp_min(1e-6).log()).abs()[valid]
+    return (off.mean() + each_piece(off, b["true_labels"][valid], COUNTS)) / 2 if even else off.mean()
 
 
 # box: the shape loss: every group's points lie on the true surface, every true object covered, each the same, as much as it is sure (DUSt3R), in one_shape.shapes_off; the groups stand where the old map's pieces stood, each of the kind most of its pixels truly are
@@ -296,6 +301,8 @@ def scores(model, b):
     said = model(b)
     valid, sure = b["depth"] > 0, said["sure"] > 0
     within = ((said["depth"] - b["depth"].clamp_min(1e-6).log()).abs() < 0.05)[valid]
+    seen_things = torch.bincount(b["true_labels"][valid])
+    within_each = (torch.zeros_like(seen_things, dtype=torch.float).index_add(0, b["true_labels"][valid], within.float()) / seen_things.clamp_min(1))[seen_things >= COUNTS]
     with torch.random.fork_rng(devices=[valid.device]):
         torch.manual_seed(0)
         some = checked_pixels(b, even=True)
@@ -323,7 +330,7 @@ def scores(model, b):
         middle = F.normalize(flat[mine].mean(0), dim=0)
         near = F.max_pool2d(mine.float()[:, None], 31, 1, 15)[:, 0].bool() & ~mine & valid
         gaps.append(((flat[mine] @ middle).mean() - (flat[near] @ middle).mean()).item())
-    return gate | {"each mover off m": each, "mover tag gap": round(sum(gaps) / len(gaps), 3), "depth within 5%": within.float().mean().item(), "sure %": sure.float().mean().item(), "groups": int(names.max()) + 1,
+    return gate | {"each mover off m": each, "mover tag gap": round(sum(gaps) / len(gaps), 3), "depth within 5%": within.float().mean().item(), "depth within 5% each": within_each.mean().item(), "sure %": sure.float().mean().item(), "groups": int(names.max()) + 1,
             "movers found": f"{int((best[movers] >= FOUND).sum())}/{int(movers.sum())}", "movers torn": torn, "drawn still within 5%": (drawn[~drawn_moving] < 0.05).float().mean().item(), "drawn still median": drawn[~drawn_moving].median().item(), "drawn movers median": drawn[drawn_moving].median().nan_to_num().item(),
             "moving off m": off[known & moving].median().item(), "moving seen m": off[known & moving & seen].median().nan_to_num().item(), "moving seen %": (off / away.clamp_min(NEAREST))[known & moving & seen].median().nan_to_num().item(), "still off %": (off / away.clamp_min(NEAREST))[known & ~moving].median().item(), "moving hidden m": off[known & moving & ~seen].median().nan_to_num().item(), "still off m": off[known & ~moving].median().item()}
 
@@ -340,6 +347,7 @@ def main():
     p.add_argument("--many", type=int, default=0)
     p.add_argument("--batch", type=int, default=1)
     p.add_argument("--gate", action="store_true")
+    p.add_argument("--even-depth", action="store_true")
     p.add_argument("--losses", nargs="+", default=["shape", "depth", "motion", "pairs"], choices=["shape", "motion", "pairs", "depth", "drawn"])
     args = p.parse_args()
     torch.manual_seed(0)
@@ -376,7 +384,7 @@ def main():
         optimiser.load_state_dict(torch.load(args.optimiser))
     if args.many:
         order, reader = torch.randperm(len(learned)).tolist(), ThreadPoolExecutor(4)
-        ahead = deque(reader.submit(with_truth, None, None, learned[order[seen % len(learned)]]) for seen in range(2 * args.batch))
+        ahead = deque(reader.submit(with_truth, None, None, learned[order[seen % len(learned)]]) for seen in range(args.batch))
     started = time.time()
     for step in range(args.steps + 1):
         if step % args.every == 0:
@@ -386,7 +394,7 @@ def main():
             if args.many:
                 for word, names in (("unseen", held), ("learned", learned[len(args.streets):][:HELD])):
                     said_of = [scores(model, with_truth(None, None, name)) for name in names]
-                    print(f"step {step} {len(names)} {word} streets:", {k: round(sum(one[k] for one in said_of) / len(said_of), 4) for k in ("movers opened", "still shut", "movers logit", "still logit")[:4 * args.gate] + ("depth within 5%", "drawn still within 5%", "drawn movers median", "moving off m", "moving seen m", "moving seen %", "moving hidden m", "still off m", "still off %", "groups", "movers torn")},
+                    print(f"step {step} {len(names)} {word} streets:", {k: round(sum(one[k] for one in said_of) / len(said_of), 4) for k in ("movers opened", "still shut", "movers logit", "still logit")[:4 * args.gate] + ("depth within 5%", "depth within 5% each", "drawn still within 5%", "drawn movers median", "moving off m", "moving seen m", "moving seen %", "moving hidden m", "still off m", "still off %", "groups", "movers torn")},
                           "movers found", f"{sum(int(one['movers found'].split('/')[0]) for one in said_of)}/{sum(int(one['movers found'].split('/')[1]) for one in said_of)}", flush=True)
             torch.save(model.state_dict(), args.out / f"model_{step}.pt")
             torch.save(optimiser.state_dict(), args.out / f"optimiser_{step}.pt")
@@ -397,14 +405,14 @@ def main():
         for one in range(args.batch):
             seen = step * args.batch + one
             if args.many:
-                ahead.append(reader.submit(with_truth, None, None, learned[order[(seen + 2 * args.batch) % len(learned)]]))
+                ahead.append(reader.submit(with_truth, None, None, learned[order[(seen + args.batch) % len(learned)]]))
             b = ahead.popleft().result() if args.many else clips[seen % len(clips)]
             said = model(b)
             zero = torch.zeros((), device="cuda")
             shape = zero if "groups" in args.true or "shape" not in args.losses else shape_off(said | ({"names": b["true_labels"]} if "shapes" in args.true else {}), b)
             motion, movers = motion_off(said, b, "shape" in args.losses) if "motion" in args.losses else (zero, zero)
             pairs = zero if "groups" in args.true or "pairs" not in args.losses else pairs_off(said, b)
-            flat = depth_off(said, b) if "depth" in args.losses else zero
+            flat = depth_off(said, b, args.even_depth) if "depth" in args.losses else zero
             drawn = drawn_off(said, b) if "drawn" in args.losses else zero
             gate = gate_off(said, b) if "motion" in args.losses and said["moving"] is not None else zero
             total = shape + motion + pairs + flat + drawn + gate
