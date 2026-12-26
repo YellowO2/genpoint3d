@@ -21,13 +21,14 @@ FRAMES, PATCHES, NOTE = 24, 24, 1024
 SLOTS, LAYERS, WIDTH, HEADS = 32, 6, 256, 8
 SURFACE, AROUND, MARGIN = 16384, 100_000, 0.1
 FRAME_POINTS, SCORE_POINTS, MATCH_POINTS, MATCH_STRIDE = 512, 4096, 64, 4
-FLOOR_RADIUS, FLOOR_THICK = 10.0, 0.1
+FLOOR_RADIUS, FLOOR_THICK = 10.0, 1.0
 RATE, WARM_UP = 3e-4, 100
 METRES, SIZE, SIZE_RANGE = 10.0, 0.5, 5.0
 SHAPE_WEIGHTS = dict(surface=3.2, inside=0.2, overlap=5.0, used=0.02, fewer=1.26)
 WEIGHTS = dict(there=1.0, place=1.0, turning=1.0) | SHAPE_WEIGHTS
 CLOSE, SOFT, SHARING, WITHIN = 0.05, 1e-3, 0.01, 0.1
 OWNS_ENOUGH = 24 / 4096
+MOVES = 2.0
 PIECE_SAMPLES = 512
 CHECK_SHAPES, CHECK_ROUNDS, CHECK_POINTS, CHECK_SAMPLES, CHECK_SPREAD, CHECK_WORST = 16, 25, 256, 16384, 3.0, 0.35
 KNOBS, HAIRLINE, STRAIGHT = 8, 0.05, 2e-4
@@ -292,8 +293,8 @@ def true_groups(name):
     return truth | dict(size=2 * truth["points"].norm(dim=-1).amax(-1))
 
 
-def filled(off, used):
-    each = (used[:, None] * (-off / SOFT).sigmoid()).clamp_max(0.9999)
+def filled(off, owns):
+    each = (owns[:, None] * (-off / SOFT).sigmoid()).clamp_max(0.9999)
     return 1 - (1 - each).log().sum(-1).exp()
 
 
@@ -315,16 +316,17 @@ def shape_errors(shapes, turns, truth, groups, stride, count):
     # box: Each true point goes to its nearest shape
     owned = (-leaked(off) / SHARING).softmax(-1)
     share_owned = owned.mean(1)
+    owns = (share_owned > OWNS_ENOUGH).float()
     surface = (owned.detach() * leaked(off)).sum(-1).mean(-1)
     some = torch.randint(AROUND, (frames, count), device=device)
     off = shapes.distance(ask(truth["around"], groups, some, from_true)) / size
     inside = truth["inside"][groups[:, None, None], some].flatten(1)
-    crowd = ((shapes.used[:, None] > 0.5) * (-(off + CLOSE) / SOFT).sigmoid()).sum(-1)
+    crowd = (owns[:, None] * (-(off + CLOSE) / SOFT).sigmoid()).sum(-1)
     return dict(surface=surface,
-                inside=-(overlap_share(filled(off, shapes.used), inside) + 1e-6).log(),
+                inside=-(overlap_share(filled(off, owns), inside) + 1e-6).log(),
                 overlap=(crowd - 1).clamp_min(0).mean(-1),
                 # box: Used or not: does it own enough of the points
-                used=F.binary_cross_entropy(shapes.used, (share_owned > OWNS_ENOUGH).float(), reduction="none").mean(-1),
+                used=F.binary_cross_entropy(shapes.used, owns, reduction="none").mean(-1),
                 # box: Fewer shapes: a small cost per shape's share of the points
                 fewer=(share_owned + 0.01).sqrt().mean(-1).square())
 
@@ -383,7 +385,11 @@ def losses(said, truth):
 @torch.no_grad()
 def score(said, truth):
     made, mine, groups = losses(said, truth)
-    return dict(place=made["place"], iou=iou(mine.shapes, mine.turns, truth, groups).mean(), surface=made["surface"], used=(mine.shapes.used > 0.5).sum(-1).float().mean(), turning=made["turning"].rad2deg(), there=(said.there > 0).sum().float(), groups=torch.tensor(float(len(groups))))
+    true_turns = truth["turns"][groups]
+    each_iou, floor = iou(mine.shapes, mine.turns, truth, groups), groups == len(truth["points"]) - 1
+    never_turning = turning_error(torch.eye(3, device="cuda").expand_as(true_turns), true_turns).rad2deg()
+    moving = never_turning.amax(-1) > MOVES
+    return dict(place=made["place"], iou=each_iou[~floor].mean(), floor_iou=each_iou[floor].mean(), surface=made["surface"], used=(mine.shapes.used > 0.5).sum(-1).float().mean(), turning=turning_error(mine.turns, true_turns)[moving].mean().rad2deg(), never_turning=never_turning[moving].mean(), moving=moving.sum().float(), there=(said.there > 0).sum().float(), groups=torch.tensor(float(len(groups))))
 
 
 # box: Scene list (code) loads into MuJoCo
