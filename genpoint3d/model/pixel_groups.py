@@ -241,7 +241,7 @@ def scores(model, b):
     there, _, known = truly_carried(b, some)
     off = (carried(said, some)[torch.arange(CHECKED, device=valid.device), :, said["names"][some]] - there).norm(dim=-1)
     moving = b["moved"][b["true_labels"][some]][:, None].expand_as(known)
-    names, count = said["names"], int(b["true_labels"].max()) + 1
+    names, count = said["names"], len(b["moved"])
     shared = torch.bincount((names * count + b["true_labels"]).flatten(), minlength=(int(names.max()) + 1) * count).reshape(-1, count).float()
     size = torch.bincount(b["true_labels"].flatten(), minlength=count).float()
     best = (shared / (shared.sum(1, keepdim=True) + size[None] - shared).clamp_min(1)).amax(0)
