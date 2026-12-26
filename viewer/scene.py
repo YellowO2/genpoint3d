@@ -43,7 +43,7 @@ def main():
     own = said["points"][some].cpu().numpy()
     save(args.out / args.clip / f"seen_{args.model.parent.name}.npz", [own[one] for one in in_frame], [colours[one] for one in in_frame], stood, K, pictures, sure=[sure[one] for one in in_frame])
     if not args.pixels_only:
-        ours = torch.cat([carried(said, part)[torch.arange(len(part[0]), device="cuda"), :, said["names"][part]] for part in zip(*[one.split(CHUNK) for one in some])])
+        ours = torch.cat([carried(said, said["points"][part], part)[torch.arange(len(part[0]), device="cuda"), :, said["names"][part]] for part in zip(*[one.split(CHUNK) for one in some])])
         truly, _, known = truly_carried(b, some)
         save(args.out / args.clip / f"ours_{args.model.parent.name}.npz", [ours[:, t].cpu().numpy() for t in range(frames)], [colours] * frames, stood, K, pictures, sure=[sure] * frames)
         save(args.out / args.clip / "truth.npz", [truly[known[:, t], t].cpu().numpy() for t in range(frames)], [colours[known[:, t].cpu().numpy()] for t in range(frames)], stood, K, pictures)
