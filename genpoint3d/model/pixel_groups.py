@@ -312,9 +312,10 @@ def main():
             for name, b in zip(args.streets, clips):
                 print(f"step {step} {name}:", {k: round(v, 4) if isinstance(v, float) else v for k, v in scores(model, b).items()}, flush=True)
             if args.many:
-                unseen = [scores(model, with_truth(None, None, name)) for name in held]
-                print(f"step {step} {len(held)} unseen streets:", {k: round(sum(one[k] for one in unseen) / len(unseen), 4) for k in ("depth within 5%", "moving off m", "still off m", "groups", "movers torn")},
-                      "movers found", f"{sum(int(one['movers found'].split('/')[0]) for one in unseen)}/{sum(int(one['movers found'].split('/')[1]) for one in unseen)}", flush=True)
+                for word, names in (("unseen", held), ("learned", learned[len(args.streets):][:HELD])):
+                    said_of = [scores(model, with_truth(None, None, name)) for name in names]
+                    print(f"step {step} {len(names)} {word} streets:", {k: round(sum(one[k] for one in said_of) / len(said_of), 4) for k in ("depth within 5%", "moving off m", "still off m", "groups", "movers torn")},
+                          "movers found", f"{sum(int(one['movers found'].split('/')[0]) for one in said_of)}/{sum(int(one['movers found'].split('/')[1]) for one in said_of)}", flush=True)
             torch.save(model.state_dict(), args.out / f"model_{step}.pt")
             torch.save(optimiser.state_dict(), args.out / f"optimiser_{step}.pt")
             model.train()
