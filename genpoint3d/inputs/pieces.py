@@ -1,6 +1,5 @@
-# Training stages 1 and 3: every connected piece of the made-up scenes as spots with their true distance to its surface
+# Training stages 1 and 3: every single shape of the made-up scenes as spots with their true distance to its surface
 import argparse
-import itertools
 import multiprocessing
 import time
 
@@ -9,8 +8,6 @@ import open3d as o3d
 import torch
 import trimesh
 from igl.copyleft.cgal import mesh_boolean
-from scipy.sparse import coo_matrix
-from scipy.sparse.csgraph import connected_components
 
 from genpoint3d.inputs.blocks import HELD_OUT, MOVING, MOVING_HELD_OUT, OUT, TRAIN, bent, name_of, placed, straight_mesh
 from genpoint3d.inputs.pi4_tokens import written
@@ -43,46 +40,24 @@ def solid(knobs):
     return mesh.vertices * size, mesh.faces
 
 
-def united(solids):
-    points, faces = zip(*solids)
-    starts = np.cumsum([0, *map(len, points[:-1])])
-    joined, outside, birth = mesh_boolean(np.concatenate(points), np.concatenate([f + s for f, s in zip(faces, starts)]), np.zeros((0, 3)), np.zeros((0, 3), faces[0].dtype), "union")
-    return joined, outside, np.repeat(np.arange(len(solids)), [len(f) for f in faces])[birth]
-
-
-def joined_parts(own, faces, points, count):
-    surface = connected_components(coo_matrix((np.ones(2 * len(faces)), (faces[:, :2].T.ravel(), faces[:, 1:].T.ravel())), (len(points),) * 2), directed=False)[1][faces[:, 0]]
-    sharing = coo_matrix((np.ones(len(faces)), (own, count + surface)), (count + surface.max() + 1,) * 2)
-    return np.unique(connected_components(sharing, directed=False)[1][:count], return_inverse=True)[1]
-
-
-def one_surface_each(some, knobs, turns, shifts):
-    solids = [(placed(points, turn, shift), faces) for (points, faces), turn, shift in zip(map(solid, knobs), turns, shifts)]
-    points, faces, own = united(solids)
-    found = joined_parts(own, faces, points, len(some))
-    if not found.any():
-        return [(some, points, faces)]
-    return [(some[found == i], *united([s for s, f in zip(solids, found) if f == i])[:2]) for i in range(found.max() + 1)]
+def whole(knobs):
+    points, faces = solid(knobs)
+    return mesh_boolean(points, faces, np.zeros((0, 3)), np.zeros((0, 3), faces.dtype), "union")[:2]
 
 
 def pieces_of(scene, pool):
     knobs, group, seen, turns, shifts = (scene[k] for k in ("knobs", "group", "seen", "turns", "shifts"))
     eyes = -np.einsum("tji,tj->ti", scene["extrinsics"][:, :3, :3], scene["extrinsics"][:, :3, 3])
-    still = turns.ndim == 3
-    if still:
+    if turns.ndim == 3:
         turns, shifts = (np.repeat(x[:, None], len(eyes), 1) for x in (turns, shifts))
     huge = np.linalg.norm(knobs[:, :3] + 2 * knobs[:, 4:5], axis=-1) > HUGE * np.linalg.norm(shifts[:, 0] - eyes.mean(0), axis=-1)
-    kept = np.flatnonzero((group > 0) & ~huge)
-    together = kept[:, None] if still else [kept[group[kept] == g] for g in np.unique(group[kept])]
-    found = pool.starmap(one_surface_each, [(some, knobs[some], turns[some, 0], shifts[some, 0]) for some in together], chunksize=1)
+    kept = np.flatnonzero((group > 0) & ~huge & seen.any(0))
     pieces = []
-    for some, points, faces in itertools.chain(*found):
-        looked = seen[:, some].sum(1)
-        if looked.any():
-            frame, turn, shift = 0 if still else looked.argmax(), turns[some[0]], shifts[some[0]]
-            there = lambda x, t: placed((x - shift[t]) @ turn[t], turn[frame], shift[frame])
-            pieces.append((some, frame, turn[frame], there(points, 0), faces, np.stack([there(eyes[t], t) for t in np.flatnonzero(looked)])))
-    return pieces, [int(group[one[0][0][0]]) for one in found if len(one) > 1]
+    for one, (points, faces) in zip(kept, pool.map(whole, knobs[kept], chunksize=1)):
+        looked, turn, shift = seen[:, one] > 0, turns[one], shifts[one]
+        frame = looked.argmax()
+        pieces.append((frame, turn[frame], placed(points, turn[frame], shift[frame]), faces, np.stack([placed((eyes[t] - shift[t]) @ turn[t], turn[frame], shift[frame]) for t in np.flatnonzero(looked)])))
+    return kept, pieces
 
 
 def sampled(points, faces, eyes, seed):
@@ -106,16 +81,15 @@ def sampled(points, faces, eyes, seed):
 
 def save(name, pool):
     scene = dict(np.load(OUT / f"{name}.scene.npz"))
-    pieces, split = pieces_of(scene, pool)
-    parts, frames, turns, points, faces, eyes = zip(*pieces)
+    kept, pieces = pieces_of(scene, pool)
+    frames, turns, points, faces, eyes = zip(*pieces)
     of = np.full(len(scene["knobs"]), -1)
-    for piece, some in enumerate(parts):
-        of[some] = piece
-    rows, meshes = zip(*pool.starmap(sampled, zip(points, faces, eyes, range(len(parts))), chunksize=1))
+    of[kept] = np.arange(len(kept))
+    rows, meshes = zip(*pool.starmap(sampled, zip(points, faces, eyes, range(len(kept))), chunksize=1))
     corners = dict(corners=np.concatenate([m.vertices for m in meshes]).astype(np.float32), faces=np.concatenate([m.faces for m in meshes]).astype(np.int32), corner_counts=[len(m.vertices) for m in meshes], face_counts=[len(m.faces) for m in meshes])
     of_piece = {k: np.stack([r.pop(k) for r in rows]) for k in list(rows[0])}
-    written(OUT / f"{name}.pieces.npz", lambda f: np.savez(f, of=of, split=np.array(split, int), frame=frames, turn=np.stack(turns).astype(np.float32), **of_piece, **corners))
-    return f"{name}: {len(parts)} pieces of {(of >= 0).sum()} shapes, open {np.flatnonzero(~of_piece['closed']).tolist()}, groups not joined {split}"
+    written(OUT / f"{name}.pieces.npz", lambda f: np.savez(f, of=of, group=scene["group"][kept], frame=frames, turn=np.stack(turns).astype(np.float32), **of_piece, **corners))
+    return f"{name}: {len(kept)} shapes, open {np.flatnonzero(~of_piece['closed']).tolist()}"
 
 
 def main():

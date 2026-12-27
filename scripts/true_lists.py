@@ -31,7 +31,7 @@ def signed(corners, faces, at):
 
 
 class Pieces:
-    def __init__(self, scenes, first, called="b0"):
+    def __init__(self, scenes, first, called):
         self.names, spots, parts, self.meshes, self.turns, self.counts, sizes = [f.name.removesuffix(".pieces.npz") for f in sorted(SCENES.glob(f"{called}*.pieces.npz"))[:scenes]], [], [], [], [], [], []
         for name in self.names:
             kept = np.load(SCENES / f"{name}.pieces.npz")
@@ -168,7 +168,7 @@ def hand_over(lists, shares, pieces):
     for scene, some, share in zip(pieces.names, lists.split(pieces.counts), shares.split(pieces.counts)):
         kept_spots = np.load(SCENES / f"{scene}.pieces.npz")
         spots, faced = (np.concatenate([kept_spots[f"near{x}"][:, :8192], kept_spots[f"anywhere{x}"][:, :4096]], 1) for x in ("", "_faced"))
-        np.savez(SCENES / f"{scene}.lists.npz", lists=some.cpu().numpy(), overlap=share.cpu().numpy(), spots=spots, faced=faced, **{k: kept_spots[k] for k in ("of", "middle", "size")})
+        np.savez(SCENES / f"{scene}.lists.npz", lists=some.cpu().numpy(), overlap=share.cpu().numpy(), spots=spots, faced=faced, **{k: kept_spots[k] for k in ("of", "group", "middle", "size", "frame", "turn") if k in kept_spots})
 
 
 def walk(name, pieces):
@@ -229,14 +229,14 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("todo", choices=("train", "judge", "walk", "nudge", "held_out"))
     p.add_argument("--reader", choices=[*READERS], default="compact"); p.add_argument("--length", type=int, default=64)
-    p.add_argument("--scenes", type=int, default=24); p.add_argument("--first", type=int)
+    p.add_argument("--called"); p.add_argument("--scenes", type=int, default=24); p.add_argument("--first", type=int)
     p.add_argument("--steps", type=int, default=5000); p.add_argument("--spots", type=int, default=2**17); p.add_argument("--every", type=int, default=250); p.add_argument("--resume", action="store_true")
     p.add_argument("--save"); p.add_argument("--hand", action="store_true")
     args = p.parse_args()
     print(vars(args), flush=True)
     torch.backends.cuda.matmul.allow_tf32 = True
     OUT.mkdir(parents=True, exist_ok=True)
-    pieces, name = Pieces(args.scenes, args.first, "b9" if args.todo == "held_out" else "b0"), args.save or f"{args.reader}_{args.length}"
+    pieces, name = Pieces(args.scenes, args.first, args.called or ("b9" if args.todo == "held_out" else "b0")), args.save or f"{args.reader}_{args.length}"
     if args.todo == "train":
         train(args.reader, args.length, pieces, args.steps, args.spots, args.every, args.resume)
     if args.todo == "judge":
