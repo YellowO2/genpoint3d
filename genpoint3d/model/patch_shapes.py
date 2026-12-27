@@ -39,7 +39,7 @@ MADE_UP, CLEARLY_SEEN, OVERLAPS = [MOVI.parent / "blocks384"], 60, 0.5
 FROZEN = MOVI.parent / "blocks384_frozen"
 NOTES_SPREAD = Path(__file__).with_name("pi4_notes.npz")
 RATE, FIRST_DISTANCE, FIRST_SIZE = 1e-3, 8.0, 0.15
-WEIGHT_DECAY, NOTES_ON_CARD, STARTER, KEPT_PULL, FLAT = 0.05, 50, 1 / 3, 0.1, 0
+WEIGHT_DECAY, NOTES_ON_CARD, STARTER, KEPT_PULL = 0.05, 50, 1 / 3, 0.1
 SIZE_RANGE, START_KNOBS, START_TURN = 8.0, (0, 0, -2, 0, -0.95, 0, 0, -0.89), (1, 0, 0, 0, 1, 0)
 FORM, TURN, LEAST = 11, 6, 0.002
 
@@ -931,9 +931,6 @@ def train(args):
                     some = held_out if step == args.steps else held_out[:args.held_out]
                     found = scores(averaged, some, args.out, step, 2, joins=len(some) if step == args.steps else 5, frozen=args.frozen)
                     print(f"step {step} held out " + printed(found) + f" {time.time() - started:.0f}s", flush=True)
-                    if args.flat_by and step >= args.flat_by and found["over_half"] < FLAT:
-                        print(f"stopped: unseen scenes are still flat at step {step}", flush=True)
-                        return
             new = [name for name in own(every_scene("b0", "b1")) if name not in names and name not in left_out] if args.every_scene and not args.blocks and step < args.steps else []
             read = dict(zip(new, read_side_by_side(one_scene_or_none, new, on_card, args.workers)))
             good = [name for name in new if read[name]]
@@ -985,7 +982,6 @@ def main():
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--every-scene", action="store_true")
     p.add_argument("--fewest", type=int, default=300)
-    p.add_argument("--flat-by", type=int, default=0)
     p.add_argument("--heard", type=int, default=HEARD)
     p.add_argument("--resume", action="store_true")
     p.add_argument("--frozen", action="store_true")

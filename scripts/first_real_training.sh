@@ -57,4 +57,4 @@ wait $lists || echo "LISTS ENDED BADLY"
 [ -f $out/real/steps ] || echo $(((86400 - 2400 - SECONDS) * 100 / HUNDREDTHS_A_STEP / 1000 * 1000)) > $out/real/steps
 steps=$(cat $out/real/steps)
 echo "real training, $steps steps, from $SECONDS s"
-python -u -m genpoint3d.model.patch_shapes train --every-scene --fewest 300 --scored 16 --workers 14 --flat-by 0 --steps $steps $same --out $out/real $(again $out/real) 2>&1 | tee -a $out/real/log
+python -u -m genpoint3d.model.patch_shapes train --every-scene --fewest 300 --scored 16 --workers 14 --steps $steps $same --out $out/real $(again $out/real) 2>&1 | tee -a $out/real/log
