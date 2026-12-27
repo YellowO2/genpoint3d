@@ -1,0 +1,1 @@
+Map-Det3D (arXiv 2608.12179): 3D boxes from streaming pictures, MapAnything's notes (four levels) into a deformable decoder refined layer by layer, corner loss split by group. Direct 3D head 15.6 to 17.3 AP15 on CA-1M. Its levels, refining and loss are not tested alone. Read in part.

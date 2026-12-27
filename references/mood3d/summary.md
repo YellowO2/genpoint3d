@@ -1,0 +1,1 @@
+3D-MOOD (arXiv 2507.23567): 3D boxes from one picture. Scores a hit by centre distance within .5 to 1 of the true box's radius, as overlap is too strict for small and thin things. Read: evaluation section.

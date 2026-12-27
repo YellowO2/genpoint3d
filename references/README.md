@@ -1410,6 +1410,30 @@ In people:
 
 What it adds up to: the direction is supported, by old works most of all. A relative mark between neighbours made places better in every test where the data was like the training; it was never tested in place of an own-place mark for things in metres, and the gain is larger when the relative numbers also help compute the answer.
 
+### Small things: how the leaders get them right (28 Dec 2026)
+
+Asked because the model misses small shapes even on the scene it trains on. Small AP is COCO's, in 2D, unless said.
+
+| What | Who | Their own test | Small | Large |
+|---|---|---|---|---|
+| Place and size loss divided by the box's own last size, size in log | Plain DETR (2308.01904), main ablation table | +2.2 AP | 31.3 to 34.2 (26.9 to 30.7 without the next row) | 63.0 to 65.5 (59.1 to 58.4) |
+| Plain attention over one level of notes, told where each patch lies from the corners of the last box | Plain DETR, same table | 37.2 to 46.1 AP | 17.8 to 27.2 | 55.6 to 64.9 |
+| The same, told the centre only | Plain DETR | 48.0 against 50.9 with the corners | | |
+| Box refined after each layer | Deformable DETR, table 1 | 43.8 to 45.4 | 26.4 to 26.8 | 58.0 to 61.7 |
+| Loss on every layer, answer read at each | DETR3D, 3D | layer 0 to 5: mAP .302 to .346, place miss .855 to .773 m, nearly all by layer 2 | not split | |
+| Several levels of notes | Deformable DETR, table 2 | 39.7 to 41.4 | 21.2 to 24.1 | 56.0 to 56.1 |
+| Fine paths beside a ViT (picture convolutions and a finer level) | TinyFormer (2605.25046), component table | 57.13 to 58.50 | 38.50 to 40.94 | 75.62 to 76.55 |
+| Picture 480 to 960 | Boxer (2604.05212), 3D, true 2D boxes given | .466 to .518 and .395 to .412 mAP | not split | |
+| Several layers of a frozen VGGT, 3D | VGGT-Det (2603.00912) | not tested alone in what we read | | |
+| Corner loss in place of a loss per number, 3D | MonoDIS (1905.12365), KITTI table | 1.3 to 3.9 AP easy; each group of numbers graded alone: 4.1 | not split | |
+
+- Plain DETR's reason for the first row: without it small ones are hard "due to the large objects dominating the loss computation". The gain is for the step and the loss together, both measured by the last layer's box.
+- Map-Det3D (2608.12179), closest to us (feed-forward 3D notes into a decoder that says boxes): four levels of notes, layer by layer refining, log depth, corner loss split into sideways, depth, size and turn. None of these four tested alone.
+- 3D-MOOD (2507.23567) counts a hit when the centre is within .5 to 1 of the true box's radius, since overlap is too strict for small and thin things. It is a score, not a loss.
+- Boxer splits by size (under .01, to .1, over .1 cubic metre): most of its gain over CuTR is on the small ones; which part of it does that is not said.
+- Practising small things more often: no 3D test found in what we read.
+- Not found: a 3D test of a depth loss measured against the thing's own size, split by size.
+
 ## One connected shape as one list of numbers (27 Dec 2026)
 
 Question: how one connected shape of any form is best written as one list of numbers a network can say from video in one pass, with place and turn apart.

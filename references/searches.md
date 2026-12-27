@@ -1498,3 +1498,11 @@ How: "Keeping a pose steady" and HO4RT, MoCA4D notes first, then web and arXiv s
 Found: README section "Places of things against each other, and a loose shared place".
 
 Not found: for things, a loss that splits shared from relative error, tested; a pair loss that harmed the own place; the full recipe in one pass. Read and of no use here: OmniHands, OCH3R, ScenePlacer, MuPPet (separate absolute and relative losses, weight not tested).
+
+## Small things in models that say many shapes or boxes (28 Dec 2026)
+
+How: references first, then web searches; TeX tables of Plain DETR, Deformable DETR, DETR3D, TinyFormer, Boxer, Map-Det3D, MonoDIS, 3D-MOOD; DetAny3D and WildDet3D by grep.
+
+Found: README section "Small things: how the leaders get them right".
+
+Not found: a 3D loss with depth measured against the thing's own size, tested; a 3D test of practising small things more often.

@@ -1,0 +1,1 @@
+Plain DETR (arXiv 2308.01904): boxes from one level of notes with plain global attention. Two parts lift small things: attention told where each patch lies from the last box's corners (small AP 17.8 to 27.2), and place and size graded by the last box's own size (31.3 to 34.2). Read: ablation tables. Code not checked.

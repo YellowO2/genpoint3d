@@ -1,0 +1,1 @@
+Boxer (arXiv 2604.05212): 2D box to 3D box, corner loss with a said doubt. Half picture size .518 to .466 and .412 to .395 mAP; without the doubt .485 and .401. Most of its gain over CuTR is on things under .01 cubic metre. Read: method, ablation, size section.
