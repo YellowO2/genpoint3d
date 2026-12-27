@@ -1,6 +1,7 @@
 # box: The true list of every shape: one free list a shape and the shared reader, fitted together to the true distances
 import argparse
 import math
+import random
 import sys
 import time
 from pathlib import Path
@@ -11,12 +12,14 @@ import torch
 import torch.nn as nn
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
+from genpoint3d.inputs.blocks import LABELS, NOTES, STILL
+from genpoint3d.inputs.pi4_tokens import Pi4Reader, saved_tokens, written
 from genpoint3d.model.list_reader import READERS
 
 SCENES, OUT = Path.home() / "scratch/cache/blocks384", Path.home() / "outputs/true_lists"
 BY_THE_SKIN, REACH, SPREAD = 0.1, 0.9, 0.025
 SETTINGS = dict(compact=dict(top=1e-3, top_lists=1e-3, halvings=5, pull=1e-4), plain=dict(top=5e-4, top_lists=1e-3, halvings=4, pull=1e-3))
-NEAR, ANYWHERE, ASKED, BESIDE, THIN, WATCHED = 60000, 30000, 40000, 0.05, 0.05, 50
+NEAR, ANYWHERE, ASKED, BESIDE, THIN, WATCHED, TRIES = 60000, 30000, 10000, 0.05, 0.05, 50, 3
 
 
 def off_by(reader, said, true):
@@ -155,10 +158,21 @@ def judge(name, pieces, hand):
         torch.save(dict(kind=kept["kind"], length=kept["length"], reader=kept["reader"]), SCENES / "reader.pt")
 
 
-def held_out(name, pieces, hand):
+def held_out(name, pieces, hand, together=16):
     reader, _, kept = read(name)
-    lists = torch.cat([fitted(reader, torch.zeros(len(some), kept["length"], device="cuda"), some.cuda().float(), SETTINGS[kept["kind"]]["pull"]) for some in pieces.spots.split(16)])
-    shares = torch.cat([overlap(reader, lists[i:i + 128], pieces.exam(range(i, min(i + 128, len(lists))))) for i in range(0, len(lists), 128)])
+    refit = lambda rows, **way: torch.cat([fitted(reader, torch.zeros(len(some), kept["length"], device="cuda"), pieces.spots[some].cuda().float(), SETTINGS[kept["kind"]]["pull"], **way) for some in rows.split(together)])
+    score = lambda lists, rows: torch.cat([overlap(reader, some, pieces.exam(at.tolist())) for some, at in zip(lists.split(128), rows.split(128))])
+    rows = torch.arange(len(pieces.spots))
+    lists = refit(rows)
+    shares = score(lists, rows)
+    poor = rows[shares.cpu() < 0.9]
+    if len(poor):
+        tries = poor.repeat(TRIES)
+        slow = refit(tries, each=1024, rate=0.005)
+        best, chosen = score(slow, tries).view(TRIES, -1).max(0)
+        better, slow = best > shares[poor.cuda()], slow.view(TRIES, len(poor), -1)[chosen, torch.arange(len(poor), device="cuda")]
+        poor = poor.cuda()[better]
+        lists[poor], shares[poor] = slow[better], best[better]
     print("held-out scenes,", name, "step", kept["step"], told(shares, pieces.groups), flush=True)
     if hand:
         hand_over(lists, shares, pieces)
@@ -168,7 +182,22 @@ def hand_over(lists, shares, pieces):
     for scene, some, share in zip(pieces.names, lists.split(pieces.counts), shares.split(pieces.counts)):
         kept_spots = np.load(SCENES / f"{scene}.pieces.npz")
         spots, faced = (np.concatenate([kept_spots[f"near{x}"][:, :8192], kept_spots[f"anywhere{x}"][:, :4096]], 1) for x in ("", "_faced"))
-        np.savez(SCENES / f"{scene}.lists.npz", lists=some.cpu().numpy(), overlap=share.cpu().numpy(), spots=spots, faced=faced, **{k: kept_spots[k] for k in ("of", "group", "middle", "size", "frame", "turn") if k in kept_spots})
+        row = dict(lists=some.cpu().numpy(), overlap=share.cpu().numpy(), spots=spots, faced=faced, **{k: kept_spots[k] for k in ("of", "group", "middle", "size", "frame", "turn") if k in kept_spots})
+        written(SCENES / f"{scene}.lists.npz", lambda f: np.savez(f, **row))
+
+
+def every_scene(name, together, called):
+    notes, began = Pi4Reader().cuda(), time.time()
+    scenes = sorted((f.name.removesuffix(".scene.npz") for f in SCENES.glob(f"{called}*.scene.npz")), key=lambda n: (n.startswith(STILL), random.random()))
+    print(len(scenes), "scenes", flush=True)
+    for scene in scenes:
+        try:
+            saved_tokens(notes, SCENES, scene, NOTES, LABELS)
+            if not (SCENES / f"{scene}.lists.npz").exists():
+                held_out(name, Pieces(1, None, scene), True, together)
+                print(scene, f"done at {time.time() - began:.0f}s", flush=True)
+        except Exception as wrong:
+            print("BAD", scene, type(wrong).__name__, wrong, flush=True)
 
 
 def walk(name, pieces):
@@ -177,14 +206,16 @@ def walk(name, pieces):
     wrong_starts(reader, lists, SETTINGS[kept["kind"]]["pull"], pieces)
 
 
-def fitted(reader, begin, spots, pull, steps=400, each=1024, rate=0.005):
+def fitted(reader, begin, spots, pull, steps=400, each=256, rate=0.01):
     lists = begin.clone().requires_grad_()
     todo = torch.optim.Adam([lists], rate)
     for step in range(steps):
         todo.param_groups[0]["lr"] = rate * (1 + math.cos(math.pi * step / steps)) / 2
         points = spots.gather(1, torch.randint(spots.shape[1], (len(spots), each, 1), device="cuda").expand(-1, -1, 4))
         todo.zero_grad()
-        (off_by(reader, reader(lists, points[..., :3]), points[..., 3]) + pull * lists.norm(dim=1)).sum().backward()
+        with torch.autocast("cuda", torch.bfloat16):
+            said = reader(lists, points[..., :3])
+        (off_by(reader, said, points[..., 3]) + pull * lists.norm(dim=1)).sum().backward()
         todo.step()
         capped(lists)
     return lists.detach()
@@ -227,15 +258,17 @@ def nudge(name, pieces, count=48):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("todo", choices=("train", "judge", "walk", "nudge", "held_out"))
+    p.add_argument("todo", choices=("train", "judge", "walk", "nudge", "held_out", "every_scene"))
     p.add_argument("--reader", choices=[*READERS], default="compact"); p.add_argument("--length", type=int, default=64)
     p.add_argument("--called"); p.add_argument("--scenes", type=int, default=24); p.add_argument("--first", type=int)
     p.add_argument("--steps", type=int, default=5000); p.add_argument("--spots", type=int, default=2**17); p.add_argument("--every", type=int, default=250); p.add_argument("--resume", action="store_true")
-    p.add_argument("--save"); p.add_argument("--hand", action="store_true")
+    p.add_argument("--together", type=int, default=16); p.add_argument("--save"); p.add_argument("--hand", action="store_true")
     args = p.parse_args()
     print(vars(args), flush=True)
     torch.backends.cuda.matmul.allow_tf32 = True
     OUT.mkdir(parents=True, exist_ok=True)
+    if args.todo == "every_scene":
+        return every_scene(args.save, args.together, args.called or "b")
     pieces, name = Pieces(args.scenes, args.first, args.called or ("b9" if args.todo == "held_out" else "b0")), args.save or f"{args.reader}_{args.length}"
     if args.todo == "train":
         train(args.reader, args.length, pieces, args.steps, args.spots, args.every, args.resume)

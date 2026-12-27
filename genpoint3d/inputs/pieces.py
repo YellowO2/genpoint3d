@@ -9,11 +9,11 @@ import torch
 import trimesh
 from igl.copyleft.cgal import mesh_boolean
 
-from genpoint3d.inputs.blocks import HELD_OUT, MOVING, MOVING_HELD_OUT, OUT, TRAIN, bent, name_of, placed, straight_mesh
+from genpoint3d.inputs.blocks import OUT, STILL, bent, placed, straight_mesh
 from genpoint3d.inputs.pi4_tokens import written
 
-NEAR, ANYWHERE, SKIN, SPREAD, REACH = 360_000, 180_000, 9_000, 0.025, 0.9
-CORNER, ALONG, HUGE, SCENES, SCENES_HELD_OUT = 24, 65, 1.4, 24, 8
+NEAR, ANYWHERE, SKIN, SPREAD, REACH = 60_000, 30_000, 9_000, 0.025, 0.9
+CORNER, ALONG, HUGE = 24, 65, 1.4
 
 
 def closed(points, faces):
@@ -45,7 +45,7 @@ def whole(knobs):
     return mesh_boolean(points, faces, np.zeros((0, 3)), np.zeros((0, 3), faces.dtype), "union")[:2]
 
 
-def pieces_of(scene, pool):
+def pieces_of(scene):
     knobs, group, seen, turns, shifts = (scene[k] for k in ("knobs", "group", "seen", "turns", "shifts"))
     eyes = -np.einsum("tji,tj->ti", scene["extrinsics"][:, :3, :3], scene["extrinsics"][:, :3, 3])
     if turns.ndim == 3:
@@ -53,7 +53,7 @@ def pieces_of(scene, pool):
     huge = np.linalg.norm(knobs[:, :3] + 2 * knobs[:, 4:5], axis=-1) > HUGE * np.linalg.norm(shifts[:, 0] - eyes.mean(0), axis=-1)
     kept = np.flatnonzero((group > 0) & ~huge & seen.any(0))
     pieces = []
-    for one, (points, faces) in zip(kept, pool.map(whole, knobs[kept], chunksize=1)):
+    for one, (points, faces) in zip(kept, map(whole, knobs[kept])):
         looked, turn, shift = seen[:, one] > 0, turns[one], shifts[one]
         frame = looked.argmax()
         pieces.append((frame, turn[frame], placed(points, turn[frame], shift[frame]), faces, np.stack([placed((eyes[t] - shift[t]) @ turn[t], turn[frame], shift[frame]) for t in np.flatnonzero(looked)])))
@@ -79,31 +79,40 @@ def sampled(points, faces, eyes, seed):
                 middle=middle.astype(np.float32), size=np.float32(size), closed=no_gap(mesh.faces)), mesh
 
 
-def save(name, pool):
+def save(name):
     scene = dict(np.load(OUT / f"{name}.scene.npz"))
-    kept, pieces = pieces_of(scene, pool)
+    kept, pieces = pieces_of(scene)
     frames, turns, points, faces, eyes = zip(*pieces)
     of = np.full(len(scene["knobs"]), -1)
     of[kept] = np.arange(len(kept))
-    rows, meshes = zip(*pool.starmap(sampled, zip(points, faces, eyes, range(len(kept))), chunksize=1))
+    rows, meshes = zip(*map(sampled, points, faces, eyes, range(len(kept))))
     corners = dict(corners=np.concatenate([m.vertices for m in meshes]).astype(np.float32), faces=np.concatenate([m.faces for m in meshes]).astype(np.int32), corner_counts=[len(m.vertices) for m in meshes], face_counts=[len(m.faces) for m in meshes])
     of_piece = {k: np.stack([r.pop(k) for r in rows]) for k in list(rows[0])}
+    assert of_piece["closed"].all(), f"open {np.flatnonzero(~of_piece['closed']).tolist()}"
+    assert all(np.isfinite(of_piece[k]).all() for k in ("near", "anywhere", "skin", "middle", "size")), "not finite"
     written(OUT / f"{name}.pieces.npz", lambda f: np.savez(f, of=of, group=scene["group"][kept], frame=frames, turn=np.stack(turns).astype(np.float32), **of_piece, **corners))
-    return f"{name}: {len(kept)} shapes, open {np.flatnonzero(~of_piece['closed']).tolist()}"
+    return f"{name}: {len(kept)} shapes"
+
+
+def tried(name):
+    try:
+        return save(name)
+    except Exception as wrong:
+        return f"BAD {name}: {type(wrong).__name__} {wrong}"
 
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--which", choices=("still", "moving"), default="still")
-    p.add_argument("--scenes", type=int, default=SCENES)
+    p.add_argument("--called", default="b")
     p.add_argument("--workers", type=int, default=20)
     args = p.parse_args()
-    train, held_out = (TRAIN, HELD_OUT) if args.which == "still" else (MOVING, MOVING_HELD_OUT)
-    left = [s for s in [*train[:args.scenes], *held_out[:min(args.scenes, SCENES_HELD_OUT)]] if not (OUT / f"{name_of(s)}.pieces.npz").exists()]
+    names = [f.name.removesuffix(".scene.npz") for f in OUT.glob(f"{args.called}*.scene.npz")]
+    left = sorted((n for n in names if not any((OUT / f"{n}.{end}.npz").exists() for end in ("pieces", "lists"))), key=lambda n: (n.startswith(STILL), n))
+    print(len(names), "scenes,", len(left), "without distances", flush=True)
     start = time.time()
     with multiprocessing.get_context("spawn").Pool(args.workers, torch.set_num_threads, (1,)) as pool:
-        for done, seed in enumerate(left, 1):
-            print(save(name_of(seed), pool), f"{done} of {len(left)} in {time.time() - start:.0f}s", flush=True)
+        for done, said in enumerate(pool.imap_unordered(tried, left), 1):
+            print(said, f"{done} of {len(left)} in {time.time() - start:.0f}s", flush=True)
 
 
 if __name__ == "__main__":

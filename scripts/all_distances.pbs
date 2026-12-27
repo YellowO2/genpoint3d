@@ -1,0 +1,16 @@
+#PBS -N all_distances
+#PBS -l select=1:ncpus=128:mem=256gb
+#PBS -l walltime=01:00:00
+#PBS -q normal
+#PBS -P personal-yhuang01
+#PBS -j oe
+#PBS -o /home/users/ntu/yhuang01/all_distances.log
+set -euo pipefail
+cd $HOME/scratch
+exec > >(tee -a all_distances.live.log) 2>&1
+module load python/3.11.7-gcc11
+source venvs/fyp/bin/activate
+export OMP_NUM_THREADS=1 PYTHONPATH=$PWD/genpoint3d_all:$PWD/igl_only
+cd genpoint3d_all
+python -u -m genpoint3d.inputs.pieces --workers $NCPUS
+echo "=== ALL DONE ==="
