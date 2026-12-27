@@ -3,6 +3,7 @@ import itertools
 import math
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -32,7 +33,7 @@ CELLS, MARGIN, GROUND_THICK, GROUND_ROUGH = 64, 0.1, 0.1, 0.05
 MADE_UP, CLEARLY_SEEN, OVERLAPS = MOVI.parent / "blocks384", 60, 0.5
 NOTES_SPREAD = Path(__file__).with_name("pi4_notes.npz")
 RATE, FIRST_DISTANCE = 3e-4, 8.0
-FLAT_OVER, FLAT_AFTER, FLAT_RISE = 2, 6, 0.01
+FLAT_OVER, FLAT_AFTER, FLAT_RISE, FITTED, NOTES_ON_CARD = 2, 3, 0.01, 0.9, 50
 SIZE_RANGE, START_KNOBS, START_TURN = 8.0, (0, 0, 0, 0, -3, 0, 0, -2), (1, 0, 0, 0, 1, 0)
 FORM, EACH_FRAME = 10, 9
 
@@ -494,7 +495,7 @@ def spots_faced(eyes, watching, at, true):
     return ever_faced(eyes, watching, at.detach(), out)
 
 
-# box: Loss in the made-up scenes: each patch's shape is pulled to the whole true shape it looks at, evenly by its place, its side lengths, its turn, its form and the skin it sees; the ground and any wall too huge to be seen whole only by the skin the video sees, open in front and solid behind
+# box: Loss in the made-up scenes: each patch's shape is pulled to the whole true shape it looks at, evenly by its place (along the look by the distance, sideways by its own size, a patch at least), its side lengths, its turn, its form and the skin it sees; the ground and any wall too huge to be seen whole only by the skin the video sees, open in front and solid behind
 def pulls(said, truths, asked):
     true = Answers.together([true_answers(*one) for one in zip(truths, asked)])
     real, huge, line, at, eyes, own_eyes, watching = (torch.cat(x) for x in zip(*(looked_at(*one) for one in zip(truths, asked))))
@@ -504,7 +505,10 @@ def pulls(said, truths, asked):
     weight = weight_of(marks_faced(own_eyes, watching, theirs))
     share_of = weight / weight.sum(-1, keepdim=True)
     middle, true_middle = torch.einsum("qn,qtni->qti", share_of, ours), torch.einsum("qn,qni->qi", share_of, theirs)
-    placed = (((middle - true_middle[:, None]) / half.maximum(away[:, None])[:, None]).square().sum(-1) + 1e-12).sqrt().mean(-1)
+    miss, look = middle - true_middle[:, None], F.normalize(torch.einsum("qtji,qtj->qti", true.turns, true.shifts - eyes), dim=-1)
+    ahead = (miss * look).sum(-1, keepdim=True) * look
+    long = lambda x: (x.square().sum(-1) + 1e-12).sqrt().mean(-1)
+    placed, aside = long(ahead / half.maximum(away[:, None])[:, None]), long(miss - ahead) / size.maximum(away / PATCHES)
     turned = (((ours - middle[:, :, None] - (theirs - true_middle[:, None])[:, None]).square().sum(-1) + 1e-12).sqrt().mean(1) * share_of).sum(-1) / size
     lengths = (lengths_off(ours[:, 0], theirs) * lengths_seen(weight)).mean(-1)
     with torch.no_grad():
@@ -531,10 +535,10 @@ def pulls(said, truths, asked):
     own = lambda ahead: superfrustum(torch.einsum("qnji,qnj->qni", said.turns[each, frames], world + ahead * step * front - said.shifts[each, frames]), said.shapes.knobs) / far
     seen = own(0).abs().mean(-1)
     sided = ((-own(1)).clamp_min(0) + own(-1).clamp_min(0)).mean(-1)
-    whole = PULL_PLACE * (placed + seen) + lengths + PULL_TURN * turned + PULL_FORM * (formed / thin / PULL_SHARP).log1p()
+    whole = PULL_PLACE * (placed + seen) + lengths + PULL_TURN * (aside + turned) + PULL_FORM * (formed / thin / PULL_SHARP).log1p()
     alone, shape = torch.where(huge, PULL_PLACE * (seen + sided), whole), real & ~huge
     sure = F.smooth_l1_loss(said.off, torch.where(real, alone.detach(), SKY))
-    return alone, alone.detach(), sure, dict(alone=alone[real].mean(), placed=placed[shape].mean(), seen_off=seen[shape].mean(), lengths=lengths[shape].mean(), turned=turned[shape].mean(), formed=(formed / thin)[shape].mean(), huge=alone[huge].mean(), sure=sure)
+    return alone, alone.detach(), sure, dict(alone=alone[real].mean(), placed=placed[shape].mean(), aside=aside[shape].mean(), seen_off=seen[shape].mean(), lengths=lengths[shape].mean(), turned=turned[shape].mean(), formed=(formed / thin)[shape].mean(), huge=alone[huge].mean(), sure=sure)
 
 
 def by_patches_seen(name, each, truth, bodies, middle=torch.mean):
@@ -861,33 +865,39 @@ def train(args):
         kept = torch.load(args.out / "step.pt")
         model.load_state_dict(kept["model"]), averaged.load_state_dict(kept["averaged"]), optimizer.load_state_dict(kept["optimizer"])
         first = kept["step"]
-    batches = iter(DataLoader(Scenes(names), args.batch, sampler=shuffled_forever(len(names)), collate_fn=list, num_workers=args.workers, persistent_workers=True))
+    with ThreadPoolExecutor(args.workers) as pool:
+        notes, cameras, truths = zip(*pool.map(Scenes(names).__getitem__, range(len(names))))
+    notes, cameras, truths = torch.stack(notes), torch.stack(cameras).cuda(), [to_gpu(truth) for truth in truths]
+    notes, order = notes.cuda() if len(names) <= NOTES_ON_CARD else notes, shuffled_forever(len(names))
     end, trend = args.steps, []
     for step in itertools.count(first):
         if step > first and step % args.every == 0 or step == end:
             count, joins = (None, args.held_out or args.scored) if step == end else (args.scored, 5)
-            print(f"step {step} trained on " + printed(scores(averaged, names[:args.scored], args.out, joins=joins)) + f" {time.time() - started:.0f}s", flush=True)
+            found = scores(averaged, names[:args.scored], args.out, joins=args.scored)
+            print(f"step {step} trained on " + printed(found) + f" {time.time() - started:.0f}s", flush=True)
             if held_out:
                 found = scores(averaged, held_out[:count], args.out, args.held_out if step == end else 1, joins)
                 print(f"step {step} held out " + printed(found) + f" {time.time() - started:.0f}s", flush=True)
-                trend.append(found["over_half"].item())
-                if args.steady and flat(trend):
-                    end = min(end, step + args.fall)
+            by_size = [found[f"over_half_{size}"].item() for size in ("small", "middle", "big")]
+            trend.append(sum(by_size) / len(by_size))
+            if args.stop and (min(by_size) > FITTED or flat(trend)):
+                end = min(end, step + (args.fall if args.steady else 0))
+            torch.save(dict(averaged=averaged.state_dict()), args.out / f"weights{step}.pt")
             torch.save(dict(step=step, model=model.state_dict(), averaged=averaged.state_dict(), optimizer=optimizer.state_dict()), args.out / "step.pt")
         if step == end:
             break
         made = []
         optimizer.zero_grad()
         for part in range(args.parts):
-            notes, cameras, truths = zip(*next(batches))
-            truths = [to_gpu(truth) for truth in truths]
-            asked = torch.stack([patches_to_ask(truth, args.asked) for truth in truths])
-            heard = torch.stack([any_patches(HEARD, args.batch * (args.parts * step + part) + i) for i in range(len(truths))])
-            answers, codes = model(torch.stack(notes).cuda(), torch.stack(cameras).cuda(), heard, asked)
-            if "knobs" in truths[0]:
-                seen = [pulls(Answers.together(answers), truths, asked)[3] | dict(same=torch.stack([same_loss(*one) for one in zip(answers, codes, truths, asked, heard)]).mean())]
+            some = list(itertools.islice(order, args.batch))
+            shown = [truths[i] for i in some]
+            asked = torch.stack([patches_to_ask(truth, args.asked) for truth in shown])
+            heard = torch.stack([any_patches(HEARD, args.batch * (args.parts * step + part) + i) for i in range(args.batch)])
+            answers, codes = model(notes[some].cuda(), cameras[some], heard, asked)
+            if "knobs" in shown[0]:
+                seen = [pulls(Answers.together(answers), shown, asked)[3] | dict(same=torch.stack([same_loss(*one) for one in zip(answers, codes, shown, asked, heard)]).mean())]
             else:
-                seen = [grades(*one, args.cover, args.air)[3] for one in zip(answers, truths, asked)]
+                seen = [grades(*one, args.cover, args.air)[3] for one in zip(answers, shown, asked)]
             (sum(m["alone"] + m["sure"] + m.get("same", 0) for m in seen) / len(seen) / args.parts).backward()
             made += [{k: v.detach() for k, v in m.items()} for m in seen]
         size = nn.utils.clip_grad_norm_(model.parameters(), 5.0, error_if_nonfinite=True)
@@ -911,6 +921,7 @@ def main():
     p.add_argument("--start", type=Path)
     p.add_argument("--resume", action="store_true")
     p.add_argument("--steady", action="store_true")
+    p.add_argument("--stop", action="store_true")
     p.add_argument("--fall", type=int, default=1)
     p.add_argument("--rounds", type=int, default=BLOCKS)
     p.add_argument("--asked", type=int, default=ASKED)
