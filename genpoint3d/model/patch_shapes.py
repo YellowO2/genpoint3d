@@ -24,7 +24,7 @@ ON_BODIES, ON_FLOOR = 0.75, 0.15
 WIDTHS, COVER_WIDTHS, THIN = (0.003, 0.01, 0.03), (0.001, 0.003, 0.01), 0.02
 TOUCH, COVER, AIR, SOFT, SKY = 3.0, 2.0, 10.0, 0.1, 6.0
 SUREST_WORST, SUREST_WORST_PULL, JOIN_FRAMES = 2.0, 1.0, (0, 8, 16, 23)
-SAME_OF_SIZE, SAME_OF_DISTANCE, FEWEST_SAY, MIDDLE_OF, JOIN_POINTS = 0.05, 0.005, 4, 24, 64
+HEARD, POOLS, CODE, SAME, FEWEST_SAY = 768, 2, 16, 8.0, 4
 PULL_PLACE, PULL_TURN, PULL_FORM, PULL_INSIDE, PULL_SHARP, PULL_POINTS, SEEN_POINTS = 5.0, 3.0, 1 / 3, 4.0, 0.1, 128, 32
 NEAR_SIZE, NEAR_TURN, NEAR_PLACE = 0.1, 8.0, 0.02
 CELLS, MARGIN, GROUND_THICK, GROUND_ROUGH = 64, 0.1, 0.1, 0.05
@@ -57,16 +57,17 @@ class Answers:
     turns: torch.Tensor
     shifts: torch.Tensor
     off: torch.Tensor
+    code: torch.Tensor
 
     @classmethod
-    def said(cls, form, each_frame, eyes, rays, looks):
+    def said(cls, form, each_frame, eyes, rays, looks, code):
         distance = FIRST_DISTANCE * form[:, 8].exp()
         shapes = still_shapes(knobs_from(form[:, None, :8] + form.new_tensor(START_KNOBS))).scaled((distance / METRES)[:, None, None])
         shifts = (eyes + rays * distance[:, None])[:, None] + each_frame[..., 6:] @ looks.transpose(-1, -2) * distance[:, None, None]
-        return cls(shapes, looks[:, None] @ turn_from_6d(each_frame[..., :6] + form.new_tensor(START_TURN)), shifts, form[:, 9])
+        return cls(shapes, looks[:, None] @ turn_from_6d(each_frame[..., :6] + form.new_tensor(START_TURN)), shifts, form[:, 9], code)
 
     def picked(self, some):
-        return Answers(self.shapes.picked(some), self.turns[some], self.shifts[some], self.off[some])
+        return Answers(self.shapes.picked(some), self.turns[some], self.shifts[some], self.off[some], self.code[some])
 
     def rides(self, moving, solid=None):
         own = (moving - self.shifts[:, :, None]) @ self.turns
@@ -75,11 +76,8 @@ class Answers:
         off = off.abs() if solid is None else torch.where(solid, off.clamp_min(0), off.abs())
         return off + ((own - middle[:, None]).square().sum(-1) + 1e-10).sqrt().mean(1)
 
-    def distance(self, world, t):
-        return superfrustum((world - self.shifts[:, t, None]) @ self.turns[:, t], self.shapes.knobs)
-
     def inside(self, world, t):
-        return self.distance(world, t) < 0
+        return superfrustum((world - self.shifts[:, t, None]) @ self.turns[:, t], self.shapes.knobs) < 0
 
     def half_box(self):
         wide, deep, high, _, dilate, taper, bend, _ = self.shapes.knobs[:, 0].unbind(-1)
@@ -92,20 +90,30 @@ class Answers:
         return Said(torch.full_like(self.off, 20), self.shapes, self.turns, self.shifts)
 
 
+# box: Same shape as me? Yes when two patches' codes are near
+def same_shape(codes, others):
+    return SAME - (codes.square().sum(-1)[..., None] + others.square().sum(-1)[..., None, :] - 2 * codes @ others.transpose(-1, -2))
+
+
+# box: One round: a patch reads the notes of every frame, hears the other patches, looks across its own frames, thinks
 class PatchBlock(nn.Module):
     def __init__(self):
         super().__init__()
         self.ask, self.read, self.over_time = nn.LayerNorm(WIDTH), nn.Linear(WIDTH, 2 * WIDTH), nn.Linear(WIDTH, 3 * WIDTH)
         self.query, self.looked, self.timed = nn.Linear(WIDTH, WIDTH), nn.Linear(WIDTH, WIDTH), nn.Linear(WIDTH, WIDTH)
-        self.before_time = nn.LayerNorm(WIDTH)
+        self.before_time, self.ask_others = nn.LayerNorm(WIDTH), nn.LayerNorm(WIDTH)
+        self.hear, self.heard = nn.Linear(WIDTH, 3 * WIDTH), nn.Linear(WIDTH, WIDTH)
         self.think = nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, 4 * WIDTH), nn.GELU(), nn.Linear(4 * WIDTH, WIDTH))
 
-    def attend(self, *asked):
+    def attend(self, *asked, lean=None):
         q, k, v = (x.flatten(0, 1).unflatten(-1, (HEADS, -1)).transpose(1, 2) for x in asked)
-        return F.scaled_dot_product_attention(q, k, v).transpose(1, 2).flatten(-2).unflatten(0, asked[0].shape[:2])
+        return F.scaled_dot_product_attention(q, k, v, lean).transpose(1, 2).flatten(-2).unflatten(0, asked[0].shape[:2])
 
-    def forward(self, x, notes):
+    def forward(self, x, notes, same):
         x = x + self.looked(self.attend(self.query(self.ask(x)), *self.read(notes).chunk(2, -1)))
+        q, k, v = self.hear(self.ask_others(x)).chunk(3, -1)
+        k, v = (F.pad(one[:, :, :same.shape[-1]], (0, 0, 0, 1)) for one in (k, v))
+        x = x + self.heard(self.attend(q, k, v, lean=F.pad(F.logsigmoid(same), (0, 1)).repeat_interleave(FRAMES, 0)[:, None].to(q.dtype)))
         over = x.transpose(1, 2)
         x = x + self.timed(self.attend(*self.over_time(self.before_time(over)).chunk(3, -1))).transpose(1, 2)
         return x + self.think(x)
@@ -125,7 +133,7 @@ def waves(x):
     return torch.cat([x] + [f(x * math.pi * 2 ** k) for k in range(BANDS) for f in (torch.sin, torch.cos)], -1)
 
 
-# box: Looks at Pi4's notes from the asked patch, through the whole video
+# box: Looks at Pi4's notes from the asked patch, through the whole video; every patch hears the same few hundred others, first all of them, then those that see the same shape
 class PatchShapes(nn.Module):
     def __init__(self):
         super().__init__()
@@ -134,13 +142,14 @@ class PatchShapes(nn.Module):
         self.note, self.line = nn.Linear(NOTE, WIDTH), nn.Sequential(nn.Linear(6 * (1 + 2 * BANDS), WIDTH), nn.GELU(), nn.Linear(WIDTH, WIDTH))
         self.asked_note, self.asked_line, self.asked_frame, self.frame = nn.Linear(NOTE, WIDTH), nn.Linear(WIDTH, WIDTH), nn.Embedding(FRAMES, WIDTH), nn.Embedding(FRAMES, WIDTH)
         self.blocks = nn.ModuleList(PatchBlock() for _ in range(BLOCKS))
-        self.done = nn.LayerNorm(WIDTH)
+        self.done, self.code = nn.LayerNorm(WIDTH), nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, WIDTH), nn.GELU(), nn.Linear(WIDTH, CODE))
         self.form, self.each_frame = (nn.Sequential(nn.Linear(WIDTH, WIDTH), nn.GELU(), nn.Linear(WIDTH, out)) for out in (FORM, EACH_FRAME))
         for last in (self.form[-1], self.each_frame[-1]):
             nn.init.zeros_(last.bias)
             nn.init.normal_(last.weight, std=1e-3)
 
-    def forward(self, notes, camera, asked):
+    def forward(self, notes, camera, heard, asked):
+        count, asked = heard.shape[1], torch.cat([heard, asked], 1)
         clips, notes = torch.arange(len(asked), device=asked.device)[:, None], notes.float()
         notes = (notes - self.notes_middle) / self.notes_spread
         eyes, rays, looks = rays_of(camera)
@@ -149,13 +158,19 @@ class PatchShapes(nn.Module):
             keys = self.note(notes.unflatten(1, (FRAMES, -1))) + lines
             start = self.asked_note(notes[clips, asked]) + self.asked_line(lines.flatten(1, 2)[clips, asked]) + self.asked_frame(asked // PATCHES ** 2)
             x = start[:, None] + self.frame.weight[None, :, None]
-            for block in self.blocks:
-                x = block(x, keys)
-            x = self.done(x)
+            same = torch.full((*asked.shape, count), SAME, device=x.device)
+            for i, block in enumerate(self.blocks):
+                if i == BLOCKS - POOLS:
+                    with torch.autocast("cuda", enabled=False):
+                        code = self.code(x.float().mean(1))
+                        same = same_shape(code, code[:, :count])
+                x = block(x, keys, same)
+            x = self.done(x[:, :, count:])
         form, each_frame = self.form(x.float().mean(1)), self.each_frame(x.float()).transpose(1, 2)
+        asked = asked[:, count:]
         frames = asked // PATCHES ** 2
         lines_asked = eyes[clips, frames], rays.flatten(1, 2)[clips, asked], looks[clips, frames]
-        return [Answers.said(*one) for one in zip(form, each_frame, *lines_asked)]
+        return [Answers.said(*one) for one in zip(form, each_frame, *lines_asked, code[:, count:])], code[:, :count]
 
 
 def save_once(kept, **arrays):
@@ -387,7 +402,7 @@ def nearest_turn(shared):
 
 def true_answers(truth, asked):
     hit = truth["hit"][asked]
-    return Answers(still_shapes(truth["knobs"][hit][:, None]), truth["turns"][hit], truth["shifts"][hit], torch.zeros(len(hit), device="cuda"))
+    return Answers(still_shapes(truth["knobs"][hit][:, None]), truth["turns"][hit], truth["shifts"][hit], torch.zeros(len(hit), device="cuda"), hit[:, None].float() * SAME)
 
 
 # box: Loss in the made-up scenes: each patch's shape is pulled to the whole true shape it looks at, evenly by its place, its side lengths, its turn, its form and the skin it sees
@@ -452,36 +467,45 @@ def errors(said, truth, asked, count=2048):
                 place_off=place.median(), place_near=(place < NEAR_PLACE).float().mean(), ground_off=height.median(-1).values.median() if len(flat.off) and seen.any() else torch.tensor(torch.nan))
 
 
-# box: Patches that say the same join: the largest sure shape speaks, the ones whose shape lies in it, or it in theirs, are the same shape
+# box: Loss in the made-up scenes: codes near for patches that see the same true shape, far for all others
+def same_loss(said, heard_code, truth, asked, heard):
+    same = same_shape(said.code, torch.cat([said.code, heard_code]))
+    true = truth["hit"][asked][:, None] == truth["hit"][torch.cat([asked, heard])]
+    worst = lambda wrong: F.pad(wrong, (0, 1)).logsumexp(-1).mean()
+    return worst(same.masked_fill(true, -torch.inf)) + worst((-same).masked_fill(~true, -torch.inf))
+
+
+# box: How well patches tell same from other, and how far apart the answers of one true shape's patches are, beside how far they are from it, for reading only
 @torch.no_grad()
-# box: Patches that say the same solid join: their surfaces lie within a twentieth of its size, the middle one stays, and one said by too few patches goes
+def agreement(said, truth, asked):
+    hit, bodies = truth["hit"][asked], len(truth["turns"]) - 1
+    others = ~torch.eye(len(hit), dtype=torch.bool, device="cuda")
+    true, told = (hit[:, None] == hit) & others, (same_shape(said.code, said.code) > 0) & others
+    rows = (hit >= 0) & (hit < bodies) & (truth["seen"].amax(0)[hit] > CLEARLY_SEEN) & true.any(-1)
+    true, told, ours, solid = true[rows], told[rows], said.picked(rows), true_answers(truth, asked[rows])
+
+    def off(other):
+        one, two = paired_marks(ours, other)
+        return ((one - two[:, None]).norm(dim=-1).mean((1, 2)) / (2 * solid.half_box().norm(dim=-1))).median()
+
+    right = (told & true).sum()
+    return dict(same_told=right / true.sum(), told_true=right / told.sum().clamp_min(1), members_apart=off(said.picked(torch.multinomial(true.float(), 1)[:, 0])), members_off=off(solid))
+
+
+# box: Among the sure patches, those near the code most agree with are a set, its surest patch speaks and the rest fall silent, again and again; a set of too few patches says nothing
+@torch.no_grad()
 def joined(said, worst=SUREST_WORST):
-    at = said.in_box(JOIN_POINTS)
-    own, size = superfrustum(at, said.shapes.knobs), 2 * said.half_box().norm(dim=-1)
-    world = [at @ said.turns[:, t].transpose(-1, -2) + said.shifts[:, t, None] for t in JOIN_FRAMES]
-    middles, slack = said.shifts[:, list(JOIN_FRAMES)], SAME_OF_DISTANCE * said.shifts[:, 0].norm(dim=-1)
-
-    def apart(some, others):
-        ones = [(said.picked(a), b) for a, b in ((some, others), (others, some))]
-        return sum((one.distance(w[b], t) - own[b]).abs().mean(-1) for one, b in ones for w, t in zip(world, JOIN_FRAMES)) / 2 / len(JOIN_FRAMES)
-
-    def saying_same(best, left):
-        near = (middles - middles[best]).norm(dim=-1).mean(-1) < 6 * (SAME_OF_SIZE * size[best] + slack[best])
-        some = (left & near).nonzero()[:, 0]
-        return some[apart(best.expand_as(some), some) < SAME_OF_SIZE * size[some].minimum(size[best]) + slack[best]]
-
-    left, kept = said.off < worst, []
-    while left.any():
-        best = said.off.where(left, torch.inf).argmin()[None]
-        same = saying_same(best, left)
-        if len(same) > 2:
-            few = same[torch.randperm(len(same), device="cuda")[:MIDDLE_OF]]
-            best = few[apart(few.repeat_interleave(len(few)), few.repeat(len(few))).view(len(few), -1).sum(-1).argmin()][None]
-            same = saying_same(best, left)
-        left[same], left[best] = False, False
-        if len(same) >= FEWEST_SAY * len(said.off) / (FRAMES * PATCHES ** 2):
-            kept.append(best)
-    return torch.cat(kept) if kept else said.off.argmin()[None]
+    sure = (said.off < worst).nonzero()[:, 0]
+    if not len(sure):
+        return said.off.argmin()[None]
+    same = torch.cat([same_shape(some, said.code[sure]) > 0 for some in said.code[sure].split(ASKED_SCORED)])
+    agree, left, kept = same.sum(0), torch.ones_like(sure, dtype=torch.bool), []
+    while agree.amax() >= FEWEST_SAY * len(said.off) / (FRAMES * PATCHES ** 2):
+        gone = same[agree.argmax()] & left
+        kept.append(sure[said.off[sure].where(gone, torch.inf).argmin()])
+        left &= ~gone
+        agree = (agree - same[gone].sum(0)) * left
+    return torch.stack(kept) if kept else said.off.argmin()[None]
 
 
 @torch.no_grad()
@@ -508,7 +532,7 @@ def scene_overlap(said, truth, count=4096):
 
 
 def true_shapes_found(said, truth, count=512):
-    true = Answers(still_shapes(truth["knobs"][:-1, None]), truth["turns"][:-1], truth["shifts"][:-1], None)
+    true = Answers(still_shapes(truth["knobs"][:-1, None]), truth["turns"][:-1], truth["shifts"][:-1], None, None)
     at = [one.in_box(count) for one in (said, true)]
     solid = [superfrustum(x, one.shapes.knobs) < 0 for x, one in zip(at, (said, true))]
     size = [8 * one.half_box().prod(-1) * s.float().mean(-1) for one, s in zip((said, true), solid)]
@@ -532,17 +556,17 @@ def scene_score(said, truth):
 
 
 def score(said, truth, asked):
-    return (errors(said, truth, asked) if "knobs" in truth else {}) | scene_score(said, truth)
+    return (errors(said, truth, asked) | agreement(said, truth, asked) if "knobs" in truth else {}) | scene_score(said, truth)
 
 
 def keep(out, said, asked):
     out.mkdir(parents=True, exist_ok=True)
-    torch.save(dict(knobs=said.shapes.knobs.detach().cpu(), turns=said.turns.detach().cpu(), shifts=said.shifts.detach().cpu(), off=said.off.detach().cpu(), asked=asked.cpu()), out / "answers.pt")
+    torch.save(dict(knobs=said.shapes.knobs.detach().cpu(), turns=said.turns.detach().cpu(), shifts=said.shifts.detach().cpu(), off=said.off.detach().cpu(), code=said.code.detach().cpu(), asked=asked.cpu()), out / "answers.pt")
 
 
 def kept_answers(path):
     kept = {k: v.cuda() for k, v in torch.load(path).items()}
-    return Answers(still_shapes(kept["knobs"]), kept["turns"], kept["shifts"], kept["off"])
+    return Answers(still_shapes(kept["knobs"]), kept["turns"], kept["shifts"], kept["off"], kept["code"])
 
 
 def graded(said, truth, asked, args):
@@ -555,7 +579,7 @@ def free(args):
     asked = patches_to_ask(truth, args.asked)
     asked = asked[truth["hit"][asked] >= 0]
     _, line = asked_places(truth, asked)
-    away, line = line.norm(dim=-1), (truth["eyes"][asked // PATCHES ** 2], F.normalize(line, dim=-1), torch.eye(3, device="cuda").expand(len(asked), 3, 3))
+    away, line = line.norm(dim=-1), (truth["eyes"][asked // PATCHES ** 2], F.normalize(line, dim=-1), torch.eye(3, device="cuda").expand(len(asked), 3, 3), truth["hit"][asked][:, None].float() * SAME)
     form, each_frame = torch.zeros(len(asked), FORM, device="cuda"), torch.zeros(len(asked), FRAMES, EACH_FRAME, device="cuda")
     worse = torch.arange(len(asked), device="cuda") % 2 > 0
     form[worse, :3] += 1.2 * torch.randn(worse.sum(), 3, device="cuda")
@@ -590,7 +614,7 @@ def zero(args):
     truth["points"][0] = shapes.surface(truth["points"].shape[1])[0][0].detach() + middle
     asked = (truth["hit"] == 0).nonzero()[:1, 0]
     truth["hit_at"][asked] = truth["points"][0, :1]
-    said = Answers(shapes, truth["turns"][:1], (truth["shifts"][0] + truth["turns"][0] @ middle)[None], torch.zeros(1, device="cuda"))
+    said = Answers(shapes, truth["turns"][:1], (truth["shifts"][0] + truth["turns"][0] @ middle)[None], torch.zeros(1, device="cuda"), torch.zeros(1, 1, device="cuda"))
     print("a true box as its own answer: " + printed(grades(said, truth, asked, args.cover, args.air)[3]) + f" of at most {SCENE_POINTS / (SCENE_POINTS + FLOOR_POINTS) / (len(truth['points']) - 1):.3f}")
 
 
@@ -605,23 +629,29 @@ def spread(args):
     np.savez(NOTES_SPREAD, notes_middle=middle, notes_spread=(square - middle ** 2).sqrt())
 
 
+def any_patches(count, seed):
+    return torch.randperm(FRAMES * PATCHES ** 2, generator=torch.Generator().manual_seed(seed))[:count].cuda()
+
+
 def answers_of(model, notes, camera, asked):
+    heard = any_patches(HEARD, 1)
     with torch.no_grad():
-        parts = [model(notes[None].cuda(), camera[None].cuda(), some[None])[0] for some in asked.split(ASKED_SCORED)]
-    knobs, turns, shifts, off = (torch.cat(x) for x in zip(*((one.shapes.knobs, one.turns, one.shifts, one.off) for one in parts)))
-    return Answers(still_shapes(knobs), turns, shifts, off)
+        parts = [model(notes[None].cuda(), camera[None].cuda(), heard[None], some[None])[0][0] for some in asked.split(ASKED_SCORED)]
+    knobs, *rest = (torch.cat(x) for x in zip(*((one.shapes.knobs, one.turns, one.shifts, one.off, one.code) for one in parts)))
+    return Answers(still_shapes(knobs), *rest)
 
 
 # box: Every patch of every frame is asked and joined on some scenes; each patch's own errors, on a fixed random share, on all of them
 def scores(model, names, out, kept=1, joins=2):
-    rows, some = [], torch.randperm(FRAMES * PATCHES ** 2, generator=torch.Generator().manual_seed(0))[:ASKED_SCORED].cuda()
+    rows, some = [], any_patches(ASKED_SCORED, 0)
     for i, (notes, camera, truth) in enumerate(DataLoader(Scenes(names), batch_size=None, num_workers=min(4, len(names)))):
         truth, every = to_gpu(truth), "knobs" not in truth or i < joins
         asked = torch.arange(FRAMES * PATCHES ** 2, device="cuda") if every else some
         said = answers_of(model, notes, camera, asked)
         if i < kept:
             keep(out / names[i], said, asked)
-        rows.append((errors(said.picked(some) if every else said, truth, some) if "knobs" in truth else {}) | (scene_score(said, truth) if every else {}))
+        few = said.picked(some) if every else said
+        rows.append((errors(few, truth, some) | agreement(few, truth, some) if "knobs" in truth else {}) | (scene_score(said, truth) if every else {}))
     return {k: torch.stack([r[k].float().cpu() for r in rows if k in r]).nanmean() for k in rows[0]}
 
 
@@ -659,9 +689,13 @@ def train(args):
         notes, cameras, truths = zip(*next(batches))
         truths = [to_gpu(truth) for truth in truths]
         asked = torch.stack([patches_to_ask(truth, args.asked) for truth in truths])
-        made = [graded(*one, args)[3] for one in zip(model(torch.stack(notes).cuda(), torch.stack(cameras).cuda(), asked), truths, asked)]
+        heard = torch.stack([any_patches(HEARD, args.batch * step + i) for i in range(len(truths))])
+        answers, codes = model(torch.stack(notes).cuda(), torch.stack(cameras).cuda(), heard, asked)
+        made = [graded(*one, args)[3] for one in zip(answers, truths, asked)]
+        for m, *one in zip(made, answers, codes, truths, asked, heard):
+            m["same"] = same_loss(*one) if "knobs" in one[2] else torch.zeros((), device="cuda")
         optimizer.zero_grad()
-        (sum(m["alone"] + m["sure"] for m in made) / len(made)).backward()
+        (sum(m["alone"] + m["sure"] + m["same"] for m in made) / len(made)).backward()
         size = nn.utils.clip_grad_norm_(model.parameters(), 5.0, error_if_nonfinite=True)
         optimizer.param_groups[0]["lr"] = args.rate * rate_share(step, end + 1, args.steady) * min(1, (end - step) / args.fall)
         optimizer.step()
