@@ -12,12 +12,12 @@ from torch.utils.data import DataLoader, Dataset
 
 from genpoint3d.model.data import MOVI, listed
 from genpoint3d.model.pi4_layers import REGISTERS
-from genpoint3d.model.shape_slots import FRAMES, LENS, LOOK_BLOCKS, LOOK_POINTS, LOOKS, MASK, MOVES_BY, MOVES_FAR, NEAREST, NOTE, PATCHES, PI4_METRES, RATE, WIDTH, Clips, LookBlock, camera_numbers, from_camera, head, kept_model, match, moved_scores, moves_over, on_gpu, rate_share, shuffled_forever, together, true_masks, turn_from_6d
+from genpoint3d.model.shape_slots import FAR, FAR_CELLS, FRAMES, LENS, LOOK_BLOCKS, LOOK_POINTS, LOOKS, MASK, MOVES_BY, MOVES_FAR, NEAREST, NOTE, PATCHES, PI4_METRES, RATE, WIDTH, Clips, LookBlock, camera_numbers, from_camera, head, kept_model, match, moved_scores, moves_over, on_gpu, rate_share, shuffled_forever, together, true_masks, turn_from_6d, turned_since_start, turning_error_between
 
 ARMS = dict(compares=("pi4motion384",), blanked=("pi4motion384",), geometry=("pi4motion384", "pi4geometry384"))
 WINDOW, SHARPNESS, KNOTS = 5, 10.0, 5
 KEPT_POINTS, LOSS_POINTS, SCORED, SCORED_AT = 512, 128, 50, (100, 300, 500, 1000, 1500, 2000, 2500)
-JUDGED_AT, WORKS_UNDER, HALVED = 1500, 0.75, 0.5
+JUDGED_AT, HALVED, TURNS_UNDER = 1500, 0.5, 50.0
 
 
 def notes_of(name, kinds):
@@ -58,7 +58,7 @@ def frozen_answers(path, names, batch, workers):
             eyes = true_eyes(name)
             scores = moved_scores(SimpleNamespace(shifts=said.shifts[own]), truth | dict(tracks=SimpleNamespace(world_to_cam=np.load(MOVI / f"{name}.camera.npz")["extrinsics"])), groups)
             each = torch.arange(len(own), device=own.device)
-            bodies = dict(slots=slots[-1][b].transpose(0, 1)[own], turns=said.turns[own], shifts=said.shifts[own], anchor=anchor, points=truth["points"][groups][:, some], true_turns=truth["turns"][groups], true_shifts=truth["shifts"][groups], seen=masks.any(-1).any(-1), mask=masks[each, anchor])
+            bodies = dict(slots=slots[-1][b].transpose(0, 1)[own], turns=said.turns[own], shifts=said.shifts[own], anchor=anchor, points=truth["points"][groups][:, some], true_turns=truth["turns"][groups], true_shifts=truth["shifts"][groups], cells=masks.sum((-1, -2)), mask=masks[each, anchor])
             kept[name] = {k: v.cpu() for k, v in bodies.items()} | dict(camera=cameras[b].cpu(), eyes=eyes, scored={k: scores[k].item() for k in ("far_moved_pairs", "far_moved_off_cm")})
     return kept
 
@@ -66,9 +66,10 @@ def frozen_answers(path, names, batch, workers):
 def bodies_of(kept, names):
     clips = [kept[n] for n in names]
     many = torch.tensor([len(c["anchor"]) for c in clips])
-    bodies = {k: torch.cat([c[k] for c in clips]).cuda() for k in ("slots", "turns", "shifts", "anchor", "points", "true_turns", "true_shifts", "seen", "mask")}
+    bodies = {k: torch.cat([c[k] for c in clips]).cuda() for k in ("slots", "turns", "shifts", "anchor", "points", "true_turns", "true_shifts", "cells", "mask")}
     clip = torch.arange(len(clips)).repeat_interleave(many).cuda()
     bodies |= dict(clip=clip, camera=torch.stack([c["camera"] for c in clips]).cuda()[clip], eyes=torch.stack([c["eyes"] for c in clips]).cuda()[clip])
+    bodies["seen"] = bodies["cells"] > 0
     bodies["own"] = bodies["points"] @ at(bodies["true_turns"], bodies["anchor"]).transpose(-1, -2)
     return bodies
 
@@ -96,10 +97,14 @@ def placed(bodies, place, moved):
     return place[:, None] + far_off(place, bodies["camera"], bodies["anchor"])[:, None, None] * moved
 
 
-def slow_shifts(bodies, size, seed=None):
+def slow_curve(bodies, size, seed=None):
     draws = torch.Generator("cuda").manual_seed(seed) if seed is not None else None
     curve = F.interpolate(torch.randn(len(bodies["anchor"]), 3, KNOTS, device="cuda", generator=draws), FRAMES, mode="linear", align_corners=True).transpose(1, 2)
     return size * (curve - at(curve, bodies["anchor"])[:, None])
+
+
+def slow_turns(bodies, size, seed=None):
+    return torch.linalg.matrix_exp(torch.linalg.cross(slow_curve(bodies, size, seed)[..., None, :].expand(-1, -1, 3, -1), torch.eye(3, device="cuda").expand(len(bodies["anchor"]), FRAMES, 3, 3)))
 
 
 # box: Look at motion
@@ -131,8 +136,8 @@ class LookAtMotion(nn.Module):
         for b in clip.unique().tolist():
             mine = clip == b
             start = at(landed[mine], anchor[mine])
-            note = F.normalize(F.grid_sample(keys[b][anchor[mine]], start[:, None], padding_mode="border", align_corners=False)[:, :, 0].float(), dim=1)
-            maps = torch.einsum("gwp,twhk->gtphk", note, F.normalize(keys[b].float(), dim=1))
+            note = F.normalize(F.grid_sample(keys[b][anchor[mine]], start[:, None], padding_mode="border", align_corners=False)[:, :, 0], dim=1)
+            maps = torch.einsum("gwp,twhk->gtphk", note, F.normalize(keys[b], dim=1))
             around = (landed[mine][..., None, :] + self.window).flatten(0, 2)[:, None]
             made[mine] = F.grid_sample(maps.flatten(0, 2)[:, None], around, padding_mode="border", align_corners=False).view(*maps.shape[:3], -1)
         return SHARPNESS * made * (inside & at(inside, anchor)[:, None])
@@ -148,13 +153,13 @@ class LookAtMotion(nn.Module):
         inside = (landed.abs() < 1).all(-1, keepdim=True) & (seen[..., 2:] > NEAREST)
         where = torch.cat([(points[:, None] / size).expand_as(ahead), landed.clamp(-2, 2), depth.log(), front, inside.float()], -1)
         x = self.where(where)
-        grid = lambda made: made.unflatten(2, (PATCHES, PATCHES)).permute(0, 1, 4, 2, 3)
+        grid = lambda made: made.float().unflatten(2, (PATCHES, PATCHES)).permute(0, 1, 4, 2, 3)
         for note, read, key, compared in zip(notes, self.read, self.key, self.compared):
             with torch.autocast("cuda", dtype=torch.bfloat16):
                 full, keys = grid(read(note)), grid(key(note))
             sampled = torch.zeros_like(x)
             for b in clip.unique().tolist():
-                sampled[clip == b] = F.grid_sample(full[b].float(), landed[clip == b].transpose(0, 1), padding_mode="border", align_corners=False).permute(2, 0, 3, 1)
+                sampled[clip == b] = F.grid_sample(full[b], landed[clip == b].transpose(0, 1), padding_mode="border", align_corners=False).permute(2, 0, 3, 1)
             x = x + torch.where(inside, sampled, self.nothing_seen) + compared(self.compares(keys, clip, anchor, landed, inside))
         x = torch.cat([bodies["slots"][:, :, None], x], 2) + self.frame
         x = x + self.at_anchor * (torch.arange(FRAMES, device=anchor.device) == anchor[:, None])[..., None, None]
@@ -188,8 +193,15 @@ def sums(bodies, place, moved, turned):
     moves = ((true - at(true, first)[:, None]).norm(dim=-1).amax(-1) > MOVES_BY)[:, None]
     rows = dict(far=later & moves_over(true, MOVES_FAR)[:, None], moving=later & moves, still=later & ~moves)
     made = {f"{k}_{row}_cm": (100 * v.norm(dim=-1)[kept].sum().item(), kept.sum().item()) for row, kept in rows.items() for k, v in error.items()}
-    turning = torch.rad2deg(torch.arccos((((turned @ since(bodies["true_turns"], anchor).transpose(-1, -2)).diagonal(dim1=-2, dim2=-1).sum(-1) - 1) / 2).clamp(-1, 1)))
-    made["turning_far"] = turning[rows["far"]].sum().item(), rows["far"].sum().item()
+    truly = since(bodies["true_turns"], anchor)
+    filled, still = bodies["cells"] >= FAR_CELLS, torch.eye(3, device="cuda").expand_as(truly)
+    from_start, truly_from_start = turned_since_start(turned), turned_since_start(truly)
+    far_turn = filled & filled[:, :1] & (turning_error_between(still, truly_from_start) > np.radians(FAR))
+    step = lambda t: t[:, 1:] @ t[:, :-1].transpose(-1, -2)
+    steps = seen[:, 1:] & seen[:, :-1] & moves_over(true, MOVES_FAR)[:, None]
+    from_first, truly_from_first = since(turned, first), since(truly, first)
+    for name, ours, theirs, kept in (("far_turns", from_start, truly_from_start, far_turn), ("turning_far", from_first, truly_from_first, rows["far"]), ("step_far", step(turned), step(truly), steps), ("step_far_if_still", still[:, 1:], step(truly), steps)):
+        made[name] = torch.rad2deg(turning_error_between(ours, theirs)[kept]).sum().item(), kept.sum().item()
     lands = lambda points: (lambda s: 2 * LENS * s[..., :2] / s[..., 2:].clamp_min(NEAREST))(from_camera(points[:, None], at(bodies["camera"], anchor)[:, None])[:, 0])
     far, spot = moves_over(true, MOVES_FAR), at(true, anchor)
     slip = PATCHES / 2 * (lands(place[:, None]) - lands(spot[:, None]))[:, 0].norm(dim=-1)
@@ -207,9 +219,11 @@ def printed(scores):
     return " ".join(f"{k} {v:.3f}" for k, v in scores.items())
 
 
+# box: Random slow shifts and turns on the training clips (training only), so the start is as wrong as on unseen clips
 def start_of(bodies, size, seed=None):
     place, moved, turned = first_motion(bodies, bodies["shifts"], bodies["turns"])
-    return place, moved + slow_shifts(bodies, size, seed) / far_off(place, bodies["camera"], bodies["anchor"])[:, None, None], turned
+    shift, turn = size
+    return place, moved + slow_curve(bodies, shift, seed) / far_off(place, bodies["camera"], bodies["anchor"])[:, None, None], slow_turns(bodies, turn, seed if seed is None else seed + 10_000) @ turned
 
 
 @torch.no_grad()
@@ -246,24 +260,26 @@ def start_scores(kept, names, size):
 # box: Before training: step 0 is the save's own score, and the true motion through the anchor is perfect
 def checked(kept, names):
     saved = sum(kept[n]["scored"]["far_moved_off_cm"] for n in names) / sum(kept[n]["scored"]["far_moved_pairs"] for n in names)
-    ours = start_scores(kept, names, 0)["off_far_cm"]
+    ours = start_scores(kept, names, (0, 0))["off_far_cm"]
     bodies = bodies_of(kept, names)
     truth = pooled([sums(bodies, *first_motion(bodies, bodies["true_shifts"], bodies["true_turns"]))])
     print(f"the save says {saved:.3f}, through the anchor {ours:.3f}; the true motion scores {printed(truth)}", flush=True)
-    assert abs(saved - ours) < 0.05 and truth["off_far_cm"] < 0.05 and truth["anchor_cm_far"] < 0.05
+    assert abs(saved - ours) < 0.05 and truth["off_far_cm"] < 0.05 and truth["anchor_cm_far"] < 0.05 and truth["far_turns"] < 0.1 and truth["step_far"] < 0.1
 
 
 def size_like_val(kept, names, val):
-    wanted, low, high = start_scores(kept, val, 0)["off_moving_cm"], 0.0, 5.0
-    for _ in range(12):
-        middle = (low + high) / 2
-        low, high = (middle, high) if start_scores(kept, names[:200], middle)["off_moving_cm"] < wanted else (low, middle)
-    print(f"slow shifts of {100 * high:.0f} cm: train {printed(start_scores(kept, names[:200], 0))} | shifted {printed(start_scores(kept, names[:200], high))} | val {printed(start_scores(kept, val, 0))}", flush=True)
-    return high
+    start, wanted, size = start_scores(kept, names[:200], (0, 0)), start_scores(kept, val, (0, 0)), [0.0, 0.0]
+    for i, (what, high) in enumerate((("off_moving_cm", 5.0), ("far_turns", 3.0))):
+        low = 0.0
+        for _ in range(12):
+            size[i] = (low + high) / 2
+            low, high = (size[i], high) if start_scores(kept, names[:200], size)[what] < wanted[what] else (low, size[i])
+    print(f"slow shifts of {100 * size[0]:.0f} cm and turns of {np.degrees(size[1]):.0f} degrees: train {printed(start)} | shifted and turned {printed(start_scores(kept, names[:200], size))} | val {printed(wanted)}", flush=True)
+    return size
 
 
-def under(sideways, share):
-    return sideways[-1] < share * sideways[0]
+def works(before, now):
+    return now["far_turns"] < TURNS_UNDER or now["step_far"] < now["step_far_if_still"] or now["sideways_far_cm"] < HALVED * before["sideways_far_cm"]
 
 
 def train(arm, kept, names, val, size, args, until):
@@ -271,13 +287,13 @@ def train(arm, kept, names, val, size, args, until):
     kinds, look = ARMS[arm], LookAtMotion(ARMS[arm], arm == "blanked").cuda()
     learns = torch.optim.AdamW(look.parameters(), RATE, weight_decay=0)
     rate = torch.optim.lr_scheduler.LambdaLR(learns, lambda step: rate_share(step, args.steps))
-    sideways = []
+    on_val = []
 
     def scored(step):
-        for part, some, shift in (("train", names[:SCORED], size), ("val", val, 0)):
+        for part, some, shift in (("train", names[:SCORED], size), ("val", val, (0, 0))):
             made = score(look, kept, some, kinds, shift, args.batch, args.workers)
             print(f"{arm} score step {step} {part} {printed(made)}", flush=True)
-        sideways.append(made["sideways_far_cm"])
+        on_val.append(made)
 
     scored(0)
     ended = time.time()
@@ -298,10 +314,10 @@ def train(arm, kept, names, val, size, args, until):
         if step in SCORED_AT or step == args.steps:
             scored(step)
             torch.save(look.state_dict(), args.out / f"{arm}_{step}.pt")
-        if step == until or (until is None and step == JUDGED_AT and (under(sideways, HALVED) or sideways[-1] >= sideways[-2])):
+        if step == until or (until is None and step == JUDGED_AT and not works(on_val[0], on_val[-1])):
             break
         ended = time.time()
-    return sideways, step
+    return on_val, step
 
 
 def main():
@@ -328,9 +344,9 @@ def main():
     checked(kept, val)
     size = size_like_val(kept, names, val)
     for arm in args.arms:
-        sideways, args.until = train(arm, kept, names, val, size, args, args.until)
-        print(f"{arm} ended at step {args.until}: sideways far on val {sideways[0]:.1f} to {sideways[-1]:.1f} cm", flush=True)
-        if arm == "compares" and not under(sideways, WORKS_UNDER):
+        on_val, args.until = train(arm, kept, names, val, size, args, args.until)
+        print(f"{arm} ended at step {args.until}: {'works' if works(on_val[0], on_val[-1]) else 'dropped'}; val {printed(on_val[0])} to {printed(on_val[-1])}", flush=True)
+        if arm == "compares" and not works(on_val[0], on_val[-1]):
             break
 
 
