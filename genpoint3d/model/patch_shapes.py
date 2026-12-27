@@ -335,8 +335,10 @@ def made_up(name):
     of[alone] = pieces + torch.arange(len(alone))
     since = turns[first] @ turns[first, written].transpose(-1, -2)[:, None]
     since_at = torch.einsum("btij,bj->bti", since, torch.from_numpy(listed["middle"]).double() * scale - shifts[first, written]) + shifts[first]
-    truth = dict(turns=torch.cat([since, turns[alone]]), shifts=torch.cat([since_at, shifts[alone]]), hit=torch.where(hit < 0, -1, of[hit]), seen=seen[:, torch.cat([first, alone])], places=places, eyes=eyes)
+    truth = dict(turns=torch.cat([since, turns[alone], turns[first]]), shifts=torch.cat([since_at, shifts[alone], shifts[first]]), hit=torch.where(hit < 0, -1, of[hit]), seen=seen[:, torch.cat([first, alone])], places=places, eyes=eyes)
     truth = into_pi4s_world(truth, to_world, own_eyes, own_looks, pieces)
+    whole = len(first) + len(alone)
+    truth |= {f"knob_{k}": torch.cat([truth[k][whole:], truth[k][pieces:whole]]) for k in ("turns", "shifts")} | {k: truth[k][:whole] for k in ("turns", "shifts")}
     hit, frames, rows = truth["hit"], torch.from_numpy(frames), torch.cat([each, torch.zeros_like(alone)])
     lists, sizes, spots, faced, overlap = (torch.from_numpy(listed[k])[rows] for k in ("lists", "size", "spots", "faced", "overlap"))
     huge, sizes, turns, shifts = torch.arange(len(rows)) >= pieces, sizes.double() * scale, truth["turns"], truth["shifts"]
@@ -350,11 +352,15 @@ def in_time(truth, body, at):
     return torch.einsum("ntij,nj->nti", truth["turns"][body], at) + truth["shifts"][body]
 
 
-# box: While learning, a shape seen by more patches is asked more often, by the root of their number, or every shape as often
+# box: While learning, a shape seen by more patches is asked more often, by the root of their number, or every shape but the floor and the huge walls as often
 def patches_to_ask(truth, count, equal):
     hit, bodies = truth["hit"], len(truth["turns"]) - 1
     seen = torch.bincount(hit + 1, minlength=bodies + 2)
-    evenly = seen.float().clamp_min(1).pow(-1 if equal else -0.5)[hit + 1] * ((hit >= 0) & (hit < bodies))
+    evenly = seen.float().clamp_min(1).pow(-0.5)[hit + 1] * ((hit >= 0) & (hit < bodies))
+    if equal:
+        listed = (hit >= 0) & ~truth["huge"][hit]
+        alike = listed / seen[hit + 1].clamp_min(1)
+        evenly = torch.where(listed, alike * evenly[listed].sum() / alike.sum(), evenly)
     on_bodies, on_floor = round(ON_BODIES * count), round(ON_FLOOR * count)
     on_sky = count - on_bodies - on_floor if (hit < 0).any() else 0
     asked = [(evenly, on_bodies), ((hit == bodies).float(), count - on_bodies - on_sky), ((hit < 0).float(), on_sky)]
@@ -381,6 +387,11 @@ def asked_places(truth, asked):
 
 def true_shapes(truth, some, code):
     return Answers(still_shapes(truth["knobs"][some][:, None]), truth["turns"][some], truth["huge"][some] * 2.0 - 1, truth["lists"][some], truth["sizes"][some], truth["shifts"][some], truth["turns"][some], truth["shifts"][some], truth["turns"][some], torch.zeros(len(some), device="cuda"), code)
+
+
+# box: The true shapes as they were built, from their own numbers and not their lists, for reading only
+def built_shapes(truth, some):
+    return replace(true_shapes(truth, some, some[:, None].float()), slab_turns=truth["knob_turns"][some], shifts=truth["knob_shifts"][some], is_slab=torch.ones(len(some), device="cuda"))
 
 
 def true_answers(truth, asked):
@@ -430,7 +441,7 @@ def pulls(said, truths, asked, by_change):
     (placed, aside, turned, moved), (voted, voted_aside, voted_turn, voted_moved) = missed(said.shifts, said.list_turns), missed(said.votes, said.vote_turns)
     apart = lambda each: PULL_CHANGE * by_change * torch.stack([each[own].mean() for own in (shape & moving, shape & ~moving) if own.any()]).mean()
     off, faced = (torch.cat(x) for x in zip(*(list_off(own, truth, truth["hit"][some]) for own, truth, some in zip(said.lists.split([len(x) for x in asked]), truths, asked))))
-    formed, sized = written * (off * weight_of(faced)).sum(-1) / weight_of(faced).sum(-1), (said.sizes / true.sizes).log().abs()
+    formed, sized = (off * weight_of(faced)).sum(-1) / weight_of(faced).sum(-1), (said.sizes / true.sizes).log().abs()
     frames, each = torch.randint(FRAMES, at.shape[:2], device="cuda"), torch.arange(len(at), device="cuda")[:, None]
     thin, narrow = 2 * half.amin(-1), half.argmin(-1)
     front = true.slab_turns[each, frames, :, narrow[:, None]] * at[each[:, 0], :, narrow].sign()[..., None]
@@ -532,7 +543,7 @@ def form_errors(said, true, truth, asked):
     return dict(over_half=(overlap > OVERLAPS).float().mean(), overlap_each=overlap.median()) | groups
 
 
-# box: How far off each patch's shape is from the true one, for reading only: form only where the true list is well written
+# box: How far off each patch's shape is from the true one, for reading only: form only where the true list is well written, since the true shape is read from it
 @torch.no_grad()
 def errors(said, truth, asked):
     hit, true = truth["hit"][asked], true_answers(truth, asked)
@@ -604,20 +615,22 @@ def blocked(said, truth, count=2048, along=32):
 
 
 def true_shapes_found(said, truth, count=512):
-    whole = truth["written"].nonzero()[:, 0]
-    true = true_shapes(truth, whole, whole[:, None].float())
-    at, rooms = zip(*(one.spots(count) for one in (said, true)))
+    whole = (~truth["huge"]).nonzero()[:, 0]
+    true = built_shapes(truth, whole)
+    at, rooms = zip(*(one.spots(16 * count) for one in (said, true)))
     solid = [one.distance(x) < 0 for x, one in zip(at, (said, true))]
     size = [room * s.float().mean(-1) for room, s in zip(rooms, solid)]
-    theirs = [at[1] @ true.turns[:, t].transpose(-1, -2) + true.shifts[:, t, None] for t in JOIN_FRAMES]
-    inside = [(said.distance_from(there.flatten(0, 1).expand(len(said.off), -1, 3), t) < 0).view(len(said.off), *solid[1].shape) for t, there in zip(JOIN_FRAMES, theirs)]
-    both = torch.stack([(one & solid[1]).float().sum(-1) for one in inside]).mean(0) / solid[1].sum(-1).clamp_min(1) * size[1]
+    held = torch.multinomial(solid[1] + 1e-9, count)
+    at, held = at[1].gather(1, held[..., None].expand(-1, -1, 3)), solid[1].gather(1, held)
+    theirs = [at @ true.turns[:, t].transpose(-1, -2) + true.shifts[:, t, None] for t in JOIN_FRAMES]
+    inside = [(said.distance_from(there.flatten(0, 1).expand(len(said.off), -1, 3), t) < 0).view(len(said.off), *held.shape) for t, there in zip(JOIN_FRAMES, theirs)]
+    both = torch.stack([(one & held).float().sum(-1) for one in inside]).mean(0) / held.sum(-1).clamp_min(1) * size[1]
     overlap = both / (size[0][:, None] + size[1] - both).clamp_min(1e-9)
-    clear = (truth["seen"].amax(0) > CLEARLY_SEEN)[whole]
+    clear, written = (truth["seen"].amax(0) > CLEARLY_SEEN)[whole], truth["written"][whole]
     pairs = linear_sum_assignment(-(overlap > OVERLAPS).float().cpu() - 0.01 * overlap.cpu())
     found = torch.zeros(overlap.shape[1], dtype=torch.bool, device="cuda")
     found[pairs[1]] = overlap[pairs] > OVERLAPS
-    return dict(shapes=torch.tensor(float(len(overlap))), true_clear=clear.sum().float(), clear_found=found[clear].float().mean(), said_real=found.sum() / max(len(overlap), 1), clear_best_overlap=F.pad(overlap, (0, 0, 0, 1)).amax(0)[clear].mean()) | by_patches_seen("found", found[clear], truth, whole[clear])
+    return dict(shapes=torch.tensor(float(len(overlap))), true_clear=clear.sum().float(), clear_found=found[clear].float().mean(), written_found=found[clear & written].float().mean(), unwritten_found=found[clear & ~written].float().mean(), said_real=found.sum() / max(len(overlap), 1), clear_best_overlap=F.pad(overlap, (0, 0, 0, 1)).amax(0)[clear].mean()) | by_patches_seen("found", found[clear], truth, whole[clear])
 
 
 @torch.no_grad()
@@ -727,6 +740,7 @@ def main():
     p.add_argument("--one-place", action="store_true")
     p.add_argument("--by-change", action="store_true")
     p.add_argument("--equal", action="store_true")
+    p.add_argument("--seed", type=int, default=0)
     p.add_argument("--warm", type=int, default=1)
     p.add_argument("--rounds", type=int, default=BLOCKS)
     p.add_argument("--asked", type=int, default=ASKED)
@@ -738,7 +752,7 @@ def main():
     p.add_argument("--rate", type=float, default=RATE)
     p.add_argument("--out", type=Path)
     args = p.parse_args()
-    torch.manual_seed(0)
+    torch.manual_seed(args.seed)
     dict(spread=spread, train=train)[args.does](args)
 
 
