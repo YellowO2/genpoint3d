@@ -1378,3 +1378,43 @@ Question: how the leaders that say a motion for many frames in one pass keep it 
 | Recall4D, recall4d/ | still points keep one averaged place | none, no training | whole method, PointOdyssey: EPE of still points out of view 1.799 to 0.433 |
 
 What it adds up to: (1) motion as change from one reference frame is the common form; (2) the change is graded against the true change, moving and still apart, beside the absolute place; (3) saying a change does not by itself make still things still (MoCA4D), so the ones that are still at the end say still outright or hold one place; (4) steps chained frame to frame drift.
+
+## One connected shape as one list of numbers (27 Dec 2026)
+
+Question: how one connected shape of any form is best written as one list of numbers a network can say from video in one pass, with place and turn apart.
+
+The families:
+
+| Family | Numbers per shape | Sharp edges and thin things | Trained | Weights, licence |
+|---|---|---|---|---|
+| Few knobs (SuperFrustum) SuperFit 2512.09201 | 8 a piece, about 24 pieces for a whole thing | IoU 88.7 with about 24 pieces; the same fitter with boxes 82.3, superquadrics 76.5 | nothing to train | |
+| Waves on a ball, many centres: SHARC 2604.01894, sharc/ | 46 to 118 centres, bands up to 64 (about 4,000 numbers a centre, our count) | "can struggle to represent extremely thin, sheet-like surfaces"; a plain chair takes 68 centres | fitted per shape, about 10 s | MIT code |
+| MASH 2504.09149, mash/ | 200 to 400 centres | seams between centres | fitted per shape, 80 to 400 s | no code found |
+| Waves along the view ray: FOF-X 2412.05961 | a few numbers per pixel | stair steps, needs a fix after | once, people only | per-pixel geometry, so not for us |
+| Wavelets: WaLa 2411.08017 | 6,912 | IoU .955 to .960 | once | weights out, licence not checked |
+| Learned code, short: ZipTok3D 2609.01740, ziptok3d/ | 32 (1 token) to 128 | IoU 75.2 with 1 token, 75.3 with 4; VecSet with 512 tokens 71.5. What is left wrong: small bumps, thin supports | once | code, no licence shown, no weights |
+| COD-VAE 2503.08737, cod_vae/ | 2,048 (64 tokens) | Objaverse IoU 79.9; VecSet needs 1,024 tokens for 79.8 | once | code, no licence shown, ShapeNet weights only |
+| Learned code, long: Hunyuan3D-2mini, TripoSG, Dora, TRELLIS.2 | 32,768 to 131,072 | the best detail | once | see "Which shape autoencoder holds each object's code" |
+| Simple shape plus a learned rest: DualSDF 2004.02869 | knobs plus a code | old; no strong 2025 or 2026 work found | once | |
+| Deformed template | one mesh plus moves | no change of holes; no strong 2025 or 2026 work found | per kind of thing | |
+
+IoU numbers of different papers are on different sets; compare only inside one row.
+
+Said in one pass from pictures:
+
+| Work | Says | Loss | How well |
+|---|---|---|---|
+| SDFer 2612.07916, sdfer/ | three feature planes and a tiny shared net giving the signed distance | distance cut at 0.1 (only the truth cut), slope one, normal | 50 unseen GSO things: F@0.01 .550, TRELLIS .335, SAM3D .327; 0.11 s. One thing, scaled to unit size, untextured renders only |
+| Fus3D 2603.25827, fus3d/ | a whole-scene grid of signed distance | | under 3 s; plausible where unseen, over-smoothed, no separate shapes |
+| I2CD 2610.03453, i2cd/ | up to 12 convex pieces | inside or outside, both classes weighed the same | IoU 65.7, Hunyuan3D cut by CoACD 62.8; 0.51 s; code not out |
+| DinoComplete 2605.26949 | a 32^3 grid from a partial one | | unseen ShapeNet kinds IoU 71.1, generators 67.5 to 70.1 |
+
+No 2025 or 2026 work found that says a code of any form plus a pose per query or per patch on scenes in one pass. Nearest are old: ShAPO 2207.13691 (RGB-D, known kinds, refined after), PriSMONet 2010.04030 (made-up planes). SDFer's backbone kept frozen halves its score (F .563 to .264, on 8K objects), and its inside/outside loss scored .119.
+
+The unseen back: one pass gives the average back. Humt 2511.11074: on ShapeNet one pass is as good as diffusion (CD 0.1178 against 0.1217); on unseen Kinect scans it is worse (F1 46.0 against 52.9). A signed distance always closes.
+
+Remembering shapes: networks lean on known shapes when the training shapes fall in groups and all face one way (2111.15158, 2006.07752, both old). LRM-Zero, trained on made-up things only, loses little on real ones (GSO 31.62 against 33.23 dB), worse on unseen parts. With 1 token LoST 2603.17995 says a likely similar thing, not the exact one. Not found: a signed-distance code trained only on made-up shapes and tested on real ones.
+
+Played in MuJoCo (its docs, 4.2.0): an ordinary mesh is hit as its convex hull; the same mesh with type sdf keeps its hollows, through an octree made once at compile. The docs still call convex pieces "both faster and more stable". Cutting: CoACD about 20 s a mesh, CuACD 2609.28731 0.23 s on a GPU. No measured cost of sdf against convex pieces found.
+
+People: one connected even region is taken first and parts after (Palmer and Rock 1994, contested by Kimchi 1998 and Han 1999). The skeleton of the whole shape predicts judged likeness better than its parts (Ayzenberg and Lourenco 2019). Parts cut at hollows are also found early and fast (Hoffman and Richards; Xu and Singh 2002). So the user's view has good support, though parts follow at once.

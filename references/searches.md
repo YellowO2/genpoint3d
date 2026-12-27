@@ -1458,3 +1458,13 @@ How: references/ first (uniquery4r, sm4rt, mose3, moca4d, gravhmr, pi3, pi4, rec
 Found: README section "Keeping a pose steady over many frames".
 
 Not found: a one-pass 6D pose tracker of 2025 or 2026 with a test of a steadiness loss; a test of one pose plus change against a pose per frame alone. Seen, not opened: DuoMo 2603.03265, OnlineHMR 2603.17355, ProxyPose 2607.06555, RiGS 2605.23672.
+
+## One connected shape as one list of numbers (27 Dec 2026)
+
+Question: the best way to write one connected shape of any form as one list of numbers said from video in one pass, place and turn apart.
+
+How: references/ first (the autoencoder section, humt_completion, i2cd, superfit), then web and arXiv searches of 2025 and 2026 on spherical harmonics, Fourier and wavelet shapes, short shape tokenizers, one-pass signed distance, code plus pose per query, MuJoCo's sdf, and people's shape seeing; TeX of the works in the README section.
+
+Found: README section "One connected shape as one list of numbers".
+
+Not found: a code of any form plus a pose per query on scenes in one pass (2025, 2026); a signed-distance code trained only on made-up shapes and tested on real ones; MuJoCo's cost of sdf against convex pieces. Not checked: WaLa's licence, dual_prim's tables.
