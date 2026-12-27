@@ -1468,3 +1468,13 @@ How: references/ first (the autoencoder section, humt_completion, i2cd, superfit
 Found: README section "One connected shape as one list of numbers".
 
 Not found: a code of any form plus a pose per query on scenes in one pass (2025, 2026); a signed-distance code trained only on made-up shapes and tested on real ones; MuJoCo's cost of sdf against convex pieces. Not checked: WaLa's licence, dual_prim's tables.
+
+## Patches saying one shape together, its reader and its frame (27 Dec 2026)
+
+Question: how patches come to one answer per thing when the count is not known, and how it fails; whether a shape code's reader is frozen and the code itself graded; in which frame the shape is written, above all for things with no name.
+
+How: references/ first (entity3r, sdfer, humt_completion, AnyCo), then about ten web and arXiv searches of 2025 and 2026 on queries and duplicates, slot count, scene shapes by query, latent against distance loss, frozen against joint decoder, viewer against object frame; TeX tables read.
+
+Found: README section "Patches saying one shape together, its reader and its frame".
+
+Not found: from pictures, frozen against joint reader, or code against distance loss (2025, 2026); a recent frame test split by known and unnamed things. Seen as search snippets only: 2606.15527, 2603.22758 (slots over-split).

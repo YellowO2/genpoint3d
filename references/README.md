@@ -1418,3 +1418,39 @@ Remembering shapes: networks lean on known shapes when the training shapes fall 
 Played in MuJoCo (its docs, 4.2.0): an ordinary mesh is hit as its convex hull; the same mesh with type sdf keeps its hollows, through an octree made once at compile. The docs still call convex pieces "both faster and more stable". Cutting: CoACD about 20 s a mesh, CuACD 2609.28731 0.23 s on a GPU. No measured cost of sdf against convex pieces found.
 
 People: one connected even region is taken first and parts after (Palmer and Rock 1994, contested by Kimchi 1998 and Han 1999). The skeleton of the whole shape predicts judged likeness better than its parts (Ayzenberg and Lourenco 2019). Parts cut at hollows are also found early and fast (Hoffman and Richards; Xu and Singh 2002). So the user's view has good support, though parts follow at once.
+
+### Patches saying one shape together, its reader and its frame (27 Dec 2026)
+
+How patches come to one answer per thing, the count not known:
+
+| Work | What was compared | Result |
+|---|---|---|
+| Entity3R 2611.35909, entity3r/ | same data and backbone: queries with one-to-one matching against tags then clustering | 71.2 against 62.6 (VIPSeg), 40.3 against 31.1 (Waymo). Backbone frozen 63.3 and 35.1. Queries after the backbone 71.2, inside it 64.8 |
+| SegVGGT 2603.19926 | 400 queries, backbone tuned or frozen | mAP 31.9 against 23.4 |
+| FAST3DIS 2603.25993 | 80 queries against IGGT's clustering | AP25 31.6 / 28.7 ScanNet, 14.7 / 10.0 ScanNet++, 30.3 / 15.2 Replica (whole systems) |
+| CoLa3D 2611.03533, cola3d/ | whole scene in one code, each query picks its cells (a cell may be in several), one shared reader | thing CD / IoU .0318 / .691; no push apart .0353 / .670; one owner per cell .0394 / .657 |
+| When Slots Compete 2603.11246 | slots that overlap merged while training, only at the end, never | VOC mBO 47.8, 46.0, 44.0; MOVi-C 48.4, 44.5, 42.4 |
+
+How it fails. Said twice: several queries claim one thing, worse with no class names, since names help pull touching things apart (FAST3DIS, shown in pictures only); a penalty on overlap warmed up then eased off cured it, held high it left gaps between neighbours. CoLa3D pushes queries apart and still fuses those over 0.5 IoU at the end. Merged: clustering takes small things into their support and joins touching alike things (FAST3DIS); queries still merge different buildings (Entity3R) and thin or tightly packed things sharing one coarse cell (CoLa3D). Missed: anything past the query count.
+
+The reader and what is graded:
+
+| Work | Test | Result |
+|---|---|---|
+| Make-It-Poseable 2512.16767, make_it_poseable/ | reader trained first and frozen; posing a given shape, not from pictures; code is a set of tokens | distance error: not tuned .0186, code graded .0182, distances graded .0402, code graded with the true tokens lined up to the same anchor points .0159 |
+| Humt 2511.11074, humt_completion/ | one pass from a depth picture, all trained together on the geometry, against diffusion on a reader trained first | ShapeNet CD .118 against .122; unseen Kinect scans F1 46.0 against 52.9 |
+| SDFer 2612.07916, sdfer/ | from a picture, trained together, distances only | works in one pass; no test of a frozen reader |
+
+Make-It-Poseable's reason for the collapse is that the tokens have no order, so many codes read as one shape and the pull averages them. One single list has no such order; that is our reading, not tested there.
+
+The frame:
+
+| Work | Test | Result |
+|---|---|---|
+| Shin 1804.06032 (old) | voxel IoU, as seen against standard position | known shape .714 / .902, new shape .570 / .474, new kind .517 / .309 |
+| SDFNet 2006.07752 (old) | unseen kinds, any turn, CD and F | as seen .042 / .515, standard .141 / .23 |
+| Coarse3D 2610.41231, coarse3d/ | upright by gravity with the first view as the front, against standard position | IoU .559 against .465, CD .0104 against .0117, turn error 3.42 against 5.88 degrees |
+
+Coarse3D's reason: up is mostly right in 3D data, the front differs by who made it. Pixal3D 2605.10922 and Pose-Aware Diffusion 2605.00345 write the shape as seen for the same reason, with no clean test. AnyCo 2612.34247 keeps the seen turn and beats SAM 3D and ShapeR (whole systems). A standard position does better on shapes already seen: it helps remembering.
+
+Not found: a 2025 or 2026 test from pictures of a frozen reader against one trained together, or of code against distances graded; a 2025 or 2026 frame test split by known and unnamed things; a one-pass scene model that says one shape code per query and is graded on shape (CoLa3D is graded on its masks only).
