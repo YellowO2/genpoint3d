@@ -1488,3 +1488,13 @@ How: ziptok3d, cod_vae, sdfer and Dora notes first, then web and arXiv searches 
 Found: README section "A proven reader to take over from plain DeepSDF"; settings in compact_sdf/summary.md.
 
 Not found: thin parts measured on their own; a clean test of how the list is read for a signed distance; training time of Compact-SDF.
+
+## Places of things against each other, and a loose shared place (27 Dec 2026)
+
+Question: does marking neighbours' places against each other, and splitting a shared error from small ones, beat marking each thing alone; evidence against; how fine people see relative against absolute.
+
+How: "Keeping a pose steady" and HO4RT, MoCA4D notes first, then web and arXiv searches on layout, contact, multi-person and hand-object losses, scene scale, stereo and motion thresholds; TeX tables of HMOR, 3D-RelNet, MonoPair, ARCTIC, MA-HMR, MessyKitchens, SceneGen; PDF of Chopin 2016.
+
+Found: README section "Places of things against each other, and a loose shared place".
+
+Not found: for things, a loss that splits shared from relative error, tested; a pair loss that harmed the own place; the full recipe in one pass. Read and of no use here: OmniHands, OCH3R, ScenePlacer, MuPPet (separate absolute and relative losses, weight not tested).

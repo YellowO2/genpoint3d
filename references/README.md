@@ -1379,6 +1379,37 @@ Question: how the leaders that say a motion for many frames in one pass keep it 
 
 What it adds up to: (1) motion as change from one reference frame is the common form; (2) the change is graded against the true change, moving and still apart, beside the absolute place; (3) saying a change does not by itself make still things still (MoCA4D), so the ones that are still at the end say still outright or hold one place; (4) steps chained frame to frame drift.
 
+### Places of things against each other, and a loose shared place (27 Dec 2026)
+
+Question: does marking the places of nearby things against each other, strictly, beside a loosely marked own place, beat marking each on its own. Rows are read from TeX unless marked.
+
+| work | what is relative | with against without |
+|---|---|---|
+| HMOR 2008.00206 (2020), hmor/ | a loss on which of two people is nearer the camera; only wrong orders cost | 3DPW, absolute error in mm: neither 169.3, plain loss on the absolute place 158.2, order between people alone 128.3, with order inside the body too 119.6 (table:ablation) |
+| 3D-RelNet 1906.02729 (2019), relnet3d/ | says place, turn and size of each thing, and of every pair; solves the two together | place, median and within 0.5 m. SUNCG: own only 0.28 m, 79.5; own and pair 0.23 m, 84.0. NYUv2, real: 0.49 m, 51.0 to 0.41 m, 60.9 (tab:gt-boxes). Pair only as an extra loss: 0.25 m, 81.9; also solved at test 0.23 m, 83.5 (tab:ablation-optimize) |
+| MonoPair 2003.00504 (2020), monopair/ | distance of neighbour cars, solved with the own places after the network, each weighted by its said doubt | KITTI car AP3D moderate: 7.81; doubt said on the own place 11.42; pairs too 12.30 |
+| ARCTIC 2204.13662 (2023), arctic/ | a loss that touching points of hand and thing keep their true gap | hand to thing place 45.6 to 37.6 mm, hand to hand 53.1 to 50.1; the hand's own pose 23.0 to 23.1 (tab:ablate_cdev) |
+| MA-HMR 2511.13282 (Nov 2025), ma_hmr/ | gap in depth of two people under 1 m apart, log(1 + error), beside the absolute depth loss | body error, not place: Hi4D 61.7 to 60.2, 3DPW 63.1 to 62.9 mm (tab:ablation_mahmr) |
+| MessyKitchens 2603.16868 (Mar 2026), messykitchens/ | SAM 3D's things look at each other and are re-placed; true places taken after one scene-wide fit of turn, place and size | scene IoU 0.431 to 0.472, right contacts F1 55.8 to 66.1. The attention and the fit are not tested apart from the retraining |
+| SceneGen 2508.15769 (2025), scenegen/ | place against one chosen thing, error divided by the scene's size; overlap loss | neither loss tested; swapping the things' look at each other for a look at itself is worse on every score |
+| part_generalize 2012.02493 (2020) | a part against its neighbour | L1 chair 0.035 to 0.023, table 0.080 to 0.038 |
+
+Splitting the shared error from the small ones: for things we found no work that tests it in the loss. SceneGen divides by the scene's size, MessyKitchens removes one scene-wide fit from the true places, neither tested. The nearest are MonoPair's said doubt (+3.61 AP, more than the pairs' +0.88) and, for pixels, MoGe's local loss (7.47 to 7.16).
+
+Against, or no gain:
+- HO4RT: neighbours' motion helps on data like its training (40.9 to 39.1 mm) and nothing on ADT, never trained on (129.3 to 129.3).
+- 3D-RelNet and MonoPair: the pairs are also used to compute the answer. As a loss alone the pairs gave a part of the gain, and the 0.28 to 0.25 m step also changes the network.
+- ARCTIC: the gap gets better, the own pose does not.
+- Chained steps drift (GravHMR), and a said change is worse than "did not move" on still things (MoCA4D), both above.
+- Search snippets only, tables not read: ShapeGraFormer, no tangible gain from an extra contact term; 2312.16425, an overlap-only loss lowers accuracy; 2605.14462, contact refinement cuts overlap 0.097 to 0.013 with no real change in accuracy; Pano3DComposer 2603.05908, a surface loss with no direct loss on the pose does not learn the pose.
+- Not found: a work where a pair loss beside an own-place loss made the own place worse; the full recipe (loose place, strict change, strict neighbours) tested in one pass.
+
+In people:
+- Depth from two eyes: telling which of two lines is nearer against how far one line is. The absolute threshold is worse by almost ten times (2138 arcsec on average), and eye-turning noise (225 arcsec) is too small to explain it. The authors' reading: we have no conscious readout of absolute disparity. Chopin, Levi, Knill, Bavelier 2016, J. Vision 16(8):2, 19 people.
+- Motion: smallest shift seen about 1.5 arcmin in an empty field, down to 0.3 with a still ring around it, 5 times finer. Legge and Campbell 1981, abstract only. They say it is from a sense of motion rather than of position.
+
+What it adds up to: the direction is supported, by old works most of all. A relative mark between neighbours made places better in every test where the data was like the training; it was never tested in place of an own-place mark for things in metres, and the gain is larger when the relative numbers also help compute the answer.
+
 ## One connected shape as one list of numbers (27 Dec 2026)
 
 Question: how one connected shape of any form is best written as one list of numbers a network can say from video in one pass, with place and turn apart.
