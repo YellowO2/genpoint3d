@@ -238,6 +238,8 @@ def made_up(name):
     scale = (walked * to_world[:, :3, 3]).sum() / to_world[:, :3, 3].square().sum()
     knobs, turns, shifts = (torch.from_numpy(kept[k][order]) for k in ("knobs", "turns", "shifts"))
     knobs[:, [0, 1, 2, 4]] *= scale
+    if turns.dim() == 3:
+        turns, shifts = turns[:, None].expand(-1, FRAMES, 3, 3), shifts[:, None].expand(-1, FRAMES, 3)
     shifts, eyes = shifts * scale, to_world[:, :3, 3] * scale
     labels = torch.from_numpy(kept["labels"]).flatten().long()
     hit = torch.where(labels == 0, -1, (labels - 2) % len(order))
@@ -245,8 +247,8 @@ def made_up(name):
     pixels = np.stack([(across + 0.5) / PATCHES * kept["hw"][1], (down + 0.5) / PATCHES * kept["hw"][0], np.ones(len(hit))], -1)
     rays = torch.from_numpy(np.einsum("nij,nj->ni", np.linalg.inv(kept["intrinsics"])[frames], pixels))
     places = torch.einsum("nij,nj->ni", to_world[frames, :3, :3], rays) * torch.from_numpy(kept["depths"]).flatten()[:, None] * scale + eyes[frames]
-    truth = dict(knobs=knobs, turns=turns[:, None].expand(-1, FRAMES, 3, 3), shifts=shifts[:, None].expand(-1, FRAMES, 3), up=turns[-1, :, 2], floor=shifts[-1] + turns[-1, :, 2] * knobs[-1, 2] / 2, eyes=eyes,
-                 hit_at=torch.einsum("nji,nj->ni", turns[hit], places - shifts[hit]))
+    truth = dict(knobs=knobs, turns=turns, shifts=shifts, up=turns[-1, 0, :, 2], floor=shifts[-1, 0] + turns[-1, 0, :, 2] * knobs[-1, 2] / 2, eyes=eyes,
+                 hit_at=torch.einsum("nji,nj->ni", turns[hit, frames], places - shifts[hit, frames]))
     return {k: v.float() for k, v in truth.items()} | dict(hit=hit, seen=torch.from_numpy(kept["seen"][:, order]))
 
 
