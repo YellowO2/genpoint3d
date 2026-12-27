@@ -28,10 +28,10 @@ SUREST_WORST, JOIN_FRAMES = 1.0, (0, 8, 16, 23)
 SEEN_BY = dict(well=(12, math.inf), small=(0, 12), middle=(12, 101), big=(101, math.inf))
 HEARD, MATES, BESIDE, REACH, HEARD_SCORED = 256, 192, 64, 2, 1024
 POOLS, CODE, SAME, FEWEST_SAY, MOST_SAID, COMPARED, SUREST = 2, 16, 8.0, 2, 512, 32, 8
-PULL_PLACE, PULL_ASIDE, PULL_CHANGE, PULL_SIZE, PULL_FORM, PULL_LIST, SEEN_POINTS, SPOTS, UNDER, OUT, HUGE = 5.0, 3.0, 5.0, 1.0, 5.0, 1.0, 32, 128, 0.02, 0.2, 1.4
-WRITTEN, STILL = 0.9, 0.01
+PULL_PLACE, PULL_ASIDE, PULL_CHANGE, PULL_SIZE, PULL_FORM, PULL_LIST, SEEN_POINTS, SPOTS, UNDER, HUGE = 5.0, 3.0, 5.0, 1.0, 5.0, 1.0, 32, 128, 0.02, 1.4
+WRITTEN, STILL, TOUCH = 0.9, 0.01, 0.002
 USUAL_HALF, THINNEST = 0.2, 0.05
-NEAR_SKIN, SEEN_THROUGH, UNSEEN = 0.02, 0.95, 0.25
+NEAR_SKIN, SEEN_THROUGH, UNSEEN, FARTHEST = 0.02, 0.95, 0.25, 300.0
 MADE_UP, CLEARLY_SEEN, OVERLAPS = MOVI.parent / "blocks384", 60, 0.5
 FROZEN = MADE_UP.with_name("blocks384_frozen")
 NOTES_SPREAD = Path(__file__).with_name("pi4_notes.npz")
@@ -343,7 +343,7 @@ def into_pi4s_world(truth, to_world, own_eyes, own_looks, pieces):
 
 # box: A made-up scene of basic shapes, each a shape of its own, the huge walls and the ground slabs of their own, the ground last, at the size and in the world Pi4 sees it; each shape has its true list, its size, its place and turn in every frame from the first frame it is seen in, where its list is written, and spots around it with how far its skin truly is, for the loss only
 def made_up(name):
-    kept, listed, (own_eyes, _, own_looks) = np.load(MADE_UP / f"{name}.scene.npz"), np.load(MADE_UP / f"{name}.lists.npz"), rays_of(made_up_camera(name).double())
+    kept, listed, (own_eyes, own_rays, own_looks) = np.load(MADE_UP / f"{name}.scene.npz"), np.load(MADE_UP / f"{name}.lists.npz"), rays_of(made_up_camera(name).double())
     assert np.allclose(kept["extrinsics"][0], np.eye(4)[:len(kept["extrinsics"][0])], atol=1e-4)
     order, to_world, of = np.r_[1:len(kept["knobs"]), 0], torch.from_numpy(np.linalg.inv(kept["extrinsics"])).double(), torch.from_numpy(np.roll(listed["of"], -1)).long()
     scale = (own_eyes * to_world[:, :3, 3]).sum() / to_world[:, :3, 3].square().sum()
@@ -379,6 +379,8 @@ def made_up(name):
     lists, sizes, spots, faced, overlap = (torch.from_numpy(listed[k])[rows] for k in ("lists", "size", "spots", "faced", "overlap"))
     huge, sizes, turns, shifts = torch.arange(len(rows)) >= pieces, sizes.double() * scale, truth["turns"], truth["shifts"]
     travel = (shifts - shifts[:, :1]).norm(dim=-1).amax(1) + sizes * (turns - turns[:, :1]).norm(dim=-2).amax((1, 2))
+    rays, seen_to = own_rays.flatten(0, 1), (truth["places"] - own_eyes[frames]).norm(dim=-1)
+    truth |= dict(rays=rays, seen_to=torch.where(hit < 0, torch.inf, seen_to / rays.norm(dim=-1)))
     hit_at = torch.einsum("nji,nj->ni", turns[hit, frames], truth.pop("places") - shifts[hit, frames])
     truth |= dict(knobs=knobs[torch.cat([first, alone])], hit_at=hit_at, sizes=sizes)
     return {k: v.float() if v.is_floating_point() else v for k, v in truth.items()} | dict(focal=torch.tensor(float(kept["intrinsics"][0, 0, 0] / min(kept["hw"]) * SHORT_SIDE)), lists=lists, spots=spots, faced=faced, huge=huge, written=~huge & (overlap >= WRITTEN), moving=~huge & (travel > STILL))
@@ -489,7 +491,48 @@ def list_off(lists, truth, body):
     return list_reader.off_by(said, spots[..., 3]), faced
 
 
-# box: Loss in the made-up scenes: each patch's shape is pulled to the true shape it looks at, evenly by its place (along the look by the distance, sideways by its own size, a patch at least), its turn, its size and the distances its list says; the ground and any wall too huge to be seen whole say a slab, graded only by its skin: how far it is at spots on the skin the video sees, a step out of it and a step into it, and which way it faces there; what all its patches say together is pulled, and what each says by itself too. By change: the place is graded once for the whole video, and how far the shape's ends travel between every two frames is graded in cm, still and moving shapes averaged apart. By thickness: the distances the list says are graded against how thick the shape is, not how long. Depth by size: the miss along the look too is graded against the shape's own size. Still ground: how the floor's and walls' seen spots travel is graded against a patch's width where they are, averaged a shape. Fair change: every shape's change counts once, however many patches are asked on it, against how thick it is
+# box: Sight lines that go past each floor or wall: they cross its plane before what they see, or see only sky
+def passing(truth, bodies):
+    frames, sides = torch.arange(len(truth["hit"]), device="cuda") // PATCHES ** 2, built_shapes(truth, bodies).half_box().argmin(-1)
+    front = truth["turns"][bodies].gather(-1, sides[:, None, None, None].expand(-1, FRAMES, 3, 1))[..., 0]
+    along = ((truth["shifts"][bodies] - truth["eyes"]) * front).sum(-1)[:, frames] / (front[:, frames] * truth["rays"]).sum(-1)
+    return along, (truth["hit"] != bodies[:, None]) & (along > 0) & (along < (SEEN_THROUGH * truth["seen_to"]).clamp_max(FARTHEST))
+
+
+# box: Some of those spots of a wall's plane that the video sees through, each in its own frame
+def looked_past(truth, body):
+    bodies, of = body.unique(return_inverse=True)
+    along, past = passing(truth, bodies)
+    some = torch.multinomial(past[of] + 1e-9, SEEN_POINTS, replacement=True)
+    frames = some // PATCHES ** 2
+    return truth["eyes"][frames] + along.where(past, 1)[of[:, None], some, None] * truth["rays"][some], frames, past.any(-1)[of]
+
+
+# box: How far the slab said for the floor or a wall is from the true one where the video looks at it, as a share of the distance: on the skin it sees and a step into it by how far the skin is, and which way it faces there; where it sees past, by how far the slab's nearest end is, graded like a size, since the skin of a thin slab is near everywhere and never tells where it ends
+def slabs_off(said, true, at, eyes, past_at, past_frames, passed):
+    frames, each, half = torch.randint(FRAMES, at.shape[:2], device="cuda"), torch.arange(len(at), device="cuda")[:, None], true.half_box()
+    narrow = half.argmin(-1)
+    front = true.slab_turns[each, frames, :, narrow[:, None]] * at[each[:, 0], :, narrow].sign()[..., None]
+    world = torch.einsum("qnij,qnj->qni", true.slab_turns[each, frames], at) + true.shifts[each, frames]
+    far, past_far = (world - eyes[each, frames]).norm(dim=-1), (past_at - eyes[each, past_frames]).norm(dim=-1)
+    inside, on_skin = world - (UNDER * far).minimum(half.amin(-1)[:, None])[..., None] * front, world.clone().requires_grad_()
+    def ridden_by(slab, shifts, at, frames):
+        return torch.einsum("qnji,qnj->qni", slab.slab_turns[each, frames], at - shifts[each, frames])
+    def skin(slab, shifts, at):
+        return superfrustum(ridden_by(slab, shifts, at, frames), slab.slabs.knobs) / far
+    def facing(slab, shifts):
+        return torch.autograd.grad(skin(slab, shifts, on_skin).sum(), on_skin, create_graph=True)[0]
+    def past_end(slab, shifts):
+        half = slab.half_box()
+        return torch.asinh((ridden_by(slab, shifts, past_at, past_frames).abs() - half[:, None]).masked_fill(F.one_hot(half.argmin(-1), 3).bool()[:, None], -torch.inf).amax(-1) / past_far)
+    def off(shifts):
+        turned = 1 - F.cosine_similarity(facing(said, shifts), facing(true, true.shifts), dim=-1).abs()
+        on = sum((skin(said, shifts, at) - skin(true, true.shifts, at)).abs() for at in (world, inside)) + turned
+        return PULL_PLACE * on.mean(-1) + PULL_SIZE * (past_end(said, shifts) - past_end(true, true.shifts)).abs().mean(-1) * passed
+    return off(said.shifts), off(said.votes)
+
+
+# box: Loss in the made-up scenes: each patch's shape is pulled to the true shape it looks at, evenly by its place (along the look by the distance, sideways by its own size, a patch at least), its turn, its size and the distances its list says; the ground and any wall too huge to be seen whole say a slab, graded only where the video looks at it: on the skin it sees and past its ends; what all its patches say together is pulled, and what each says by itself too. By change: the place is graded once for the whole video, and how far the shape's ends travel between every two frames is graded in cm, still and moving shapes averaged apart. By thickness: the distances the list says are graded against how thick the shape is, not how long. Depth by size: the miss along the look too is graded against the shape's own size. Still ground: how the floor's and walls' seen spots travel is graded against a patch's width where they are, averaged a shape. Fair change: every shape's change counts once, however many patches are asked on it, against how thick it is
 def pulls(said, truths, asked, by_change, by_thickness, depth_by_size, still_ground, fair_change, pull_form, usual):
     true = Answers.together([true_answers(*one) for one in zip(truths, asked)])
     real, huge, line, at, eyes = (torch.cat(x) for x in zip(*(looked_at(*one) for one in zip(truths, asked))))
@@ -520,24 +563,10 @@ def pulls(said, truths, asked, by_change, by_thickness, depth_by_size, still_gro
     formed, sized = torch.zeros_like(away).masked_scatter(shape, (off * weight_of(faced)).sum(-1) / weight_of(faced).sum(-1)), (said.sizes / true.sizes).log().abs()
     if by_thickness:
         formed = formed * thinner
-    flat, true_flat, at, eyes = said.picked(huge), true.picked(huge), at[huge], eyes[huge]
-    frames, each, half = torch.randint(FRAMES, at.shape[:2], device="cuda"), torch.arange(len(at), device="cuda")[:, None], true_flat.half_box()
-    narrow = half.argmin(-1)
-    front = true_flat.slab_turns[each, frames, :, narrow[:, None]] * at[each[:, 0], :, narrow].sign()[..., None]
-    world = torch.einsum("qnij,qnj->qni", true_flat.slab_turns[each, frames], at) + true_flat.shifts[each, frames]
-    far = (world - eyes[each, frames]).norm(dim=-1)
-    steps = torch.zeros_like(far), OUT * far * torch.rand_like(far), -(UNDER * far).minimum(half.amin(-1)[:, None])
-    spots, on_skin = [world + step[..., None] * front for step in steps], world.clone().requires_grad_()
-    def skin(slab, shifts, at):
-        return superfrustum(torch.einsum("qnji,qnj->qni", slab.slab_turns[each, frames], at - shifts[each, frames]), slab.slabs.knobs) / far
-    def facing(slab, shifts):
-        return torch.autograd.grad(skin(slab, shifts, on_skin).sum(), on_skin, create_graph=True)[0]
-    def skin_off(shifts):
-        turned_off = 1 - F.cosine_similarity(facing(flat, shifts), facing(true_flat, true_flat.shifts), dim=-1).abs()
-        return torch.zeros_like(away).masked_scatter(huge, (sum((skin(flat, shifts, at) - skin(true_flat, true_flat.shifts, at)).abs() for at in spots) + turned_off).mean(-1))
-    alone = torch.where(huge, PULL_PLACE * skin_off(flat.shifts), PULL_PLACE * placed + PULL_ASIDE * (aside + turned) + PULL_SIZE * sized + PULL_FORM * formed)
+    walls, walls_votes = (torch.zeros_like(away).masked_scatter(huge, off) for off in slabs_off(said.picked(huge), true.picked(huge), at[huge], eyes[huge], *(torch.cat(x) for x in zip(*(looked_past(truth, truth["hit"][own[sees_huge(truth, own)]]) for truth, own in zip(truths, asked))))))
+    alone = torch.where(huge, walls, PULL_PLACE * placed + PULL_ASIDE * (aside + turned) + PULL_SIZE * sized + PULL_FORM * formed)
     raised = alone + torch.where(huge, 0, (pull_form - PULL_FORM) * formed)
-    votes = torch.where(huge, PULL_PLACE * skin_off(flat.votes), PULL_PLACE * voted + PULL_ASIDE * (voted_aside + voted_turn))
+    votes = torch.where(huge, walls_votes, PULL_PLACE * voted + PULL_ASIDE * (voted_aside + voted_turn))
     listed = PULL_LIST * mean_of((said.lists - true.lists).abs().mean(-1), real & written, first) / true.lists[real & written].std()
     sure = mean_of(F.smooth_l1_loss(said.off, torch.where(real, alone.detach(), SKY), reduction="none"), torch.ones_like(real), first)
     slab = mean_of(F.binary_cross_entropy_with_logits(said.is_slab, huge.float(), reduction="none"), real, first)
@@ -578,6 +607,29 @@ def huge_off(said, truth, asked):
     jumps = [ridden(said.shifts[:, k:k + 2], said.turns[:, k:k + 2], paths[:, k:k + 2], torch.zeros(at.shape[:2], dtype=torch.long, device="cuda"))[:, 1] - paths[:, k + 1] for k in range(FRAMES - 1)]
     jump, turned = 100 * torch.stack(jumps).norm(dim=-1).mean((0, 2)), degrees(said.turns @ said.turns[:, :1].transpose(-1, -2)).amax(1)
     return {f"{name}_{k}": v for name, own in (("floor", floor), ("wall", ~floor)) for k, v in (("off", off[own].nanmedian()), ("near", (off[own] < NEAR_SKIN).float().mean()), ("jump_cm", jump[own].nanmedian()), ("turned_deg", turned[own].nanmedian()), ("facing_deg", facing[own].nanmedian()))}
+
+
+# box: Of the sight lines that go past a true wall's ends, the share the wall said for it stands in the way of, for reading only
+def wall_blocks(said, truth, asked, lines=256, looks=8):
+    shares = []
+    for body in truth["huge"][:-1].nonzero()[:, 0]:
+        mine, past = (truth["hit"][asked] == body).nonzero()[:, 0], passing(truth, body[None])[1][0].nonzero()[:, 0]
+        if len(mine) and len(past):
+            slabs, some = said.picked(mine[torch.randint(len(mine), (looks,), device="cuda")]), past[torch.randint(len(past), (lines,), device="cuda")]
+            shares.append(stopped(slabs, truth["eyes"][some // PATCHES ** 2], truth["rays"][some], (SEEN_THROUGH * truth["seen_to"][some]).clamp_max(FARTHEST), some // PATCHES ** 2).float().mean())
+    return dict(wall_blocks=torch.stack(shares).mean()) if shares else {}
+
+
+# box: Does a slab stand in the way of a sight line: walk along it, each time as far as the slab is away
+def stopped(slabs, eyes, rays, seen_to, frames, steps=96):
+    turns, long = slabs.slab_turns[:, frames], rays.norm(dim=-1)
+    start, way = torch.einsum("qnji,qnj->qni", turns, eyes - slabs.shifts[:, frames]), torch.einsum("qnji,nj->qni", turns, rays)
+    gone, met = torch.zeros(way.shape[:2], device="cuda"), torch.zeros(way.shape[:2], dtype=torch.bool, device="cuda")
+    for _ in range(steps):
+        away = superfrustum(start + gone[..., None] * way, slabs.slabs.knobs)
+        met |= (away < TOUCH) & (gone < seen_to)
+        gone = gone + away.clamp_min(TOUCH) / long
+    return met
 
 
 # box: How many shapes speak for the floor and for each wall seen well, one being right
@@ -645,7 +697,7 @@ def errors(said, truth, asked):
     hit, true = truth["hit"][asked], true_answers(truth, asked)
     clear = (hit >= 0) & ~truth["huge"][hit] & (truth["seen"].amax(0)[hit] > CLEARLY_SEEN)
     written = clear & truth["written"][hit]
-    return form_errors(said.picked(written), true.picked(written), truth, asked[written]) | motion_errors(said.picked(clear), true.picked(clear), truth, asked[clear]) | huge_off(said, truth, asked) | dict(called_slab=(said.is_slab[clear] > 0).float().mean())
+    return form_errors(said.picked(written), true.picked(written), truth, asked[written]) | motion_errors(said.picked(clear), true.picked(clear), truth, asked[clear]) | huge_off(said, truth, asked) | wall_blocks(said, truth, asked) | dict(called_slab=(said.is_slab[clear] > 0).float().mean())
 
 
 def by_true_shape(hit):
@@ -906,7 +958,7 @@ def main():
     p.add_argument("--equal", action="store_true")
     p.add_argument("--by-thickness", action="store_true")
     p.add_argument("--depth-by-size", action="store_true")
-    p.add_argument("--still-ground", action="store_true")
+    p.add_argument("--still-ground", action=argparse.BooleanOptionalAction, default=True)
     p.add_argument("--fair-change", action="store_true")
     p.add_argument("--pull-form", type=float, default=PULL_FORM)
     p.add_argument("--seed", type=int, default=0)
