@@ -32,8 +32,8 @@ NEAR_SKIN, SEEN_THROUGH, UNSEEN = 0.02, 0.95, 0.25
 CELLS, MARGIN, GROUND_THICK, GROUND_ROUGH = 64, 0.1, 0.1, 0.05
 MADE_UP, CLEARLY_SEEN, OVERLAPS = MOVI.parent / "blocks384", 60, 0.5
 NOTES_SPREAD = Path(__file__).with_name("pi4_notes.npz")
-RATE, FIRST_DISTANCE = 3e-4, 8.0
-FLAT_OVER, FLAT_AFTER, FLAT_RISE, FITTED, NOTES_ON_CARD = 2, 3, 0.01, 0.9, 50
+RATE, FIRST_DISTANCE = 1e-3, 8.0
+FLAT_OVER, FLAT_AFTER, FLAT_RISE, OFF_GROUND, FITTED, NOTES_ON_CARD = 2, 3, 0.01, 0.1, 0.9, 50
 SIZE_RANGE, START_KNOBS, START_TURN = 8.0, (0, 0, 0, 0, -0.95, 0, 0, -0.89), (1, 0, 0, 0, 1, 0)
 FORM, EACH_FRAME, LEAST = 10, 9, 0.002
 ROUND, NARROW_OFF, BEND_OFF, RIM_OFF, HOLLOW = 0.5, 0.25, 0.15, 0.35, 0.3
@@ -510,7 +510,7 @@ def spots_faced(eyes, watching, at, true):
     return ever_faced(eyes, watching, at.detach(), out)
 
 
-# box: Loss in the made-up scenes: each patch's shape is pulled to the whole true shape it looks at, evenly by its place (along the look by the distance, sideways by its own size, a patch at least), its side lengths, its turn, its form and the skin it sees; the ground and any wall too huge to be seen whole only by the skin the video sees, open in front and solid behind
+# box: Loss in the made-up scenes: each patch's shape is pulled to the whole true shape it looks at, evenly by its place (along the look by the distance, sideways by its own size, a patch at least), its side lengths, its turn and its form; the ground and any wall too huge to be seen whole only by the skin the video sees, open in front and solid behind
 def pulls(said, truths, asked):
     true = Answers.together([true_answers(*one) for one in zip(truths, asked)])
     real, huge, line, at, eyes, own_eyes, watching = (torch.cat(x) for x in zip(*(looked_at(*one) for one in zip(truths, asked))))
@@ -551,10 +551,10 @@ def pulls(said, truths, asked):
     seen = own(0).abs().mean(-1)
     sided = ((-own(1)).clamp_min(0) + own(-1).clamp_min(0)).mean(-1)
     kind = kinds_off(said.shapes.knobs[:, 0], true.shapes.knobs[:, 0])
-    whole = PULL_PLACE * (placed + seen) + lengths + PULL_TURN * (aside + turned) + PULL_FORM * (formed / thin / PULL_SHARP).log1p() + PULL_KIND * kind
+    whole = PULL_PLACE * placed + lengths + PULL_TURN * (aside + turned) + PULL_FORM * (formed / thin / PULL_SHARP).log1p() + PULL_KIND * kind
     alone, shape = torch.where(huge, PULL_PLACE * (seen + sided), whole), real & ~huge
     sure = F.smooth_l1_loss(said.off, torch.where(real, alone.detach(), SKY))
-    return alone, alone.detach(), sure, dict(alone=alone[real].mean(), placed=placed[shape].mean(), aside=aside[shape].mean(), seen_off=seen[shape].mean(), lengths=lengths[shape].mean(), turned=turned[shape].mean(), formed=(formed / thin)[shape].mean(), kind=kind[shape].mean(), huge=alone[huge].mean(), sure=sure)
+    return alone, alone.detach(), sure, dict(alone=alone[real].mean(), placed=placed[shape].mean(), aside=aside[shape].mean(), lengths=lengths[shape].mean(), turned=turned[shape].mean(), formed=(formed / thin)[shape].mean(), kind=kind[shape].mean(), huge=alone[huge].mean(), sure=sure)
 
 
 def by_patches_seen(name, each, truth, bodies, middle=torch.mean):
@@ -660,12 +660,12 @@ def errors(said, truth, asked, count=2048):
     turned = nearest_turn(torch.einsum("qni,qtnj->qtij", theirs - theirs.mean(1, keepdim=True), ours - ours.mean(2, keepdim=True)))
     right, wrong = form_scores(said.shapes.knobs[:, 0], true.shapes.knobs[:, 0])
     size = lengths_off(ours[:, 0], theirs).amax(-1)
-    missed, each, t, thin = ours.mean(2) - theirs.mean(1)[:, None], torch.arange(len(asked), device="cuda"), asked // PATCHES ** 2, 2 * true.half_box().amin(-1)
+    missed, each, t = ours.mean(2) - theirs.mean(1)[:, None], torch.arange(len(asked), device="cuda"), asked // PATCHES ** 2
     ray = torch.einsum("qij,qi->qj", true.turns[each, t], F.normalize(line, dim=-1))
     along = (missed[each, t] * ray).sum(-1)
     aside = (missed[each, t] - along[:, None] * ray).norm(dim=-1)
     jumped, spun = 100 * missed.diff(dim=1).norm(dim=-1).mean(1), degrees(turned[:, 1:] @ turned[:, :-1].transpose(-1, -2)).mean(1)
-    off = dict(place_off=missed.norm(dim=-1).mean(1) / line.norm(dim=-1), size_off=size, turn_off=degrees(turned).mean(1), jump_cm=jumped, jump_degrees=spun, along_thick=along.abs() / thin, aside_thick=aside / thin) | sides_off(said, true, *watched(truth, hit[some]))
+    off = dict(place_off=missed.norm(dim=-1).mean(1) / line.norm(dim=-1), size_off=size, turn_off=degrees(turned).mean(1), jump_cm=jumped, jump_degrees=spun, place_along=along.abs() / line.norm(dim=-1), place_aside=aside / line.norm(dim=-1)) | sides_off(said, true, *watched(truth, hit[some]))
     groups = by_patches_seen("over_half", overlap > OVERLAPS, truth, hit[some]) | by_patches_seen("right_kind", right, truth, hit[some])
     for name, each in off.items():
         groups |= by_patches_seen(name, each, truth, hit[some], torch.nanmedian)
@@ -894,10 +894,11 @@ def scores(model, names, out, kept=1, joins=5):
 
 
 def flat(trend):
-    return len(trend) > FLAT_AFTER and max(trend[-FLAT_OVER:]) < max(trend[:-FLAT_OVER]) + FLAT_RISE
+    return len(trend) > FLAT_AFTER and max(trend) > OFF_GROUND and max(trend[-FLAT_OVER:]) < max(trend[:-FLAT_OVER]) + FLAT_RISE
 
 
 def train(args):
+    print(vars(args) | dict(heard=HEARD), flush=True)
     names = [args.name] if args.name else [f"b{i:06d}" for i in range(args.blocks)] if args.blocks else listed([args.train])
     held_out = [f"b{args.held_from + i:06d}" for i in range(args.held_out)]
     if not args.name and not args.blocks:
