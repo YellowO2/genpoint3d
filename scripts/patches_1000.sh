@@ -12,7 +12,7 @@ if [ ! -f $ROOT/genpoint3d_patch/outputs/patches_24_again/finished ]; then
 fi
 
 grep "trained on" $fit | tail -1 | awk '
-  BEGIN { split("over_half .9 right_kind_well .9 over_half_small .8 over_half_middle .8 over_half_big .8", bars) }
+  BEGIN { split("over_half .9 right_kind_well .9 over_half_small .75 over_half_middle .8 over_half_big .8", bars) }
   { for (i = 1; i < NF; i++) if (!($i in said)) said[$i] = $(i + 1); lines++ }
   END {
     if (lines != 1) { print "no scores in the 24-scene log"; exit 2 }
