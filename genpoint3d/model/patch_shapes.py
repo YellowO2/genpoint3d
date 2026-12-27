@@ -39,7 +39,7 @@ MADE_UP, CLEARLY_SEEN, OVERLAPS = [MOVI.parent / "blocks384"], 60, 0.5
 FROZEN = MOVI.parent / "blocks384_frozen"
 NOTES_SPREAD = Path(__file__).with_name("pi4_notes.npz")
 RATE, FIRST_DISTANCE, FIRST_SIZE = 1e-3, 8.0, 0.15
-WEIGHT_DECAY, NOTES_ON_CARD, STARTER, KEPT_PULL = 0.05, 50, 1 / 3, 0.1
+NOTES_ON_CARD, STARTER, KEPT_PULL = 50, 1 / 3, 0.1
 SIZE_RANGE, START_KNOBS, START_TURN = 8.0, (0, 0, -2, 0, -0.95, 0, 0, -0.89), (1, 0, 0, 0, 1, 0)
 FORM, TURN, LEAST = 11, 6, 0.002
 
@@ -911,7 +911,7 @@ def train(args):
     if cards > 1:
         for kept in model.state_dict().values():
             dist.broadcast(kept, 0)
-    optimizer, averaged = torch.optim.AdamW(model.parameters(), args.rate, weight_decay=WEIGHT_DECAY if args.every_scene and not args.blocks else 0), AveragedModel(model, multi_avg_fn=average_in)
+    optimizer, averaged = torch.optim.AdamW(model.parameters(), args.rate, weight_decay=args.decay), AveragedModel(model, multi_avg_fn=average_in)
     if args.resume:
         kept = torch.load(args.out / "step.pt", map_location="cuda")
         model.load_state_dict(kept["model"]), averaged.load_state_dict(kept["averaged"]), optimizer.load_state_dict(kept["optimizer"])
@@ -975,6 +975,7 @@ def main():
     p.add_argument("--name")
     p.add_argument("--folders", nargs="+", default=["blocks384"])
     p.add_argument("--blocks", type=int, default=0)
+    p.add_argument("--decay", type=float, default=0.05)
     p.add_argument("--first", type=int, default=0)
     p.add_argument("--held-out", type=int, default=0)
     p.add_argument("--held-from", type=int, default=900_000)
