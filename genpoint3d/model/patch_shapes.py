@@ -599,7 +599,7 @@ def scores(model, names, out, kept=1):
 
 def train(args):
     names = [args.name] if args.name else [f"b{i:06d}" for i in range(args.blocks)] if args.blocks else listed([args.train])
-    held_out = [f"b{900_000 + i}" for i in range(args.held_out)]
+    held_out = [f"b{args.held_from + i:06d}" for i in range(args.held_out)]
     if not args.name and not args.blocks:
         keep_cameras(names)
         on_disk(names, (SOLIDS,))
@@ -637,6 +637,7 @@ def main():
     p.add_argument("--train")
     p.add_argument("--blocks", type=int, default=0)
     p.add_argument("--held-out", type=int, default=0)
+    p.add_argument("--held-from", type=int, default=900_000)
     p.add_argument("--scored", type=int, default=5)
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--resume", action="store_true")
