@@ -90,7 +90,7 @@ def one_shape(rng, scale):
     return kind, np.array([*size, roundness, dilate, taper, bend, hollow])
 
 
-def outline(knobs, corner):
+def outline(knobs, corner, along):
     wide, deep, high, roundness, dilate, taper, bend, hollow = knobs
     inner, half = min(wide, deep) / 2, high / 2
     top = (taper - 1) * inner
@@ -107,10 +107,10 @@ def outline(knobs, corner):
     for i in range(4 if open_ else 3):
         a, b = corners[i], corners[(i + 1) % 4]
         out = dilate * np.array([np.cos(facing[i]), np.sin(facing[i])])
-        steps = np.linspace(0, 1, 17 if bend and i % 2 else 2)
-        crease = -roundness * inner
-        if (a[0] - crease) * (b[0] - crease) < 0:
-            steps = np.sort(np.append(steps, (crease - a[0]) / (b[0] - a[0])))
+        steps = np.linspace(0, 1, along if bend and i % 2 else 2)
+        for crease in {-roundness * inner - out[0], -inner - out[0]}:
+            if (a[0] - crease) * (b[0] - crease) < 0:
+                steps = np.sort(np.append(steps, (crease - a[0]) / (b[0] - a[0])))
         parts.append((a + steps[:, None] * (b - a) + out, np.full(len(steps), facing[i]), i % 2 == 0))
         if dilate and (open_ or i < 2):
             turn = facing[i] + np.linspace(0, 1, corner) * ((facing[(i + 1) % 4] - facing[i]) % (2 * np.pi))
@@ -127,8 +127,8 @@ def bent_with_normals(points, normals, knobs):
     return moved, normals / np.linalg.norm(normals, axis=1, keepdims=True)
 
 
-def straight_mesh(knobs, corner):
-    parts, inner = outline(knobs, corner)
+def straight_mesh(knobs, corner, along=17):
+    parts, inner = outline(knobs, corner, along)
     wide, deep, roundness = knobs[0], knobs[1], knobs[3]
     quarter = np.arange(4)[:, None]
     angle = (quarter * np.pi / 2 + np.linspace(0, np.pi / 2, corner + 1)).ravel()
@@ -154,7 +154,7 @@ def straight_mesh(knobs, corner):
         ring = np.concatenate([around, around[:1]])
         normals.append(np.stack(np.broadcast_arrays(*(np.cos(facing)[:, None] * x for x in ring.T), np.sin(facing)[:, None]), -1).reshape(-1, 3))
         uvs.append(uv.reshape(-1, 2))
-        i, j = (x.ravel() for x in np.meshgrid(np.arange(len(s) - 1), np.arange(n - 1), indexing="ij"))
+        i, j = (x.ravel() for x in np.meshgrid(np.flatnonzero(np.maximum(s[1:], s[:-1]) > 1e-9 - inner), np.arange(n - 1), indexing="ij"))
         a, b, c, d = i * n + j, i * n + j + 1, (i + 1) * n + j + 1, (i + 1) * n + j
         faces.append(np.concatenate([np.stack([a, b, c], 1), np.stack([a, c, d], 1)]) + count)
         count += len(points[-1])
