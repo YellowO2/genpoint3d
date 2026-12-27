@@ -357,7 +357,8 @@ def made_up(name):
     labels = torch.from_numpy(kept["labels"]).flatten().long()
     hit = torch.where(labels == 0, -1, (labels - 2) % len(order))
     frames, down, across = np.unravel_index(np.arange(len(hit)), (FRAMES, PATCHES, PATCHES))
-    pixels = np.stack([(across + 0.5) / PATCHES * kept["hw"][1], (down + 0.5) / PATCHES * kept["hw"][0], np.ones(len(hit))], -1)
+    high, wide = kept["hw"] // PATCHES
+    pixels = np.stack([across * wide + wide // 2 + 0.5, down * high + high // 2 + 0.5, np.ones(len(hit))], -1)
     rays = torch.from_numpy(np.einsum("nij,nj->ni", np.linalg.inv(kept["intrinsics"])[frames], pixels))
     places = torch.einsum("nij,nj->ni", to_world[frames, :3, :3], rays) * torch.from_numpy(kept["depths"]).flatten()[:, None] * scale + eyes[frames]
     shown = torch.isin(torch.arange(len(order)), hit)
