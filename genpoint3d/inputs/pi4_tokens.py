@@ -19,6 +19,14 @@ def pi4_input(frames, max_size):
     return torch.from_numpy(video).permute(0, 3, 1, 2).float().div(255).unsqueeze(0).cuda()
 
 
+def pictures_of(folder, name):
+    strip = folder / f"{name}.png"
+    if not strip.exists():
+        return np.load(folder / f"{name}.npy")
+    with Image.open(strip) as pictures:
+        return np.asarray(pictures).reshape(-1, pictures.width, pictures.width, 3)
+
+
 def written(path, write):
     unfinished = path.with_name(f".{path.name}")
     with open(unfinished, "wb") as f:
@@ -58,7 +66,7 @@ def saved_tokens(model, folder, name, kinds, size):
     paths = {kind: folder / f"{name}.{kind}{size}.npy" for kind in kinds}
     if all(p.exists() for p in paths.values()):
         return False
-    images = pi4_input(np.load(folder / f"{name}.npy"), size)
+    images = pi4_input(pictures_of(folder, name), size)
     tokens = pi4_tokens(model, images, kinds)
     for kind, path in paths.items():
         if not path.exists():

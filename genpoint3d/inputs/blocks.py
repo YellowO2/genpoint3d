@@ -2,6 +2,7 @@
 import argparse
 import functools
 import itertools
+import multiprocessing
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -16,11 +17,14 @@ import torch
 from scipy.spatial.transform import Rotation
 
 from genpoint3d.inputs.mujoco_clips import looking, min_jerk, real_shake
-from genpoint3d.model.shape_slots import FPS, FRAMES, LABELS, Shapes, bent, half_width
+from genpoint3d.inputs.pi4_tokens import Pi4Reader, saved_tokens, written
+from genpoint3d.model.shape_slots import FPS, FRAMES, LABELS, PATCHES, Shapes, bent, half_width
 
 KINDS = ("box", "rod", "ball", "cone")
 OUT = Path.home() / "scratch/cache/blocks384"
 LOOKS = OUT / "looks.npz"
+TRAIN, HELD_OUT = range(1000), range(900_000, 900_050)
+WORKERS, NOTES = 6, ("pi4motion", "pi4camera")
 DATA = Path.home() / "data"
 SKIES, MATERIALS = DATA / "skies", DATA / "materials"
 CROP, CROPS_EACH, FLATTEST, SKY, NOISES = 256, 1, 14.0, 1024, 32
@@ -478,11 +482,11 @@ def scene(seed, looks):
 
 
 def save(name, made):
-    np.save(OUT / f"{name}.npy", made["pictures"])
-    np.save(OUT / f"{name}.depth384.npy", made["depths"])
-    np.save(OUT / f"{name}.labels384.npy", made["labels"])
-    np.savez(OUT / f"{name}.camera.npz", **made["camera"], video=name)
-    np.savez(OUT / f"{name}.shapes.npz", **made["truth"])
+    strip = made["pictures"].reshape(-1, LABELS, 3)[..., ::-1]
+    (OUT / f"{name}.png").write_bytes(cv2.imencode(".png", strip)[1].tobytes())
+    step = LABELS // PATCHES
+    at_patches = {k: made[k][:, step // 2::step, step // 2::step] for k in ("depths", "labels")}
+    written(OUT / f"{name}.scene.npz", lambda f: np.savez(f, **made["truth"], **made["camera"], **at_patches))
 
 
 def equirectangular(path):
@@ -519,22 +523,41 @@ def save_looks():
     print({k: len(v) for k, v in looks.items()})
 
 
+def ready_to_draw():
+    global looks
+    torch.set_num_threads(1)
+    looks = dict(np.load(LOOKS))
+
+
+def draw(seed):
+    start = time.time()
+    save(name_of(seed), scene(seed, looks))
+    return name_of(seed), time.time() - start
+
+
+def name_of(seed):
+    return f"b{seed:06d}"
+
+
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--first", type=int, default=0)
-    p.add_argument("--count", type=int, default=10)
-    p.add_argument("--looks", action="store_true")
+    p.add_argument("--first", type=int)
+    p.add_argument("--count", type=int, default=1)
+    p.add_argument("--only", choices=("draw", "notes"))
     args = p.parse_args()
-    torch.set_num_threads(1)
-    if args.looks or not LOOKS.exists():
+    seeds = [*TRAIN, *HELD_OUT] if args.first is None else range(args.first, args.first + args.count)
+    if not LOOKS.exists():
         save_looks()
-    looks = dict(np.load(LOOKS))
-    for seed in range(args.first, args.first + args.count):
-        start = time.time()
-        made = scene(seed, looks)
-        middle = time.time()
-        save(f"b{seed:06d}", made)
-        print(f"b{seed:06d}", len(made["truth"]["kinds"]), "shapes", (made["truth"]["seen"].max(0) > 0).sum(), "seen", f"made {middle - start:.2f}s saved {time.time() - middle:.2f}s", flush=True)
+    if args.only != "notes":
+        start, left = time.time(), [s for s in seeds if not (OUT / f"{name_of(s)}.scene.npz").exists()]
+        with multiprocessing.get_context("spawn").Pool(WORKERS, ready_to_draw) as pool:
+            for done, (name, took) in enumerate(pool.imap_unordered(draw, left), 1):
+                print(name, f"drawn in {took:.2f}s, {done} of {len(left)} in {time.time() - start:.0f}s", flush=True)
+    if args.only != "draw":
+        model, start = Pi4Reader().cuda(), time.time()
+        for done, seed in enumerate(seeds, 1):
+            saved_tokens(model, OUT, name_of(seed), NOTES, LABELS)
+            print(name_of(seed), f"notes, {done} of {len(seeds)} in {time.time() - start:.0f}s", flush=True)
 
 
 if __name__ == "__main__":
