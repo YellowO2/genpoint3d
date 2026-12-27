@@ -8,9 +8,9 @@ exec > >(tee -a still_24_short.live.log) 2>&1
 sha256sum -c still_24_short.sums
 module load python/3.11.7-gcc11
 source venvs/fyp/bin/activate
-export OMP_NUM_THREADS=8 PYTHONPATH=$PWD/genpoint3d_form
+export OMP_NUM_THREADS=8 PYTHONPATH=$PWD/genpoint3d_short
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
-cd genpoint3d_form
+cd genpoint3d_short
 python -c "import genpoint3d.model.patch_shapes as p; p.list_reader.frozen(); p.Scenes(['b000000'])[0]; print('code, reader, lists and scene load')"
 out=outputs/still_24_short
 mkdir -p $out
