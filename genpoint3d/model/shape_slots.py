@@ -51,6 +51,7 @@ CLOSE, SOFT, SHARING, WITHIN = 0.05, 1e-3, 0.01, 0.1
 OWNS_ENOUGH = 24 / 4096
 MOVES, MOVES_BY, MOVES_AT_START, MOVES_WEIGHT = 2.0, 0.1, 3.0, 1.0
 MOVES_FAR = 2.0
+IN_AIR = 0.25
 FAR, FAR_CELLS = 30.0, 8
 MOVED_WEIGHT, MOVED_POINTS, ANY_SCALE = 1.0, 256, 2.0
 PIECE_SAMPLES = 512
@@ -927,6 +928,13 @@ def no_video_place(truth):
     return 100 * off[path, group][group < len(truth["points"]) - 1].mean()
 
 
+def above_floor(truth):
+    slab, start, bodies = truth["points"][-1], truth["shifts"][-1, 0], truth["points"][:-1]
+    up = torch.linalg.svd(slab - slab.mean(0), full_matrices=False).Vh[2]
+    up = -up * (slab.mean(0) @ up).sign()
+    return torch.einsum("i,gtij,gpj->gtp", up, truth["turns"][:-1], bodies).amin(-1) + (truth["shifts"][:-1] - start) @ up
+
+
 # box: Place since a body is first seen, against how far it truly moved since, over the later frames where a moving body is seen
 def moved_scores(mine, truth, groups):
     bodies = groups < len(truth["points"]) - 1
@@ -939,7 +947,13 @@ def moved_scores(mine, truth, groups):
     kept, still = later & moves, later & ~moves
     far = later & moves_over(true, MOVES_FAR)[:, None]
     along = (off * F.normalize(true - eyes, dim=-1)).sum(-1).abs()
-    return dict(moved_pairs=kept.sum().float(), moved_off_cm=100 * off.norm(dim=-1)[kept].sum(), moved_off_along_cm=100 * along[kept].sum(), moved_truly_cm=100 * truly.norm(dim=-1)[kept].sum(), far_moved_pairs=far.sum().float(), far_moved_off_cm=100 * off.norm(dim=-1)[far].sum(), far_moved_truly_cm=100 * truly.norm(dim=-1)[far].sum(), still_pairs=still.sum().float(), still_off_cm=100 * off.norm(dim=-1)[still].sum())
+    distance_off = ((ours - eyes).norm(dim=-1) - (true - eyes).norm(dim=-1)).abs()
+    in_air = above_floor(truth)[groups[bodies]] > IN_AIR
+    from_air = in_air.gather(1, first[:, None])
+    split = {}
+    for where, starts, now in (("air", from_air, in_air), ("floor", ~from_air, ~in_air)):
+        split |= {f"{where}_moved_pairs": (kept & starts).sum().float(), f"{where}_moved_off_along_cm": 100 * along[kept & starts].sum(), f"{where}_frames": (seen & now).sum().float(), f"{where}_distance_cm": 100 * distance_off[seen & now].sum()}
+    return split | dict(moved_pairs=kept.sum().float(), moved_off_cm=100 * off.norm(dim=-1)[kept].sum(), moved_off_along_cm=100 * along[kept].sum(), moved_truly_cm=100 * truly.norm(dim=-1)[kept].sum(), far_moved_pairs=far.sum().float(), far_moved_off_cm=100 * off.norm(dim=-1)[far].sum(), far_moved_truly_cm=100 * truly.norm(dim=-1)[far].sum(), still_pairs=still.sum().float(), still_off_cm=100 * off.norm(dim=-1)[still].sum())
 
 
 # box: The moves-or-not switch: true movers it holds, and still bodies it holds; counted, so that clips pool
@@ -1082,7 +1096,7 @@ def scores(model, batches, scale_free, shaped=True):
                 clips.append({k: v.item() for k, v in score(s, t, kind == "_scaled", shaped).items()})
     means = {kind: {k: np.nanmean([c[k] for c in clips]) for k in clips[0]} for kind, clips in each.items()}
     for mean in means.values():
-        mean.update({k: mean[k] / mean["far_pairs"] for k in ("far_turning", "far_never_turning")} | {k: mean[k] / mean["moved_pairs"] for k in ("moved_off_cm", "moved_off_along_cm", "moved_truly_cm")} | {k: mean[k] / mean["far_moved_pairs"] for k in ("far_moved_off_cm", "far_moved_truly_cm")} | dict(still_off_cm=mean["still_off_cm"] / mean["still_pairs"]) | ({k: mean[k] / mean[of] for k, of in dict(far_movers_held="far_movers", movers_held="movers", stills_held="stills").items()} if "movers" in mean else {}))
+        mean.update({k: mean[k] / mean["far_pairs"] for k in ("far_turning", "far_never_turning")} | {k: mean[k] / mean["moved_pairs"] for k in ("moved_off_cm", "moved_off_along_cm", "moved_truly_cm")} | {k: mean[k] / mean["far_moved_pairs"] for k in ("far_moved_off_cm", "far_moved_truly_cm")} | {f"{where}_{k}": mean[f"{where}_{k}"] / mean[f"{where}_{of}"] for where in ("air", "floor") for k, of in dict(moved_off_along_cm="moved_pairs", distance_cm="frames").items()} | dict(still_off_cm=mean["still_off_cm"] / mean["still_pairs"]) | ({k: mean[k] / mean[of] for k, of in dict(far_movers_held="far_movers", movers_held="movers", stills_held="stills").items()} if "movers" in mean else {}))
     return {kind: (means[kind], printed(means[kind]) + "".join(f" {k} per clip " + " ".join(f"{c[k]:.3f}" for c in clips) for k in PER_CLIP if k in clips[0])) for kind, clips in each.items()}
 
 
