@@ -1152,8 +1152,8 @@ def blind_scores(args):
             print(f"score {args.init} {said_from}{kind} {line}", flush=True)
 
 
-def rate_share(step, steps, steady=False):
-    return min(1, (step + 1) / WARM_UP) * (1 if steady else (1 + math.cos(math.pi * step / steps)) / 2)
+def rate_share(step, steps):
+    return min(1, (step + 1) / WARM_UP) * (1 + math.cos(math.pi * step / steps)) / 2
 
 
 def average_in(kept, new, count):
