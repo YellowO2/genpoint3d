@@ -741,7 +741,8 @@ def true_shapes_found(said, truth, count=512):
 def scene_score(said, truth, asked):
     speak, more = joined(said), joined(said, 1)
     found, found_alone = (true_shapes_found(said.picked(own[~sees_huge(truth, asked[own])]), truth) for own in (speak, more))
-    return found | {k.replace("found", "found_alone"): v for k, v in found_alone.items() if "found" in k} | dict(shapes_alone=found_alone["shapes"], said_real_alone=found_alone["said_real"]) | huge_speakers(truth, asked[speak]) | blocked(said.picked(speak), truth)
+    scene = "found_in_moving_scenes" if truth["moving"].any() else "found_in_still_scenes"
+    return found | {k.replace("found", scene): found[k] for k in ("found_small", "found_middle", "found_big")} | {k.replace("found", "found_alone"): v for k, v in found_alone.items() if "found" in k} | dict(shapes_alone=found_alone["shapes"], said_real_alone=found_alone["said_real"]) | huge_speakers(truth, asked[speak]) | blocked(said.picked(speak), truth)
 
 
 def keep(out, said, asked):
@@ -797,7 +798,7 @@ def scores(model, names, out, step, kept=1, joins=5, frozen=False):
         if i < kept:
             keep(out / names[i] / f"answers{step}.pt", said, asked)
         rows.append(errors(said.picked(some), truth, some) | agreement(said.picked(some), truth, some) | still_or_moving(said, truth, asked) | (frozen_video(model, names[i], truth) if frozen else {}) | (scene_score(said, truth, asked) if every else {}))
-    return {k: torch.stack([r[k].float().cpu() for r in rows if k in r]).nanmean() for k in rows[0]}
+    return {k: torch.stack([r[k].float().cpu() for r in rows if k in r]).nanmean() for k in dict.fromkeys(itertools.chain(*rows))}
 
 
 def train(args):
