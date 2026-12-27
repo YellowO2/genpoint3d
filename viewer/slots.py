@@ -9,7 +9,7 @@ import trimesh
 
 from genpoint3d.model.list_reader import mesh_of
 from genpoint3d.model.shape_slots import to_gpu
-from genpoint3d.model.patch_shapes import FRAMES, MADE_UP, PATCHES, Scenes, answers_of, joined, kept_model, knobs_as_answers, true_shapes_found
+from genpoint3d.model.patch_shapes import FRAMES, MADE_UP, PATCHES, Scenes, answers_of, joined, kept_model, rays_of, true_shapes, true_shapes_found
 from save import save_meshes
 
 COLOURS = np.array([[228, 26, 28], [55, 126, 184], [77, 175, 74], [152, 78, 163], [255, 127, 0], [166, 86, 40], [247, 129, 191], [0, 170, 170], [200, 180, 0], [90, 90, 220], [140, 200, 60], [220, 90, 120], [120, 180, 255], [255, 190, 90], [150, 40, 40], [40, 120, 40]])
@@ -44,11 +44,12 @@ def made_up_scene(name, path):
     said = answers_of(kept_model(path), notes, camera, torch.arange(FRAMES * PATCHES ** 2, device="cuda"))
     kept = joined(said)
     print({k: round(v.item(), 3) for k, v in true_shapes_found(said.picked(kept), truth).items()})
-    true = knobs_as_answers(truth, torch.arange(len(truth["knobs"]), device="cuda"), truth["knobs"])
+    true = true_shapes(truth, torch.arange(len(truth["knobs"]), device="cuda"), truth["knobs"])
     looked, saved = truth["hit"][truth["hit"] >= 0].unique(), np.load(MADE_UP / f"{name}.scene.npz")
     ground = [len(truth["knobs"]) - 1]
-    cameras = np.linalg.inv(saved["extrinsics"])
-    cameras[:, :3, 3] = truth["eyes"].cpu().numpy()
+    eyes, _, looks = rays_of(camera)
+    cameras = np.tile(np.eye(4), (len(eyes), 1, 1))
+    cameras[:, :3, 3], cameras[:, :3, :3] = eyes.cpu().numpy(), looks.cpu().numpy()
     pictures = cv2.imread(str(MADE_UP / f"{name}.png"))[..., ::-1].reshape(FRAMES, *saved["hw"], 3)
     out = Path.home() / "outputs/show" / name
     save_meshes(out / "true_shapes.npz", *solid_scene(true.picked(looked), looked.tolist(), ground), cameras, saved["intrinsics"][0], pictures)

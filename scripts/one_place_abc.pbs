@@ -1,0 +1,32 @@
+#PBS -N one_place_abc
+#PBS -l select=1:ncpus=12:mem=110gb:ngpus=1
+#PBS -l walltime=02:30:00
+#PBS -q normal
+#PBS -P personal-ysong018
+#PBS -j oe
+#PBS -o /home/users/ntu/ysong018/one_place_abc.log
+set -euo pipefail
+cd $HOME/scratch
+exec > >(tee -a one_place_abc.live.log) 2>&1
+for minute in $(seq 1 91); do
+    [ -f one_place_abc.no_go ] && echo "=== NO GO, ended ===" && exit 0
+    [ -f one_place_abc.go ] && break
+    [ $minute = 91 ] && echo "=== FAILED: neither go nor no-go in 90 minutes ===" && exit 1
+    sleep 60
+done
+sha256sum -c one_place_abc.go
+module load python/3.11.7-gcc11
+source venvs/fyp/bin/activate
+export OMP_NUM_THREADS=3 PYTHONPATH=$PWD/genpoint3d_change
+cd genpoint3d_change
+python -c "import genpoint3d.model.patch_shapes as p; p.list_reader.frozen(); p.Scenes(['b100000'])[0]; print('code, reader, lists and scene load')"
+arm() {
+    mkdir -p outputs/one_place_$1
+    python -u -m genpoint3d.model.patch_shapes train --name b100000 --asked 512 --rounds 2 --rate 1e-3 --steps 3000 --every 500 --out outputs/one_place_$1 "${@:2}" > outputs/one_place_$1/log 2>&1
+}
+arm a & a=$!
+arm b --one-place --by-change & b=$!
+arm c --by-change & c=$!
+wait $a; wait $b; wait $c
+tail -n 3 outputs/one_place_?/log
+echo "=== ALL DONE ==="
