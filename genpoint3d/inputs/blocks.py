@@ -50,7 +50,6 @@ DENSITY, BOUNCE, HULL, FLAT = (200, 1500), (0.0, 0.5), 48, 2e-4
 SETTLING, THICK_AIR, COARSER = 60, (3000, 5), 2
 THROWN, FROM, TOWARDS, HIGH = (1, 4), 2.0, 1.0, (0.0, 0.5)
 SIZES, SINK, MOVED, LEAST_MOVING, JOINED = (1.0, 4.5), 0.1, 0.1, 0.02, 0.002
-FLUNG = 3.0
 CHECKED = (0, FRAMES // 2, FRAMES - 1)
 BRIGHTNESS, SMOOTHING, FINER, SUNS = (80, 135), 4, 2, 4
 
@@ -304,6 +303,14 @@ def thrown(rng, body, others, there, slower):
     return replace(body, pose=pose, centre_speed=speed / slower, spin=rng.normal(0, 2, 3) / slower)
 
 
+def inside_another(sim, bodies, i):
+    model, data = sim.model, sim.data
+    for joint, b in enumerate(bodies):
+        data.qpos[7 * joint:7 * joint + 7] = [*b.pose[:3, 3], *np.roll(Rotation.from_matrix(b.pose[:3, :3]).as_quat(), 1)]
+    mj.mj_fwdPosition(model, data)
+    return ((sim.geom_owner[data.contact.geom] == i + 1).any(1) & (data.contact.dist < 0)).any()
+
+
 def touching_groups(shapes, group):
     near = np.eye(len(shapes), dtype=bool)
     for g in range(1, group.max() + 1):
@@ -335,12 +342,10 @@ def played(rng, shapes, group, size):
     for i in flying:
         now = carried(np.array([b.pose for b in bodies]), start, turns, shifts, group)
         others = group != i + 1
-        bodies[i] = thrown(rng, bodies[i], (knobs[others], *(x[others] for x in now)), now[1][walls:][others[walls:]], size ** 0.5)
-    own, middles = carried(sim.play(replace(world, bodies=tuple(bodies), gravity=world.gravity / size), FRAMES), start, turns, shifts, group)
-    fastest = np.linalg.norm(np.diff(middles, axis=0), axis=-1).max() * size
-    if fastest > FLUNG:
-        raise Unstable(f"a piece was flung off at {fastest:.1f} a frame")
-    return own, middles
+        resting = bodies[i]
+        while bodies[i] is resting or inside_another(sim, bodies, i):
+            bodies[i] = thrown(rng, resting, (knobs[others], *(x[others] for x in now)), now[1][walls:][others[walls:]], size ** 0.5)
+    return carried(sim.play(replace(world, bodies=tuple(bodies), gravity=world.gravity / size), FRAMES), start, turns, shifts, group)
 
 
 def path_of(rng, target, share, nearer):
