@@ -1414,3 +1414,15 @@ Found: README section "A whole scene as shapes in one pass, with no notion of an
 Not found: any work with all of it (video in, whole scene, solid shapes, no objects or masks, motion per shape, grouped later). No test of free queries, per patch and 3D anchors side by side on unseen data. No scene-level test of parts against wholes on unseen kinds.
 
 Not checked: the street superquadric occupancy papers beyond abstracts; code of any; UniQueR's and On-Demand 4DGS's full tables.
+
+## Made-up scenes of basic shapes as training data, and QuadricFormer (27 Dec 2026)
+
+Question: how scenes of random primitives are made and trained on, whether it carries over to real pictures, and how QuadricFormer works.
+
+How: references/, web searches, 6 arXiv API queries, the TeX of LRM-Zero, MegaSynth, SimpleProc and QuadricFormer, Primitive3D and RGBSQGrasp in part, and the code of Zeroverse, MegaSynth and QuadricFormer in part. Nothing downloaded or run.
+
+Found: README section "Training on made-up scenes of basic shapes".
+
+Not found: pictures of whole made-up scenes taught to primitives with the known split; anything newer in this line than SimpleProc.
+
+Seen in the search, not read: 2411.17467 (procedural shapes for point clouds), CSGNet 1712.08290.

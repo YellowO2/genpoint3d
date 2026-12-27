@@ -873,11 +873,12 @@ No work found does all of it. PLANA3R, SuperDec, SuperFlex, Pixel-wise Planarity
 | ProxyVerse-15K | 2026-11 | street, walk and home video to typed boxes with motion; 112 h and a one-pass baseline copying the labels; walking vehicle F1 0.404, building IoU 0.154 | arXiv; TeX read | nearest in and out; objects of known classes, not shapes | 2611.36315, proxyverse/ |
 | GeoGSplat | 2026-10 | Gaussians placed from 3D anchors beat free placing | abstract only | supports anchors | 2610.36760 |
 | LocusGS | 2026-08 | each query has a 3D place, refined per layer; PSNR 24.80, free queries 23.44, per pixel 23.12 | arXiv; TeX read | the direct test of where a query comes from | 2608.12825, locusgs/ |
-| FLM-Occ | 2026-06 | room picture to 32 superquadrics, no objects; IoU 65.3; likelihood of occupied voxels | arXiv; TeX read | nearest for solid shapes; still, rooms | 2606.21373, flm_occ/ |
+| FLM-Occ | 2026-06 | room picture to 32 superquadrics, no objects; IoU 65.3; likelihood of occupied voxels | ECCV 2026; TeX read | nearest for solid shapes; still, rooms | 2606.21373, flm_occ/ |
 | C4G, C3G | 2026-05, 2025-12 | about 2K Gaussians from free queries, no cameras needed; C4G taught also by a depth and a track model | arXiv; TeX in part | no unseen-data score | 2605.31595, 2512.04021 |
 | TokenGS | 2026-04 | free queries to Gaussians; each query keeps to one place in space over scenes | arXiv; TeX read | with LocusGS | 2604.15239, locusgs/ |
 | UniQueR, SparseGen | 2026-03, 2026-04 | sparse 3D queries to Gaussians, hidden parts filled | TeX in part; abstract only | no | 2603.22851, 2604.13905 |
-| SuperOcc, SuperQuadricOcc, QuadricFormer | 2025-06 to 2026-01 | street cameras to superquadrics, scored in coarse voxels | abstracts only | not read | 2601.15644, 2511.17361, 2506.10977 |
+| QuadricFormer | 2025-06 | six street cameras, one moment, to 1,600 superquadrics from learnt places, moved over 4 layers; 0.5 m voxels, IoU 31.2 against 31.5 for plain voxels | NeurIPS 2025; TeX and code read | how a street set is refined; far too coarse, still, needs true voxels | 2506.10977, quadricformer/ |
+| SuperOcc, SuperQuadricOcc | 2025-11 to 2026-01 | street cameras to superquadrics, scored in coarse voxels | abstracts only | not read | 2601.15644, 2511.17361 |
 | 4D Primitive-Mache | 2025-12 | rigid pieces from video, joined by motion afterwards | arXiv; TeX in part | shapes first, group later; a fit per video | 2512.16564, primitive_mache/ |
 | MoVieS | 2025-07 | a moving Gaussian per pixel, taught with true 3D motion | arXiv; TeX in part | no grouping | 2507.10065 |
 | STORM | 2025-01 | a Gaussian per pixel, velocity mixed from 16 motion tokens, groups come out by themselves; flow error 0.276 m | ICLR 2025; TeX read | grouping by motion, learnt in one pass; driving, no turning | 2501.00602, storm/ |
@@ -1092,6 +1093,19 @@ No paper read tests Pi4's features, or compares readers, on object shape, size o
 | Isaac Sim Replicator Agent | 2026 | scripted scenes with animated people | NVIDIA | possible for people | - |
 | GameFactory-3A | 2026 | coding agent makes game assets | Apache | no | - |
 | MuBlE, physgen | - | MuJoCo or PyBullet plus Blender | - | no | - |
+
+### Training on made-up scenes of basic shapes (27 Dec 2026)
+
+| name | date | what it is | trust | verdict | link |
+| --- | --- | --- | --- | --- | --- |
+| SimpleProc | 2026-04 | made-up scenes only, many-view depth on real pictures: about equal to twice as many curated pictures; plain primitives the worst shapes, 71.8 against 76.8 | arXiv, Princeton; paper read; code BSD-3 | what makes made-up scenes carry over | 2604.04925, simpleproc/ |
+| MegaSynth | 2024-12 | 700K made-up rooms of primitives, then 6.7K real scenes: 25.5 dB, real only 23.9, made-up only 21.5 | CVPR 2025; TeX read; generator out, CC BY-NC-SA | nearest generator, saves the true split | 2412.14166, megasynth/ |
+| LRM-Zero, Zeroverse | 2024-06 | 400K made-up objects of 1 to 9 primitives, 1.6 to 2.2 dB below Objaverse | NeurIPS 2024; TeX read; generator out | how to join and cut; saves the split | 2406.09371, lrm_zero/ |
+| RGBSQGrasp | 2025-03 | superquadrics learnt in simulation, from points of estimated depth | arXiv; TeX in part | carries over, but through depth | 2503.02387 |
+| Primitive3D | 2022 | random CSG trees with part labels, pretraining for point clouds | ECCV 2022; TeX in part | the known split as the label, no pictures | primitive3d/ |
+| bevy_zeroverse | 2026 | Rust renderer of Zeroverse objects and rooms, moving people, depth | code only, not run | not Blender | github.com/mosure/bevy_zeroverse |
+
+Not found: anyone who teaches pictures of whole made-up scenes to primitives with the known split as the truth.
 
 ## People with objects (motion sources)
 
