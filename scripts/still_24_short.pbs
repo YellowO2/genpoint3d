@@ -1,0 +1,18 @@
+#PBS -N still_24_short
+#PBS -l select=1:ncpus=12:mem=110gb:ngpus=1
+#PBS -l walltime=02:00:00
+#PBS -j oe
+set -euo pipefail
+cd $HOME/scratch
+exec > >(tee -a still_24_short.live.log) 2>&1
+sha256sum -c still_24_short.sums
+module load python/3.11.7-gcc11
+source venvs/fyp/bin/activate
+export OMP_NUM_THREADS=8 PYTHONPATH=$PWD/genpoint3d_form
+nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
+cd genpoint3d_form
+python -c "import genpoint3d.model.patch_shapes as p; p.list_reader.frozen(); p.Scenes(['b000000'])[0]; print('code, reader, lists and scene load')"
+out=outputs/still_24_short
+mkdir -p $out
+python -u -m genpoint3d.model.patch_shapes train --blocks 24 --batch 24 --asked 512 --rounds 2 --rate 1e-3 --warm 500 --steps 5000 --every 1000 --also 500 --scored 24 --one-place --by-change --held-out 8 --out $out $([ -f $out/step.pt ] && echo --resume)
+echo "=== ALL DONE ==="
