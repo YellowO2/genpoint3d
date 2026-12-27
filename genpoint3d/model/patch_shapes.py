@@ -27,7 +27,7 @@ SUREST_WORST, SUREST_WORST_PULL, JOIN_FRAMES = 2.0, 1.0, (0, 8, 16, 23)
 SEEN_BY = dict(well=(12, math.inf), small=(0, 12), middle=(12, 101), big=(101, math.inf))
 HEARD, POOLS, CODE, SAME, FEWEST_SAY, COMPARED = 256, 2, 16, 8.0, 2, 32
 PULL_PLACE, PULL_TURN, PULL_FORM, PULL_INSIDE, PULL_SHARP, PULL_POINTS, SEEN_POINTS, UNDER, HUGE = 5.0, 3.0, 1 / 3, 4.0, 0.1, 128, 32, 0.02, 1.4
-NEAR_SIZE, NEAR_TURN, NEAR_PLACE, NEAR_SKIN, SEEN_THROUGH = 0.1, 8.0, 0.02, 0.02, 0.95
+NEAR_SKIN, SEEN_THROUGH = 0.02, 0.95
 CELLS, MARGIN, GROUND_THICK, GROUND_ROUGH = 64, 0.1, 0.1, 0.05
 MADE_UP, CLEARLY_SEEN, OVERLAPS = MOVI.parent / "blocks384", 60, 0.5
 NOTES_SPREAD = Path(__file__).with_name("pi4_notes.npz")
@@ -471,9 +471,9 @@ def pulls(said, truths, asked):
     return alone, alone.detach(), sure, dict(alone=alone[real].mean(), placed=placed[shape].mean(), seen_off=seen[shape].mean(), lengths=lengths[shape].mean(), turned=turned[shape].mean(), formed=(formed / thin)[shape].mean(), huge=alone[huge].mean(), sure=sure)
 
 
-def by_patches_seen(name, good, truth, bodies):
+def by_patches_seen(name, each, truth, bodies, middle=torch.mean):
     seen = torch.bincount(truth["hit"] + 1, minlength=len(truth["turns"]) + 1)[1:][bodies]
-    return {f"{name}_{size}": good[(seen >= low) & (seen < high)].float().mean() for size, (low, high) in SEEN_BY.items()}
+    return {f"{name}_{size}": middle(each[(seen >= low) & (seen < high)].float()) for size, (low, high) in SEEN_BY.items()}
 
 
 def shared_room(one, two, count=2048):
@@ -516,10 +516,15 @@ def errors(said, truth, asked, count=2048):
     turned = nearest_turn(torch.einsum("qni,qtnj->qtij", theirs - theirs.mean(1, keepdim=True), ours - ours.mean(2, keepdim=True)))
     turn = torch.rad2deg(((turned.diagonal(dim1=-2, dim2=-1).sum(-1) - 1) / 2).clamp(-1, 1).acos()).mean(1)
     size = lengths_off(ours[:, 0], theirs).amax(-1)
-    place = (ours.mean(2) - theirs.mean(1)[:, None]).norm(dim=-1).mean(1) / line.norm(dim=-1)
-    close = (size < NEAR_SIZE) & (turn < NEAR_TURN) & (place < NEAR_PLACE)
-    return dict(over_half=(overlap > OVERLAPS).float().mean(), overlap_each=overlap.median(), close=close.float().mean(), size_off=size.median(), size_near=(size < NEAR_SIZE).float().mean(), turn_off=turn.median(), turn_near=(turn < NEAR_TURN).float().mean(),
-                place_off=place.median(), place_near=(place < NEAR_PLACE).float().mean()) | huge | by_patches_seen("over_half", overlap > OVERLAPS, truth, hit[some])
+    missed, each, t, thin = ours.mean(2) - theirs.mean(1)[:, None], torch.arange(len(asked), device="cuda"), asked // PATCHES ** 2, 2 * true.half_box().amin(-1)
+    ray = torch.einsum("qij,qi->qj", true.turns[each, t], F.normalize(line, dim=-1))
+    along = (missed[each, t] * ray).sum(-1)
+    aside = (missed[each, t] - along[:, None] * ray).norm(dim=-1)
+    off = dict(place_off=missed.norm(dim=-1).mean(1) / line.norm(dim=-1), size_off=size, turn_off=turn, along_thick=along.abs() / thin, aside_thick=aside / thin)
+    groups = by_patches_seen("over_half", overlap > OVERLAPS, truth, hit[some])
+    for name, each in off.items():
+        groups |= by_patches_seen(name, each, truth, hit[some], torch.median)
+    return dict(over_half=(overlap > OVERLAPS).float().mean(), overlap_each=overlap.median()) | huge | groups
 
 
 # box: Loss in the made-up scenes: codes near for patches that see the same true shape, far for all others
