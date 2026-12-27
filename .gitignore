@@ -30,5 +30,5 @@ __pycache__/
 /references/*/repo/
 /references/*/source/
 
-# Weekly reports rendered from their Markdown (scripts/render_report.py).
+# Weekly reports.
 /docs/weekly_reports/
