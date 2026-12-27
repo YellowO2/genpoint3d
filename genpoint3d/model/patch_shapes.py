@@ -350,10 +350,11 @@ def in_time(truth, body, at):
     return torch.einsum("ntij,nj->nti", truth["turns"][body], at) + truth["shifts"][body]
 
 
-def patches_to_ask(truth, count):
+# box: While learning, a shape seen by more patches is asked more often, by the root of their number, or every shape as often
+def patches_to_ask(truth, count, equal):
     hit, bodies = truth["hit"], len(truth["turns"]) - 1
     seen = torch.bincount(hit + 1, minlength=bodies + 2)
-    evenly = seen.float().clamp_min(1).rsqrt()[hit + 1] * ((hit >= 0) & (hit < bodies))
+    evenly = seen.float().clamp_min(1).pow(-1 if equal else -0.5)[hit + 1] * ((hit >= 0) & (hit < bodies))
     on_bodies, on_floor = round(ON_BODIES * count), round(ON_FLOOR * count)
     on_sky = count - on_bodies - on_floor if (hit < 0).any() else 0
     asked = [(evenly, on_bodies), ((hit == bodies).float(), count - on_bodies - on_sky), ((hit < 0).float(), on_sky)]
@@ -699,7 +700,7 @@ def train(args):
         for part in range(args.parts):
             some = list(itertools.islice(order, args.batch))
             shown = [truths[i] for i in some]
-            asked = torch.stack([patches_to_ask(truth, args.asked) for truth in shown])
+            asked = torch.stack([patches_to_ask(truth, args.asked, args.equal) for truth in shown])
             heard = torch.stack([patches_to_hear(*one, args.batch * (args.parts * step + part) + i) for i, one in enumerate(zip(shown, asked))])
             answers, codes = model(torch.stack([notes[i].cuda(non_blocking=True) for i in some]), cameras[some], heard, asked)
             seen = pulls(Answers.together(answers), shown, asked, args.by_change) | dict(same=torch.stack([same_loss(*one) for one in zip(answers, codes, shown, asked, heard)]).mean())
@@ -725,6 +726,7 @@ def main():
     p.add_argument("--resume", action="store_true")
     p.add_argument("--one-place", action="store_true")
     p.add_argument("--by-change", action="store_true")
+    p.add_argument("--equal", action="store_true")
     p.add_argument("--warm", type=int, default=1)
     p.add_argument("--rounds", type=int, default=BLOCKS)
     p.add_argument("--asked", type=int, default=ASKED)
