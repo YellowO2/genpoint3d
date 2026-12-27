@@ -55,7 +55,7 @@ def made_up_scene(name, path):
     said = answers_of(kept_model(path), notes, camera, torch.arange(FRAMES * PATCHES ** 2, device="cuda"))
     kept = joined(said)
     print({k: round(v.item(), 3) for k, v in true_shapes_found(said.picked(kept), truth).items()})
-    true = Answers(still_shapes(truth["knobs"][:, None]), truth["turns"], truth["shifts"], truth["knobs"][:, 0], truth["knobs"])
+    true = Answers(still_shapes(truth["knobs"][:, None]), truth["turns"], truth["shifts"], truth["shifts"], truth["knobs"][:, 0], truth["knobs"])
     looked, saved = truth["hit"][truth["hit"] >= 0].unique(), np.load(MADE_UP / f"{name}.scene.npz")
     ground = [len(truth["knobs"]) - 1]
     cameras = np.linalg.inv(saved["extrinsics"])
