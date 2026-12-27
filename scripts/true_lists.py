@@ -1,7 +1,9 @@
 # box: The true list of every shape: one free list a shape and the shared reader, fitted together to the true distances
 import argparse
+import fcntl
 import math
 import random
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -20,7 +22,7 @@ SCENES, OUT = Path.home() / "scratch/cache/blocks384", Path.home() / "outputs/tr
 BY_THE_SKIN, REACH, SPREAD = 0.1, 0.9, 0.025
 SETTINGS = dict(compact=dict(top=1e-3, top_lists=1e-3, halvings=5, pull=1e-4), plain=dict(top=5e-4, top_lists=1e-3, halvings=4, pull=1e-3))
 NEAR, ANYWHERE, ASKED, BESIDE, THIN, WATCHED, TRIES = 60000, 30000, 10000, 0.05, 0.05, 50, 3
-SHARES, FEWEST = 5, 300
+SHARES, FEWEST, FEWEST_HELD = 5, 300, 8
 
 
 def off_by(reader, said, true):
@@ -193,16 +195,27 @@ def ready(*starts):
 
 
 def enough(until):
-    return until.exists() and sum(ready("b0", "b1").values()) >= FEWEST
+    return until.exists() and sum(ready("b0", "b1").values()) >= FEWEST and min(ready("b90", "b95").values()) >= FEWEST_HELD
 
 
-def every_scene(name, together, called, until, share):
-    notes, began, made = Pi4Reader().cuda(), time.time(), True
-    while made:
+def go_on_apart(until):
+    alone = open("/tmp/lists_beside", "w")
+    try:
+        fcntl.flock(alone, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return print("the lists are already being made beside the training", flush=True)
+    subprocess.Popen([sys.executable, "-u", *sys.argv, "--called", "b", "--until", "/never", "--patient"], stdin=subprocess.DEVNULL, stdout=open(until.parents[1] / "lists_beside.log", "a"), stderr=subprocess.STDOUT, start_new_session=True, pass_fds=[alone.fileno()])
+
+
+def every_scene(name, together, called, until, share, patient):
+    notes, began, made, waiting = Pi4Reader().cuda(), time.time(), True, 0
+    while made or patient and waiting:
+        time.sleep(0 if made else 60)
         made, waiting = 0, 0
         scenes = sorted((f.name.removesuffix(".scene.npz") for f in SCENES.glob(f"{called}*.scene.npz")), key=lambda n: (n.startswith(STILL), int(n[1:]) % SHARES != share, random.random()))
         for scene in scenes:
             if enough(until):
+                go_on_apart(until)
                 return print("stopped for the training, scenes ready:", ready("b0", "b1", "b90", "b95"), flush=True)
             try:
                 saved_tokens(notes, SCENES, scene, NOTES, LABELS)
@@ -282,13 +295,13 @@ def main():
     p.add_argument("--called"); p.add_argument("--scenes", type=int, default=24); p.add_argument("--first", type=int)
     p.add_argument("--steps", type=int, default=5000); p.add_argument("--spots", type=int, default=2**17); p.add_argument("--every", type=int, default=250); p.add_argument("--resume", action="store_true")
     p.add_argument("--together", type=int, default=16); p.add_argument("--save"); p.add_argument("--hand", action="store_true")
-    p.add_argument("--until", type=Path, default=Path.home() / "scratch/outputs/first_real_training/check/passed"); p.add_argument("--share", type=int, default=0)
+    p.add_argument("--until", type=Path, default=Path.home() / "scratch/outputs/first_real_training/check/passed"); p.add_argument("--share", type=int, default=0); p.add_argument("--patient", action="store_true")
     args = p.parse_args()
     print(vars(args), flush=True)
     torch.backends.cuda.matmul.allow_tf32 = True
     OUT.mkdir(parents=True, exist_ok=True)
     if args.todo == "every_scene":
-        return every_scene(args.save, args.together, args.called or "b", args.until, args.share)
+        return every_scene(args.save, args.together, args.called or "b", args.until, args.share, args.patient)
     pieces, name = Pieces(args.scenes, args.first, args.called or ("b9" if args.todo == "held_out" else "b0")), args.save or f"{args.reader}_{args.length}"
     if args.todo == "train":
         train(args.reader, args.length, pieces, args.steps, args.spots, args.every, args.resume)
