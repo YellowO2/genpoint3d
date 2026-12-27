@@ -300,25 +300,21 @@ def of_each_kind(names):
     return {start: sum(name.startswith(start) for name in names) for start in ("b0", "b1", "b90", "b95")}
 
 
-def one_scene(name):
-    return Scenes([name])[0]
+def one_scene(name, on_card):
+    notes, camera, truth = Scenes([name])[0]
+    return (notes.cuda(), camera.cuda(), to_gpu(truth)) if on_card else (notes.pin_memory(), camera.cuda(), truth)
 
 
-def one_scene_or_none(name):
+def one_scene_or_none(name, on_card):
     try:
-        return one_scene(name)
+        return one_scene(name, on_card)
     except Exception:
         print(f"BAD SCENE {name}, left out of this training:\n{traceback.format_exc()}", flush=True)
 
 
-def read_side_by_side(read, names, workers):
+def read_side_by_side(read, names, on_card, workers):
     with ThreadPoolExecutor(workers) as pool:
-        return list(pool.map(read, names))
-
-
-def loaded(scenes, on_card):
-    notes, cameras, truths = zip(*scenes)
-    return [note.cuda() if on_card else note.pin_memory() for note in notes], torch.stack(cameras).cuda(), [to_gpu(truth) if on_card else truth for truth in truths]
+        return list(pool.map(read, names, itertools.repeat(on_card)))
 
 
 def weight_of(faced):
@@ -877,7 +873,7 @@ def train(args):
         print(of_each_kind(names + held_out), flush=True)
     started, first = time.time(), 0
     on_card = len(names) <= NOTES_ON_CARD
-    notes, cameras, truths = loaded(read_side_by_side(one_scene, names, args.workers), on_card)
+    notes, cameras, truths = map(list, zip(*read_side_by_side(one_scene, names, on_card, args.workers)))
     lists = torch.cat([truth["lists"][truth["written"]] for truth in truths])
     model = PatchShapes(lists.shape[1], args.rounds, args.one_place).cuda()
     model.list_middle.copy_(lists.mean(0)), model.list_spread.copy_(lists.std(0))
@@ -904,14 +900,14 @@ def train(args):
                     print(f"stopped: unseen scenes are still flat at step {step}", flush=True)
                     return
             new = [name for name in every_scene("b0", "b1") if name not in names and name not in left_out] if args.every_scene and not args.blocks and step < args.steps else []
-            read = dict(zip(new, read_side_by_side(one_scene_or_none, new, args.workers)))
+            read = dict(zip(new, read_side_by_side(one_scene_or_none, new, on_card, args.workers)))
             good = [name for name in new if read[name]]
             if len(good) < len(new):
                 left_out |= set(new) - set(good)
                 (args.out / "left_out.txt").write_text("\n".join(sorted(left_out)))
             if good:
-                more_notes, more_cameras, more_truths = loaded([read[name] for name in good], on_card)
-                names, notes, cameras, truths = names + good, notes + more_notes, torch.cat([cameras, more_cameras]), truths + more_truths
+                more_notes, more_cameras, more_truths = map(list, zip(*(read[name] for name in good)))
+                names, notes, cameras, truths = names + good, notes + more_notes, cameras + more_cameras, truths + more_truths
                 order = shuffled_forever(len(names))
                 print(f"step {step} now on {len(names)} scenes {of_each_kind(names)} {time.time() - started:.0f}s", flush=True)
         if step == args.steps:
@@ -925,7 +921,7 @@ def train(args):
             heard = torch.stack([patches_to_hear(*one, args.batch * (args.parts * step + part) + i, args.heard) for i, one in enumerate(zip(shown, asked))])
             if args.extra_asked:
                 asked = torch.cat([asked, torch.stack([few_to_ask(*one, args.extra_asked) for one in zip(shown, asked)])], 1)
-            answers, codes = model(torch.stack([notes[i].cuda(non_blocking=True) for i in some]), cameras[some], heard, asked)
+            answers, codes = model(torch.stack([notes[i].cuda(non_blocking=True) for i in some]), torch.stack([cameras[i] for i in some]), heard, asked)
             seen = pulls(Answers.together(answers), shown, asked, args.by_change, args.by_thickness, args.depth_by_size, args.still_ground, args.fair_change, args.pull_form, args.asked) | dict(same=torch.stack([same_loss(*one, args.asked) for one in zip(answers, codes, shown, asked, heard)]).mean())
             ((seen["alone"] + seen["votes"] + seen["moved"] + seen["voted_moved"] + seen["still"] + seen["sure"] + seen["same"] + seen["slab"] + max(KEPT_PULL, 1 - step / (STARTER * args.steps)) * seen["listed"]) / args.parts).backward()
             made.append({k: v.detach() for k, v in seen.items()})
