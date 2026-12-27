@@ -1310,6 +1310,43 @@ Read as: all that answer in 3D or in boxes see their training set 12 to 1,000 ti
 
 ## Which eyes to read shape from: video, image or geometry models (27 Dec 2026)
 
+### What the 4D models start from
+
+WorldTrack is the average APD over its four datasets, moving points, median scale, worked out from ARROW's tab:worldtrack-paper-ready, so one protocol. Other numbers name their own table and do not compare across rows. "Geometry" means a model already taught 3D from pictures and video (VGGT, DA3, Pi3), whose eyes themselves began as DINO, an image model.
+
+| work | starting weights of its eyes | where time is mixed | eyes trained along? | place on tracking |
+| --- | --- | --- | --- | --- |
+| ARROW 2610.01314 | geometry: DA3-Giant | inside the eyes (alternating frame and global attention) | yes, after 4000 frozen steps; kept frozen costs 8.71 APD | WorldTrack 88.6, 1st |
+| UniQuery4R 2608.17283 | geometry: own model, itself begun from DA3-Giant | inside the eyes | yes, at a tenth of the rate | WorldTrack 85.6, 2nd |
+| OmniX 2607.10840 | built on geometry models (cites VGGT, WorldMirror, DA3); exact weights not found in the TeX | inside the eyes, time stamps added | not found | WorldTrack 78.7 |
+| SM4RT 2607.22534 | geometry: DA3, DINOv2 eyes | inside the eyes, then 4 motion layers | frozen in stage 1 | WorldTrack 78.4 |
+| V-DPM 2601.09499 | geometry: VGGT (abstract) | not read | not read | WorldTrack 78.3 |
+| D4RT 2512.08924 | video: VideoMAE | inside the eyes | yes | OpenD4RT, the unofficial copy, WorldTrack 76.0; D4RT itself TAPVid-3D AJ 21.2 (4RROW's table) |
+| 4RC 2602.10094 | geometry: DA3 ViT-G | inside the eyes | yes | WorldTrack 75.0 |
+| Track4World 2603.02573 | geometry: DA3 (Pi3 and MoGe also tried) | inside the eyes, then a motion module | some layers, for geometry; frozen while motion is taught | WorldTrack 75.0 |
+| Memor 2612.38632 | image: DINOv3, then taught geometry on its own data | inside (frame, then global attention in each block) | trained for geometry, then frozen for tracking | WorldTrack 84.3 in its own table, SM4RT 77.1 there; ARROW not in it |
+| 4RROW 2612.01686 | image: DINOv3, given global attention over frames | inside the eyes | yes | TAPVid-3D AJ 22.5, D4RT 21.2 |
+| Pi4 2611.23144 | image: DINOv3 | in the looped decoder after the eyes | yes, at a small rate; all frozen while motion is taught | ADT APD 72.9, ARROW 78.0 (Track4World protocol) |
+| Aion 2612.15409 | geometry: VGGT-Omega | inside the eyes | yes, at a tenth of the rate | TAPVid-3D full length, ADT AJ 42.3, 1st of its table; D4RT 24.0 quoted |
+| SparTrack3D | geometry: VGGT-Omega | inside the eyes, then its tracker | frozen | TAPVid-3D with VGGT-Omega geometry, ADT AJ 41.6, TAPIP3D 37.2 |
+| MoSE3 2610.03716 | geometry: Pi3 | in the decoder after the eyes | frozen; a tracking branch copied from Pi3 is trained | not in ARROW's table |
+| Flow4RT 2611.40995 | 4D: 4RC's weights, so DA3 | inside the eyes, then motion blocks | not checked | says best average APD on WorldTrack in its own table |
+| Point4D 2609.09145 | geometry: DA3 | inside the eyes | yes, at a tenth of the rate | WorldTrack 73.4 |
+| 4DAnything 2612.02443 | shape: SAM 3D | in the shape model, not the eyes: the second half of its layers alternate within and across frames | eyes not checked | no tracking score |
+
+Same model, only the start changed:
+
+| test | result |
+| --- | --- |
+| UniQuery4R tab:supp_backbone_init, WorldTrack moving APD | VGGT-Omega 80.9, DA3-Giant 81.3, own geometry model 83.6 |
+| Track4World tab:diff_found, 3D tracking, two columns | MoGe (one image) 54.5, 51.4; Pi3 57.3, 54.2; DA3 57.1, 54.7 |
+| SparTrack3D tab:abl_backbone, frozen, BEHAVIOR-1K, true geometry, AJ visible / hidden | VGGT-Omega 34.9 / 14.9; DA3 33.5 / 12.1 |
+| PhyState tables/kubric_tokenizer.tex, trained along, APD / rigidity | OpenD4RT 66.9 / 66.6, V-JEPA 2.1 66.1 / 62.7, DINOv3 66.0 / 61.0, VGGT-Omega 66.0 / 63.1 |
+
+What it says: of these, only D4RT and its copy start from video weights. The rest start from an image model or a geometry model grown from one, and nearly all then let frames look at each other inside the eyes. PhyState is the only test found of video against image start on tracking: equal on APD once trained; on rigidity V-JEPA 2.1 is ahead of DINOv3 by 1.7, and OpenD4RT by 5.6, but OpenD4RT was already taught 4D. None of the 4D leaders ran it.
+
+### Probes and fair tests
+
 Answer: once the eyes are trained on the task, which one you start from matters little; training them matters much. Nobody has tested whole solids or unseen backs. Details in phystate/ and video_probe3d/; the others were read in part, numbers only.
 
 | Paper | What it measured | Result |

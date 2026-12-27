@@ -1446,3 +1446,5 @@ How: references/ first (d4rt, arrow, 4rrow, phystate, pi4, video_probe3d), then 
 Found: README section "Which eyes to read shape from".
 
 Not found: a probe of Pi4; any test on unseen backs or whole solids; a controlled test of whether naming things hurts shape; measured time or memory of OpenD4RT's encoder; a 2026 model that says solids for a whole moving scene from video in one pass.
+
+Follow-up, 27 Dec 2026: what the 4D models' eyes start from. Read in part from TeX: uniquery4r, track4world, point4d, omnix (new), and arrow, memor, aion, sm4rt, mose3, spartrack3d, four_anything, flow4rt. Found: README, "What the 4D models start from". Not found: OmniX's starting weights; a 4D leader testing video against image start on tracking.
