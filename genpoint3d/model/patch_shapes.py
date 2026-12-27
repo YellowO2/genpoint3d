@@ -17,7 +17,7 @@ from torch.optim.swa_utils import AveragedModel
 from torch.utils.data import DataLoader, Dataset
 
 from genpoint3d.model.data import MOVI, listed
-from genpoint3d.model.shape_slots import FRAMES, HEADS, LENS, METRES, NOTE, PATCHES, PI4_METRES, SIZE, SOLIDS, WIDTH, Clips, Said, Shapes, apd, average_in, bent, half_width, keep_cameras, no_hole, on_disk, printed, rate_share, raycast, share, shuffled_forever, squashed, superfrustum, to_gpu, true_solids, turn_from_6d
+from genpoint3d.model.shape_slots import FRAMES, HEADS, LENS, METRES, NOTE, PATCHES, PI4_METRES, SIZE, SOLIDS, WIDTH, Clips, Said, Shapes, apd, average_in, bent, half_width, keep_cameras, no_hole, on_disk, printed, rate_share, raycast, shuffled_forever, squashed, superfrustum, to_gpu, true_solids, turn_from_6d
 
 BLOCKS, BANDS = 2, 6
 ASKED, ASKED_SCORED, SCENE_POINTS, FLOOR_POINTS, NEAR_POINTS, INSIDE_POINTS = 256, 1024, 12288, 2048, 512, 128
@@ -27,24 +27,39 @@ TOUCH, COVER, AIR, SOFT, SKY = 3.0, 2.0, 10.0, 0.1, 6.0
 SUREST_WORST, SUREST_WORST_PULL, JOIN_FRAMES = 2.0, 1.0, (0, 8, 16, 23)
 SEEN_BY = dict(well=(12, math.inf), small=(0, 12), middle=(12, 101), big=(101, math.inf))
 HEARD, POOLS, CODE, SAME, FEWEST_SAY, COMPARED = 256, 2, 16, 8.0, 2, 32
-PULL_PLACE, PULL_TURN, PULL_FORM, PULL_INSIDE, PULL_SHARP, PULL_POINTS, SEEN_POINTS, UNDER, HUGE = 5.0, 3.0, 1 / 3, 4.0, 0.1, 128, 32, 0.02, 1.4
+PULL_PLACE, PULL_TURN, PULL_FORM, PULL_KIND, PULL_INSIDE, PULL_SHARP, PULL_POINTS, SEEN_POINTS, UNDER, HUGE = 5.0, 3.0, 1 / 3, 1.0, 4.0, 0.1, 128, 32, 0.02, 1.4
 NEAR_SKIN, SEEN_THROUGH, UNSEEN = 0.02, 0.95, 0.25
 CELLS, MARGIN, GROUND_THICK, GROUND_ROUGH = 64, 0.1, 0.1, 0.05
 MADE_UP, CLEARLY_SEEN, OVERLAPS = MOVI.parent / "blocks384", 60, 0.5
 NOTES_SPREAD = Path(__file__).with_name("pi4_notes.npz")
 RATE, FIRST_DISTANCE = 3e-4, 8.0
 FLAT_OVER, FLAT_AFTER, FLAT_RISE, FITTED, NOTES_ON_CARD = 2, 3, 0.01, 0.9, 50
-SIZE_RANGE, START_KNOBS, START_TURN = 8.0, (0, 0, 0, 0, -3, 0, 0, -2), (1, 0, 0, 0, 1, 0)
-FORM, EACH_FRAME = 10, 9
+SIZE_RANGE, START_KNOBS, START_TURN = 8.0, (0, 0, 0, 0, -0.95, 0, 0, -0.89), (1, 0, 0, 0, 1, 0)
+FORM, EACH_FRAME, LEAST = 10, 9, 0.002
+ROUND, NARROW_OFF, BEND_OFF, RIM_OFF, HOLLOW = 0.5, 0.25, 0.15, 0.35, 0.3
+
+
+# box: A knob held between its two ends: at an end only the pull back in passes, and it never weakens
+class HeldBetween(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, x, low, high):
+        ctx.past = x < low, x > high
+        return x.clamp(low, high)
+
+    @staticmethod
+    def backward(ctx, pull):
+        below, above = ctx.past
+        return pull.masked_fill(below & (pull > 0) | above & (pull < 0), 0), None, None
 
 
 def knobs_from(raw):
     outer = SIZE * (SIZE_RANGE * squashed(raw[..., :3] / SIZE_RANGE)).exp()
     roundness, dilate, taper, bend, hollow = raw[..., 3:].unbind(-1)
-    dilate, taper = share(dilate) * 0.999 * outer.amin(-1) / 2, 2 * share(taper)
+    roundness, dilate, taper, hollow = HeldBetween.apply((1 + torch.stack([roundness, dilate, taper, hollow])) / 2, LEAST, 1 - LEAST)
+    dilate, taper = dilate * outer.amin(-1) / 2, 2 * taper
     core = outer - 2 * dilate[..., None]
     most = torch.atan2(core[..., 2] / 2, half_width(core, dilate, taper)) / (torch.pi / 2)
-    return torch.cat([core, torch.stack([share(roundness), dilate, taper, squashed(bend) * most, share(hollow)], -1)], -1)
+    return torch.cat([core, torch.stack([roundness, dilate, taper, HeldBetween.apply(bend, LEAST - 1, 1 - LEAST) * most, hollow], -1)], -1)
 
 
 def still_shapes(knobs):
@@ -535,10 +550,11 @@ def pulls(said, truths, asked):
     own = lambda ahead: superfrustum(torch.einsum("qnji,qnj->qni", said.turns[each, frames], world + ahead * step * front - said.shifts[each, frames]), said.shapes.knobs) / far
     seen = own(0).abs().mean(-1)
     sided = ((-own(1)).clamp_min(0) + own(-1).clamp_min(0)).mean(-1)
-    whole = PULL_PLACE * (placed + seen) + lengths + PULL_TURN * (aside + turned) + PULL_FORM * (formed / thin / PULL_SHARP).log1p()
+    kind = kinds_off(said.shapes.knobs[:, 0], true.shapes.knobs[:, 0])
+    whole = PULL_PLACE * (placed + seen) + lengths + PULL_TURN * (aside + turned) + PULL_FORM * (formed / thin / PULL_SHARP).log1p() + PULL_KIND * kind
     alone, shape = torch.where(huge, PULL_PLACE * (seen + sided), whole), real & ~huge
     sure = F.smooth_l1_loss(said.off, torch.where(real, alone.detach(), SKY))
-    return alone, alone.detach(), sure, dict(alone=alone[real].mean(), placed=placed[shape].mean(), aside=aside[shape].mean(), seen_off=seen[shape].mean(), lengths=lengths[shape].mean(), turned=turned[shape].mean(), formed=(formed / thin)[shape].mean(), huge=alone[huge].mean(), sure=sure)
+    return alone, alone.detach(), sure, dict(alone=alone[real].mean(), placed=placed[shape].mean(), aside=aside[shape].mean(), seen_off=seen[shape].mean(), lengths=lengths[shape].mean(), turned=turned[shape].mean(), formed=(formed / thin)[shape].mean(), kind=kind[shape].mean(), huge=alone[huge].mean(), sure=sure)
 
 
 def by_patches_seen(name, each, truth, bodies, middle=torch.mean):
@@ -605,6 +621,33 @@ def huge_speakers(truth, asked):
     return dict(floor_speakers=spoke[-1].float(), wall_speakers=spoke[:-1][walls].float().mean(), wall_alone=(spoke[:-1][walls] == 1).float().mean())
 
 
+# box: What kind of form: round or square across, rounded edges, narrowing, bent, hollow
+def kinds(knobs):
+    wide, deep, high, roundness, dilate, taper, bend, hollow = knobs.unbind(-1)
+    inner = torch.minimum(wide, deep) / 2
+    ends = torch.stack([inner + dilate, taper * inner + dilate], -1)
+    return (roundness * inner + dilate) / (inner + dilate), dilate / (torch.minimum(inner, high / 2) + dilate), ends.amin(-1) / ends.amax(-1), bend.abs(), hollow.where(~no_hole(knobs), 0)
+
+
+# box: Round or square, rounded edges, narrowing, bent and hollow are pulled straight to the true ones: a square's skin does not say it should be round
+def kinds_off(ours, theirs):
+    return sum((one - other).abs() for one, other in zip((*kinds(ours)[:-1], ours[:, 7]), kinds(theirs)))
+
+
+def form_scores(ours, theirs):
+    off = {f"{name}_off": (one - other).abs().mean() for name, one, other in zip(("round", "rim", "narrow", "bend", "hollow"), kinds(ours), kinds(theirs))}
+    (round_ours, *ours, hollow_ours), (round_true, *theirs, hollow_true) = kinds(ours), kinds(theirs)
+    is_round, is_hollow = round_true > ROUND, hollow_true > HOLLOW
+    right = ((round_ours > ROUND) == is_round) & ((hollow_ours > HOLLOW) == is_hollow)
+    for one, other, most in zip(ours, theirs, (RIM_OFF, NARROW_OFF, BEND_OFF)):
+        right &= (one - other).abs() < most
+    return right, dict(round_as_square=(round_ours < ROUND)[is_round].float().mean(), square_as_round=(round_ours > ROUND)[~is_round].float().mean(), hollow_missed=(hollow_ours < HOLLOW)[is_hollow].float().mean(), **off)
+
+
+def degrees(turn):
+    return torch.rad2deg(((turn.diagonal(dim1=-2, dim2=-1).sum(-1) - 1) / 2).clamp(-1, 1).acos())
+
+
 # box: How far off each patch's shape is from the true one, for reading only
 @torch.no_grad()
 def errors(said, truth, asked, count=2048):
@@ -615,17 +658,18 @@ def errors(said, truth, asked, count=2048):
     overlap = shared_room(said, true, count)
     ours, theirs = paired_marks(said, true)
     turned = nearest_turn(torch.einsum("qni,qtnj->qtij", theirs - theirs.mean(1, keepdim=True), ours - ours.mean(2, keepdim=True)))
-    turn = torch.rad2deg(((turned.diagonal(dim1=-2, dim2=-1).sum(-1) - 1) / 2).clamp(-1, 1).acos()).mean(1)
+    right, wrong = form_scores(said.shapes.knobs[:, 0], true.shapes.knobs[:, 0])
     size = lengths_off(ours[:, 0], theirs).amax(-1)
     missed, each, t, thin = ours.mean(2) - theirs.mean(1)[:, None], torch.arange(len(asked), device="cuda"), asked // PATCHES ** 2, 2 * true.half_box().amin(-1)
     ray = torch.einsum("qij,qi->qj", true.turns[each, t], F.normalize(line, dim=-1))
     along = (missed[each, t] * ray).sum(-1)
     aside = (missed[each, t] - along[:, None] * ray).norm(dim=-1)
-    off = dict(place_off=missed.norm(dim=-1).mean(1) / line.norm(dim=-1), size_off=size, turn_off=turn, along_thick=along.abs() / thin, aside_thick=aside / thin) | sides_off(said, true, *watched(truth, hit[some]))
-    groups = by_patches_seen("over_half", overlap > OVERLAPS, truth, hit[some])
+    jumped, spun = 100 * missed.diff(dim=1).norm(dim=-1).mean(1), degrees(turned[:, 1:] @ turned[:, :-1].transpose(-1, -2)).mean(1)
+    off = dict(place_off=missed.norm(dim=-1).mean(1) / line.norm(dim=-1), size_off=size, turn_off=degrees(turned).mean(1), jump_cm=jumped, jump_degrees=spun, along_thick=along.abs() / thin, aside_thick=aside / thin) | sides_off(said, true, *watched(truth, hit[some]))
+    groups = by_patches_seen("over_half", overlap > OVERLAPS, truth, hit[some]) | by_patches_seen("right_kind", right, truth, hit[some])
     for name, each in off.items():
         groups |= by_patches_seen(name, each, truth, hit[some], torch.nanmedian)
-    return dict(over_half=(overlap > OVERLAPS).float().mean(), overlap_each=overlap.median()) | huge | groups
+    return dict(over_half=(overlap > OVERLAPS).float().mean(), overlap_each=overlap.median()) | wrong | huge | groups
 
 
 # box: Loss in the made-up scenes: codes near for patches that see the same true shape, far for all others
