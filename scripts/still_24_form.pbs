@@ -24,5 +24,5 @@ cd genpoint3d_form
 python -c "import genpoint3d.model.patch_shapes as p; p.list_reader.frozen(); p.Scenes(['b000000'])[0]; print('code, reader, lists and scene load')"
 out=outputs/still_24_form
 mkdir -p $out
-python -u -m genpoint3d.model.patch_shapes train --blocks 24 --batch 24 --asked 512 --rounds 2 --rate 1e-3 --warm 500 --steps 15000 --every 1000 --also 500 --scored 24 $(cat ../still_24_form.arm) --out $out $([ -f $out/step.pt ] && echo --resume)
+python -u -m genpoint3d.model.patch_shapes train --blocks 24 --decay 0 --batch 24 --asked 512 --rounds 2 --rate 1e-3 --warm 500 --steps 15000 --every 1000 --also 500 --scored 24 $(cat ../still_24_form.arm) --out $out $([ -f $out/step.pt ] && echo --resume)
 echo "=== ALL DONE ==="
