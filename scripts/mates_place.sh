@@ -17,4 +17,4 @@ for name, value in new.items():
 torch.save(kept, sys.argv[2])
 PY
 
-python -u -m genpoint3d.model.patch_shapes train --blocks 24 --batch 24 --asked 512 --rounds 2 --rate 1e-3 --resume --more 5000 --steady --fall 500 --every 500 --scored 24 --stop --better-by 1500 --out $out "$@" > ${LOG:-$ROOT/mates_place.live.log} 2>&1
+python -u -m genpoint3d.model.patch_shapes train --blocks 24 --batch 24 --asked 512 --rounds 2 --rate 5e-4 --warm 500 --resume --more 5000 --every 500 --scored 24 --together --out $out "$@" > ${LOG:-$ROOT/mates_place.live.log} 2>&1

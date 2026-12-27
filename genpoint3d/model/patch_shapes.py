@@ -715,7 +715,8 @@ def scores(model, names, out, step, kept=1, joins=5):
         said = answers_of(model, notes, camera, asked)
         if i < kept:
             keep(out / names[i] / f"answers{step}.pt", said, asked)
-        rows.append(patch_score(said.picked(some), truth, some) | (scene_score(said, truth, asked) if every else {}))
+        by_mean = patch_score(said.placed_together(len(asked), torch.ones(len(asked), FRAMES, device="cuda")).picked(some), truth, some)
+        rows.append(patch_score(said.picked(some), truth, some) | {f"mean_{k}": by_mean[k] for k in by_mean if k.startswith(("over_half", "place_off")) and k.endswith(("small", "middle", "big"))} | (scene_score(said, truth, asked) if every else {}))
     return {k: torch.stack([r[k].float().cpu() for r in rows if k in r]).nanmean() for k in rows[0]}
 
 
@@ -733,21 +734,30 @@ def flat(trend):
     return len(trend) > FLAT_AFTER and max(trend) > OFF_GROUND and max(trend[-FLAT_OVER:]) < max(trend[:-FLAT_OVER]) + FLAT_RISE
 
 
+# box: Nothing gained by saying the place together: no nearer than the plain mean of the same votes, and neither got nearer over the last three reads
+def together_no_better(shared, mean):
+    still = lambda reads: len(reads) > 3 and min(reads[-3:]) >= min(reads[:-3])
+    return shared[-1] >= mean[-1] and still(shared) and still(mean)
+
+
 def train(args):
     print(vars(args) | {k: v for k, v in globals().items() if k.isupper() and isinstance(v, (int, float, str, tuple, dict))}, flush=True)
     names = [args.name] if args.name else [f"b{i:06d}" for i in range(args.blocks)]
     held_out = [f"b{args.held_from + i:06d}" for i in range(args.held_out)]
-    model, started, first, sides = PatchShapes(args.rounds).cuda(), time.time(), 0, ([], [])
+    model, started, first, begun, sides = PatchShapes(args.rounds).cuda(), time.time(), 0, 0, ([], [])
     optimizer, averaged = torch.optim.AdamW(model.parameters(), args.rate, weight_decay=0), AveragedModel(model, multi_avg_fn=average_in)
     if args.resume:
         kept = torch.load(args.out / "step.pt")
         model.load_state_dict(kept["model"]), averaged.load_state_dict(kept["averaged"]), optimizer.load_state_dict(kept["optimizer"])
         first, sides = kept["step"], kept["sides"]
-        args.steps, args.fall = (first + args.more, args.fall) if args.more else (kept["steps"], kept["fall"])
+        if args.more:
+            begun, args.steps = first, first + args.more
+        else:
+            begun, args.steps, args.fall = kept["begun"], kept["steps"], kept["fall"]
     with ThreadPoolExecutor(args.workers) as pool:
         notes, cameras, truths = zip(*pool.map(Scenes(names).__getitem__, range(len(names))))
     notes, cameras, truths = [note.cuda() if len(names) <= NOTES_ON_CARD else note.pin_memory() for note in notes], torch.stack(cameras).cuda(), [to_gpu(truth) for truth in truths]
-    order, end, trend, places = shuffled_forever(len(names)), args.steps, [], []
+    order, end, trend, shared, mean = shuffled_forever(len(names)), args.steps, [], [], []
     print(f"{len(names)} scenes in memory {time.time() - started:.0f}s", flush=True)
     for step in itertools.count(first):
         if args.hours and step == TIMED[0]:
@@ -756,7 +766,7 @@ def train(args):
             end = args.steps = int(args.hours * 3600 * (TIMED[1] - TIMED[0]) / (time.time() - timed))
             args.fall = end // 10
             print(f"step {step} {args.hours} hours hold {end} steps, the rate falls over the last {args.fall}", flush=True)
-        if (step > first or args.better_by) and step % (args.every if step <= OFTEN else args.later or args.every) == 0 or step == end:
+        if (step > first or args.more) and step % (args.every if step <= OFTEN else args.later or args.every) == 0 or step == end:
             found = scores(averaged, names[:args.scored], args.out, step, joins=args.scored)
             sides[0].append(size_and_turn(found))
             print(f"step {step} trained on " + printed(found) + f" {time.time() - started:.0f}s", flush=True)
@@ -768,15 +778,16 @@ def train(args):
             trend.append(sum(by_size) / len(by_size))
             if args.stop and (min(by_size) > FITTED or flat(trend)):
                 end = min(end, step + (args.fall if args.steady else 0))
-            places.append(torch.stack([found[f"place_off_{size}"] for size in ("small", "middle", "big")]))
-            if args.better_by and step == first + args.better_by and not (places[-1] / places[0]).mean() < 1:
-                print(f"step {step} stopped, the shared place is no nearer than the plain mean was: {places[0].tolist()} to {places[-1].tolist()}", flush=True)
+            for reads, whose in ((shared, ""), (mean, "mean_")):
+                reads.append(sum(found[f"{whose}place_off_{size}"].item() for size in ("small", "middle", "big")) / 3)
+            if args.together and together_no_better(shared, mean):
+                print(f"step {step} stopped, the shared place {shared} is no nearer than the plain mean {mean}", flush=True)
                 end = step
             if step == args.taught_by and untaught(*sides):
                 print(f"step {step} stopped, nothing learned: size and turn on training {sides[0]} held out {sides[1]}", flush=True)
                 end = step
             torch.save(dict(averaged=averaged.state_dict()), args.out / f"weights{step}.pt")
-            torch.save(dict(step=step, steps=args.steps, fall=args.fall, sides=sides, model=model.state_dict(), averaged=averaged.state_dict(), optimizer=optimizer.state_dict()), args.out / "step.pt")
+            torch.save(dict(step=step, begun=begun, steps=args.steps, fall=args.fall, sides=sides, model=model.state_dict(), averaged=averaged.state_dict(), optimizer=optimizer.state_dict()), args.out / "step.pt")
         if step == end:
             break
         made = []
@@ -792,7 +803,7 @@ def train(args):
             ((seen["alone"] + seen["votes"] + seen["sure"] + seen["same"]) / args.parts).backward()
             made.append({k: v.detach() for k, v in seen.items()})
         size = nn.utils.clip_grad_norm_(model.parameters(), 5.0, error_if_nonfinite=True)
-        optimizer.param_groups[0]["lr"] = args.rate * rate_share(step, end + 1, args.steady) * min(1, (end - step) / args.fall)
+        optimizer.param_groups[0]["lr"] = args.rate * min(1, (step + 1 - begun) / args.warm) * rate_share(step - begun, end + 1 - begun, args.steady) * min(1, (end - step) / args.fall)
         optimizer.step()
         averaged.update_parameters(model)
         if step % 50 == 0 or step - first in (10, 25):
@@ -815,8 +826,9 @@ def main():
     p.add_argument("--hours", type=float)
     p.add_argument("--later", type=int)
     p.add_argument("--taught-by", type=int)
-    p.add_argument("--better-by", type=int)
+    p.add_argument("--together", action="store_true")
     p.add_argument("--fall", type=int, default=1)
+    p.add_argument("--warm", type=int, default=1)
     p.add_argument("--rounds", type=int, default=BLOCKS)
     p.add_argument("--asked", type=int, default=ASKED)
     p.add_argument("--steps", type=int, default=1000)
