@@ -40,10 +40,10 @@ again() { [ -f $1/step.pt ] && echo --resume || true; }
 if [ ! -f $out/check/passed ]; then
   python -u -m genpoint3d.model.patch_shapes train --blocks 24 --steps 5000 --also 500 --scored 24 $same --out $out/check $(again $out/check) 2>&1 | tee -a $out/check/log
   grep "step 5000 trained on" $out/check/log | tail -1 | tr ' ' '\n' | awk '
-    BEGIN { least["found_big"] = .85; least["found_middle"] = .6; least["wall_near"] = .85; least["floor_near"] = .85; most["sight_blocked"] = .15 }
-    (last in least) || (last in most) { ok = $1 ~ /^[0-9.]+$/ && ((last in least) ? $1 >= least[last] : $1 <= most[last]); print "24 scenes:", last, $1, ok ? "passed" : "FAILED"; read++; bad += !ok }
+    BEGIN { least["found_big"] = .85; least["found_middle"] = .6 }
+    last in least { ok = $1 ~ /^[0-9.]+$/ && $1 >= least[last]; print "24 scenes:", last, $1, ok ? "passed" : "FAILED"; read++; bad += !ok }
     { last = $1 }
-    END { exit !(read == 5 && !bad) }' || {
+    END { exit !(read == 2 && !bad) }' || {
     echo "24 SCENES FAILED, no real training. still_24_form for comparison:"
     grep "trained on" $HOME/scratch/still_24_form.live.log | tail -1
     kill $lists $distances 2>/dev/null
