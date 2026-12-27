@@ -4,7 +4,6 @@ from functools import cache
 import numpy as np
 import torch
 import torch.nn as nn
-from skimage.measure import marching_cubes
 
 from genpoint3d.model.data import MOVI
 
@@ -92,6 +91,8 @@ def spots_in(lists, count):
 
 @torch.no_grad()
 def mesh_of(field, half, cells=96):
+    from skimage.measure import marching_cubes
+
     rows = [torch.linspace(-h, h, cells, device="cuda") for h in half]
     grid = torch.cat([field(torch.stack(torch.meshgrid(some, *rows[1:], indexing="ij"), -1).view(1, -1, 3)).view(-1, cells, cells) for some in rows[0].split(8)]).cpu().numpy()
     if grid.min() >= 0 or grid.max() <= 0:
