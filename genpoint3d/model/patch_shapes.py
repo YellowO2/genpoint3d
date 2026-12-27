@@ -30,6 +30,7 @@ HEARD, MATES, BESIDE, REACH, HEARD_SCORED = 256, 192, 64, 2, 1024
 POOLS, CODE, SAME, FEWEST_SAY, COMPARED, SUREST = 2, 16, 8.0, 2, 32, 8
 PULL_PLACE, PULL_ASIDE, PULL_CHANGE, PULL_SIZE, PULL_FORM, PULL_LIST, SEEN_POINTS, SPOTS, UNDER, HUGE = 5.0, 3.0, 5.0, 1.0, 5.0, 1.0, 32, 128, 0.02, 1.4
 WRITTEN, STILL = 0.9, 0.01
+USUAL_HALF, THINNEST = 0.2, 0.05
 NEAR_SKIN, SEEN_THROUGH, UNSEEN = 0.02, 0.95, 0.25
 MADE_UP, CLEARLY_SEEN, OVERLAPS = MOVI.parent / "blocks384", 60, 0.5
 NOTES_SPREAD = Path(__file__).with_name("pi4_notes.npz")
@@ -424,8 +425,8 @@ def list_off(lists, truth, body):
     return list_reader.off_by(said, spots[..., 3]), faced
 
 
-# box: Loss in the made-up scenes: each patch's shape is pulled to the true shape it looks at, evenly by its place (along the look by the distance, sideways by its own size, a patch at least), its turn, its size and the distances its list says; the ground and any wall too huge to be seen whole say a slab, graded only by the skin the video sees, open in front and solid behind; what all its patches say together is pulled, and what each says by itself too. By change: the place is graded once for the whole video, and how far the shape's ends travel between every two frames is graded in cm, still and moving shapes averaged apart
-def pulls(said, truths, asked, by_change):
+# box: Loss in the made-up scenes: each patch's shape is pulled to the true shape it looks at, evenly by its place (along the look by the distance, sideways by its own size, a patch at least), its turn, its size and the distances its list says; the ground and any wall too huge to be seen whole say a slab, graded only by the skin the video sees, open in front and solid behind; what all its patches say together is pulled, and what each says by itself too. By change: the place is graded once for the whole video, and how far the shape's ends travel between every two frames is graded in cm, still and moving shapes averaged apart. By thickness: the distances the list says are graded against how thick the shape is, not how long
+def pulls(said, truths, asked, by_change, by_thickness, pull_form):
     true = Answers.together([true_answers(*one) for one in zip(truths, asked)])
     real, huge, line, at, eyes = (torch.cat(x) for x in zip(*(looked_at(*one) for one in zip(truths, asked))))
     written, moving = (torch.cat([truth[k][truth["hit"][own]] for truth, own in zip(truths, asked)]) for k in ("written", "moving"))
@@ -442,6 +443,9 @@ def pulls(said, truths, asked, by_change):
     apart = lambda each: PULL_CHANGE * by_change * torch.stack([each[own].mean() for own in (shape & moving, shape & ~moving) if own.any()]).mean()
     off, faced = (torch.cat(x) for x in zip(*(list_off(own, truth, truth["hit"][some]) for own, truth, some in zip(said.lists.split([len(x) for x in asked]), truths, asked))))
     formed, sized = (off * weight_of(faced)).sum(-1) / weight_of(faced).sum(-1), (said.sizes / true.sizes).log().abs()
+    if by_thickness:
+        thick = torch.cat([-truth["spots"][..., 3].amin(1).float()[truth["hit"][own]] for truth, own in zip(truths, asked)])
+        formed = formed * USUAL_HALF / thick.clamp_min(THINNEST)
     frames, each = torch.randint(FRAMES, at.shape[:2], device="cuda"), torch.arange(len(at), device="cuda")[:, None]
     thin, narrow = 2 * half.amin(-1), half.argmin(-1)
     front = true.slab_turns[each, frames, :, narrow[:, None]] * at[each[:, 0], :, narrow].sign()[..., None]
@@ -452,11 +456,12 @@ def pulls(said, truths, asked, by_change):
         own = lambda ahead: superfrustum(torch.einsum("qnji,qnj->qni", said.slab_turns[each, frames], world + ahead * step * front - shifts[each, frames]), said.slabs.knobs) / far
         return (own(0).abs() + (-own(1)).clamp_min(0) + own(-1).clamp_min(0)).mean(-1)
     alone = torch.where(huge, PULL_PLACE * skin_off(said.shifts), PULL_PLACE * placed + PULL_ASIDE * (aside + turned) + PULL_SIZE * sized + PULL_FORM * formed)
+    raised = alone + torch.where(huge, 0, (pull_form - PULL_FORM) * formed)
     votes = torch.where(huge, PULL_PLACE * skin_off(said.votes), PULL_PLACE * voted + PULL_ASIDE * (voted_aside + voted_turn))[real].mean()
     listed = PULL_LIST * (said.lists - true.lists)[real & written].abs().mean() / true.lists[real & written].std()
     sure = F.smooth_l1_loss(said.off, torch.where(real, alone.detach(), SKY))
     slab = F.binary_cross_entropy_with_logits(said.is_slab[real], huge[real].float())
-    return dict(alone=alone[real].mean(), placed=placed[shape].mean(), aside=aside[shape].mean(), turned=turned[shape].mean(), moved=apart(moved), voted_moved=apart(voted_moved), sized=sized[shape].mean(), formed=formed[shape].mean(), listed=listed, huge=alone[huge].mean(), votes=votes, sure=sure, slab=slab)
+    return dict(alone=raised[real].mean(), placed=placed[shape].mean(), aside=aside[shape].mean(), turned=turned[shape].mean(), moved=apart(moved), voted_moved=apart(voted_moved), sized=sized[shape].mean(), formed=formed[shape].mean(), listed=listed, huge=alone[huge].mean(), votes=votes, sure=sure, slab=slab)
 
 
 def by_patches_seen(name, each, truth, bodies, middle=torch.mean):
@@ -716,7 +721,7 @@ def train(args):
             asked = torch.stack([patches_to_ask(truth, args.asked, args.equal) for truth in shown])
             heard = torch.stack([patches_to_hear(*one, args.batch * (args.parts * step + part) + i) for i, one in enumerate(zip(shown, asked))])
             answers, codes = model(torch.stack([notes[i].cuda(non_blocking=True) for i in some]), cameras[some], heard, asked)
-            seen = pulls(Answers.together(answers), shown, asked, args.by_change) | dict(same=torch.stack([same_loss(*one) for one in zip(answers, codes, shown, asked, heard)]).mean())
+            seen = pulls(Answers.together(answers), shown, asked, args.by_change, args.by_thickness, args.pull_form) | dict(same=torch.stack([same_loss(*one) for one in zip(answers, codes, shown, asked, heard)]).mean())
             ((seen["alone"] + seen["votes"] + seen["moved"] + seen["voted_moved"] + seen["sure"] + seen["same"] + seen["slab"] + max(KEPT_PULL, 1 - step / (STARTER * args.steps)) * seen["listed"]) / args.parts).backward()
             made.append({k: v.detach() for k, v in seen.items()})
         size = nn.utils.clip_grad_norm_(model.parameters(), 5.0, error_if_nonfinite=True)
@@ -740,6 +745,8 @@ def main():
     p.add_argument("--one-place", action="store_true")
     p.add_argument("--by-change", action="store_true")
     p.add_argument("--equal", action="store_true")
+    p.add_argument("--by-thickness", action="store_true")
+    p.add_argument("--pull-form", type=float, default=PULL_FORM)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--warm", type=int, default=1)
     p.add_argument("--rounds", type=int, default=BLOCKS)
