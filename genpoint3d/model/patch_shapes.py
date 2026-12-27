@@ -141,28 +141,28 @@ def waves(x):
 
 # box: Looks at Pi4's notes from the asked patch, through the whole video; every patch hears the same few hundred others, first all of them, then those that see the same shape
 class PatchShapes(nn.Module):
-    def __init__(self):
+    def __init__(self, rounds=BLOCKS):
         super().__init__()
         for name, kept in np.load(NOTES_SPREAD).items():
             self.register_buffer(name, torch.from_numpy(kept))
         self.note, self.line = nn.Linear(NOTE, WIDTH), nn.Sequential(nn.Linear(6 * (1 + 2 * BANDS), WIDTH), nn.GELU(), nn.Linear(WIDTH, WIDTH))
         self.asked_note, self.asked_line, self.asked_frame, self.frame = nn.Linear(NOTE, WIDTH), nn.Linear(WIDTH, WIDTH), nn.Embedding(FRAMES, WIDTH), nn.Embedding(FRAMES, WIDTH)
-        self.blocks = nn.ModuleList(PatchBlock() for _ in range(BLOCKS))
+        self.blocks = nn.ModuleList(PatchBlock() for _ in range(rounds))
         self.done, self.code = nn.LayerNorm(WIDTH), nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, WIDTH), nn.GELU(), nn.Linear(WIDTH, CODE))
         self.form, self.each_frame = (nn.Sequential(nn.Linear(WIDTH, WIDTH), nn.GELU(), nn.Linear(WIDTH, out)) for out in (FORM, EACH_FRAME))
         for last in (self.form[-1], self.each_frame[-1]):
             nn.init.zeros_(last.bias)
             nn.init.normal_(last.weight, std=1e-3)
 
-    def rounds(self, start, notes, heard_code=None, told=[None] * BLOCKS):
+    def rounds(self, start, notes, heard_code=None, told=None):
         x, said = start[:, None] + self.frame.weight[None, :, None], []
         same = torch.full((*start.shape[:2], (start if heard_code is None else heard_code).shape[1]), SAME, device=x.device)
         for i, block in enumerate(self.blocks):
-            if i == BLOCKS - POOLS:
+            if i == len(self.blocks) - min(POOLS, len(self.blocks) - 1):
                 with torch.autocast("cuda", enabled=False):
                     code = self.code(x.float().mean(1))
                     same = same_shape(code, code if heard_code is None else heard_code)
-            x, own = block(x, notes[i], same, told[i])
+            x, own = block(x, notes[i], same, told and told[i])
             said.append(own)
         return self.done(x).float(), code, said
 
@@ -179,6 +179,13 @@ class PatchShapes(nn.Module):
         frames = asked // PATCHES ** 2
         lines_asked = eyes[clips, frames], rays.flatten(1, 2)[clips, asked], looks[clips, frames]
         return [Answers.said(*one) for one in zip(self.form(x.mean(1)), self.each_frame(x).transpose(1, 2), *lines_asked, code)], heard[0]
+
+
+def kept_model(path):
+    kept = {k.removeprefix("module."): v for k, v in torch.load(path, map_location="cpu")["averaged"].items() if k != "n_averaged"}
+    model = PatchShapes(len({k.split(".")[1] for k in kept if k.startswith("blocks.")})).cuda()
+    model.load_state_dict(kept)
+    return model
 
 
 def save_once(kept, **arrays):
@@ -737,9 +744,7 @@ def train(args):
     if not args.name and not args.blocks:
         keep_cameras(names)
         on_disk(names, (SOLIDS,))
-    model, started, first = PatchShapes().cuda(), time.time(), 0
-    if args.start:
-        model.load_state_dict({k.removeprefix("module."): v for k, v in torch.load(args.start, map_location="cpu")["averaged"].items() if k != "n_averaged"})
+    model, started, first = kept_model(args.start) if args.start else PatchShapes(args.rounds).cuda(), time.time(), 0
     optimizer, averaged = torch.optim.AdamW(model.parameters(), args.rate, weight_decay=0), AveragedModel(model, multi_avg_fn=average_in)
     if args.resume:
         kept = torch.load(args.out / "step.pt")
@@ -796,6 +801,7 @@ def main():
     p.add_argument("--resume", action="store_true")
     p.add_argument("--steady", action="store_true")
     p.add_argument("--fall", type=int, default=1)
+    p.add_argument("--rounds", type=int, default=BLOCKS)
     p.add_argument("--asked", type=int, default=ASKED)
     p.add_argument("--steps", type=int, default=1000)
     p.add_argument("--every", type=int, default=250)

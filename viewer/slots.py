@@ -10,7 +10,7 @@ import trimesh
 from skimage.measure import marching_cubes
 
 from genpoint3d.model.shape_slots import MOVI, to_gpu, true_solids
-from genpoint3d.model.patch_shapes import FRAMES, MADE_UP, PATCHES, SUREST_WORST_PULL, Answers, PatchShapes, Scenes, above, answers_of, joined, kept_answers, still_shapes, superfrustum, true_shapes_found
+from genpoint3d.model.patch_shapes import FRAMES, MADE_UP, PATCHES, SUREST_WORST_PULL, Answers, Scenes, above, answers_of, joined, kept_answers, kept_model, still_shapes, superfrustum, true_shapes_found
 from save import save_meshes
 
 GRID = 64
@@ -52,9 +52,8 @@ def solid_scene(said, hits, grey):
 @torch.no_grad()
 def made_up_scene(name, path):
     notes, camera, truth = Scenes([name])[0]
-    truth, model = to_gpu(truth), PatchShapes().cuda()
-    model.load_state_dict({k.removeprefix("module."): v for k, v in torch.load(path)["averaged"].items() if k != "n_averaged"})
-    said = answers_of(model, notes, camera, torch.arange(FRAMES * PATCHES ** 2, device="cuda"))
+    truth = to_gpu(truth)
+    said = answers_of(kept_model(path), notes, camera, torch.arange(FRAMES * PATCHES ** 2, device="cuda"))
     kept = joined(said, worst=SUREST_WORST_PULL)
     print({k: round(v.item(), 3) for k, v in true_shapes_found(said.picked(kept), truth).items()})
     true = Answers(still_shapes(truth["knobs"][:, None]), truth["turns"], truth["shifts"], truth["knobs"][:, 0], truth["knobs"])
