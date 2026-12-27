@@ -779,7 +779,11 @@ def turned_since_start(turns):
 
 
 def turning_error(turns, true_turns):
-    off = turned_since_start(turns).transpose(-1, -2) @ turned_since_start(true_turns)
+    return turning_error_between(turned_since_start(turns), turned_since_start(true_turns))
+
+
+def turning_error_between(turned, truly_turned):
+    off = turned.transpose(-1, -2) @ truly_turned
     twist = (off - off.transpose(-1, -2)) / 2
     sin = (twist.square().sum((-1, -2)) / 2 + 1e-12).sqrt()
     cos = (off.diagonal(dim1=-2, dim2=-1).sum(-1) - 1) / 2
@@ -788,6 +792,13 @@ def turning_error(turns, true_turns):
 
 def turning_error_squared(turns, true_turns):
     return (turned_since_start(turns) - turned_since_start(true_turns)).square().sum((-1, -2)) / 2
+
+
+# box: Turn-change loss over all pairs of frames in which the body is seen (training only): the mean over pairs of the squared matrix difference / 2, which is 3 less the squared size of the mean difference
+def turning_error_pairs(turns, true_turns, seen):
+    off = turns.transpose(-1, -2) @ true_turns
+    mean = (off * seen[..., None, None]).sum(1) / seen.sum(1).clamp_min(1)[:, None, None]
+    return (3 - mean.square().sum((-1, -2))) * seen.any(1)
 
 
 # box: One scale per clip (training only): the least-squares factor from our places to the true ones
@@ -867,23 +878,25 @@ def truly_moves(truth, groups):
     return moves_over(shifts, MOVES_BY) | (turning_error(torch.eye(3, device=turns.device).expand_as(turns), turns).rad2deg().amax(-1) > MOVES)
 
 
-def pose_errors(pose, truth, slots, groups, squared_turning=False, moved_points=False):
+def pose_errors(pose, truth, slots, groups, squared_turning=False, moved_points=False, turning_pairs=False):
     there = dict(there=F.binary_cross_entropy_with_logits(pose.there, torch.zeros_like(pose.there).index_fill(0, slots, 1))) if pose.there is not None else {}
     mask = dict(mask=mask_errors(pose.masks[slots], truth, groups).mean()) if pose.masks is not None else {}
     moved = dict(moved=moved_errors(pose.turns[slots], pose.shifts[slots], truth, groups)) if moved_points else {}
     moves = dict(moves=F.binary_cross_entropy_with_logits(pose.moves[slots], truly_moves(truth, groups).float())) if pose.moves is not None else {}
-    return mask | there | moved | moves | dict(place=place_error(pose.shifts[slots], truth["shifts"][groups]).mean(), turning=(turning_error_squared if squared_turning else turning_error)(pose.turns[slots], truth["turns"][groups]).mean())
+    turns = pose.turns[slots], truth["turns"][groups]
+    turning = turning_error_pairs(*turns, true_masks(truth, groups).any(-1).any(-1)) if turning_pairs else (turning_error_squared if squared_turning else turning_error)(*turns)
+    return mask | there | moved | moves | dict(place=place_error(pose.shifts[slots], truth["shifts"][groups]).mean(), turning=turning.mean())
 
 
 # box: Losses (training only)
-def losses(said, truth, copy=False, scale_free=False, outline=False, shaped=True, squared_turning=False, moved_points=False):
+def losses(said, truth, copy=False, scale_free=False, outline=False, shaped=True, squared_turning=False, moved_points=False, turning_pairs=False):
     said, slots, groups = aligned(said, truth, shaped) if scale_free else (said, *match(said, truth, shaped))
     mine = Said(said.there[slots], said.shapes.picked(slots), said.turns[slots], said.shifts[slots], masks=said.masks if said.masks is None else said.masks[slots], moves=said.moves if said.moves is None else said.moves[slots])
     shape = {} if not shaped else copy_losses(mine.shapes, mine.turns, truth, groups) if copy else shape_errors(mine.shapes, mine.turns, truth, groups, 1, FRAME_POINTS)
     outlines = outline_errors(mine, truth, groups) if outline else {}
-    pose = pose_errors(said, truth, slots, groups, squared_turning, moved_points)
+    pose = pose_errors(said, truth, slots, groups, squared_turning, moved_points, turning_pairs)
     # box: The same place, turning, there and mask losses after every earlier decoder layer, on the last layer's match (training only)
-    early = [pose_errors(e, truth, slots, groups, squared_turning, moved_points) for e in said.early]
+    early = [pose_errors(e, truth, slots, groups, squared_turning, moved_points, turning_pairs) for e in said.early]
     return pose | {f"early_{k}": sum(e[k] for e in early if k in e) for k in pose if early} | {k: v.mean() for k, v in shape.items()} | outlines, mine, groups
 
 
@@ -956,6 +969,24 @@ def moved_scores(mine, truth, groups):
     return split | dict(moved_pairs=kept.sum().float(), moved_off_cm=100 * off.norm(dim=-1)[kept].sum(), moved_off_along_cm=100 * along[kept].sum(), moved_truly_cm=100 * truly.norm(dim=-1)[kept].sum(), far_moved_pairs=far.sum().float(), far_moved_off_cm=100 * off.norm(dim=-1)[far].sum(), far_moved_truly_cm=100 * truly.norm(dim=-1)[far].sum(), still_pairs=still.sum().float(), still_off_cm=100 * off.norm(dim=-1)[still].sum())
 
 
+# box: Turning of the bodies that move far, since first seen and frame to frame, beside held still; summed, so that clips pool
+def far_movers_turns(mine, truth, groups):
+    bodies = groups < len(truth["points"]) - 1
+    far = moves_over(truth["shifts"][groups[bodies]], MOVES_FAR)
+    ours, true = mine.turns[bodies][far], truth["turns"][groups[bodies]][far]
+    seen = true_masks(truth, groups[bodies][far]).any(-1).any(-1)
+    first = seen.float().argmax(-1)
+    later = seen & (torch.arange(FRAMES, device=first.device) > first[:, None])
+    since = lambda t: t @ t[torch.arange(len(first), device=first.device), first][:, None].transpose(-1, -2)
+    step = lambda t: t[:, 1:] @ t[:, :-1].transpose(-1, -2)
+    made = {}
+    for name, change, kept in (("since_seen", since, later), ("step", step, seen[:, 1:] & seen[:, :-1])):
+        we, truly = change(ours), change(true)
+        off = lambda turns: turning_error_between(turns, truly)[kept].sum().rad2deg()
+        made |= {f"far_movers_{name}_pairs": kept.sum().float(), f"far_movers_{name}_turning": off(we), f"far_movers_{name}_still": off(torch.eye(3, device=ours.device).expand_as(truly))}
+    return made
+
+
 # box: The moves-or-not switch: true movers it holds, and still bodies it holds; counted, so that clips pool
 def switch_scores(mine, truth, groups):
     bodies = groups < len(truth["points"]) - 1
@@ -998,7 +1029,7 @@ def score(said, truth, scale_free=False, shaped=True):
     solid = dict(surface=made["surface"]) | solid_scores(mine.shapes, mine.turns, truth, groups, groups == len(truth["points"]) - 1) if shaped else {}
     in_order = replace(mine, shifts=mine.shifts[groups.argsort()], turns=mine.turns[groups.argsort()])
     tracked = apd(said, truth) if shaped else apd(in_order, truth, torch.arange(len(groups), device="cuda"))
-    return dict(place=made["place"], scale=scale) | (switch_scores(mine, truth, groups) if mine.moves is not None else {}) | sight_scores(mine, truth, groups) | far_turns(mine, truth, groups) | moved_scores(mine, truth, groups) | (dict(mask_iou=mask_iou(mine, truth, groups)) if mine.masks is not None else {}) | solid | dict(turning=turning_error(mine.turns, true_turns)[moving].mean().rad2deg(), never_turning=never_turning[moving].mean(), moving=moving.sum().float(), there=(said.there > 0).sum().float(), groups=torch.tensor(float(len(groups)))) | tracked
+    return dict(place=made["place"], scale=scale) | (switch_scores(mine, truth, groups) if mine.moves is not None else {}) | sight_scores(mine, truth, groups) | far_turns(mine, truth, groups) | moved_scores(mine, truth, groups) | far_movers_turns(mine, truth, groups) | (dict(mask_iou=mask_iou(mine, truth, groups)) if mine.masks is not None else {}) | solid | dict(turning=turning_error(mine.turns, true_turns)[moving].mean().rad2deg(), never_turning=never_turning[moving].mean(), moving=moving.sum().float(), there=(said.there > 0).sum().float(), groups=torch.tensor(float(len(groups)))) | tracked
 
 
 # box: Scene list (code) loads into MuJoCo
@@ -1096,7 +1127,7 @@ def scores(model, batches, scale_free, shaped=True):
                 clips.append({k: v.item() for k, v in score(s, t, kind == "_scaled", shaped).items()})
     means = {kind: {k: np.nanmean([c[k] for c in clips]) for k in clips[0]} for kind, clips in each.items()}
     for mean in means.values():
-        mean.update({k: mean[k] / mean["far_pairs"] for k in ("far_turning", "far_never_turning")} | {k: mean[k] / mean["moved_pairs"] for k in ("moved_off_cm", "moved_off_along_cm", "moved_truly_cm")} | {k: mean[k] / mean["far_moved_pairs"] for k in ("far_moved_off_cm", "far_moved_truly_cm")} | {f"{where}_{k}": mean[f"{where}_{k}"] / mean[f"{where}_{of}"] for where in ("air", "floor") for k, of in dict(moved_off_along_cm="moved_pairs", distance_cm="frames").items()} | dict(still_off_cm=mean["still_off_cm"] / mean["still_pairs"]) | ({k: mean[k] / mean[of] for k, of in dict(far_movers_held="far_movers", movers_held="movers", stills_held="stills").items()} if "movers" in mean else {}))
+        mean.update({k: mean[k] / mean["far_pairs"] for k in ("far_turning", "far_never_turning")} | {k: mean[k] / mean["moved_pairs"] for k in ("moved_off_cm", "moved_off_along_cm", "moved_truly_cm")} | {k: mean[k] / mean["far_moved_pairs"] for k in ("far_moved_off_cm", "far_moved_truly_cm")} | {f"{where}_{k}": mean[f"{where}_{k}"] / mean[f"{where}_{of}"] for where in ("air", "floor") for k, of in dict(moved_off_along_cm="moved_pairs", distance_cm="frames").items()} | {f"far_movers_{name}_{k}": mean[f"far_movers_{name}_{k}"] / mean[f"far_movers_{name}_pairs"] for name in ("since_seen", "step") for k in ("turning", "still")} | dict(still_off_cm=mean["still_off_cm"] / mean["still_pairs"]) | ({k: mean[k] / mean[of] for k, of in dict(far_movers_held="far_movers", movers_held="movers", stills_held="stills").items()} if "movers" in mean else {}))
     return {kind: (means[kind], printed(means[kind]) + "".join(f" {k} per clip " + " ".join(f"{c[k]:.3f}" for c in clips) for k in PER_CLIP if k in clips[0])) for kind, clips in each.items()}
 
 
@@ -1181,7 +1212,7 @@ def train(args):
         notes, cameras, truths = on_gpu(*batch)
         shown = random_half(len(cameras)) if args.hide_patches else None
         truths = [t | dict(shown=h) for t, h in zip(truths, shown)] if args.hide_patches else truths
-        each = [losses(s, t, args.copy, args.scale_free, args.outline, not args.no_shapes, args.squared_turning, args.moved_points)[0] for s, t in zip(model(notes, cameras, shown), truths)]
+        each = [losses(s, t, args.copy, args.scale_free, args.outline, not args.no_shapes, args.squared_turning, args.moved_points, args.turning_pairs)[0] for s, t in zip(model(notes, cameras, shown), truths)]
         made = {k: torch.stack([e[k] for e in each]).mean() for k in weights}
         total = sum(weights[k] * v * (1 if k in poses else min(1, step / SHAPES_IN)) for k, v in made.items())
         learns.zero_grad()
@@ -1236,6 +1267,7 @@ if __name__ == "__main__":
     args.add_argument("--scale_free", action="store_true")
     args.add_argument("--outline", action="store_true")
     args.add_argument("--squared_turning", action="store_true")
+    args.add_argument("--turning_pairs", action="store_true")
     for option in OPTIONS:
         args.add_argument(f"--{option}", action="store_true")
     args.add_argument("--no_shapes", action="store_true")
@@ -1248,6 +1280,7 @@ if __name__ == "__main__":
     assert args.scale_free or not args.any_scale, "a clip in any scale needs --scale_free"
     assert not (args.any_origin and args.outline), "the outline loss reads cameras that stay at frame 0"
     assert not (args.hide_patches and (args.last_passes or args.surface_points)), "Pi4's last passes and the surface points read every patch"
+    assert not (args.turning_pairs and args.squared_turning), "one turning loss: over all pairs, or since frame 0"
     args.clips, args.val = listed(args.clips), listed(args.val)
     torch.manual_seed(args.seed)
     if args.zero:
