@@ -504,7 +504,7 @@ def looked_past(truth, body):
     return truth["eyes"][frames] + along.where(past, 1)[of[:, None], some, None] * truth["rays"][some], frames, past.any(-1)[of]
 
 
-# box: How far the slab said for the floor or a wall is from the true one where the video looks at it, as a share of the distance: on the skin it sees and a step into it by how far the skin is, and which way it faces there; where it sees past, by how far the slab's nearest end is, graded like a size, since the skin of a thin slab is near everywhere and never tells where it ends
+# box: How far the slab said for the floor or a wall is from the true one where the video looks at it, as a share of the distance: on the skin it sees and a step into it by how far the skin is, and which way it faces there; where it sees past an end of the true one, the said slab's end on that side is to be as far away, graded like a size, since the skin of a thin slab is near everywhere and never tells where it ends
 def slabs_off(said, true, at, eyes, past_at, past_frames, passed):
     frames, each, half = torch.randint(FRAMES, at.shape[:2], device="cuda"), torch.arange(len(at), device="cuda")[:, None], true.half_box()
     narrow = half.argmin(-1)
@@ -518,9 +518,14 @@ def slabs_off(said, true, at, eyes, past_at, past_frames, passed):
         return superfrustum(ridden_by(slab, shifts, at, frames), slab.slabs.knobs) / far
     def facing(slab, shifts):
         return torch.autograd.grad(skin(slab, shifts, on_skin).sum(), on_skin, create_graph=True)[0]
+    past = ridden_by(true, true.shifts, past_at, past_frames)
+    end = (past.abs() - half[:, None]).masked_fill(F.one_hot(narrow, 3).bool()[:, None], -torch.inf).argmax(-1, keepdim=True)
+    ahead = true.slab_turns[each, past_frames].gather(-1, end[..., None].expand(-1, -1, 3, 1))[..., 0] * past.gather(-1, end).sign()
     def past_end(slab, shifts):
-        half = slab.half_box()
-        return torch.asinh((ridden_by(slab, shifts, past_at, past_frames).abs() - half[:, None]).masked_fill(F.one_hot(half.argmin(-1), 3).bool()[:, None], -torch.inf).amax(-1) / past_far)
+        half, along = slab.half_box(), torch.einsum("qnji,qnj->qni", slab.slab_turns[each, past_frames], ahead)
+        side = along.abs().masked_fill(F.one_hot(half.argmin(-1), 3).bool()[:, None], -1).argmax(-1, keepdim=True)
+        out = ridden_by(slab, shifts, past_at, past_frames).gather(-1, side) * along.gather(-1, side).sign() - half[each, side[..., 0]][..., None]
+        return torch.asinh(out[..., 0] / past_far)
     def off(shifts):
         turned = 1 - F.cosine_similarity(facing(said, shifts), facing(true, true.shifts), dim=-1).abs()
         on = sum((skin(said, shifts, at) - skin(true, true.shifts, at)).abs() for at in (world, inside)) + turned
