@@ -12,7 +12,7 @@ from torch.utils.data import DataLoader, Dataset
 
 from genpoint3d.model.data import MOVI, listed
 from genpoint3d.model.pi4_layers import REGISTERS
-from genpoint3d.model.shape_slots import FAR, FAR_CELLS, FRAMES, LENS, LOOK_BLOCKS, LOOK_POINTS, LOOKS, MASK, MOVES_BY, MOVES_FAR, NEAREST, NOTE, PATCHES, PI4_METRES, RATE, WIDTH, Clips, LookBlock, camera_numbers, from_camera, head, kept_model, match, moved_scores, moves_over, on_gpu, rate_share, shuffled_forever, together, true_masks, turn_from_6d, turned_since_start, turning_error_between
+from genpoint3d.model.shape_slots import FAR, FAR_CELLS, FRAMES, LENS, LOOK_BLOCKS, LOOK_POINTS, LOOKS, MASK, MOVES_BY, MOVES_FAR, NEAREST, NOTE, PATCHES, PI4_METRES, RATE, WIDTH, Clips, LookBlock, camera_numbers, from_camera, head, kept_model, match, moved_scores, moves_over, on_gpu, rate_share, shuffled_forever, small_in_picture, together, true_masks, turn_from_6d, turned_since, turned_since_start, turning_error_between
 
 ARMS = dict(compares=("pi4motion384",), blanked=("pi4motion384",), geometry=("pi4motion384", "pi4geometry384"))
 WINDOW, SHARPNESS, KNOTS = 5, 10.0, 5
@@ -78,10 +78,6 @@ def at(x, frame):
     return x[torch.arange(len(x), device=x.device), frame]
 
 
-def since(turns, frame):
-    return turns @ at(turns, frame)[:, None].transpose(-1, -2)
-
-
 def far_off(place, camera, anchor):
     return (place - PI4_METRES * at(camera, anchor)[:, 6:]).norm(dim=-1)
 
@@ -90,7 +86,7 @@ def far_off(place, camera, anchor):
 def first_motion(bodies, shifts, turns):
     anchor = bodies["anchor"]
     place = at(shifts, anchor)
-    return place, (shifts - place[:, None]) / far_off(place, bodies["camera"], anchor)[:, None, None], since(turns, anchor)
+    return place, (shifts - place[:, None]) / far_off(place, bodies["camera"], anchor)[:, None, None], turned_since(turns, anchor)
 
 
 def placed(bodies, place, moved):
@@ -176,7 +172,7 @@ class LookAtMotion(nn.Module):
 
 def losses(bodies, place, moved, turned):
     anchor, some = bodies["anchor"], torch.randint(KEPT_POINTS, (LOSS_POINTS,), device="cuda")
-    true_moved, true_turned = bodies["true_shifts"] - at(bodies["true_shifts"], anchor)[:, None], since(bodies["true_turns"], anchor)
+    true_moved, true_turned = bodies["true_shifts"] - at(bodies["true_shifts"], anchor)[:, None], turned_since(bodies["true_turns"], anchor)
     ours = placed(bodies, place, moved) - place[:, None]
     off = torch.einsum("gtij,gpj->gtpi", turned - true_turned, bodies["own"][:, some]) + (ours - true_moved)[:, :, None]
     return dict(place=(place - at(bodies["true_shifts"], anchor)).norm(dim=-1).mean(), moved=(off.square().sum(-1) + 1e-12).sqrt().mean(), turning=(turned - true_turned).square().sum((-1, -2)).mean() / 2)
@@ -193,14 +189,16 @@ def sums(bodies, place, moved, turned):
     moves = ((true - at(true, first)[:, None]).norm(dim=-1).amax(-1) > MOVES_BY)[:, None]
     rows = dict(far=later & moves_over(true, MOVES_FAR)[:, None], moving=later & moves, still=later & ~moves)
     made = {f"{k}_{row}_cm": (100 * v.norm(dim=-1)[kept].sum().item(), kept.sum().item()) for row, kept in rows.items() for k, v in error.items()}
-    truly = since(bodies["true_turns"], anchor)
+    truly = turned_since(bodies["true_turns"], anchor)
     filled, still = bodies["cells"] >= FAR_CELLS, torch.eye(3, device="cuda").expand_as(truly)
     from_start, truly_from_start = turned_since_start(turned), turned_since_start(truly)
     far_turn = filled & filled[:, :1] & (turning_error_between(still, truly_from_start) > np.radians(FAR))
     step = lambda t: t[:, 1:] @ t[:, :-1].transpose(-1, -2)
+    small = small_in_picture(bodies["cells"], first)
     steps = seen[:, 1:] & seen[:, :-1] & moves_over(true, MOVES_FAR)[:, None]
-    from_first, truly_from_first = since(turned, first), since(truly, first)
-    for name, ours, theirs, kept in (("far_turns", from_start, truly_from_start, far_turn), ("turning_far", from_first, truly_from_first, rows["far"]), ("step_far", step(turned), step(truly), steps), ("step_far_if_still", still[:, 1:], step(truly), steps)):
+    from_first, truly_from_first = turned_since(turned, first), turned_since(truly, first)
+    split = [(f"{name}{which}", ours, theirs, kept & part) for which, part in (("", torch.ones_like(small)), ("_small", small), ("_large", ~small)) for name, ours, theirs, kept in (("far_turns", from_start, truly_from_start, far_turn), ("far_turns_if_still", still, truly_from_start, far_turn), ("turning_far", from_first, truly_from_first, rows["far"]), ("turning_far_if_still", still, truly_from_first, rows["far"]))]
+    for name, ours, theirs, kept in (*split, ("step_far", step(turned), step(truly), steps), ("step_far_if_still", still[:, 1:], step(truly), steps)):
         made[name] = torch.rad2deg(turning_error_between(ours, theirs)[kept]).sum().item(), kept.sum().item()
     lands = lambda points: (lambda s: 2 * LENS * s[..., :2] / s[..., 2:].clamp_min(NEAREST))(from_camera(points[:, None], at(bodies["camera"], anchor)[:, None])[:, 0])
     far, spot = moves_over(true, MOVES_FAR), at(true, anchor)
@@ -333,6 +331,7 @@ def main():
     args.add_argument("--workers", type=int, default=4)
     args.add_argument("--clip", type=float, default=50.0)
     args.add_argument("--many", type=int)
+    args.add_argument("--rescore", type=int, nargs="+", default=[])
     args = args.parse_args()
     torch.manual_seed(0)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -343,7 +342,13 @@ def main():
     names, val = ([n for n in some if len(kept[n]["anchor"])] for some in (names, val))
     checked(kept, val)
     size = size_like_val(kept, names, val)
-    for arm in args.arms:
+    for step in args.rescore:
+        look = LookAtMotion(ARMS[args.arms[0]], args.arms[0] == "blanked").cuda()
+        look.load_state_dict(torch.load(args.out / f"{args.arms[0]}_{step}.pt"))
+        for part, some, shift in (("train", names[:SCORED], size), ("val", val, (0, 0))):
+            made = score(look, kept, some, ARMS[args.arms[0]], shift, args.batch, args.workers)
+            print(f"{args.arms[0]} rescored step {step} {part} {printed(made)}", flush=True)
+    for arm in [] if args.rescore else args.arms:
         on_val, args.until = train(arm, kept, names, val, size, args, args.until)
         print(f"{arm} ended at step {args.until}: {'works' if works(on_val[0], on_val[-1]) else 'dropped'}; val {printed(on_val[0])} to {printed(on_val[-1])}", flush=True)
         if arm == "compares" and not works(on_val[0], on_val[-1]):

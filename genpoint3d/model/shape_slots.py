@@ -53,6 +53,7 @@ MOVES, MOVES_BY, MOVES_AT_START, MOVES_WEIGHT = 2.0, 0.1, 3.0, 1.0
 MOVES_FAR = 2.0
 IN_AIR = 0.25
 FAR, FAR_CELLS = 30.0, 8
+SMALL_CELLS = (30 / (384 / MASK)) ** 2
 MOVED_WEIGHT, MOVED_POINTS, ANY_SCALE = 1.0, 256, 2.0
 PIECE_SAMPLES = 512
 CHECK_SHAPES, CHECK_ROUNDS, CHECK_POINTS, CHECK_SAMPLES, CHECK_SPREAD, CHECK_WORST = 16, 25, 256, 16384, 3.0, 0.35
@@ -774,6 +775,14 @@ def match(said, truth, shaped=True):
 
 
 # box: Turn-change loss (training only)
+def first_seen(truth, groups):
+    return true_masks(truth, groups).any(-1).any(-1).float().argmax(-1)
+
+
+def turned_since(turns, first):
+    return turns @ turns[torch.arange(len(first), device=first.device), first][:, None].transpose(-1, -2)
+
+
 def turned_since_start(turns):
     return turns @ turns[:, :1].transpose(-1, -2)
 
@@ -790,8 +799,13 @@ def turning_error_between(turned, truly_turned):
     return torch.atan2(sin, cos)
 
 
-def turning_error_squared(turns, true_turns):
-    return (turned_since_start(turns) - turned_since_start(true_turns)).square().sum((-1, -2)) / 2
+def turning_error_squared(turned, truly_turned):
+    return (turned - truly_turned).square().sum((-1, -2)) / 2
+
+
+# box: Small or large in the picture: a side of 30 of 384 pixels, the least of now and first sight
+def small_in_picture(cells, first):
+    return torch.minimum(cells, cells[torch.arange(len(first), device=first.device), first][:, None]) < SMALL_CELLS
 
 
 # box: One scale per clip (training only): the least-squares factor from our places to the true ones
@@ -857,11 +871,10 @@ def moves_over(shifts, metres):
 def moved_errors(turns, shifts, truth, groups):
     bodies = groups < len(truth["points"]) - 1
     groups, turns, shifts, true_turns, true_shifts = groups[bodies], turns[bodies], shifts[bodies], truth["turns"][groups[bodies]], truth["shifts"][groups[bodies]]
-    first, each = true_masks(truth, groups).any(-1).any(-1).float().argmax(-1), torch.arange(len(groups), device=groups.device)
+    first, each = first_seen(truth, groups), torch.arange(len(groups), device=groups.device)
     some = torch.randint(SURFACE, (MOVED_POINTS,), device=groups.device)
     own = torch.einsum("gij,gpj->gpi", true_turns[each, first], truth["points"][groups][:, some])
-    since = lambda t: t @ t[each, first][:, None].transpose(-1, -2)
-    off = torch.einsum("gtij,gpj->gtpi", since(turns) - since(true_turns), own) + (moved_since(shifts, first) - moved_since(true_shifts, first))[:, :, None]
+    off = torch.einsum("gtij,gpj->gtpi", turned_since(turns, first) - turned_since(true_turns, first), own) + (moved_since(shifts, first) - moved_since(true_shifts, first))[:, :, None]
     return (off.square().sum(-1) + 1e-12).sqrt().mean()
 
 
@@ -876,8 +889,8 @@ def pose_errors(pose, truth, slots, groups, squared_turning=False, moved_points=
     mask = dict(mask=mask_errors(pose.masks[slots], truth, groups).mean()) if pose.masks is not None else {}
     moved = dict(moved=moved_errors(pose.turns[slots], pose.shifts[slots], truth, groups)) if moved_points else {}
     moves = dict(moves=F.binary_cross_entropy_with_logits(pose.moves[slots], truly_moves(truth, groups).float())) if pose.moves is not None else {}
-    turns = pose.turns[slots], truth["turns"][groups]
-    turning = (turning_error_squared if squared_turning else turning_error)(*turns)
+    first = first_seen(truth, groups)
+    turning = (turning_error_squared if squared_turning else turning_error_between)(turned_since(pose.turns[slots], first), turned_since(truth["turns"][groups], first))
     return mask | there | moved | moves | dict(place=place_error(pose.shifts[slots], truth["shifts"][groups]).mean(), turning=turning.mean())
 
 
@@ -967,13 +980,13 @@ def far_movers_turns(mine, truth, groups):
     bodies = groups < len(truth["points"]) - 1
     far = moves_over(truth["shifts"][groups[bodies]], MOVES_FAR)
     ours, true = mine.turns[bodies][far], truth["turns"][groups[bodies]][far]
-    seen = true_masks(truth, groups[bodies][far]).any(-1).any(-1)
-    first = seen.float().argmax(-1)
-    later = seen & (torch.arange(FRAMES, device=first.device) > first[:, None])
-    since = lambda t: t @ t[torch.arange(len(first), device=first.device), first][:, None].transpose(-1, -2)
+    cells = true_masks(truth, groups[bodies][far]).sum((-1, -2))
+    seen, first = cells > 0, first_seen(truth, groups[bodies][far])
+    later, small = seen & (torch.arange(FRAMES, device=first.device) > first[:, None]), small_in_picture(cells, first)
+    since = lambda t: turned_since(t, first)
     step = lambda t: t[:, 1:] @ t[:, :-1].transpose(-1, -2)
     made = {}
-    for name, change, kept in (("since_seen", since, later), ("step", step, seen[:, 1:] & seen[:, :-1])):
+    for name, change, kept in (("since_seen", since, later), ("since_seen_small", since, later & small), ("since_seen_large", since, later & ~small), ("step", step, seen[:, 1:] & seen[:, :-1])):
         we, truly = change(ours), change(true)
         off = lambda turns: turning_error_between(turns, truly)[kept].sum().rad2deg()
         made |= {f"far_movers_{name}_pairs": kept.sum().float(), f"far_movers_{name}_turning": off(we), f"far_movers_{name}_still": off(torch.eye(3, device=ours.device).expand_as(truly))}
@@ -1120,7 +1133,7 @@ def scores(model, batches, scale_free, shaped=True):
                 clips.append({k: v.item() for k, v in score(s, t, kind == "_scaled", shaped).items()})
     means = {kind: {k: np.nanmean([c[k] for c in clips]) for k in clips[0]} for kind, clips in each.items()}
     for mean in means.values():
-        mean.update({k: mean[k] / mean["far_pairs"] for k in ("far_turning", "far_never_turning")} | {k: mean[k] / mean["moved_pairs"] for k in ("moved_off_cm", "moved_off_along_cm", "moved_truly_cm")} | {k: mean[k] / mean["far_moved_pairs"] for k in ("far_moved_off_cm", "far_moved_truly_cm")} | {f"{where}_{k}": mean[f"{where}_{k}"] / mean[f"{where}_{of}"] for where in ("air", "floor") for k, of in dict(moved_off_along_cm="moved_pairs", distance_cm="frames").items()} | {f"far_movers_{name}_{k}": mean[f"far_movers_{name}_{k}"] / mean[f"far_movers_{name}_pairs"] for name in ("since_seen", "step") for k in ("turning", "still")} | dict(still_off_cm=mean["still_off_cm"] / mean["still_pairs"]) | ({k: mean[k] / mean[of] for k, of in dict(far_movers_held="far_movers", movers_held="movers", stills_held="stills").items()} if "movers" in mean else {}))
+        mean.update({k: mean[k] / mean["far_pairs"] for k in ("far_turning", "far_never_turning")} | {k: mean[k] / mean["moved_pairs"] for k in ("moved_off_cm", "moved_off_along_cm", "moved_truly_cm")} | {k: mean[k] / mean["far_moved_pairs"] for k in ("far_moved_off_cm", "far_moved_truly_cm")} | {f"{where}_{k}": mean[f"{where}_{k}"] / mean[f"{where}_{of}"] for where in ("air", "floor") for k, of in dict(moved_off_along_cm="moved_pairs", distance_cm="frames").items()} | {f"far_movers_{name}_{k}": mean[f"far_movers_{name}_{k}"] / mean[f"far_movers_{name}_pairs"] for name in ("since_seen", "since_seen_small", "since_seen_large", "step") for k in ("turning", "still")} | dict(still_off_cm=mean["still_off_cm"] / mean["still_pairs"]) | ({k: mean[k] / mean[of] for k, of in dict(far_movers_held="far_movers", movers_held="movers", stills_held="stills").items()} if "movers" in mean else {}))
     return {kind: (means[kind], printed(means[kind]) + "".join(f" {k} per clip " + " ".join(f"{c[k]:.3f}" for c in clips) for k in PER_CLIP if k in clips[0])) for kind, clips in each.items()}
 
 
