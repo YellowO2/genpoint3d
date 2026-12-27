@@ -13,7 +13,6 @@ import torch.nn as nn
 import torch.nn.functional as F
 from scipy.optimize import linear_sum_assignment
 from torch.optim.swa_utils import AveragedModel
-from torch.utils.checkpoint import checkpoint
 from torch.utils.data import DataLoader, Dataset
 
 from genpoint3d.evaluate.score import SHORT_SIDE, within
@@ -484,7 +483,7 @@ def list_off(lists, truth, body):
     some = torch.randint(truth["spots"].shape[1], (len(body), SPOTS), device="cuda")
     spots, faced = truth["spots"][body[:, None], some].float(), truth["faced"][body[:, None], some]
     with torch.autocast("cuda", torch.bfloat16):
-        said = checkpoint(list_reader.frozen(), lists, spots[..., :3], use_reentrant=False)
+        said = list_reader.frozen()(lists, spots[..., :3])
     return list_reader.off_by(said, spots[..., 3]), faced
 
 
@@ -515,8 +514,8 @@ def pulls(said, truths, asked, by_change, by_thickness, depth_by_size, still_gro
         since, paths = torch.randint(FRAMES, at[huge].shape[:2], device="cuda"), true_paths(true.shifts[huge], true.slab_turns[huge], at[huge])
         nearer = USUAL_HALF * PATCHES / length(paths - eyes[huge][:, :, None])
         still = PULL_CHANGE * sum(one_say_each((length(ridden(shifts[huge], said.slab_turns[huge], paths, since) - paths) * nearer).mean((1, 2)), who[huge]) for shifts in (said.shifts, said.votes))
-    off, faced = (torch.cat(x) for x in zip(*(list_off(own, truth, truth["hit"][some]) for own, truth, some in zip(said.lists.split([len(x) for x in asked]), truths, asked))))
-    formed, sized = (off * weight_of(faced)).sum(-1) / weight_of(faced).sum(-1), (said.sizes / true.sizes).log().abs()
+    off, faced = (torch.cat(x) for x in zip(*(list_off(own[listed], truth, truth["hit"][some[listed]]) for own, truth, some, listed in zip(said.lists.split(len(asked[0])), truths, asked, shape.split(len(asked[0]))))))
+    formed, sized = torch.zeros_like(away).masked_scatter(shape, (off * weight_of(faced)).sum(-1) / weight_of(faced).sum(-1)), (said.sizes / true.sizes).log().abs()
     if by_thickness:
         formed = formed * thinner
     frames, each = torch.randint(FRAMES, at.shape[:2], device="cuda"), torch.arange(len(at), device="cuda")[:, None]
