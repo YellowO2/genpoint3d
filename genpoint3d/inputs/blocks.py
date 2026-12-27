@@ -29,8 +29,8 @@ from genpoint3d.inputs.Unstable import Unstable
 from genpoint3d.model.shape_slots import FPS, FRAMES, LABELS, PATCHES, Shapes, bent, half_width
 
 KINDS = ("box", "rod", "ball", "cone")
-OUT = Path.home() / "scratch/cache/blocks384"
-LOOKS = OUT / "looks.npz"
+CACHE = Path.home() / "scratch/cache"
+OUT, LOOKS = CACHE / os.environ.get("BLOCKS", "blocks384"), CACHE / "blocks384/looks.npz"
 TRAIN, HELD_OUT = range(1000), range(900_000, 900_050)
 MOVING, MOVING_HELD_OUT = range(100_000, 900_000), range(950_000, 950_050)
 STILL, NOTES = ("b0", "b900"), ("pi4motion", "pi4camera")
@@ -50,6 +50,7 @@ DENSITY, BOUNCE, HULL, FLAT = (200, 1500), (0.0, 0.5), 48, 2e-4
 SETTLING, THICK_AIR, COARSER = 60, (3000, 5), 2
 THROWN, FROM, TOWARDS, HIGH = (1, 4), 2.0, 1.0, (0.0, 0.5)
 SIZES, SINK, MOVED, LEAST_MOVING, JOINED = (1.0, 4.5), 0.1, 0.1, 0.02, 0.002
+FLUNG = 3.0
 CHECKED = (0, FRAMES // 2, FRAMES - 1)
 BRIGHTNESS, SMOOTHING, FINER, SUNS = (80, 135), 4, 2, 4
 
@@ -335,7 +336,11 @@ def played(rng, shapes, group, size):
         now = carried(np.array([b.pose for b in bodies]), start, turns, shifts, group)
         others = group != i + 1
         bodies[i] = thrown(rng, bodies[i], (knobs[others], *(x[others] for x in now)), now[1][walls:][others[walls:]], size ** 0.5)
-    return carried(sim.play(replace(world, bodies=tuple(bodies), gravity=world.gravity / size), FRAMES), start, turns, shifts, group)
+    own, middles = carried(sim.play(replace(world, bodies=tuple(bodies), gravity=world.gravity / size), FRAMES), start, turns, shifts, group)
+    fastest = np.linalg.norm(np.diff(middles, axis=0), axis=-1).max() * size
+    if fastest > FLUNG:
+        raise Unstable(f"a piece was flung off at {fastest:.1f} a frame")
+    return own, middles
 
 
 def path_of(rng, target, share, nearer):
@@ -653,7 +658,6 @@ def crops_of(job):
 
 
 def save_looks():
-    OUT.mkdir(parents=True, exist_ok=True)
     looks = dict(skies=[equirectangular(p) for p in sorted(SKIES.glob("*.hdr"))], noise=[noise_field(np.random.default_rng(i)) for i in range(NOISES)])
     for kind in sorted(MATERIALS.iterdir()):
         looks[kind.name] = [cv2.resize(cv2.imread(str(p), cv2.IMREAD_COLOR), (2 * CROP, 2 * CROP), interpolation=cv2.INTER_AREA)[..., ::-1] for p in sorted(kind.iterdir())]
@@ -692,6 +696,7 @@ def main():
     p.add_argument("--only", choices=("plan", "draw", "notes"))
     args = p.parse_args()
     seeds = [*HELD_OUT, *TRAIN] if args.first is None else range(args.first, args.first + args.count)
+    OUT.mkdir(parents=True, exist_ok=True)
     if not LOOKS.exists():
         save_looks()
     if args.only != "notes":
