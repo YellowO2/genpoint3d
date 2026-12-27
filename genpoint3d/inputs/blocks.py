@@ -1,5 +1,7 @@
 # Training stage 1: still scenes of basic shapes under a walking camera, the true shapes known
 import argparse
+import functools
+import itertools
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -20,15 +22,19 @@ KINDS = ("box", "rod", "ball", "cone")
 OUT = Path.home() / "scratch/cache/blocks384"
 LOOKS = OUT / "looks.npz"
 DATA = Path.home() / "data"
-SKIES = DATA / "skies"
-CROP, CROPS_EACH, FLATTEST, SKY = 256, 2, 14.0, 1024
+SKIES, MATERIALS = DATA / "skies", DATA / "materials"
+CROP, CROPS_EACH, FLATTEST, SKY, NOISES = 256, 1, 14.0, 1024, 32
+WILD, SHARED = 0.1, 0.5
+BLOCKS, BLOCK_SHARES, WALLS = ("wood", "stone", "cloth", "painted", "plain"), (0.3, 0.17, 0.13, 0.2, 0.2), ("stone", "painted", "plain", "wood")
 MOST_SHAPES, GROUPS, IN_GROUP = 250, (12, 36), (1, 8)
 SCALES, SCALE_SHARES = ((0.6, 2.0), (0.2, 0.6), (0.08, 0.2)), (0.25, 0.5, 0.25)
 THINNEST, CORE = 0.012, 0.004
-CORNER, EDGE, TOUCH, DROPS = 12, 10, 32, 6
-FOV, CLEAR, TRIES, VIEWS = (31.0, 97.0), 0.25, 60, 40
+CORNERS, ROUNDEST, TOUCH, DROPS, RESTING = (6, 12), 0.5, 32, 12, 0.02
+FOV, CLEAR, PATHS, VIEWS = (31.0, 97.0), 0.25, 400, 20
+CELLS, CELLS_COVERED, NEAREST = 10, 0.45, 0.05
 LEAST_IN_VIEW, CLEAR_PIXELS, LEAST_COVERED, MOST_OF_VIEW = 15, 60, 0.35, 0.4
-BRIGHTNESS, SMOOTHING, FINER = (70, 140), 4, 2
+CHECKED = (0, FRAMES // 2, FRAMES - 1)
+BRIGHTNESS, SMOOTHING, FINER, SUNS = (80, 135), 4, 2, 4
 
 
 def log_uniform(rng, low, high, size=None):
@@ -67,7 +73,7 @@ def one_shape(rng, scale):
     return kind, np.array([*size, roundness, dilate, taper, bend, hollow])
 
 
-def outline(knobs):
+def outline(knobs, corner):
     wide, deep, high, roundness, dilate, taper, bend, hollow = knobs
     inner, half = min(wide, deep) / 2, high / 2
     top = (taper - 1) * inner
@@ -90,7 +96,7 @@ def outline(knobs):
             steps = np.sort(np.append(steps, (crease - a[0]) / (b[0] - a[0])))
         parts.append((a + steps[:, None] * (b - a) + out, np.full(len(steps), facing[i]), i % 2 == 0))
         if dilate and (open_ or i < 2):
-            turn = facing[i] + np.linspace(0, 1, EDGE + 1) * ((facing[(i + 1) % 4] - facing[i]) % (2 * np.pi))
+            turn = facing[i] + np.linspace(0, 1, corner) * ((facing[(i + 1) % 4] - facing[i]) % (2 * np.pi))
             parts.append((b + dilate * np.stack([np.cos(turn), np.sin(turn)], 1), turn, False))
     return parts, inner
 
@@ -105,11 +111,12 @@ def bent_with_normals(points, normals, knobs):
 
 
 def mesh_of(knobs):
-    parts, inner = outline(knobs)
+    corner = int(np.clip(CORNERS[1] * ((max(knobs[:3]) + 2 * knobs[4]) / ROUNDEST) ** 0.5, *CORNERS))
+    parts, inner = outline(knobs, corner)
     wide, deep, roundness = knobs[0], knobs[1], knobs[3]
     quarter = np.arange(4)[:, None]
-    angle = (quarter * np.pi / 2 + np.linspace(0, np.pi / 2, CORNER + 1)).ravel()
-    sign = np.array([(1, 1), (-1, 1), (-1, -1), (1, -1)]).repeat(CORNER + 1, 0)
+    angle = (quarter * np.pi / 2 + np.linspace(0, np.pi / 2, corner + 1)).ravel()
+    sign = np.array([(1, 1), (-1, 1), (-1, -1), (1, -1)]).repeat(corner + 1, 0)
     around = np.stack([np.cos(angle), np.sin(angle)], 1)
     rounded = roundness * inner
     points, normals, uvs, faces, count = [], [], [], [], 0
@@ -198,87 +205,144 @@ def pile(rng):
     shapes = ground_and_walls(rng)
     centres = rng.uniform(-1.2, 1.2, (rng.integers(1, 4), 2))
     group = [0] * len(shapes)
-    touching = [np.zeros((0, 3))]
+    touching = [np.zeros((len(shapes), TOUCH, 3))]
+    reach = np.full(len(shapes), np.inf)
     for g in range(1, rng.integers(*GROUPS) + 1):
         new = one_group(rng)
         if len(shapes) + len(new) > MOST_SHAPES:
             break
-        points = np.concatenate([placed(p[rng.integers(len(p), size=TOUCH)], turn, shift) for _, _, turn, shift, (p, *_) in new])
+        points = np.stack([placed(p[rng.integers(len(p), size=TOUCH)], turn, shift) for _, _, turn, shift, (p, *_) in new])
         at = rng.choice(centres) + rng.normal(0, 0.5, 2) if rng.random() < 0.7 else rng.uniform(-3, 3, 2)
-        lift = np.array([*at, 6 - points[:, 2].min()])
+        lift = np.array([*at, 6 - points[..., 2].min()])
         _, knobs, turns, shifts, _ = zip(*new)
-        _, all_knobs, all_turns, all_shifts, _ = zip(*shapes)
-        there = np.concatenate(touching)
+        wide = np.linalg.norm(points[..., :2], axis=-1).max()
+        below = np.flatnonzero(np.linalg.norm(np.array([s[3][:2] for s in shapes]) - at, axis=1) < reach + wide)
+        _, near_knobs, near_turns, near_shifts, _ = zip(*[shapes[i] for i in below])
+        there = np.concatenate(touching)[below[below >= group.count(0)]].reshape(-1, 3)
         for _ in range(DROPS):
-            space = gap(points + lift, all_knobs, all_turns, all_shifts)
+            space = gap(points.reshape(-1, 3) + lift, near_knobs, near_turns, near_shifts)
             if len(there):
                 space = min(space, gap(there - lift, knobs, turns, shifts))
             lift[2] -= space
-        lift[2] -= rng.uniform(0, 0.1) * np.ptp(points[:, 2])
+            if space < RESTING:
+                break
+        lift[2] -= rng.uniform(0, 0.1) * np.ptp(points[..., 2])
+        reach = np.append(reach, [np.linalg.norm(p[:, :2] - s[:2], axis=1).max() for p, s in zip(points, shifts)])
         shapes += [(k, a, turn, shift + lift, m) for k, a, turn, shift, m in new]
         group += [g] * len(new)
         touching.append(points + lift)
-    return shapes, np.array(group)
+    return shapes, np.array(group), np.concatenate(touching[1:]).reshape(-1, 3)
 
 
-def walk(rng, shapes, walls):
+def path_of(rng, target, share, nearer):
+    height, length = rng.uniform(0.4, 2.2), rng.uniform(0.4, 2.6)
+    target = np.array([*target[:2], min(target[2], height - 0.1)])
+    angle, reach = rng.uniform(0, 2 * np.pi), rng.uniform(0.7, 3.5) * nearer
+    if rng.random() < 0.6:
+        angles = angle + rng.choice([-1, 1]) * length / reach * share
+        eye = np.stack([target[0] + reach * np.cos(angles), target[1] + reach * np.sin(angles), np.full(FRAMES, height)], 1)
+        return eye, target + share[:, None] * rng.normal(0, 0.4, 3)
+    start = np.array([target[0] + reach * np.cos(angle), target[1] + reach * np.sin(angle), height])
+    ahead = (target - start) * [1, 1, 0]
+    side = min_jerk(share)[:, None] * np.cross(ahead, [0, 0, 1]) * rng.uniform(-0.4, 0.4)
+    return start + share[:, None] * length * ahead / np.linalg.norm(ahead), target + ahead + side
+
+
+def full(points, eye, look, fov):
+    x, y, z = look @ (points - eye).T
+    ahead = z > NEAREST
+    cells = np.stack([x[ahead], y[ahead]]) / (z[ahead] * np.tan(np.radians(fov) / 2)) * CELLS / 2 + CELLS / 2
+    inside = ((cells >= 0) & (cells < CELLS)).all(0)
+    across, down = cells[:, inside].astype(int)
+    return np.bincount(across * CELLS + down, minlength=CELLS ** 2).astype(bool).mean() > CELLS_COVERED
+
+
+def views(rng, shapes, walls, points, fov):
     _, knobs, turns, shifts, _ = zip(*shapes)
     share = np.arange(FRAMES) / (FRAMES - 1)
-    for _ in range(TRIES):
-        height, length = rng.uniform(0.4, 2.2), rng.uniform(0.4, 2.6)
-        angle, reach = rng.uniform(0, 2 * np.pi), rng.uniform(1, 3.5)
-        target = shifts[rng.integers(walls, len(shapes))] * [1, 1, 0.7]
-        if rng.random() < 0.6:
-            angles = angle + rng.choice([-1, 1]) * length / reach * share
-            eye = np.stack([target[0] + reach * np.cos(angles), target[1] + reach * np.sin(angles), np.full(FRAMES, height)], 1)
-            aim = target + share[:, None] * rng.normal(0, 0.4, 3)
-        else:
-            start = np.array([target[0] + reach * np.cos(angle), target[1] + reach * np.sin(angle), height])
-            ahead = (target - start) * [1, 1, 0]
-            eye = start + share[:, None] * length * ahead / np.linalg.norm(ahead)
-            side = min_jerk(share)[:, None] * np.cross(ahead, [0, 0, 1]) * rng.uniform(-0.4, 0.4)
-            aim = target + ahead + side
-        turn, move, _ = real_shake(rng, np.arange(FRAMES) / FPS)
+    turn, move, _ = real_shake(rng, np.arange(FRAMES) / FPS)
+    shake = Rotation.from_rotvec(turn).as_matrix()
+    nearer = min(1, np.tan(np.pi / 8) / np.tan(np.radians(fov) / 2))
+    for _ in range(PATHS):
+        eye, aim = path_of(rng, shifts[rng.integers(walls, len(shapes))] * [1, 1, 0.7], share, nearer)
+        if not all(full(points, eye[i], looking(eye[i], aim[i]), fov) for i in CHECKED):
+            continue
         looks = np.stack([looking(e, a) for e, a in zip(eye, aim)])
         eye = eye + np.einsum("nji,nj->ni", looks, move)
-        looks = np.einsum("nji,njk->nik", Rotation.from_rotvec(turn).as_matrix(), looks)
         if gap(eye, knobs, turns, shifts) > CLEAR:
-            return eye, looks
-    return None
+            yield eye, np.einsum("nji,njk->nik", shake, looks)
 
 
-def pattern(rng):
-    colours = rng.uniform(0, 255, (2, 3))
-    kind = rng.integers(4)
-    if kind == 0:
-        return np.tile(colours[0], (8, 8, 1)).astype(np.uint8)
-    noise = sum(cv2.resize(rng.random((n, n), dtype=np.float32), (CROP, CROP), interpolation=cv2.INTER_CUBIC) / n ** 0.5 for n in (3, 6, 12, 24, 48, 96))
-    noise = (noise - noise.min()) / np.ptp(noise)
-    y, x = np.mgrid[:CROP, :CROP] / CROP
-    bands = {1: noise, 2: (np.sin((x + 0.15 * noise) * 2 * np.pi * rng.integers(1, 9)) > 0), 3: ((np.floor(x * 8) + np.floor(y * 8)) % 2)}[kind]
-    mix = (0.85 * bands + 0.15 * noise)[..., None]
-    return (mix * colours[0] + (1 - mix) * colours[1]).astype(np.uint8)
+def natural(rng):
+    warm = rng.random() < 0.7
+    hue, strongest = (rng.normal(28, 12), 0.45) if warm else (rng.uniform(0, 360), 0.25)
+    colour = np.array([[[hue % 360, rng.uniform(0.03, strongest), rng.uniform(0.3, 0.8)]]], np.float32)
+    return cv2.cvtColor(colour, cv2.COLOR_HSV2RGB)[0, 0] * 255
 
 
-def painted(rng, crops):
-    if rng.random() < 0.35:
-        image = pattern(rng)
+def plain(colour):
+    return np.tile(colour, (8, 8, 1)).astype(np.uint8)
+
+
+def pattern(kind, colours, noise, bands):
+    if kind == "stripes":
+        y, x = np.mgrid[:CROP, :CROP].astype(np.float32) / CROP
+        noise = 0.85 * (np.sin((x + 0.15 * noise) * 2 * np.pi * bands) > 0) + 0.15 * noise
+    if kind == "checks":
+        noise = 0.85 * ((np.indices((CROP, CROP)) // (CROP // 8)).sum(0) % 2) + 0.15 * noise
+    return cv2.merge([(b + noise * (a - b)).astype(np.uint8) for a, b in zip(*colours.astype(np.float32))])
+
+
+def picked(rng, pictures):
+    return pictures[rng.integers(len(pictures))]
+
+
+def wild_paint(rng, looks):
+    kind = rng.choice(["plain", "noise", "stripes", "checks", "label"], p=[0.1, 0.1, 0.1, 0.1, 0.6])
+    if kind == "plain":
+        return plain(rng.uniform(0, 255, 3))
+    if kind == "label":
+        image = tinted(picked(rng, looks["label"]), rng.uniform(0.6, 1.15, 3))
     else:
-        image = (crops[rng.integers(len(crops))] * rng.uniform(0.6, 1.15, 3)).clip(0, 255).astype(np.uint8)
+        image = pattern(kind, rng.uniform(0, 255, (2, 3)), picked(rng, looks["noise"]), rng.integers(1, 9))
     image = np.concatenate([image, image[:, ::-1]], 1)
-    return np.ascontiguousarray(np.concatenate([image, image[::-1]], 0))
+    return np.concatenate([image, image[::-1]], 0)
 
 
-def sky_box(rng, sky):
+def calm_paint(rng, looks, kind):
+    if kind == "plain":
+        return plain(natural(rng))
+    image = picked(rng, looks[kind])
+    if kind in ("cloth", "painted") or kind != "floor" and rng.random() < 0.15:
+        grey = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+        return tinted(cv2.merge([grey] * 3), natural(rng) / grey.mean())
+    return tinted(image, min(rng.uniform(80, 170) / image.mean(), 2) * (1 + rng.uniform(-0.06, 0.06) * np.array([1, 0, -1])))
+
+
+def tinted(image, tint):
+    return cv2.merge([cv2.convertScaleAbs(c, alpha=t) for c, t in zip(cv2.split(image), tint)])
+
+
+def noise_field(rng):
+    noise = sum(cv2.resize(rng.random((n, n), dtype=np.float32), (CROP, CROP), interpolation=cv2.INTER_CUBIC) / n ** 0.5 for n in (3, 6, 12, 24, 48, 96))
+    return (noise - noise.min()) / np.ptp(noise)
+
+
+@functools.cache
+def sky_map(height, width):
     size = SKY // 2
     b, a = np.meshgrid(*[(np.arange(size) + 0.5) / size * 2 - 1] * 2, indexing="ij")
     one = np.ones_like(a)
     ways = np.stack([np.stack(f, -1) for f in ((one, -b, -a), (-one, -b, a), (a, one, b), (a, -one, -b), (a, -b, one), (-a, -b, -one))])
     ways = ways.reshape(-1, size, 3) / np.linalg.norm(ways.reshape(-1, size, 3), axis=-1, keepdims=True)
-    height, width = sky.shape[:2]
-    across = ((np.arctan2(ways[..., 0], ways[..., 2]) / (2 * np.pi) + rng.random()) % 1) * width
+    across = (np.arctan2(ways[..., 0], ways[..., 2]) / (2 * np.pi) % 1) * width
     down = np.arccos(ways[..., 1].clip(-1, 1)) / np.pi * height
-    return cv2.remap(sky, across.astype(np.float32), down.astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP)
+    return across.astype(np.float32), down.astype(np.float32)
+
+
+def sky_box(rng, sky):
+    turned_ = np.roll(sky, rng.integers(sky.shape[1]), 1)
+    return cv2.remap(turned_, *sky_map(*sky.shape[:2]), cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP)
 
 
 def texture(spec, name, image, kind):
@@ -287,37 +351,43 @@ def texture(spec, name, image, kind):
 
 
 def lights(rng, spec):
-    warmth = lambda: 1 + rng.uniform(-0.2, 0.2) * np.array([1, 0, -1])
-    bulbs = rng.integers(0, 6)
-    ambient = rng.uniform(0.2, 0.55)
+    warmth = lambda: 1 + rng.uniform(-0.1, 0.1) * np.array([1, 0, -1])
+    ambient, bulbs = rng.uniform(0.4, 0.65), rng.integers(0, 4)
     spec.visual.headlight.ambient, spec.visual.headlight.diffuse, spec.visual.headlight.specular = [ambient] * 3, [0] * 3, [0] * 3
-    around, up = rng.uniform(0, 2 * np.pi), np.radians(rng.uniform(20, 85))
+    around, up = rng.uniform(0, 2 * np.pi), np.radians(rng.uniform(30, 80))
     way = np.array([np.cos(around) * np.cos(up), np.sin(around) * np.cos(up), np.sin(up)])
-    sun = rng.uniform(0.3, 0.9)
-    spec.worldbody.add_light(type=mj.mjtLightType.mjLIGHT_DIRECTIONAL, pos=20 * way, dir=-way, diffuse=sun * warmth(), specular=[0.3] * 3, castshadow=True)
+    sun, spread = rng.uniform(0.35, 0.75) * warmth(), rng.uniform(0.005, 0.03)
+    for _ in range(SUNS):
+        near = way + rng.normal(0, spread, 3)
+        spec.worldbody.add_light(type=mj.mjtLightType.mjLIGHT_DIRECTIONAL, pos=20 * near, dir=-near, diffuse=sun / SUNS, specular=[0.3 / SUNS] * 3, castshadow=True)
     for _ in range(bulbs):
-        at = np.array([*rng.uniform(-4, 4, 2), rng.uniform(1.5, 5)])
+        at = np.array([*rng.uniform(-4, 4, 2), rng.uniform(2.5, 5)])
         spec.worldbody.add_light(type=mj.mjtLightType.mjLIGHT_SPOT, pos=at, dir=[0, 0, -1], cutoff=80, exponent=1, attenuation=[1, 0, 0.05],
-                                 diffuse=rng.uniform(0.2, 0.9) / bulbs ** 0.5 * warmth(), specular=[0.3] * 3, castshadow=True)
+                                 diffuse=rng.uniform(0.2, 0.5) / bulbs * warmth(), specular=[0.1] * 3, castshadow=True)
 
 
-def built(rng, shapes, looks):
+def built(rng, shapes, group, looks):
     spec = mj.MjSpec()
     spec.visual.global_.offwidth = spec.visual.global_.offheight = FINER * LABELS
     spec.visual.quality.shadowsize, spec.visual.quality.offsamples = 4096, 0
     spec.visual.map.znear, spec.visual.map.zfar, spec.visual.map.shadowclip = 0.005, 10, 1
     spec.stat.extent, spec.stat.center = 8, [0, 0, 0]
-    texture(spec, "sky", sky_box(rng, looks["skies"][rng.integers(len(looks["skies"]))]), mj.mjtTexture.mjTEXTURE_SKYBOX)
+    texture(spec, "sky", sky_box(rng, picked(rng, looks["skies"])), mj.mjtTexture.mjTEXTURE_SKYBOX)
     lights(rng, spec)
+    wild, walls = rng.random() < WILD, (group == 0).sum()
+    shared = (rng.random(group.max() + 1) < SHARED) & (np.arange(group.max() + 1) > 0)
     for i, (_, knobs, turn, shift, (points, normals, uvs, faces)) in enumerate(shapes):
         name = f"shape{i}"
-        texture(spec, name, painted(rng, looks["crops"]), mj.mjtTexture.mjTEXTURE_2D)
-        material = spec.add_material(name=name, specular=rng.uniform(0, 0.8), shininess=rng.uniform(0, 1))
-        material.textures[mj.mjtTextureRole.mjTEXROLE_RGB] = name
-        tile = np.clip(np.sort(knobs[:3])[1] + 2 * knobs[4], 0.05, 3) * log_uniform(rng, 0.5, 3)
+        paint = f"shape{np.argmax(group == group[i])}" if shared[group[i]] else name
+        if paint == name:
+            kind = "floor" if i == 0 else rng.choice(WALLS) if i < walls else rng.choice(BLOCKS, p=BLOCK_SHARES)
+            texture(spec, name, wild_paint(rng, looks) if wild else calm_paint(rng, looks, kind), mj.mjtTexture.mjTEXTURE_2D)
+            material = spec.add_material(name=name, specular=rng.uniform(0, 0.8) ** 2, shininess=rng.uniform(0, 1))
+            material.textures[mj.mjtTextureRole.mjTEXROLE_RGB] = name
+        tile = np.clip(np.sort(knobs[:3])[1] + 2 * knobs[4], 0.05, 3) * log_uniform(rng, 0.5, 3) if wild else log_uniform(rng, 1.5, 3) if i < walls else log_uniform(rng, 0.4, 1.2)
         spec.add_mesh(name=name, uservert=points.ravel(), userface=faces.ravel(), usertexcoord=(uvs / tile).ravel(), userfacetexcoord=faces.ravel(),
                       usernormal=normals.ravel(), userfacenormal=faces.ravel(), inertia=mj.mjtMeshInertia.mjMESH_INERTIA_SHELL)
-        spec.worldbody.add_geom(type=mj.mjtGeom.mjGEOM_MESH, meshname=name, material=name, contype=0, conaffinity=0,
+        spec.worldbody.add_geom(type=mj.mjtGeom.mjGEOM_MESH, meshname=name, material=paint, contype=0, conaffinity=0,
                                 pos=shift, quat=np.roll(Rotation.from_matrix(turn).as_quat(), 1))
     for i in range(FRAMES):
         spec.worldbody.add_camera(name=f"camera{i}")
@@ -338,7 +408,7 @@ def labelled(renderer):
 
 
 def worth_seeing(renderer, data, walls):
-    for i in (0, FRAMES // 2, FRAMES - 1):
+    for i in CHECKED:
         renderer.update_scene(data, camera=i)
         pixels = np.bincount(labelled(renderer).ravel(), minlength=walls + 2)[walls + 1:]
         if (pixels > CLEAR_PIXELS).sum() < LEAST_IN_VIEW or pixels.sum() < LEAST_COVERED * LABELS ** 2 or pixels.max() > MOST_OF_VIEW * LABELS ** 2:
@@ -357,34 +427,44 @@ def drawn(rng, renderer, data, smooth):
         renderer.disable_depth_rendering()
         labels.append(labelled(renderer))
     pictures = np.stack(pictures)
-    exposure = min(rng.uniform(*BRIGHTNESS) / pictures.mean(), 255 / np.percentile(pictures, 97), 3)
+    exposure = min(rng.uniform(*BRIGHTNESS) / pictures.mean(), 250 / np.percentile(pictures, 99), 3)
     pictures = (pictures * exposure).clip(0, 255).astype(np.uint8)
     return pictures, np.stack(depths).astype(np.float32), np.stack(labels)
 
 
-def filmed(rng, shapes, walls, looks):
-    model = built(rng, shapes, looks)
-    data = mj.MjData(model)
-    renderer_of = lambda side: mj.Renderer(model, side, side, max_geom=2 * model.ngeom + 10)
-    with renderer_of(LABELS) as renderer:
-        for _ in range(VIEWS):
-            path, fov = walk(rng, shapes, walls), rng.uniform(*FOV)
-            if path is None:
-                return None
-            aimed(model, data, *path, fov)
-            if worth_seeing(renderer, data, walls):
-                model.vis.quality.offsamples = SMOOTHING
-                with renderer_of(FINER * LABELS) as smooth:
-                    return (*path, fov), drawn(rng, renderer, data, smooth)
+def filmed(rng, shapes, group, points, looks):
+    fov, walls, model = rng.uniform(*FOV), (group == 0).sum(), None
+    for path in itertools.islice(views(rng, shapes, walls, points, fov), VIEWS):
+        if model is None:
+            model = built(rng, shapes, group, looks)
+            data = mj.MjData(model)
+            renderer = label_renderer(model)
+        aimed(model, data, *path, fov)
+        if worth_seeing(renderer, data, walls):
+            return (*path, fov), drawn(rng, renderer, data, renderer_of(model, FINER * LABELS, SMOOTHING))
     return None
+
+
+def renderer_of(model, side, smoothing):
+    model.vis.quality.offsamples = smoothing
+    return mj.Renderer(model, side, side, max_geom=2 * model.ngeom + 10)
+
+
+def label_renderer(model):
+    sizes = model.tex_height.copy(), model.tex_width.copy()
+    flat = model.tex_type == mj.mjtTexture.mjTEXTURE_2D
+    model.tex_height[flat] = model.tex_width[flat] = 1
+    renderer = renderer_of(model, LABELS, 0)
+    model.tex_height[:], model.tex_width[:] = sizes
+    return renderer
 
 
 def scene(seed, looks):
     rng = np.random.default_rng(seed)
     found = None
     while found is None:
-        shapes, group = pile(rng)
-        found = filmed(rng, shapes, (group == 0).sum(), looks)
+        shapes, group, points = pile(rng)
+        found = filmed(rng, shapes, group, points, looks)
     (eye, turns, fov), (pictures, depths, labels) = found
     kinds, knobs, own, shifts, _ = zip(*shapes)
     lens = LABELS / 2 / np.tan(np.radians(fov) / 2)
@@ -409,7 +489,7 @@ def equirectangular(path):
     light = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)[..., 2::-1].astype(np.float32)
     light = cv2.resize(light, (2 * SKY, SKY), interpolation=cv2.INTER_AREA).clip(0)
     light *= 0.4 / np.median(light)
-    return ((light / (1 + 0.4 * light)).clip(0, 1) ** (1 / 2.2) * 255).astype(np.uint8)
+    return ((light / (1 + light)) ** (1 / 2.2) * 255).astype(np.uint8)
 
 
 def crops_of(job):
@@ -430,21 +510,23 @@ def crops_of(job):
 
 def save_looks():
     OUT.mkdir(parents=True, exist_ok=True)
-    pictures = sorted(DATA.glob("gso/*/texture.png")) + sorted(DATA.glob("props/*/textures/*_diff_*"))
+    looks = dict(skies=[equirectangular(p) for p in sorted(SKIES.glob("*.hdr"))], noise=[noise_field(np.random.default_rng(i)) for i in range(NOISES)])
+    for kind in sorted(MATERIALS.iterdir()):
+        looks[kind.name] = [cv2.resize(cv2.imread(str(p), cv2.IMREAD_COLOR), (2 * CROP, 2 * CROP), interpolation=cv2.INTER_AREA)[..., ::-1] for p in sorted(kind.iterdir())]
     with ThreadPoolExecutor(12) as pool:
-        crops = [c for found in pool.map(crops_of, enumerate(pictures)) for c in found]
-    skies = [equirectangular(p) for p in sorted(SKIES.glob("*.hdr"))]
-    np.savez(LOOKS, crops=np.stack(crops), skies=np.stack(skies))
-    print(len(crops), "crops", len(skies), "skies")
+        looks["label"] = [c for found in pool.map(crops_of, enumerate(sorted(DATA.glob("gso/*/texture.png")))) for c in found]
+    np.savez(LOOKS, **{k: np.stack(v) for k, v in looks.items()})
+    print({k: len(v) for k, v in looks.items()})
 
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--first", type=int, default=0)
     p.add_argument("--count", type=int, default=10)
+    p.add_argument("--looks", action="store_true")
     args = p.parse_args()
     torch.set_num_threads(1)
-    if not LOOKS.exists():
+    if args.looks or not LOOKS.exists():
         save_looks()
     looks = dict(np.load(LOOKS))
     for seed in range(args.first, args.first + args.count):
