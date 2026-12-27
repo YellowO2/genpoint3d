@@ -1,6 +1,7 @@
 # Training stages 1 and 3: every single shape of the made-up scenes as spots with their true distance to its surface
 import argparse
 import multiprocessing
+import random
 import time
 
 import numpy as np
@@ -94,9 +95,13 @@ def save(name):
     return f"{name}: {len(kept)} shapes"
 
 
+def finished(name):
+    return any((OUT / f"{name}.{end}.npz").exists() for end in ("pieces", "lists"))
+
+
 def tried(name):
     try:
-        return save(name)
+        return f"{name}: finished by another" if finished(name) else save(name)
     except Exception as wrong:
         return f"BAD {name}: {type(wrong).__name__} {wrong}"
 
@@ -107,7 +112,7 @@ def main():
     p.add_argument("--workers", type=int, default=20)
     args = p.parse_args()
     names = [f.name.removesuffix(".scene.npz") for f in OUT.glob(f"{args.called}*.scene.npz")]
-    left = sorted((n for n in names if not any((OUT / f"{n}.{end}.npz").exists() for end in ("pieces", "lists"))), key=lambda n: (n.startswith(STILL), n))
+    left = sorted((n for n in names if not finished(n)), key=lambda n: (n.startswith(STILL), random.random()))
     print(len(names), "scenes,", len(left), "without distances", flush=True)
     start = time.time()
     with multiprocessing.get_context("spawn").Pool(args.workers, torch.set_num_threads, (1,)) as pool:

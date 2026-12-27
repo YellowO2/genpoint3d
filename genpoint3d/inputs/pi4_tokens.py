@@ -1,5 +1,6 @@
 # Pi4's tokens for each cached clip: what its encoder says, the motion tokens its track head reads (whole, or before the last two passes with the geometry they read), and where its camera head puts the camera
 import argparse
+import os
 import time
 
 import numpy as np
@@ -28,7 +29,7 @@ def pictures_of(folder, name):
 
 
 def written(path, write):
-    unfinished = path.with_name(f".{path.name}")
+    unfinished = path.with_name(f".{os.getpid()}.{path.name}")
     with open(unfinished, "wb") as f:
         write(f)
     unfinished.rename(path)
