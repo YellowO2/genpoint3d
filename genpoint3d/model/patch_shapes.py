@@ -23,7 +23,8 @@ ASKED, ASKED_SCORED, SCENE_POINTS, FLOOR_POINTS, NEAR_POINTS, INSIDE_POINTS = 25
 ON_BODIES, ON_FLOOR = 0.75, 0.15
 WIDTHS, COVER_WIDTHS, THIN = (0.003, 0.01, 0.03), (0.001, 0.003, 0.01), 0.02
 TOUCH, COVER, AIR, SOFT, SKY = 3.0, 2.0, 10.0, 0.1, 6.0
-SAME, SUREST_WORST, SUREST_WORST_PULL, JOIN_FRAMES = 0.5, 2.0, 1.0, (0, 8, 16, 23)
+SUREST_WORST, SUREST_WORST_PULL, JOIN_FRAMES = 2.0, 1.0, (0, 8, 16, 23)
+SAME_OF_SIZE, SAME_OF_DISTANCE, FEWEST_SAY, MIDDLE_OF, JOIN_POINTS = 0.05, 0.005, 4, 24, 64
 PULL_PLACE, PULL_TURN, PULL_FORM, PULL_INSIDE, PULL_SHARP, PULL_POINTS, SEEN_POINTS = 5.0, 3.0, 1 / 3, 4.0, 0.1, 128, 32
 NEAR_SIZE, NEAR_TURN, NEAR_PLACE = 0.1, 8.0, 0.02
 CELLS, MARGIN, GROUND_THICK, GROUND_ROUGH = 64, 0.1, 0.1, 0.05
@@ -74,8 +75,11 @@ class Answers:
         off = off.abs() if solid is None else torch.where(solid, off.clamp_min(0), off.abs())
         return off + ((own - middle[:, None]).square().sum(-1) + 1e-10).sqrt().mean(1)
 
+    def distance(self, world, t):
+        return superfrustum((world - self.shifts[:, t, None]) @ self.turns[:, t], self.shapes.knobs)
+
     def inside(self, world, t):
-        return superfrustum((world - self.shifts[:, t, None]) @ self.turns[:, t], self.shapes.knobs) < 0
+        return self.distance(world, t) < 0
 
     def half_box(self):
         wide, deep, high, _, dilate, taper, bend, _ = self.shapes.knobs[:, 0].unbind(-1)
@@ -450,28 +454,34 @@ def errors(said, truth, asked, count=2048):
 
 # box: Patches that say the same join: the largest sure shape speaks, the ones whose shape lies in it, or it in theirs, are the same shape
 @torch.no_grad()
-def keepers(said, same=SAME, worst=SUREST_WORST):
-    at = said.in_box(INSIDE_POINTS)
-    solid = superfrustum(at, said.shapes.knobs) < 0
-    size = solid.float().mean(-1) * said.half_box().prod(-1) * (-said.off).exp()
+# box: Patches that say the same solid join: their surfaces lie within a twentieth of its size, the middle one stays, and one said by too few patches goes
+def joined(said, worst=SUREST_WORST):
+    at = said.in_box(JOIN_POINTS)
+    own, size = superfrustum(at, said.shapes.knobs), 2 * said.half_box().norm(dim=-1)
     world = [at @ said.turns[:, t].transpose(-1, -2) + said.shifts[:, t, None] for t in JOIN_FRAMES]
-    middles, reach = said.shifts[:, list(JOIN_FRAMES)], said.half_box().norm(dim=-1)
-    left, keeper = said.off < worst, torch.full_like(said.off, -1, dtype=torch.long)
-    while left.any():
-        best = size.where(left, -1).argmax()[None]
-        near = ((middles - middles[best]).norm(dim=-1) < (reach + reach[best])[:, None]).any(-1)
+    middles, slack = said.shifts[:, list(JOIN_FRAMES)], SAME_OF_DISTANCE * said.shifts[:, 0].norm(dim=-1)
+
+    def apart(some, others):
+        ones = [(said.picked(a), b) for a, b in ((some, others), (others, some))]
+        return sum((one.distance(w[b], t) - own[b]).abs().mean(-1) for one, b in ones for w, t in zip(world, JOIN_FRAMES)) / 2 / len(JOIN_FRAMES)
+
+    def saying_same(best, left):
+        near = (middles - middles[best]).norm(dim=-1).mean(-1) < 6 * (SAME_OF_SIZE * size[best] + slack[best])
         some = (left & near).nonzero()[:, 0]
-        surest, others, held = said.picked(best), said.picked(some), solid[some]
-        theirs = torch.stack([(surest.inside(w[some].flatten(0, 1)[None], t).view_as(held) & held).sum(-1) for w, t in zip(world, JOIN_FRAMES)]) / held.sum(-1).clamp_min(1)
-        ours = torch.stack([(others.inside(w[best], t) & solid[best]).sum(-1) for w, t in zip(world, JOIN_FRAMES)]) / solid[best].sum().clamp_min(1)
-        joins = some[torch.maximum(theirs.mean(0), ours.mean(0)) > same]
-        keeper[joins], left[joins], keeper[best], left[best] = best, False, best, False
-    return keeper
+        return some[apart(best.expand_as(some), some) < SAME_OF_SIZE * size[some].minimum(size[best]) + slack[best]]
 
-
-def joined(said, same=SAME, worst=SUREST_WORST):
-    keeper = keepers(said, same, worst)
-    return keeper[keeper >= 0].unique() if (keeper >= 0).any() else said.off.argmin()[None]
+    left, kept = said.off < worst, []
+    while left.any():
+        best = said.off.where(left, torch.inf).argmin()[None]
+        same = saying_same(best, left)
+        if len(same) > 2:
+            few = same[torch.randperm(len(same), device="cuda")[:MIDDLE_OF]]
+            best = few[apart(few.repeat_interleave(len(few)), few.repeat(len(few))).view(len(few), -1).sum(-1).argmin()][None]
+            same = saying_same(best, left)
+        left[same], left[best] = False, False
+        if len(same) >= FEWEST_SAY * len(said.off) / (FRAMES * PATCHES ** 2):
+            kept.append(best)
+    return torch.cat(kept) if kept else said.off.argmin()[None]
 
 
 @torch.no_grad()
