@@ -697,7 +697,8 @@ def train(args):
     if args.resume:
         kept = torch.load(args.out / "step.pt")
         model.load_state_dict(kept["model"]), averaged.load_state_dict(kept["averaged"]), optimizer.load_state_dict(kept["optimizer"])
-        first, args.steps, args.fall, sides = kept["step"], kept["steps"], kept["fall"], kept["sides"]
+        first, sides = kept["step"], kept["sides"]
+        args.steps, args.fall = (first + args.more, args.fall) if args.more else (kept["steps"], kept["fall"])
     with ThreadPoolExecutor(args.workers) as pool:
         notes, cameras, truths = zip(*pool.map(Scenes(names).__getitem__, range(len(names))))
     notes, cameras, truths = [note.cuda() if len(names) <= NOTES_ON_CARD else note.pin_memory() for note in notes], torch.stack(cameras).cuda(), [to_gpu(truth) for truth in truths]
@@ -759,6 +760,7 @@ def main():
     p.add_argument("--scored", type=int, default=5)
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--resume", action="store_true")
+    p.add_argument("--more", type=int)
     p.add_argument("--steady", action="store_true")
     p.add_argument("--stop", action="store_true")
     p.add_argument("--hours", type=float)
