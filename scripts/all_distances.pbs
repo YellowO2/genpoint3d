@@ -7,10 +7,11 @@
 #PBS -o /home/users/ntu/yhuang01/all_distances.log
 set -euo pipefail
 cd $HOME/scratch
+echo "$CODE $BLOCKS"
 exec > >(tee -a all_distances.live.log) 2>&1
 module load python/3.11.7-gcc11
 source venvs/fyp/bin/activate
-export OMP_NUM_THREADS=1 PYTHONPATH=$PWD/genpoint3d_all:$PWD/igl_only
-cd genpoint3d_all
+export OMP_NUM_THREADS=1 PYTHONPATH=$PWD/$CODE:$PWD/igl_only
+cd $CODE
 python -u -m genpoint3d.inputs.pieces --workers $NCPUS
 echo "=== ALL DONE ==="
