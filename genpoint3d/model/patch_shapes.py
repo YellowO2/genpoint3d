@@ -318,7 +318,7 @@ def paired_marks(said, true):
         spun = torch.where(ball[:, None, None, None], nearest_turn(shared), torch.where(round_about[:, None, None, None], spun, torch.eye(3, device=knobs.device)))
         theirs = theirs @ spun.transpose(-1, -2)
         way = ((ours - ours.mean(2, keepdim=True))[:, None] - (theirs - theirs.mean(2, keepdim=True))[:, :, None]).norm(dim=-1).mean((-1, -2)).where(same, torch.inf).argmin(-1)
-    return ours, theirs[torch.arange(len(way), device=way.device), way], ways[way, 2, 2]
+    return ours, theirs[torch.arange(len(way), device=way.device), way], ways[way].diagonal(dim1=-2, dim2=-1)
 
 
 # box: How many times too long or too short each side is, felt the same from any size
@@ -375,7 +375,7 @@ def pulls(said, truths, asked):
     real, huge, line, at, eyes, own_eyes, watching = (torch.cat(x) for x in zip(*(looked_at(*one) for one in zip(truths, asked))))
     half, away = true.half_box(), line.norm(dim=-1)
     size, thin = 2 * half.norm(dim=-1), 2 * half.amin(-1)
-    ours, theirs, up = paired_marks(said, true)
+    ours, theirs, ways = paired_marks(said, true)
     weight = weight_of(marks_faced(own_eyes, watching, theirs))
     share_of = weight / weight.sum(-1, keepdim=True)
     middle, true_middle = torch.einsum("qn,qtni->qti", share_of, ours), torch.einsum("qn,qni->qi", share_of, theirs)
@@ -409,7 +409,7 @@ def pulls(said, truths, asked):
     own = lambda ahead: superfrustum(torch.einsum("qnji,qnj->qni", said.turns[each, frames], world + ahead * step * front - said.shifts[each, frames]), said.shapes.knobs) / far
     seen = own(0).abs().mean(-1)
     sided = ((-own(1)).clamp_min(0) + own(-1).clamp_min(0)).mean(-1)
-    kind = kinds_off(said.shapes.knobs[:, 0], true.shapes.knobs[:, 0], up)
+    kind = kinds_off(said.shapes.knobs[:, 0], true.shapes.knobs[:, 0], ways)
     whole = PULL_PLACE * placed + lengths + PULL_TURN * (aside + turned) + PULL_FORM * (formed / thin / PULL_SHARP).log1p() + PULL_KIND * kind
     alone, shape = torch.where(huge, PULL_PLACE * (seen + sided), whole), real & ~huge
     sure = F.smooth_l1_loss(said.off, torch.where(real, alone.detach(), SKY))
@@ -472,22 +472,22 @@ def kinds(knobs):
     wide, deep, high, roundness, dilate, taper, bend, hollow = knobs.unbind(-1)
     inner = torch.minimum(wide, deep) / 2
     ends = torch.stack([inner + dilate, taper * inner + dilate], -1)
-    return (roundness * inner + dilate) / (inner + dilate), dilate / (torch.minimum(inner, high / 2) + dilate), (ends[..., 1] - ends[..., 0]) / ends.amax(-1), bend.abs(), hollow.where(~no_hole(knobs), 0)
+    return (roundness * inner + dilate) / (inner + dilate), dilate / (torch.minimum(inner, high / 2) + dilate), (ends[..., 1] - ends[..., 0]) / ends.amax(-1), bend, hollow.where(~no_hole(knobs), 0)
 
 
-def kinds_held(theirs, up):
-    roundness, rim, narrow, *rest = kinds(theirs)
-    return roundness, rim, narrow * up, *rest
+def kinds_held(theirs, ways):
+    roundness, rim, narrow, bend, hollow = kinds(theirs)
+    return roundness, rim, narrow * ways[:, 2], bend * ways[:, 0], hollow
 
 
 # box: Round or square, rounded edges, narrowing, bent and hollow are pulled straight to the true ones: a square's skin does not say it should be round
-def kinds_off(ours, theirs, up):
-    return sum((one - other).abs() for one, other in zip((*kinds(ours)[:-1], ours[:, 7]), kinds_held(theirs, up)))
+def kinds_off(ours, theirs, ways):
+    return sum((one - other).abs() for one, other in zip((*kinds(ours)[:-1], ours[:, 7]), kinds_held(theirs, ways)))
 
 
-def form_scores(ours, theirs, up):
-    off = {f"{name}_off": (one - other).abs().mean() for name, one, other in zip(("round", "rim", "narrow", "bend", "hollow"), kinds(ours), kinds_held(theirs, up))}
-    (round_ours, *ours, hollow_ours), (round_true, *theirs, hollow_true) = kinds(ours), kinds_held(theirs, up)
+def form_scores(ours, theirs, ways):
+    off = {f"{name}_off": (one - other).abs().mean() for name, one, other in zip(("round", "rim", "narrow", "bend", "hollow"), kinds(ours), kinds_held(theirs, ways))}
+    (round_ours, *ours, hollow_ours), (round_true, *theirs, hollow_true) = kinds(ours), kinds_held(theirs, ways)
     is_round, is_hollow = round_true > ROUND, hollow_true > HOLLOW
     right = ((round_ours > ROUND) == is_round) & ((hollow_ours > HOLLOW) == is_hollow)
     for one, other, most in zip(ours, theirs, (RIM_OFF, NARROW_OFF, BEND_OFF)):
@@ -507,9 +507,9 @@ def errors(said, truth, asked, count=2048):
     huge, said, asked = huge_off(said, truth, asked), said.picked(some), asked[some]
     true, (_, line) = true_answers(truth, asked), asked_places(truth, asked)
     overlap = shared_room(said, true, count)
-    ours, theirs, up = paired_marks(said, true)
+    ours, theirs, ways = paired_marks(said, true)
     turned = nearest_turn(torch.einsum("qni,qtnj->qtij", theirs - theirs.mean(1, keepdim=True), ours - ours.mean(2, keepdim=True)))
-    right, wrong = form_scores(said.shapes.knobs[:, 0], true.shapes.knobs[:, 0], up)
+    right, wrong = form_scores(said.shapes.knobs[:, 0], true.shapes.knobs[:, 0], ways)
     size = lengths_off(ours[:, 0], theirs).amax(-1)
     missed, each, t = ours.mean(2) - theirs.mean(1)[:, None], torch.arange(len(asked), device="cuda"), asked // PATCHES ** 2
     ray = torch.einsum("qij,qi->qj", true.turns[each, t], F.normalize(line, dim=-1))
