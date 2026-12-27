@@ -23,7 +23,7 @@ ON_BODIES, ON_FLOOR = 0.75, 0.15
 WIDTHS, COVER_WIDTHS, THIN = (0.003, 0.01, 0.03), (0.001, 0.003, 0.01), 0.02
 TOUCH, COVER, AIR, SOFT, SKY = 3.0, 2.0, 10.0, 0.1, 6.0
 SAME, SUREST_WORST, SUREST_WORST_PULL, JOIN_FRAMES = 0.5, 2.0, 1.0, (0, 8, 16, 23)
-PULL_MARKS, PULL_LENGTHS, PULL_INSIDE, PULL_FINE, PULL_SHARP, PULL_POINTS, PULL_FRAMES = 3.0, 1.0, 4.0, 1 / 3, 0.1, 128, 8
+PULL_PLACE, PULL_TURN, PULL_FORM, PULL_INSIDE, PULL_SHARP, PULL_POINTS, SEEN_POINTS = 5.0, 3.0, 1 / 3, 4.0, 0.1, 128, 32
 NEAR_SIZE, NEAR_TURN, NEAR_PLACE = 0.1, 8.0, 0.02
 CELLS, MARGIN, GROUND_THICK, GROUND_ROUGH = 64, 0.1, 0.1, 0.05
 MADE_UP, CLEARLY_SEEN, OVERLAPS = MOVI.parent / "blocks384", 60, 0.5
@@ -133,6 +133,7 @@ class PatchShapes(nn.Module):
 
     def forward(self, notes, camera, asked):
         clips, notes = torch.arange(len(asked), device=asked.device)[:, None], notes.float()
+        notes = (notes - notes.mean(1, keepdim=True)) / notes.std(1, keepdim=True)
         eyes, rays = rays_of(camera)
         with torch.autocast("cuda", torch.bfloat16):
             lines = self.line(waves(torch.cat([rays, (eyes / METRES)[:, :, None].expand_as(rays)], -1)))
@@ -142,9 +143,9 @@ class PatchShapes(nn.Module):
             for block in self.blocks:
                 x = block(x, keys)
             x = self.done(x)
-            form, each_frame = self.form(x.mean(1)), self.each_frame(x).transpose(1, 2)
+        form, each_frame = self.form(x.float().mean(1)), self.each_frame(x.float()).transpose(1, 2)
         lines_asked = eyes[clips, asked // PATCHES ** 2], rays.flatten(1, 2)[clips, asked]
-        return [Answers.said(*one) for one in zip(form.float(), each_frame.float(), *lines_asked)]
+        return [Answers.said(*one) for one in zip(form, each_frame, *lines_asked)]
 
 
 def save_once(kept, **arrays):
@@ -373,39 +374,39 @@ def true_answers(truth, asked):
     return Answers(still_shapes(truth["knobs"][hit][:, None]), truth["turns"][hit], truth["shifts"][hit], torch.zeros(len(hit), device="cuda"))
 
 
-# box: Loss in the made-up scenes: each patch's shape is pulled to the whole true shape it looks at, by the marks on its skin, then skin to skin, then inside to inside
+# box: Loss in the made-up scenes: each patch's shape is pulled to the whole true shape it looks at, evenly by its place, its side lengths, its turn, its form and the skin it sees
 def pulls(said, truth, asked):
     hit, true, (_, line) = truth["hit"][asked], true_answers(truth, asked), asked_places(truth, asked)
-    each, seen_in = torch.arange(len(asked), device="cuda"), asked // PATCHES ** 2
-    half, eyes = true.half_box(), torch.einsum("qji,qj->qi", true.turns[each, seen_in], truth["eyes"][seen_in] - true.shifts[each, seen_in])
-    size, thin, away = 2 * half.norm(dim=-1), 2 * half.amin(-1), line.norm(dim=-1)
-    frames = torch.randperm(FRAMES, device="cuda")[:PULL_FRAMES]
-    turn = said.turns[:, frames].transpose(-1, -2) @ true.turns[:, frames]
-    shift = torch.einsum("qtji,qtj->qti", said.turns[:, frames], (true.shifts - said.shifts)[:, frames])
+    half, away = true.half_box(), line.norm(dim=-1)
+    size, thin = 2 * half.norm(dim=-1), 2 * half.amin(-1)
+    ours, theirs = paired_marks(said, true)
+    middle, true_middle = ours.mean(2), theirs.mean(1)
+    placed = (((middle - true_middle[:, None]) / half.maximum(away[:, None])[:, None]).square().sum(-1) + 1e-12).sqrt().mean(-1)
+    turned = ((ours - middle[:, :, None] - (theirs - true_middle[:, None])[:, None]).square().sum(-1) + 1e-12).sqrt().mean((-1, -2)) / size
+    lengths = lengths_off(ours[:, 0], theirs).mean(-1)
+    with torch.no_grad():
+        left = nearest_turn(torch.einsum("qni,qnj->qij", theirs - true_middle[:, None], ours[:, 0] - middle[:, :1]))
+        turn = left.transpose(-1, -2) @ true.turns[:, 0].transpose(-1, -2) @ said.turns[:, 0]
+        shift = true_middle - torch.einsum("qij,qj->qi", turn, marks(said.shapes.knobs[:, 0]).mean(1))
     (skin, on_skin), (true_skin, on_true) = said.shapes.surface(PULL_POINTS), true.shapes.surface(PULL_POINTS)
-    ground, looked = hit == len(truth["turns"]) - 1, truth["hit_at"][truth["hit"] == len(truth["turns"]) - 1]
-    if ground.any():
-        near = ground[:, None] & (torch.arange(PULL_POINTS, device="cuda") % 2 > 0)
-        true_skin = torch.where(near[..., None], looked[torch.randint(len(looked), near.shape, device="cuda")], true_skin)
-        on_true = on_true | near
     inner, true_inner = said.in_box(PULL_POINTS), true.in_box(PULL_POINTS)
     held, true_held = superfrustum(inner, said.shapes.knobs) < 0, superfrustum(true_inner, true.shapes.knobs) < 0
-    in_ours = lambda at: superfrustum(torch.einsum("qtij,qnj->qtni", turn, at.detach()) + shift[:, :, None], said.shapes.knobs[:, None])
-    in_theirs = lambda at: torch.einsum("qtij,qtni->qtnj", turn, at[:, None] - shift[:, :, None])
-    apart = lambda at: superfrustum(at, true.shapes.knobs[:, None])
-    mean = lambda x, ok: (x * ok[:, None]).sum(-1) / ok.sum(-1).clamp_min(1)[:, None]
-    near_eye = lambda at, eye: torch.minimum((at.detach() - eye).norm(dim=-1).maximum(away.view(-1, *[1] * (at.dim() - 2)) / 2), size.view(-1, *[1] * (at.dim() - 2)))
-    back = in_theirs(skin)
-    there, here = in_ours(true_skin).abs(), apart(back).abs()
-    far = mean(there / near_eye(true_skin, eyes[:, None])[:, None], on_true) + mean(here / near_eye(back, eyes[:, None, None]), on_skin)
-    fine = mean(there, on_true) + mean(here, on_skin) + PULL_INSIDE * (mean(in_ours(true_inner).clamp_min(0), true_held) + mean(apart(in_theirs(inner)).clamp_min(0), held))
-    ours, theirs = paired_marks(said, true)
-    marked = ((ours - theirs[:, None]).square().sum(-1) + 1e-12).sqrt().mean((-1, -2)) / size
-    lengths = lengths_off(ours[:, 0], theirs).mean(-1)
-    alone = PULL_MARKS * marked + PULL_LENGTHS * lengths + (far + PULL_FINE * (fine / thin[:, None] / PULL_SHARP).log1p()).mean(-1)
+    in_ours = lambda at: superfrustum((at - shift[:, None]) @ turn, said.shapes.knobs)
+    in_theirs = lambda at: superfrustum(at @ turn.transpose(-1, -2) + shift[:, None], true.shapes.knobs)
+    mean = lambda x, ok: (x * ok).sum(-1) / ok.sum(-1).clamp_min(1)
+    formed = mean(in_ours(true_skin).abs(), on_true) + mean(in_theirs(skin).abs(), on_skin) + PULL_INSIDE * (mean(in_ours(true_inner).clamp_min(0), true_held) + mean(in_theirs(inner).clamp_min(0), held))
+    ground, looked = hit == len(truth["turns"]) - 1, truth["hit_at"][truth["hit"] == len(truth["turns"]) - 1]
+    at = truth["hit_at"][asked][:, None].expand(-1, SEEN_POINTS, 3)
+    if ground.any():
+        at = torch.where(ground[:, None, None], looked[torch.randint(len(looked), at.shape[:2], device="cuda")], at)
+    frames, each = torch.randint(FRAMES, at.shape[:2], device="cuda"), torch.arange(len(asked), device="cuda")[:, None]
+    world = torch.einsum("qnij,qnj->qni", true.turns[each, frames], at) + true.shifts[each, frames]
+    own = superfrustum(torch.einsum("qnji,qnj->qni", said.turns[each, frames], world - said.shifts[each, frames]), said.shapes.knobs)
+    seen = (own.abs() / (world - truth["eyes"][frames]).norm(dim=-1)).mean(-1)
+    alone = PULL_PLACE * (placed + seen) + lengths + PULL_TURN * turned + PULL_FORM * (formed / thin / PULL_SHARP).log1p()
     real = hit >= 0
     sure = F.smooth_l1_loss(said.off, torch.where(real, alone.detach(), SKY))
-    return alone, alone.detach(), sure, dict(alone=alone[real].mean(), marked=marked[real].mean(), lengths=lengths[real].mean(), far=far[real].mean(), sure=sure)
+    return alone, alone.detach(), sure, dict(alone=alone[real].mean(), placed=placed[real].mean(), seen_off=seen[real].mean(), lengths=lengths[real].mean(), turned=turned[real].mean(), formed=(formed / thin)[real].mean(), sure=sure)
 
 
 # box: How far off each patch's shape is from the true one, for reading only
@@ -586,10 +587,9 @@ def train(args):
     batches = iter(DataLoader(Scenes(names), args.batch, sampler=shuffled_forever(len(names)), collate_fn=list, num_workers=args.workers, persistent_workers=True))
     for step in range(first, args.steps + 1):
         if step % args.every == 0 or step == args.steps:
-            some = None if step == args.steps else args.scored
-            print(f"step {step} {time.time() - started:.0f}s trained on " + printed(scores(model, names[:some], args.out)), flush=True)
+            print(f"step {step} {time.time() - started:.0f}s trained on " + printed(scores(model, names[:args.scored], args.out)), flush=True)
             if held_out:
-                print(f"step {step} {time.time() - started:.0f}s held out " + printed(scores(model, held_out[:some])), flush=True)
+                print(f"step {step} {time.time() - started:.0f}s held out " + printed(scores(model, held_out, args.out / 'held_out')), flush=True)
             torch.save(dict(step=step, model=model.state_dict(), optimizer=optimizer.state_dict()), args.out / "step.pt")
         notes, cameras, truths = zip(*next(batches))
         truths = [to_gpu(truth) for truth in truths]
