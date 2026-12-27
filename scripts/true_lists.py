@@ -31,8 +31,8 @@ def signed(corners, faces, at):
 
 
 class Pieces:
-    def __init__(self, scenes, first):
-        self.names, spots, parts, self.meshes, self.turns, self.counts, sizes = [f.name.removesuffix(".pieces.npz") for f in sorted(SCENES.glob("b0*.pieces.npz"))[:scenes]], [], [], [], [], [], []
+    def __init__(self, scenes, first, called="b0"):
+        self.names, spots, parts, self.meshes, self.turns, self.counts, sizes = [f.name.removesuffix(".pieces.npz") for f in sorted(SCENES.glob(f"{called}*.pieces.npz"))[:scenes]], [], [], [], [], [], []
         for name in self.names:
             kept = np.load(SCENES / f"{name}.pieces.npz")
             told = np.concatenate([kept["near"][:first, :NEAR], kept["anywhere"][:first, :ANYWHERE]], 1)
@@ -150,13 +150,25 @@ def judge(name, pieces, hand):
     lists = lists[:sum(pieces.counts)]
     shares = torch.cat([overlap(reader, lists[i:i + 128], pieces.exam(range(i, min(i + 128, len(lists))))) for i in range(0, len(lists), 128)])
     print("judged", name, "step", kept["step"], told(shares, pieces.groups), flush=True)
-    if not hand:
-        return
+    if hand:
+        hand_over(lists, shares, pieces)
+        torch.save(dict(kind=kept["kind"], length=kept["length"], reader=kept["reader"]), SCENES / "reader.pt")
+
+
+def held_out(name, pieces, hand):
+    reader, _, kept = read(name)
+    lists = torch.cat([fitted(reader, torch.zeros(len(some), kept["length"], device="cuda"), some.cuda().float(), SETTINGS[kept["kind"]]["pull"]) for some in pieces.spots.split(16)])
+    shares = torch.cat([overlap(reader, lists[i:i + 128], pieces.exam(range(i, min(i + 128, len(lists))))) for i in range(0, len(lists), 128)])
+    print("held-out scenes,", name, "step", kept["step"], told(shares, pieces.groups), flush=True)
+    if hand:
+        hand_over(lists, shares, pieces)
+
+
+def hand_over(lists, shares, pieces):
     for scene, some, share in zip(pieces.names, lists.split(pieces.counts), shares.split(pieces.counts)):
         kept_spots = np.load(SCENES / f"{scene}.pieces.npz")
         spots, faced = (np.concatenate([kept_spots[f"near{x}"][:, :8192], kept_spots[f"anywhere{x}"][:, :4096]], 1) for x in ("", "_faced"))
         np.savez(SCENES / f"{scene}.lists.npz", lists=some.cpu().numpy(), overlap=share.cpu().numpy(), spots=spots, faced=faced, **{k: kept_spots[k] for k in ("of", "middle", "size")})
-    torch.save(dict(kind=kept["kind"], length=kept["length"], reader=kept["reader"]), SCENES / "reader.pt")
 
 
 def walk(name, pieces):
@@ -215,7 +227,7 @@ def nudge(name, pieces, count=48):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("todo", choices=("train", "judge", "walk", "nudge"))
+    p.add_argument("todo", choices=("train", "judge", "walk", "nudge", "held_out"))
     p.add_argument("--reader", choices=[*READERS], default="compact"); p.add_argument("--length", type=int, default=64)
     p.add_argument("--scenes", type=int, default=24); p.add_argument("--first", type=int)
     p.add_argument("--steps", type=int, default=5000); p.add_argument("--spots", type=int, default=2**17); p.add_argument("--every", type=int, default=250); p.add_argument("--resume", action="store_true")
@@ -224,7 +236,7 @@ def main():
     print(vars(args), flush=True)
     torch.backends.cuda.matmul.allow_tf32 = True
     OUT.mkdir(parents=True, exist_ok=True)
-    pieces, name = Pieces(args.scenes, args.first), args.save or f"{args.reader}_{args.length}"
+    pieces, name = Pieces(args.scenes, args.first, "b9" if args.todo == "held_out" else "b0"), args.save or f"{args.reader}_{args.length}"
     if args.todo == "train":
         train(args.reader, args.length, pieces, args.steps, args.spots, args.every, args.resume)
     if args.todo == "judge":
@@ -233,6 +245,8 @@ def main():
         walk(name, pieces)
     if args.todo == "nudge":
         nudge(name, pieces)
+    if args.todo == "held_out":
+        held_out(name, pieces, args.hand)
 
 
 if __name__ == "__main__":
