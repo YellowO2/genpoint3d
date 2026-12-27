@@ -251,7 +251,7 @@ class Scenes(Dataset):
         truth |= signed_grids(name, solids[:-1]) | patch_hits(name, solids, truth["turns"].numpy(), truth["shifts"].numpy())
         truth |= dict(within=within(truth["around"], truth["inside"] > 0.5, truth["points"].shape[1]), up=torch.from_numpy(floor_turn[:, 2].copy()).float(), floor=truth["shifts"][-1, 0], eyes=eyes_of(MOVI / f"{name}.camera.npz"))
         bodies = torch.arange(len(solids) - 1)
-        return notes, F.pad(camera, (0, 1), value=LENS), truth | {f"{k}_faced": ever_faced(*watched(truth, bodies), truth[k][:-1], outward(truth, truth[k][:-1])) for k in ("points", "within")}
+        return notes.flatten(0, 1), F.pad(camera, (0, 1), value=LENS), truth | {f"{k}_faced": ever_faced(*watched(truth, bodies), truth[k][:-1], outward(truth, truth[k][:-1])) for k in ("points", "within")}
 
 
 def outward(truth, at):
@@ -374,7 +374,7 @@ def air_faced(truth, world, off, body, frames):
 def grades(said, truth, asked, cover, air):
     hit = truth["hit"][asked]
     places, line = asked_places(truth, asked)
-    each, seen_in, away = torch.arange(len(asked), device="cuda"), asked // PATCHES ** 2, line.norm(dim=-1)
+    each, seen_in, away = torch.arange(len(asked), device="cuda"), asked // PATCHES ** 2, torch.where(hit < 0, 1, line.norm(dim=-1))
     thin = scene_distance(truth, places[each, seen_in] + THIN * line, seen_in).values > 0
     widths = torch.tensor(WIDTHS, device="cuda") * away[:, None]
     own = said.rides(places[:, :, None])[:, 0]
