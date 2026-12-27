@@ -495,7 +495,7 @@ def pulls(said, truths, asked, by_change, by_thickness, depth_by_size, still_gro
     real, huge, line, at, eyes = (torch.cat(x) for x in zip(*(looked_at(*one) for one in zip(truths, asked))))
     written, moving = (torch.cat([truth[k][truth["hit"][own]] for truth, own in zip(truths, asked)]) for k in ("written", "moving"))
     first = (torch.arange(asked[0].numel(), device="cuda") < usual).repeat(len(truths))
-    half, away, look = true.half_box(), line.norm(dim=-1), F.normalize(true.shifts - eyes, dim=-1)
+    away, look = line.norm(dim=-1), F.normalize(true.shifts - eyes, dim=-1)
     shape, wide = real & ~huge, (2 * true.sizes).maximum(away / PATCHES)
     def missed(shifts, turns):
         miss, ends = shifts - true.shifts, (true.sizes[:, None, None, None] * (turns - true.list_turns)).transpose(-1, -2)
@@ -520,10 +520,11 @@ def pulls(said, truths, asked, by_change, by_thickness, depth_by_size, still_gro
     formed, sized = torch.zeros_like(away).masked_scatter(shape, (off * weight_of(faced)).sum(-1) / weight_of(faced).sum(-1)), (said.sizes / true.sizes).log().abs()
     if by_thickness:
         formed = formed * thinner
-    frames, each = torch.randint(FRAMES, at.shape[:2], device="cuda"), torch.arange(len(at), device="cuda")[:, None]
+    flat, true_flat, at, eyes = said.picked(huge), true.picked(huge), at[huge], eyes[huge]
+    frames, each, half = torch.randint(FRAMES, at.shape[:2], device="cuda"), torch.arange(len(at), device="cuda")[:, None], true_flat.half_box()
     narrow = half.argmin(-1)
-    front = true.slab_turns[each, frames, :, narrow[:, None]] * at[each[:, 0], :, narrow].sign()[..., None]
-    world = torch.einsum("qnij,qnj->qni", true.slab_turns[each, frames], at) + true.shifts[each, frames]
+    front = true_flat.slab_turns[each, frames, :, narrow[:, None]] * at[each[:, 0], :, narrow].sign()[..., None]
+    world = torch.einsum("qnij,qnj->qni", true_flat.slab_turns[each, frames], at) + true_flat.shifts[each, frames]
     far = (world - eyes[each, frames]).norm(dim=-1)
     steps = torch.zeros_like(far), OUT * far * torch.rand_like(far), -(UNDER * far).minimum(half.amin(-1)[:, None])
     spots, on_skin = [world + step[..., None] * front for step in steps], world.clone().requires_grad_()
@@ -532,11 +533,11 @@ def pulls(said, truths, asked, by_change, by_thickness, depth_by_size, still_gro
     def facing(slab, shifts):
         return torch.autograd.grad(skin(slab, shifts, on_skin).sum(), on_skin, create_graph=True)[0]
     def skin_off(shifts):
-        turned_off = 1 - F.cosine_similarity(facing(said, shifts), facing(true, true.shifts), dim=-1).abs()
-        return (sum((skin(said, shifts, at) - skin(true, true.shifts, at)).abs() for at in spots) + turned_off).mean(-1)
-    alone = torch.where(huge, PULL_PLACE * skin_off(said.shifts), PULL_PLACE * placed + PULL_ASIDE * (aside + turned) + PULL_SIZE * sized + PULL_FORM * formed)
+        turned_off = 1 - F.cosine_similarity(facing(flat, shifts), facing(true_flat, true_flat.shifts), dim=-1).abs()
+        return torch.zeros_like(away).masked_scatter(huge, (sum((skin(flat, shifts, at) - skin(true_flat, true_flat.shifts, at)).abs() for at in spots) + turned_off).mean(-1))
+    alone = torch.where(huge, PULL_PLACE * skin_off(flat.shifts), PULL_PLACE * placed + PULL_ASIDE * (aside + turned) + PULL_SIZE * sized + PULL_FORM * formed)
     raised = alone + torch.where(huge, 0, (pull_form - PULL_FORM) * formed)
-    votes = torch.where(huge, PULL_PLACE * skin_off(said.votes), PULL_PLACE * voted + PULL_ASIDE * (voted_aside + voted_turn))
+    votes = torch.where(huge, PULL_PLACE * skin_off(flat.votes), PULL_PLACE * voted + PULL_ASIDE * (voted_aside + voted_turn))
     listed = PULL_LIST * mean_of((said.lists - true.lists).abs().mean(-1), real & written, first) / true.lists[real & written].std()
     sure = mean_of(F.smooth_l1_loss(said.off, torch.where(real, alone.detach(), SKY), reduction="none"), torch.ones_like(real), first)
     slab = mean_of(F.binary_cross_entropy_with_logits(said.is_slab, huge.float(), reduction="none"), real, first)
