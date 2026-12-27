@@ -1436,3 +1436,13 @@ How: the code of OpenD4RT, DINO, DEIM, YOLO26, VoteNet, FLM-Occ, SuperDec, Super
 Found: README section "How the code of close projects is trained, against one answer per patch".
 
 Not found: any that asks a patch of a video for a whole solid; any test of heard patches with a shared-shape code. PointGroup's code was not opened.
+
+## Which backbone to read shapes from (27 Dec 2026)
+
+Question: is a frozen Pi4 the right eyes for saying solids, or a video backbone like D4RT's.
+
+How: references/ first (d4rt, arrow, 4rrow, phystate, pi4, video_probe3d), then web searches for probes of frozen features; TeX of 2512.19949, 2603.14482, 2412.09606, 2404.08636, 2603.06459, 2511.17309, in part.
+
+Found: README section "Which eyes to read shape from".
+
+Not found: a probe of Pi4; any test on unseen backs or whole solids; a controlled test of whether naming things hurts shape; measured time or memory of OpenD4RT's encoder; a 2026 model that says solids for a whole moving scene from video in one pass.

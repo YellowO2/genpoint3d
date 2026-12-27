@@ -24,3 +24,17 @@ For our design
 - A frame encoder whose patch features stay the same over time forecasts better (their patch-consistency plot); worth knowing if we forecast in a latent.
 
 Read: method, experiments section, tables kubric_compare, pointworld, supervision ablation; README of the repo. Not read: supplement, encoder tables in full, rope MPC.
+
+Encoders compared (tables/kubric_tokenizer.tex; read 27 Dec 2026)
+
+Same 405M reader on Kubric, video given. APD / rigidity, frozen, then tuned on 4D.
+
+| Encoder | Frozen | Tuned |
+|---|---|---|
+| DINOv3 ViT-L, each frame alone | 57.3 / 52.0 | 66.0 / 61.0 |
+| V-JEPA 2.1 ViT-L, causal | 56.6 / 50.8 | 66.1 / 62.7 |
+| OpenD4RT, first 30 of 40 blocks (762M) | 56.3 / 51.0 | 66.9 / 66.6 |
+| VGGT-Omega (908M) | 54.3 / 49.4 | 66.0 / 63.1 |
+| Wan2.2 VAE | 48.5 / 39.4 | 56.4 / 48.6 |
+
+Without the VAE, encoders differ by 3 APD frozen and 1 tuned; tuning gives 9 to 12. They repeat each frame twice for V-JEPA and OpenD4RT, so that a note is one frame.

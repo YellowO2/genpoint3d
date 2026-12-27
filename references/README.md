@@ -1307,3 +1307,19 @@ Read as: all that answer in 3D or in boxes see their training set 12 to 1,000 ti
   - Full length, RGB only (Aion's table, ADT): Aion 42.3 / 52.8, CoTracker3 + VGGT-Omega 28.6 / 38.9.
 - 4D reconstruction on Kubric (dense, Sim(3)-aligned, favours them): 4RC 85.44, V-DPM 71.12, TraceAnything 59.98, St4RTrack 50.65.
 - Hidden points, TAPVid-3D full split, VGGT-Omega, APD on hidden point-frames: SparTrack3D 23.2 (ADT 28.6), TrackEverything 21.1, TAPIP3D 18.4 (ADT 21.9). Tables in spartrack3d/summary.md.
+
+## Which eyes to read shape from: video, image or geometry models (27 Dec 2026)
+
+Answer: once the eyes are trained on the task, which one you start from matters little; training them matters much. Nobody has tested whole solids or unseen backs. Details in phystate/ and video_probe3d/; the others were read in part, numbers only.
+
+| Paper | What it measured | Result |
+|---|---|---|
+| PhyState, 2612.28870 | five encoders, same reader, tracks on Kubric | frozen 54.3 to 57.3 APD, tuned 66.0 to 66.9 (without the VAE) |
+| ARROW, 2610.01314 | DA3 start, frozen against trained | frozen 8.71 APD worse on average |
+| D4RT, 2512.08924 | VideoMAE start against random weights | camera turn error .245 against 1.126 |
+| 4RROW, 2612.01686 | DINOv3 made a video model against VideoMAEv2 | instance masks 63.8 against 56.2 AP; not shape |
+| Probe of video models, 2512.19949 | frozen, whole-scene points | geometry and large video generators lead, V-JEPA next, DINOv2 last |
+| V-JEPA 2.1, 2603.14482 | frozen, linear depth on NYU, RMSE | ViT-L .336 (distilled), DINOv3 H+ .352, V-JEPA 2 g .642. Code and weights MIT; 384 px; two frames a note |
+| MuM, 2511.17309 | frozen ViT-L, surface normals on NYU | DINOv3 best, 60.4% within 11.25 degrees |
+| Probe3D, 2404.08636 | frozen, surface normals on NYU, within 11.25 degrees | DINOv2 L 64.1, Stable Diffusion 58.3, SAM L 52.0, MiDaS (taught depth) 49.6, SigLIP L 31.7, CLIP L 28.1 |
+| Feat2GS, 2412.09606 | geometry read from frozen features | taught point maps (DUSt3R, MASt3R) far better than taught depth (MiDaS) at the same size |
