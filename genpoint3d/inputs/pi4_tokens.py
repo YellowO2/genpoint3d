@@ -1,6 +1,5 @@
 # Pi4's tokens for each cached clip: what its encoder says, the motion tokens its track head reads (whole, or before the last two passes with the geometry they read), and where its camera head puts the camera
 import argparse
-import os
 import time
 
 import numpy as np
@@ -29,7 +28,7 @@ def pictures_of(folder, name):
 
 
 def written(path, write):
-    unfinished = path.with_name(f".{os.getpid()}.{path.name}")
+    unfinished = path.with_name(f".{path.name}")
     with open(unfinished, "wb") as f:
         write(f)
     unfinished.rename(path)
@@ -41,6 +40,14 @@ def pi4_encoded(model, images):
     tokens = model.encoder(((images - mean) / deviation).flatten(0, 1))
     registers = model.geometry_decoder.register_tokens[0].expand(len(tokens), -1, -1)
     return dict(pi4enc=torch.cat((registers, tokens), dim=1))
+
+
+def freeze(folder, name):
+    frozen = folder.with_name(f"{folder.name}_frozen")
+    frozen.mkdir(exist_ok=True)
+    pictures = pictures_of(folder, name)
+    written(frozen / f"{name}.npy", lambda f: np.save(f, np.repeat(pictures[:1], len(pictures), 0)))
+    return frozen, name
 
 
 @torch.inference_mode()
@@ -79,12 +86,13 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("clips", nargs="*")
     p.add_argument("--val", type=int, default=0)
+    p.add_argument("--frozen", nargs="+", default=[])
     p.add_argument("--kinds", nargs="+", default=list(KINDS[:3]), choices=KINDS)
     p.add_argument("--size", type=int, default=384)
     args = p.parse_args()
     model = Pi4Reader().cuda()
     clips = sorted(listed(args.clips) or movi_clips(), key=lambda n: (MOVI / f"{n}.{args.kinds[0]}{args.size}.npy").exists())
-    jobs = [(KUBRIC_VAL, f"{i:06d}") for i in range(args.val)] + [(MOVI, n) for n in clips]
+    jobs = [freeze(MOVI.parent / "blocks384", n) for n in args.frozen] or [(KUBRIC_VAL, f"{i:06d}") for i in range(args.val)] + [(MOVI, n) for n in clips]
     for folder, name in jobs:
         start = time.time()
         if saved_tokens(model, folder, name, args.kinds, args.size):
