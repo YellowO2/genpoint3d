@@ -17,7 +17,7 @@ from genpoint3d.model.shape_slots import FRAMES, LENS, LOOK_BLOCKS, LOOK_POINTS,
 ARMS = dict(compares=("pi4motion384",), blanked=("pi4motion384",), geometry=("pi4motion384", "pi4geometry384"))
 WINDOW, SHARPNESS, KNOTS = 5, 10.0, 5
 KEPT_POINTS, LOSS_POINTS, SCORED, SCORED_AT = 512, 128, 50, (100, 300, 500, 1000, 1500, 2000, 2500)
-JUDGED_AT, WORKS_UNDER = 1500, 0.75
+JUDGED_AT, WORKS_UNDER, HALVED = 1500, 0.75, 0.5
 
 
 def notes_of(name, kinds):
@@ -262,8 +262,8 @@ def size_like_val(kept, names, val):
     return high
 
 
-def works(sideways):
-    return sideways[-1] < WORKS_UNDER * sideways[0]
+def under(sideways, share):
+    return sideways[-1] < share * sideways[0]
 
 
 def train(arm, kept, names, val, size, args, until):
@@ -298,7 +298,7 @@ def train(arm, kept, names, val, size, args, until):
         if step in SCORED_AT or step == args.steps:
             scored(step)
             torch.save(look.state_dict(), args.out / f"{arm}_{step}.pt")
-        if step == until or (until is None and step == JUDGED_AT and (works(sideways) or sideways[-1] >= sideways[-2])):
+        if step == until or (until is None and step == JUDGED_AT and (under(sideways, HALVED) or sideways[-1] >= sideways[-2])):
             break
         ended = time.time()
     return sideways, step
@@ -330,7 +330,7 @@ def main():
     for arm in args.arms:
         sideways, args.until = train(arm, kept, names, val, size, args, args.until)
         print(f"{arm} ended at step {args.until}: sideways far on val {sideways[0]:.1f} to {sideways[-1]:.1f} cm", flush=True)
-        if arm == "compares" and not works(sideways):
+        if arm == "compares" and not under(sideways, WORKS_UNDER):
             break
 
 
