@@ -1261,6 +1261,23 @@ Which training settings of the models above belong to which runs (per the three 
 | augmentation, weight decay | off for the one-clip overfit; on for the design-stage runs on many clips | tuned |
 | long schedules, large batch on many GPUs, hyperparameter search | | yes |
 
+### How the code of close projects is trained, against one answer per patch (27 Dec 2026)
+
+Read in the official code only; nothing run.
+
+| Code | Steps | Rate | Answer refined layer by layer | Loss on every layer |
+|---|---|---|---|---|
+| OpenD4RT (configs/train_effective.yaml, model_effective.yaml) | paper's ablations 300K of 16 clips; this file is only the last 30K at 4e-6 | warm-up 500, cosine | no, 8 layers, one answer | no |
+| DINO (config/DINO/DINO_4scale.py) | 12 epochs of COCO, about 90K of 16 | 1e-4, a tenth for the last epoch, clip .1 | yes, each layer adds to the last box, detached (models/dino/deformable_transformer.py 730-753) | yes |
+| DEIM (configs/base/deim.yml, deim_dfine/deim_hgnetv2_s_coco.yml) | 132 epochs of COCO, batch 32 | warm-up 2,000, flat to half, then cosine | yes (engine/deim/dfine_decoder.py 366-394) | yes, and on noised true boxes (deim_criterion.py 323, 383) |
+| QuadricFormer (read earlier) | not noted | not noted | yes, 4 layers, bounded | last two layers |
+| FLM-Occ (configs/scannet.py) | 30K of 32 | 5e-4, warm-up 1,000, cosine | yes, 4 layers, step scaled by .01 at the start | last layer only |
+| SuperDec (configs/train.yaml) | 1,000 epochs of ShapeNet, batch 32 | 4e-4, OneCycle | no, 3 layers | no |
+| VoteNet (train.py) | 180 epochs, batch 8 | 1e-3, a tenth at 80, 120, 160 | no | votes graded for every seed on a body (models/loss_helper.py) |
+| YOLO26 (cfg/default.yaml) | 100 epochs, batch 16, summed to 64 | 3 epochs warm-up, falls to 1% | no | no; many cells per box and one cell per box, the many's weight falls .8 to .1 (utils/loss.py E2ELoss) |
+
+Read as: all that answer in 3D or in boxes see their training set 12 to 1,000 times over tens of thousands of steps. Refining is common to those with free queries, whose place starts as a guess. D4RT, SuperDec and VoteNet do without it.
+
 ## Test sets and benchmarks
 
 | name | date | what it is | trust | verdict | link |

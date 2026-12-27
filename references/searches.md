@@ -1426,3 +1426,13 @@ Found: README section "Training on made-up scenes of basic shapes".
 Not found: pictures of whole made-up scenes taught to primitives with the known split; anything newer in this line than SimpleProc.
 
 Seen in the search, not read: 2411.17467 (procedural shapes for point clouds), CSGNet 1712.08290.
+
+## Code of close projects against one shape per patch (27 Dec 2026)
+
+Question: what do D4RT-like, DETR-like, voting and superquadric models do in training that ours does not.
+
+How: the code of OpenD4RT, DINO, DEIM, YOLO26, VoteNet, FLM-Occ, SuperDec, SuperFlex and QuadricFormer: configs, decoders, losses, in part. Nothing run.
+
+Found: README section "How the code of close projects is trained, against one answer per patch".
+
+Not found: any that asks a patch of a video for a whole solid; any test of heard patches with a shared-shape code. PointGroup's code was not opened.
