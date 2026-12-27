@@ -30,6 +30,7 @@ CELLS, MARGIN, GROUND_THICK, GROUND_ROUGH = 64, 0.1, 0.1, 0.05
 MADE_UP, CLEARLY_SEEN, OVERLAPS = MOVI.parent / "blocks384", 60, 0.5
 NOTES_SPREAD = Path(__file__).with_name("pi4_notes.npz")
 RATE, FIRST_DISTANCE = 3e-4, 8.0
+FLAT_OVER, FLAT_AFTER, FLAT_RISE = 2, 6, 0.01
 SIZE_RANGE, START_KNOBS, START_TURN = 8.0, (0, 0, 0, 0, -3, 0, 0, -2), (1, 0, 0, 0, 1, 0)
 FORM, EACH_FRAME = 10, 9
 
@@ -454,15 +455,17 @@ def keepers(said, same=SAME, worst=SUREST_WORST):
     solid = superfrustum(at, said.shapes.knobs) < 0
     size = solid.float().mean(-1) * said.half_box().prod(-1) * (-said.off).exp()
     world = [at @ said.turns[:, t].transpose(-1, -2) + said.shifts[:, t, None] for t in JOIN_FRAMES]
+    middles, reach = said.shifts[:, list(JOIN_FRAMES)], said.half_box().norm(dim=-1)
     left, keeper = said.off < worst, torch.full_like(said.off, -1, dtype=torch.long)
     while left.any():
         best = size.where(left, -1).argmax()[None]
-        surest = said.picked(best)
-        theirs = torch.stack([(surest.inside(w.flatten(0, 1)[None], t).view_as(solid) & solid).sum(-1) for w, t in zip(world, JOIN_FRAMES)]) / solid.sum(-1).clamp_min(1)
-        ours = torch.stack([(said.inside(w[best], t) & solid[best]).sum(-1) for w, t in zip(world, JOIN_FRAMES)]) / solid[best].sum().clamp_min(1)
-        joins = left & (torch.maximum(theirs.mean(0), ours.mean(0)) > same)
-        joins[best] = True
-        keeper[joins], left = best, left & ~joins
+        near = ((middles - middles[best]).norm(dim=-1) < (reach + reach[best])[:, None]).any(-1)
+        some = (left & near).nonzero()[:, 0]
+        surest, others, held = said.picked(best), said.picked(some), solid[some]
+        theirs = torch.stack([(surest.inside(w[some].flatten(0, 1)[None], t).view_as(held) & held).sum(-1) for w, t in zip(world, JOIN_FRAMES)]) / held.sum(-1).clamp_min(1)
+        ours = torch.stack([(others.inside(w[best], t) & solid[best]).sum(-1) for w, t in zip(world, JOIN_FRAMES)]) / solid[best].sum().clamp_min(1)
+        joins = some[torch.maximum(theirs.mean(0), ours.mean(0)) > same]
+        keeper[joins], left[joins], keeper[best], left[best] = best, False, best, False
     return keeper
 
 
@@ -511,11 +514,15 @@ def true_shapes_found(said, truth, count=512):
 
 
 @torch.no_grad()
-def score(said, truth, asked):
+def scene_score(said, truth):
     if "knobs" in truth:
-        return errors(said, truth, asked) | {f"asked_{k}": v for k, v in true_shapes_found(said, truth).items() if k == "clear_found"} | true_shapes_found(said.picked(joined(said, worst=SUREST_WORST_PULL)), truth)
+        return true_shapes_found(said.picked(joined(said, worst=SUREST_WORST_PULL)), truth)
     kept = said.picked(joined(said))
     return dict(shapes=torch.tensor(float(len(kept.off)))) | scene_overlap(kept, truth) | apd(kept.as_said(), truth)
+
+
+def score(said, truth, asked):
+    return (errors(said, truth, asked) if "knobs" in truth else {}) | scene_score(said, truth)
 
 
 def keep(out, said, asked):
@@ -588,15 +595,28 @@ def spread(args):
     np.savez(NOTES_SPREAD, notes_middle=middle, notes_spread=(square - middle ** 2).sqrt())
 
 
-def scores(model, names, out, kept=1):
-    rows, asked = [], torch.randperm(FRAMES * PATCHES ** 2, generator=torch.Generator().manual_seed(0))[:ASKED_SCORED].cuda()
-    for notes, camera, truth in DataLoader(Scenes(names), batch_size=None, num_workers=min(4, len(names))):
-        with torch.no_grad():
-            said, = model(notes[None].cuda(), camera[None].cuda(), asked[None])
-        if len(rows) < kept:
-            keep(out / names[len(rows)], said, asked)
-        rows.append(score(said, to_gpu(truth), asked))
-    return {k: torch.stack([r[k].float().cpu() for r in rows]).nanmean() for k in rows[0]}
+def answers_of(model, notes, camera, asked):
+    with torch.no_grad():
+        parts = [model(notes[None].cuda(), camera[None].cuda(), some[None])[0] for some in asked.split(ASKED_SCORED)]
+    knobs, turns, shifts, off = (torch.cat(x) for x in zip(*((one.shapes.knobs, one.turns, one.shifts, one.off) for one in parts)))
+    return Answers(still_shapes(knobs), turns, shifts, off)
+
+
+# box: Every patch of every frame is asked and joined on some scenes; each patch's own errors, on a fixed random share, on all of them
+def scores(model, names, out, kept=1, joins=2):
+    rows, some = [], torch.randperm(FRAMES * PATCHES ** 2, generator=torch.Generator().manual_seed(0))[:ASKED_SCORED].cuda()
+    for i, (notes, camera, truth) in enumerate(DataLoader(Scenes(names), batch_size=None, num_workers=min(4, len(names)))):
+        truth, every = to_gpu(truth), "knobs" not in truth or i < joins
+        asked = torch.arange(FRAMES * PATCHES ** 2, device="cuda") if every else some
+        said = answers_of(model, notes, camera, asked)
+        if i < kept:
+            keep(out / names[i], said, asked)
+        rows.append((errors(said.picked(some) if every else said, truth, some) if "knobs" in truth else {}) | (scene_score(said, truth) if every else {}))
+    return {k: torch.stack([r[k].float().cpu() for r in rows if k in r]).nanmean() for k in rows[0]}
+
+
+def flat(trend):
+    return len(trend) > FLAT_AFTER and max(trend[-FLAT_OVER:]) < max(trend[:-FLAT_OVER]) + FLAT_RISE
 
 
 def train(args):
@@ -612,12 +632,20 @@ def train(args):
         model.load_state_dict(kept["model"]), averaged.load_state_dict(kept["averaged"]), optimizer.load_state_dict(kept["optimizer"])
         first = kept["step"]
     batches = iter(DataLoader(Scenes(names), args.batch, sampler=shuffled_forever(len(names)), collate_fn=list, num_workers=args.workers, persistent_workers=True))
-    for step in range(first, args.steps + 1):
-        if step % args.every == 0 or step == args.steps:
-            print(f"step {step} trained on " + printed(scores(averaged, names[:args.scored], args.out)) + f" {time.time() - started:.0f}s", flush=True)
+    end, trend = args.steps, []
+    for step in itertools.count(first):
+        if step > first and step % args.every == 0 or step == end:
+            count, joins = (None, args.held_out or args.scored) if step == end else (args.scored, 2)
+            print(f"step {step} trained on " + printed(scores(averaged, names[:args.scored], args.out, joins=joins)) + f" {time.time() - started:.0f}s", flush=True)
             if held_out:
-                print(f"step {step} held out " + printed(scores(averaged, held_out, args.out, len(held_out) if step == args.steps else 1)) + f" {time.time() - started:.0f}s", flush=True)
+                found = scores(averaged, held_out[:count], args.out, args.held_out if step == end else 1, joins)
+                print(f"step {step} held out " + printed(found) + f" {time.time() - started:.0f}s", flush=True)
+                trend.append(found["over_half"].item())
+                if args.steady and flat(trend):
+                    end = min(end, step + args.fall)
             torch.save(dict(step=step, model=model.state_dict(), averaged=averaged.state_dict(), optimizer=optimizer.state_dict()), args.out / "step.pt")
+        if step == end:
+            break
         notes, cameras, truths = zip(*next(batches))
         truths = [to_gpu(truth) for truth in truths]
         asked = torch.stack([patches_to_ask(truth, args.asked) for truth in truths])
@@ -625,7 +653,7 @@ def train(args):
         optimizer.zero_grad()
         (sum(m["alone"] + m["sure"] for m in made) / len(made)).backward()
         size = nn.utils.clip_grad_norm_(model.parameters(), 5.0, error_if_nonfinite=True)
-        optimizer.param_groups[0]["lr"] = args.rate * rate_share(step, args.steps + 1, args.steady)
+        optimizer.param_groups[0]["lr"] = args.rate * rate_share(step, end + 1, args.steady) * min(1, (end - step) / args.fall)
         optimizer.step()
         averaged.update_parameters(model)
         if step % 50 == 0 or step - first in (10, 25):
@@ -644,6 +672,7 @@ def main():
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--resume", action="store_true")
     p.add_argument("--steady", action="store_true")
+    p.add_argument("--fall", type=int, default=1)
     p.add_argument("--asked", type=int, default=ASKED)
     p.add_argument("--steps", type=int, default=1000)
     p.add_argument("--every", type=int, default=250)
