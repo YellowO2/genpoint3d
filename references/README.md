@@ -862,6 +862,30 @@ Static scene for physics, what the papers say (20 Dec 2026): engines get either 
 | SceneScript | 2024-03 | room as wall, door, window and box commands; from pictures only, F1 0.661 at 5 cm, with points 0.903 | ECCV 2024; TeX in part; points version's weights CC BY-NC | the scoring recipe; rooms only | 2403.13064, scenescript/ |
 | SpatialLM | 2025-06 | room point cloud to walls, doors and boxes as text; code and weights | NeurIPS 2025; TeX in part | rooms only | 2506.07491, spatiallm/ |
 
+### A whole scene as shapes in one pass, with no notion of an object (27 Dec 2026)
+
+No work found does all of it. PLANA3R, SuperDec, SuperFlex, Pixel-wise Planarity and Δynamics are in the other sections.
+
+| name | date | what it is | trust | verdict | link |
+| --- | --- | --- | --- | --- | --- |
+| On-Demand 4DGS | 2026-12 | Gaussians asked for at any point and time, on top of a frozen D4RT; PSNR 30.5 over eight benchmarks against 18.7 to 24.5 | arXiv; TeX in part | Gaussians, no shapes | 2612.32778 |
+| PointSplatV2, GoForward, USTAG | 2026-12 | moving Gaussians in one pass (queries; per pixel, driving; driving) | abstracts only | no | 2612.11717, 2612.38685, 2612.09495 |
+| ProxyVerse-15K | 2026-11 | street, walk and home video to typed boxes with motion; 112 h and a one-pass baseline copying the labels; walking vehicle F1 0.404, building IoU 0.154 | arXiv; TeX read | nearest in and out; objects of known classes, not shapes | 2611.36315, proxyverse/ |
+| GeoGSplat | 2026-10 | Gaussians placed from 3D anchors beat free placing | abstract only | supports anchors | 2610.36760 |
+| LocusGS | 2026-08 | each query has a 3D place, refined per layer; PSNR 24.80, free queries 23.44, per pixel 23.12 | arXiv; TeX read | the direct test of where a query comes from | 2608.12825, locusgs/ |
+| FLM-Occ | 2026-06 | room picture to 32 superquadrics, no objects; IoU 65.3; likelihood of occupied voxels | arXiv; TeX read | nearest for solid shapes; still, rooms | 2606.21373, flm_occ/ |
+| C4G, C3G | 2026-05, 2025-12 | about 2K Gaussians from free queries, no cameras needed; C4G taught also by a depth and a track model | arXiv; TeX in part | no unseen-data score | 2605.31595, 2512.04021 |
+| TokenGS | 2026-04 | free queries to Gaussians; each query keeps to one place in space over scenes | arXiv; TeX read | with LocusGS | 2604.15239, locusgs/ |
+| UniQueR, SparseGen | 2026-03, 2026-04 | sparse 3D queries to Gaussians, hidden parts filled | TeX in part; abstract only | no | 2603.22851, 2604.13905 |
+| SuperOcc, SuperQuadricOcc, QuadricFormer | 2025-06 to 2026-01 | street cameras to superquadrics, scored in coarse voxels | abstracts only | not read | 2601.15644, 2511.17361, 2506.10977 |
+| 4D Primitive-Mache | 2025-12 | rigid pieces from video, joined by motion afterwards | arXiv; TeX in part | shapes first, group later; a fit per video | 2512.16564, primitive_mache/ |
+| MoVieS | 2025-07 | a moving Gaussian per pixel, taught with true 3D motion | arXiv; TeX in part | no grouping | 2507.10065 |
+| STORM | 2025-01 | a Gaussian per pixel, velocity mixed from 16 motion tokens, groups come out by themselves; flow error 0.276 m | ICLR 2025; TeX read | grouping by motion, learnt in one pass; driving, no turning | 2501.00602, storm/ |
+| SLARM, DynamicVGGT | 2026-03 | follow STORM | abstracts only | no | 2603.22893, 2603.08254 |
+| Robust Shape Fitting | 2024-03 | one room picture to cuboids with no cuboid labels, fitted on predicted depth | abstract only | rooms | 2403.10452 |
+| Compositional 3D structure | 2020-12 | parts read locally carry from chairs to tables (error 0.054), wholes do not (0.091) | TeX read | parts carry over if read locally | 2012.02493, part_generalize/ |
+| Learning to Group | 2020-02 | small pieces merged by a local rule; 38.9 on unseen kinds against 31.2 with the whole object in view | ICLR 2020; TeX read | same lesson | 2002.06478, learning_to_group/ |
+
 ## Depth and camera
 
 | name | date | what it is | trust | verdict | link |

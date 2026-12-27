@@ -1402,3 +1402,15 @@ Question: what each query reads, how time enters, what is trained, and which abl
 How: D4RT's TeX, OpenD4RT's code (found on GitHub), and our summaries of Aion, 4RROW, ARROW, PhyState and Pi4. No new web search.
 
 Found: d4rt/summary.md. Not found: any D4RT ablation on moving things, or with a frozen encoder.
+
+## A whole scene as shapes, no objects, one learned pass (27 Dec 2026)
+
+Question: who looks at pictures or video and puts simple shapes for the whole scene, where the shapes come from, how they are taught, whether they move and group later, and whether parts carry over to unseen kinds.
+
+How: references/ first, then 8 web searches, 4 arXiv API queries, 16 abstracts, and the TeX of 14 papers (some in part, see their rows).
+
+Found: README section "A whole scene as shapes in one pass, with no notion of an object".
+
+Not found: any work with all of it (video in, whole scene, solid shapes, no objects or masks, motion per shape, grouped later). No test of free queries, per patch and 3D anchors side by side on unseen data. No scene-level test of parts against wholes on unseen kinds.
+
+Not checked: the street superquadric occupancy papers beyond abstracts; code of any; UniQueR's and On-Demand 4DGS's full tables.
