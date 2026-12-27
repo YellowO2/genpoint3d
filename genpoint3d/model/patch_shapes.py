@@ -740,7 +740,7 @@ def still_or_moving(said, truth, asked):
     jump, moving = 100 * by_shape((said.shifts - shifts).diff(dim=1).norm(dim=-1).mean(1)), truth["moving"][shapes]
     both = moving.any() & (~moving).any()
     moving, still = moving & both, ~moving & both
-    return dict(both_still_jump_cm=jump[still].nanmedian(), both_moving_jump_cm=jump[moving].nanmedian(), both_moving_place_off=place_off[moving].nanmedian(), both_moving_way_off=way_off[moving].nanmedian(), both_still_said_moving=(far[still] > STILL).float().mean(), both_moving_said_still=(far[moving] <= STILL).float().mean(), both_moving_said_further=(far[moving][:, None] > far[still]).float().mean())
+    return dict(both_still_jump_cm=jump[still].nanmedian(), both_moving_jump_cm=jump[moving].nanmedian(), both_moving_place_off=place_off[moving].nanmedian(), both_moving_way_off=way_off[moving].nanmedian(), both_still_said_moving=(far[still] > STILL).float().mean(), both_moving_said_still=(far[moving] <= STILL).float().mean(), both_moving_said_further=(far[moving][:, None] > far[still]).float().mean()) | {f"both_still_said_moving_{cm}cm": (far[still] > cm / 100).float().mean() for cm in (2, 5)}
 
 
 # box: Loss in the made-up scenes: codes near for patches that see the same true shape, far for all others
