@@ -16,7 +16,8 @@ from genpoint3d.model.shape_slots import FRAMES, LENS, LOOK_BLOCKS, LOOK_POINTS,
 
 ARMS = dict(compares=("pi4motion384",), blanked=("pi4motion384",), geometry=("pi4motion384", "pi4geometry384"))
 WINDOW, SHARPNESS, KNOTS = 5, 10.0, 5
-KEPT_POINTS, LOSS_POINTS, SCORED, SCORED_AT = 512, 128, 50, (100, 300, 500, 1000)
+KEPT_POINTS, LOSS_POINTS, SCORED, SCORED_AT = 512, 128, 50, (100, 300, 500, 1000, 1500, 2000, 2500)
+JUDGED_AT, WORKS_UNDER = 1500, 0.75
 
 
 def notes_of(name, kinds):
@@ -261,15 +262,22 @@ def size_like_val(kept, names, val):
     return high
 
 
-def train(arm, kept, names, val, size, args):
+def works(sideways):
+    return sideways[-1] < WORKS_UNDER * sideways[0]
+
+
+def train(arm, kept, names, val, size, args, until):
     torch.manual_seed(0)
     kinds, look = ARMS[arm], LookAtMotion(ARMS[arm], arm == "blanked").cuda()
     learns = torch.optim.AdamW(look.parameters(), RATE, weight_decay=0)
     rate = torch.optim.lr_scheduler.LambdaLR(learns, lambda step: rate_share(step, args.steps))
+    sideways = []
 
     def scored(step):
         for part, some, shift in (("train", names[:SCORED], size), ("val", val, 0)):
-            print(f"{arm} score step {step} {part} {printed(score(look, kept, some, kinds, shift, args.batch, args.workers))}", flush=True)
+            made = score(look, kept, some, kinds, shift, args.batch, args.workers)
+            print(f"{arm} score step {step} {part} {printed(made)}", flush=True)
+        sideways.append(made["sideways_far_cm"])
 
     scored(0)
     ended = time.time()
@@ -289,8 +297,11 @@ def train(arm, kept, names, val, size, args):
             print(f"{arm} step {step} {printed({f'{k}_{i}': v.item() for i, m in enumerate(made) for k, v in m.items()})} grad {grad:.2f} {time.time() - ended:.2f}s, {waited:.2f}s waiting, {torch.cuda.max_memory_allocated() / 2**20:.0f}MiB", flush=True)
         if step in SCORED_AT or step == args.steps:
             scored(step)
+            torch.save(look.state_dict(), args.out / f"{arm}_{step}.pt")
+        if step == until or (until is None and step == JUDGED_AT and (works(sideways) or sideways[-1] >= sideways[-2])):
+            break
         ended = time.time()
-    torch.save(look.state_dict(), args.out / f"{arm}.pt")
+    return sideways, step
 
 
 def main():
@@ -300,7 +311,8 @@ def main():
     args.add_argument("--val", required=True)
     args.add_argument("--arms", nargs="+", choices=ARMS, required=True)
     args.add_argument("--out", type=Path, required=True)
-    args.add_argument("--steps", type=int, default=1500)
+    args.add_argument("--steps", type=int, default=3000)
+    args.add_argument("--until", type=int)
     args.add_argument("--batch", type=int, default=8)
     args.add_argument("--workers", type=int, default=4)
     args.add_argument("--clip", type=float, default=50.0)
@@ -316,7 +328,10 @@ def main():
     checked(kept, val)
     size = size_like_val(kept, names, val)
     for arm in args.arms:
-        train(arm, kept, names, val, size, args)
+        sideways, args.until = train(arm, kept, names, val, size, args, args.until)
+        print(f"{arm} ended at step {args.until}: sideways far on val {sideways[0]:.1f} to {sideways[-1]:.1f} cm", flush=True)
+        if arm == "compares" and not works(sideways):
+            break
 
 
 if __name__ == "__main__":
