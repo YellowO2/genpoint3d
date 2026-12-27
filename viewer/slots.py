@@ -42,7 +42,7 @@ def shape_meshes(shapes):
 def main():
     name, path = sys.argv[1], Path(sys.argv[2])
     notes, cameras, (truth,) = on_gpu(*together([Clips([name])[0]]))
-    model = kept_model(path).eval()
+    model = kept_model(path)
     with torch.no_grad():
         said = model(notes, cameras)[0]
         slots, groups = match(said, truth)
