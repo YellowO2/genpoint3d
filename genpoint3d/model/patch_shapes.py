@@ -557,6 +557,23 @@ def errors(said, truth, asked):
     return form_errors(said.picked(written), true.picked(written), truth, asked[written]) | motion_errors(said.picked(clear), true.picked(clear), truth, asked[clear]) | huge_off(said, truth, asked) | dict(called_slab=(said.is_slab[clear] > 0).float().mean())
 
 
+# box: Still or moving, for reading only, in scenes that hold both: what all of a true shape's patches say on average; how far a still shape jumps, how far off a moving shape's way is as a share of saying it never moved, how often each is taken for the other, and how often a moving one is said to travel further than a still one
+@torch.no_grad()
+def still_or_moving(said, truth, asked):
+    hit = truth["hit"][asked]
+    clear = (hit >= 0) & ~truth["huge"][hit] & (truth["seen"].amax(0)[hit] > CLEARLY_SEEN)
+    said, (shapes, of) = said.picked(clear), hit[clear].unique(return_inverse=True)
+    by_shape = lambda each: torch.zeros(len(shapes), device="cuda").index_reduce_(0, of, each.float(), "mean", include_self=False)
+    shifts, turns, sizes = truth["shifts"][shapes][of], truth["turns"][shapes][of], truth["sizes"][shapes][of]
+    ways = lambda shifts, turns: changes(shifts[:, :, None] + sizes[:, None, None, None] * torch.cat([turns, -turns], -1).transpose(-1, -2))
+    far = by_shape((said.shifts - said.shifts[:, :1]).norm(dim=-1).amax(1) + sizes * (said.list_turns - said.list_turns[:, :1]).norm(dim=-2).amax((1, 2)))
+    place_off, way_off = (by_shape((one - true).norm(dim=-1).flatten(1).mean(1)) / by_shape(true.norm(dim=-1).flatten(1).mean(1)) for one, true in ((changes(said.shifts), changes(shifts)), (ways(said.shifts, said.list_turns), ways(shifts, turns))))
+    jump, moving = 100 * by_shape((said.shifts - shifts).diff(dim=1).norm(dim=-1).mean(1)), truth["moving"][shapes]
+    both = moving.any() & (~moving).any()
+    moving, still = moving & both, ~moving & both
+    return dict(both_still_jump_cm=jump[still].nanmedian(), both_moving_jump_cm=jump[moving].nanmedian(), both_moving_place_off=place_off[moving].nanmedian(), both_moving_way_off=way_off[moving].nanmedian(), both_still_said_moving=(far[still] > STILL).float().mean(), both_moving_said_still=(far[moving] <= STILL).float().mean(), both_moving_said_further=(far[moving][:, None] > far[still]).float().mean())
+
+
 # box: Loss in the made-up scenes: codes near for patches that see the same true shape, far for all others
 def same_loss(said, heard_code, truth, asked, heard):
     same = same_shape(said.code, torch.cat([said.code, heard_code]))
@@ -678,13 +695,13 @@ def scores(model, names, out, step, kept=1, joins=5):
         said = answers_of(model, notes, camera, asked)
         if i < kept:
             keep(out / names[i] / f"answers{step}.pt", said, asked)
-        rows.append(errors(said.picked(some), truth, some) | agreement(said.picked(some), truth, some) | (scene_score(said, truth, asked) if every else {}))
+        rows.append(errors(said.picked(some), truth, some) | agreement(said.picked(some), truth, some) | still_or_moving(said, truth, asked) | (scene_score(said, truth, asked) if every else {}))
     return {k: torch.stack([r[k].float().cpu() for r in rows if k in r]).nanmean() for k in rows[0]}
 
 
 def train(args):
     print(vars(args) | {k: v for k, v in globals().items() if k.isupper() and isinstance(v, (int, float, str, tuple, dict))}, flush=True)
-    names = [args.name] if args.name else [f"b{i:06d}" for i in range(args.blocks)]
+    names = [args.name] if args.name else [f"b{args.first + i:06d}" for i in range(args.blocks)]
     held_out = [f"b{args.held_from + i:06d}" for i in range(args.held_out)]
     started, first = time.time(), 0
     with ThreadPoolExecutor(args.workers) as pool:
@@ -737,6 +754,7 @@ def main():
     p.add_argument("does", choices=("spread", "train"))
     p.add_argument("--name")
     p.add_argument("--blocks", type=int, default=0)
+    p.add_argument("--first", type=int, default=0)
     p.add_argument("--held-out", type=int, default=0)
     p.add_argument("--held-from", type=int, default=900_000)
     p.add_argument("--scored", type=int, default=5)
