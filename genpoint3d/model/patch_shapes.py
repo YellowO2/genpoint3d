@@ -249,7 +249,7 @@ class Scenes(Dataset):
         (notes,), camera, truth = Clips([name], tracked=True)[0]
         solids, _, floor_turn, _ = true_solids(name)
         truth |= signed_grids(name, solids[:-1]) | patch_hits(name, solids, truth["turns"].numpy(), truth["shifts"].numpy())
-        return notes, F.pad(camera, (0, 1), value=LENS), truth | dict(within=within(truth["around"], truth["inside"] > 0.5, truth["points"].shape[1]), up=torch.from_numpy(floor_turn[:, 2].copy()).float(), floor=truth["shifts"][-1, 0], eyes=eyes_of(MOVI / f"{name}.camera.npz"))
+        return notes.flatten(0, 1), F.pad(camera, (0, 1), value=LENS), truth | dict(within=within(truth["around"], truth["inside"] > 0.5, truth["points"].shape[1]), up=torch.from_numpy(floor_turn[:, 2].copy()).float(), floor=truth["shifts"][-1, 0], eyes=eyes_of(MOVI / f"{name}.camera.npz"))
 
 
 def within(at, solid, count):
@@ -341,7 +341,7 @@ def asked_places(truth, asked):
 def grades(said, truth, asked, cover, air):
     hit = truth["hit"][asked]
     places, line = asked_places(truth, asked)
-    each, seen_in, away = torch.arange(len(asked), device="cuda"), asked // PATCHES ** 2, line.norm(dim=-1)
+    each, seen_in, away = torch.arange(len(asked), device="cuda"), asked // PATCHES ** 2, torch.where(hit < 0, 1, line.norm(dim=-1))
     thin = scene_distance(truth, places[each, seen_in] + THIN * line, seen_in) > 0
     widths = torch.tensor(WIDTHS, device="cuda") * away[:, None]
     own = said.rides(places[:, :, None])[:, 0]
@@ -573,11 +573,15 @@ def joined(said, worst=SUREST_WORST):
 @torch.no_grad()
 def joined_by_room(said):
     left, kept, fewest = (said.off < SUREST_WORST).nonzero()[:, 0], [], FEWEST_SAY * len(said.off) / (FRAMES * PATCHES ** 2)
+    left, reach = left[said.off[left].argsort()], said.half_box().norm(dim=-1)
+    size = 8 * said.half_box().prod(-1) * (superfrustum(said.in_box(256)[0], said.shapes.knobs) < 0).float().mean(-1)
     while len(left):
-        first = left[said.off[left].argmin()]
-        gone = (shared_room(said.picked(first.expand(len(left))), said.picked(left), 256) > OVERLAPS) | (left == first)
-        kept += [first] * (gone.sum() >= fewest)
-        left = left[~gone]
+        first = left[0]
+        close = (said.shifts[left] - said.shifts[first]).norm(dim=-1).amin(1) < reach[left] + reach[first]
+        near = left[close & (torch.minimum(size[left], size[first]) > OVERLAPS * torch.maximum(size[left], size[first])) | (left == first)]
+        gone = near[(shared_room(said.picked(first.expand(len(near))), said.picked(near), 256) > OVERLAPS) | (near == first)]
+        kept += [first] * (len(gone) >= fewest)
+        left = left[~torch.isin(left, gone)]
     return torch.stack(kept) if kept else said.off.argmin()[None]
 
 
