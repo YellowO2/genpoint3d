@@ -205,12 +205,7 @@ def one_group(rng):
         at = placed(points[rng.integers(len(points))], turn, shift)
         own = turned(rng, turn)
         shift = at - own @ mesh[0][rng.integers(len(mesh[0]))] * rng.uniform(0.5, 0.95)
-        copies = rng.integers(2, 7) if rng.random() < 0.2 else 1
-        step = turn[:, rng.integers(3)] * scale * rng.uniform(0.1, 0.4)
-        for i in range(copies):
-            smaller = rng.uniform(0.93, 1) ** i
-            resized = knobs * np.array([smaller, smaller, smaller, 1, smaller, 1, 1, 1])
-            shapes.append((kind, resized, own, shift + i * step, (mesh[0] * smaller, mesh[1], mesh[2] * smaller, mesh[3])))
+        shapes.append((kind, knobs, own, shift, mesh))
     return shapes
 
 
