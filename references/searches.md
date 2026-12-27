@@ -1448,3 +1448,13 @@ Found: README section "Which eyes to read shape from".
 Not found: a probe of Pi4; any test on unseen backs or whole solids; a controlled test of whether naming things hurts shape; measured time or memory of OpenD4RT's encoder; a 2026 model that says solids for a whole moving scene from video in one pass.
 
 Follow-up, 27 Dec 2026: what the 4D models' eyes start from. Read in part from TeX: uniquery4r, track4world, point4d, omnix (new), and arrow, memor, aion, sm4rt, mose3, spartrack3d, four_anything, flow4rt. Found: README, "What the 4D models start from". Not found: OmniX's starting weights; a 4D leader testing video against image start on tracking.
+
+## Keeping a pose steady over many frames (27 Dec 2026)
+
+Question: how the leaders keep a pose or motion said for many frames from jiggling, in its form and its loss.
+
+How: references/ first (uniquery4r, sm4rt, mose3, moca4d, gravhmr, pi3, pi4, recall4d, trackopt), then four web searches; TeX of GVHMR 2409.06662 and PVA-Net 2605.26879, in part.
+
+Found: README section "Keeping a pose steady over many frames".
+
+Not found: a one-pass 6D pose tracker of 2025 or 2026 with a test of a steadiness loss; a test of one pose plus change against a pose per frame alone. Seen, not opened: DuoMo 2603.03265, OnlineHMR 2603.17355, ProxyPose 2607.06555, RiGS 2605.23672.

@@ -1360,3 +1360,21 @@ Answer: once the eyes are trained on the task, which one you start from matters 
 | MuM, 2511.17309 | frozen ViT-L, surface normals on NYU | DINOv3 best, 60.4% within 11.25 degrees |
 | Probe3D, 2404.08636 | frozen, surface normals on NYU, within 11.25 degrees | DINOv2 L 64.1, Stable Diffusion 58.3, SAM L 52.0, MiDaS (taught depth) 49.6, SigLIP L 31.7, CLIP L 28.1 |
 | Feat2GS, 2412.09606 | geometry read from frozen features | taught point maps (DUSt3R, MASt3R) far better than taught depth (MiDaS) at the same size |
+
+## Keeping a pose steady over many frames (27 Dec 2026)
+
+Question: how the leaders that say a motion for many frames in one pass keep it from jiggling. No paper read tests "one pose plus a change per frame" against "a pose per frame" alone, for rigid shapes in one pass.
+
+| work | how it says motion | loss on the change | tested with and without |
+|---|---|---|---|
+| UniQuery4R, uniquery4r/ | change from the source time, as a direction and a size (at least 0) | change against the true change in log scale, moving (over 2 cm) and still points averaged apart (0.85 / 0.15), and still points' size pulled to 0 | direction and size against plain x, y, z: flow EPE 0.0794 to 0.0663, within 10 cm 73.71 to 76.48 (tab:ablation). The pull on still points alone: not tested |
+| SM4RT, sm4rt/ | position said once at the source frame, plus a few shared rigid motions, one twist per frame | change from the source frame against the true one; background against 0, weighted down, apart from the moving part | not tested: its ablations are the backbone, injection and data |
+| MoSE3, mose3/ | rigid motion from the query frame to each frame | step between neighbouring frames against the true step, never towards no motion; weight 2.0 (appendix) | the step loss: not tested. The rigid-motion loss: HO3D 43.28 without, 27.38 without only the rigidity loss |
+| Pi3, Pi4 | a camera per frame, no reference frame | relative pose over all pairs of frames against the true one | not tested alone |
+| MoCA4D, moca4d/ | a box per frame, plus the change between neighbours said apart, then fused | the change | on still objects the said change is worse than saying "did not move": ADT 0.00 to 3.22 mm and 0.003 to 0.191 degrees; AV2 1.59 to 31.67 mm. On moving ones better: ADT 24.83 to 22.41 mm (tab:real-b-errors). Fused against boxes alone, ADT: motion error 2.759 to 1.004 m/s, turn 202 to 74 degrees/s, place 1.274 to 1.212 m (tab:all-object-tracking) |
+| GVHMR 2409.06662, gvhmr/ | body turn per frame in a gravity frame, velocity summed for place, and for each hand, toe and heel the chance it is still | plain error on the velocity and turn, yes/no loss on still | still joints then held in place by a step after the network, RICH: jitter 14.5 to 12.8, foot sliding 6.8 to 3.0, W-MPJPE 145.2 to 126.3. EMDB: sliding 8.3 to 3.5, jitter 16.2 to 16.5, no gain |
+| PVA-Net / HTD-Refine 2605.26879, pva_net/ | network says velocity and acceleration; a fit after it makes the poses agree | | EMDB jitter: raw 96.0, a plain smoothing filter 25.1, fit without either 10.1, without acceleration 9.7, without velocity 7.9, both 6.6 (tab:ablation) |
+| GravHMR, gravhmr/ | absolute place first, then the PVA-Net fit | | EMDB-2 jitter 32.1 to 8.4, sliding 7.8 to 5.2 mm, W-MPJPE 155.3 to 154.0. "integrating them accumulates drift" |
+| Recall4D, recall4d/ | still points keep one averaged place | none, no training | whole method, PointOdyssey: EPE of still points out of view 1.799 to 0.433 |
+
+What it adds up to: (1) motion as change from one reference frame is the common form; (2) the change is graded against the true change, moving and still apart, beside the absolute place; (3) saying a change does not by itself make still things still (MoCA4D), so the ones that are still at the end say still outright or hold one place; (4) steps chained frame to frame drift.
