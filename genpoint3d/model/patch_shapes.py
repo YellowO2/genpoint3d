@@ -739,7 +739,7 @@ def train(args):
         on_disk(names, (SOLIDS,))
     model, started, first = PatchShapes().cuda(), time.time(), 0
     if args.start:
-        model.load_state_dict({k.removeprefix("module."): v for k, v in torch.load(args.start)["averaged"].items() if k != "n_averaged"})
+        model.load_state_dict({k.removeprefix("module."): v for k, v in torch.load(args.start, map_location="cpu")["averaged"].items() if k != "n_averaged"})
     optimizer, averaged = torch.optim.AdamW(model.parameters(), args.rate, weight_decay=0), AveragedModel(model, multi_avg_fn=average_in)
     if args.resume:
         kept = torch.load(args.out / "step.pt")
