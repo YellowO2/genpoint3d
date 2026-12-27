@@ -10,3 +10,5 @@ A shape autoencoder with 1 to 4 tokens of 32 numbers; the decoder goes over them
 For us: the list can be short. It does not show a network can say it from pictures.
 
 Read: method and tables from TeX.
+
+From the code: inside or outside only (two-class loss, 1.0 anywhere + 0.1 near the surface), encoder and decoder, three planes of 128 x 128, 6 layers looped up to 6 times, 4,096 spots, lr 1e-4, batch 56, 100 epochs. Too heavy to train on a few shapes.

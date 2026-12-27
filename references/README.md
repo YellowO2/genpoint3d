@@ -1454,3 +1454,30 @@ The frame:
 Coarse3D's reason: up is mostly right in 3D data, the front differs by who made it. Pixal3D 2605.10922 and Pose-Aware Diffusion 2605.00345 write the shape as seen for the same reason, with no clean test. AnyCo 2612.34247 keeps the seen turn and beats SAM 3D and ShapeR (whole systems). A standard position does better on shapes already seen: it helps remembering.
 
 Not found: a 2025 or 2026 test from pictures of a frozen reader against one trained together, or of code against distances graded; a 2025 or 2026 frame test split by known and unnamed things; a one-pass scene model that says one shape code per query and is graded on shape (CoLa3D is graded on its masks only).
+
+### A proven reader to take over from plain DeepSDF (27 Dec 2026)
+
+The one to copy is the global reader of Compact-SDF (2511.14539, AAAI 2026, code eoozbq/Compact-SDF, Apache 2.0): one list per shape, a true signed distance, about 2M numbers. Its second reader, with a 129^3 grid shared by all shapes (about 275M numbers, our count), is left out: on 100 chairs both together give CD 4.05, the global one alone 4.29, the grid alone 14.6.
+
+| Work | List | Gives | Why or why not |
+|---|---|---|---|
+| Compact-SDF 2511.14539, compact_sdf/ | one of 256, fitted per shape | signed distance | ShapeNet CD 7.03 (DeepSDF) to .607, chairs 8.63 to .898, lamps 14.63 to .517, whole system with the grid. List of 32, 64, 128 on 100 shapes: .410, .397, .409 |
+| ZipTok3D 2609.01740, ziptok3d/ | 1 to 4 of 32 | inside or outside | transformer over three planes, up to 6 passes, 500K shapes, no licence |
+| COD-VAE 2503.08737, cod_vae/ | 64 of 32 | inside or outside | same family, no licence |
+| SharpNet 2601.19683 | none, one network a shape | signed distance | must be told where the edges are |
+| Metric-Phase Fields 2605.25503 | none, one network a shape | signed distance | made for thin sheets from points; without its inside/outside part CD 1.99 to 10.68 |
+| BladeSDF 2601.13445 | one of 256 | signed distance | still plain DeepSDF in 2026 |
+
+What was learned since DeepSDF:
+
+| Change | Gain | From |
+|---|---|---|
+| waves on the spots | mean CD, sine network, 100 shapes .2056 to .1284; 1,000 shapes .1541 to .0493 (DeepSDF .2076 and .1037) | opt_inr 2410.12725, table 4.2 |
+| sine network alone | none: 1,000 shapes .1541, worse than DeepSDF's .1037; touchy settings | same |
+| spots packed near the surface plus a thin spread | CD .401, against even grids 128^3 .890, 64^3 13.1 | Compact-SDF |
+| more spots on edges over 30 degrees, with a second attention | hardest shapes F(.005) 79.2 to 87.5, edge normal error 2.21 to 1.58; easy ones 96.0 to 97.0 | Dora 2412.17808; the two not separated, and the spots go into an encoder |
+| true normal and slope of one in the loss | F .563; no normal .309, no slope .321, inside/outside loss .119 | SDFer 2612.07916 |
+| list cut in tokens and read by attention, not joined to the spot | same list length 128: 24.4 to 31.3 dB on pictures; 512: 20.1 to 24.1 on chairs as radiance | 2209.10684, tables 1 and 3; no distance test |
+| several passes | one list of 32 gives IoU 75.2, the later passes mostly sharpen thin parts | ZipTok3D; inside/outside only |
+
+Not found: thin parts measured on their own with one short list; joining, shifting and attention compared for a signed distance (2025, 2026).

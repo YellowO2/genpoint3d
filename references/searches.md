@@ -1478,3 +1478,13 @@ How: references/ first (entity3r, sdfer, humt_completion, AnyCo), then about ten
 Found: README section "Patches saying one shape together, its reader and its frame".
 
 Not found: from pictures, frozen against joint reader, or code against distance loss (2025, 2026); a recent frame test split by known and unnamed things. Seen as search snippets only: 2606.15527, 2603.22758 (slots over-split).
+
+## A proven reader to take over from plain DeepSDF (27 Dec 2026)
+
+Question: a 2025 or 2026 reader of one short list as a signed distance, code out, light; what was learned since DeepSDF and by how much; the exact settings.
+
+How: ziptok3d, cod_vae, sdfer and Dora notes first, then web and arXiv searches of 2025 and 2026; code of Compact-SDF, ZipTok3D, COD-VAE and DeepSDF read; TeX of opt_inr, SharpNet, ParCo-SDF, BladeSDF.
+
+Found: README section "A proven reader to take over from plain DeepSDF"; settings in compact_sdf/summary.md.
+
+Not found: thin parts measured on their own; a clean test of how the list is read for a signed distance; training time of Compact-SDF.
