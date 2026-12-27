@@ -1,0 +1,16 @@
+#PBS -N all_lists_fan
+#PBS -l select=1:ncpus=16:ngpus=1:mem=110gb
+#PBS -l walltime=02:00:00
+#PBS -q normal
+#PBS -P personal-yhuang01
+#PBS -J 1-4
+#PBS -j oe
+set -euo pipefail
+cd $HOME/scratch
+exec > >(tee -a all_lists_fan.$PBS_ARRAY_INDEX.live.log) 2>&1
+module load python/3.11.7-gcc11
+source venvs/fyp/bin/activate
+export OMP_NUM_THREADS=4 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True HF_HUB_OFFLINE=1 HF_HOME=$HOME/scratch/hf PYTHONPATH=$PWD/genpoint3d_all
+cd genpoint3d_all
+python -u scripts/true_lists.py every_scene --save plain_256_12000 --together 64 --called b --share $PBS_ARRAY_INDEX --until /never
+echo "=== ALL DONE ==="

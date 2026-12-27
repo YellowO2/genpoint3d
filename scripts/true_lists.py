@@ -20,6 +20,7 @@ SCENES, OUT = Path.home() / "scratch/cache/blocks384", Path.home() / "outputs/tr
 BY_THE_SKIN, REACH, SPREAD = 0.1, 0.9, 0.025
 SETTINGS = dict(compact=dict(top=1e-3, top_lists=1e-3, halvings=5, pull=1e-4), plain=dict(top=5e-4, top_lists=1e-3, halvings=4, pull=1e-3))
 NEAR, ANYWHERE, ASKED, BESIDE, THIN, WATCHED, TRIES = 60000, 30000, 10000, 0.05, 0.05, 50, 3
+SHARES, FEWEST = 5, 300
 
 
 def off_by(reader, said, true):
@@ -186,18 +187,36 @@ def hand_over(lists, shares, pieces):
         written(SCENES / f"{scene}.lists.npz", lambda f: np.savez(f, **row))
 
 
-def every_scene(name, together, called):
-    notes, began = Pi4Reader().cuda(), time.time()
-    scenes = sorted((f.name.removesuffix(".scene.npz") for f in SCENES.glob(f"{called}*.scene.npz")), key=lambda n: (n.startswith(STILL), random.random()))
-    print(len(scenes), "scenes", flush=True)
-    for scene in scenes:
-        try:
-            saved_tokens(notes, SCENES, scene, NOTES, LABELS)
-            if not (SCENES / f"{scene}.lists.npz").exists():
+def ready(*starts):
+    kinds = [{f.name.split(".")[0] for f in SCENES.glob(f"*.{kind}")} for kind in ("lists.npz", "pi4motion384.npy", "pi4camera384.npy")]
+    return {start: sum(name.startswith(start) for name in set.intersection(*kinds)) for start in starts}
+
+
+def enough(until):
+    return until.exists() and sum(ready("b0", "b1").values()) >= FEWEST
+
+
+def every_scene(name, together, called, until, share):
+    notes, began, made = Pi4Reader().cuda(), time.time(), True
+    while made:
+        made, waiting = 0, 0
+        scenes = sorted((f.name.removesuffix(".scene.npz") for f in SCENES.glob(f"{called}*.scene.npz")), key=lambda n: (n.startswith(STILL), int(n[1:]) % SHARES != share, random.random()))
+        for scene in scenes:
+            if enough(until):
+                return print("stopped for the training, scenes ready:", ready("b0", "b1", "b90", "b95"), flush=True)
+            try:
+                saved_tokens(notes, SCENES, scene, NOTES, LABELS)
+                if (SCENES / f"{scene}.lists.npz").exists():
+                    continue
+                if not (SCENES / f"{scene}.pieces.npz").exists():
+                    waiting += 1
+                    continue
                 held_out(name, Pieces(1, None, scene), True, together)
+                made += 1
                 print(scene, f"done at {time.time() - began:.0f}s", flush=True)
-        except Exception as wrong:
-            print("BAD", scene, type(wrong).__name__, wrong, flush=True)
+            except Exception as wrong:
+                print("BAD", scene, type(wrong).__name__, wrong, flush=True)
+        print(f"{len(scenes)} scenes: {made} made in this pass, {waiting} still without distances", flush=True)
 
 
 def walk(name, pieces):
@@ -263,12 +282,13 @@ def main():
     p.add_argument("--called"); p.add_argument("--scenes", type=int, default=24); p.add_argument("--first", type=int)
     p.add_argument("--steps", type=int, default=5000); p.add_argument("--spots", type=int, default=2**17); p.add_argument("--every", type=int, default=250); p.add_argument("--resume", action="store_true")
     p.add_argument("--together", type=int, default=16); p.add_argument("--save"); p.add_argument("--hand", action="store_true")
+    p.add_argument("--until", type=Path, default=Path.home() / "scratch/outputs/first_real_training/check/passed"); p.add_argument("--share", type=int, default=0)
     args = p.parse_args()
     print(vars(args), flush=True)
     torch.backends.cuda.matmul.allow_tf32 = True
     OUT.mkdir(parents=True, exist_ok=True)
     if args.todo == "every_scene":
-        return every_scene(args.save, args.together, args.called or "b")
+        return every_scene(args.save, args.together, args.called or "b", args.until, args.share)
     pieces, name = Pieces(args.scenes, args.first, args.called or ("b9" if args.todo == "held_out" else "b0")), args.save or f"{args.reader}_{args.length}"
     if args.todo == "train":
         train(args.reader, args.length, pieces, args.steps, args.spots, args.every, args.resume)
