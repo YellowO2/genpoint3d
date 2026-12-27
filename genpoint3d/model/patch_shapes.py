@@ -27,7 +27,7 @@ SUREST_WORST, SUREST_WORST_PULL, JOIN_FRAMES = 2.0, 1.0, (0, 8, 16, 23)
 SEEN_BY = dict(well=(12, math.inf), small=(0, 12), middle=(12, 101), big=(101, math.inf))
 HEARD, POOLS, CODE, SAME, FEWEST_SAY, COMPARED = 256, 2, 16, 8.0, 2, 32
 PULL_PLACE, PULL_TURN, PULL_FORM, PULL_INSIDE, PULL_SHARP, PULL_POINTS, SEEN_POINTS, UNDER, HUGE = 5.0, 3.0, 1 / 3, 4.0, 0.1, 128, 32, 0.02, 1.4
-NEAR_SIZE, NEAR_TURN, NEAR_PLACE = 0.1, 8.0, 0.02
+NEAR_SIZE, NEAR_TURN, NEAR_PLACE, NEAR_SKIN = 0.1, 8.0, 0.02, 0.02
 CELLS, MARGIN, GROUND_THICK, GROUND_ROUGH = 64, 0.1, 0.1, 0.05
 MADE_UP, CLEARLY_SEEN, OVERLAPS = MOVI.parent / "blocks384", 60, 0.5
 NOTES_SPREAD = Path(__file__).with_name("pi4_notes.npz")
@@ -477,13 +477,30 @@ def shared_room(one, two, count=2048):
     return both / (sum(sizes) - both).clamp_min(1e-9)
 
 
+# box: How far the skin said for the floor and the walls is from the true skin the video sees, as a share of the distance, for reading only
+def huge_off(said, truth, asked):
+    huge = sees_huge(truth, asked)
+    said, asked = said.picked(huge), asked[huge]
+    body, at = truth["hit"][asked], looked_at(truth, asked)[3]
+    world = torch.einsum("qij,qnj->qni", truth["turns"][body, 0], at) + truth["shifts"][body, 0, None]
+    off = (superfrustum((world - said.shifts[:, 0, None]) @ said.turns[:, 0], said.shapes.knobs).abs() / (world - truth["eyes"][0]).norm(dim=-1)).mean(-1)
+    floor = body == len(truth["turns"]) - 1
+    return {f"{name}_{k}": v for name, own in (("floor", floor), ("wall", ~floor)) for k, v in (("off", off[own].nanmedian()), ("near", (off[own] < NEAR_SKIN).float().mean()))}
+
+
+# box: How many shapes speak for the floor and for each wall seen well, one being right
+def huge_speakers(truth, asked):
+    seen, spoke = (torch.bincount(truth["hit"][x] + 1, minlength=len(truth["turns"]) + 1)[1:] for x in (slice(None), asked))
+    walls = truth["huge"][:-1] & (seen[:-1] >= SEEN_BY["well"][0])
+    return dict(floor_speakers=spoke[-1].float(), wall_speakers=spoke[:-1][walls].float().mean(), wall_alone=(spoke[:-1][walls] == 1).float().mean())
+
+
 # box: How far off each patch's shape is from the true one, for reading only
 @torch.no_grad()
 def errors(said, truth, asked, count=2048):
     hit = truth["hit"][asked]
-    ground = hit == len(truth["turns"]) - 1
     some = (hit >= 0) & ~truth["huge"][hit] & (truth["seen"].amax(0)[hit] > CLEARLY_SEEN)
-    flat, said, asked = said.picked(ground), said.picked(some), asked[some]
+    huge, said, asked = huge_off(said, truth, asked), said.picked(some), asked[some]
     true, (_, line) = true_answers(truth, asked), asked_places(truth, asked)
     overlap = shared_room(said, true, count)
     ours, theirs = paired_marks(said, true)
@@ -493,11 +510,8 @@ def errors(said, truth, asked, count=2048):
     size = lengths_off(ours, theirs).amax(-1)
     place = (ours.mean(1) - theirs.mean(1)).norm(dim=-1) / line.norm(dim=-1)
     close = (size < NEAR_SIZE) & (turn < NEAR_TURN) & (place < NEAR_PLACE)
-    seen = truth["hit"][:PATCHES ** 2] == len(truth["turns"]) - 1
-    looked = in_time(truth, truth["hit"][:PATCHES ** 2][seen], truth["hit_at"][:PATCHES ** 2][seen])[:, 0]
-    height = superfrustum((looked - flat.shifts[:, 0, None]) @ flat.turns[:, 0], flat.shapes.knobs).abs() / (looked - truth["eyes"][0]).norm(dim=-1)
     return dict(over_half=(overlap > OVERLAPS).float().mean(), overlap_each=overlap.median(), close=close.float().mean(), size_off=size.median(), size_near=(size < NEAR_SIZE).float().mean(), turn_off=turn.median(), turn_near=(turn < NEAR_TURN).float().mean(),
-                place_off=place.median(), place_near=(place < NEAR_PLACE).float().mean(), ground_off=height.median(-1).values.median() if len(flat.off) and seen.any() else torch.tensor(torch.nan)) | by_patches_seen("over_half", overlap > OVERLAPS, truth, hit[some])
+                place_off=place.median(), place_near=(place < NEAR_PLACE).float().mean()) | huge | by_patches_seen("over_half", overlap > OVERLAPS, truth, hit[some])
 
 
 # box: Loss in the made-up scenes: codes near for patches that see the same true shape, far for all others
@@ -584,7 +598,7 @@ def true_shapes_found(said, truth, count=512):
 def scene_score(said, truth, asked):
     if "knobs" in truth:
         speak = joined(said, worst=SUREST_WORST_PULL)
-        return true_shapes_found(said.picked(speak[~sees_huge(truth, asked[speak])]), truth)
+        return true_shapes_found(said.picked(speak[~sees_huge(truth, asked[speak])]), truth) | huge_speakers(truth, asked[speak])
     kept = said.picked(joined(said))
     return dict(shapes=torch.tensor(float(len(kept.off)))) | scene_overlap(kept, truth) | apd(kept.as_said(), truth)
 
