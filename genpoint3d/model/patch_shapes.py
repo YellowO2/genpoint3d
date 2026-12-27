@@ -18,7 +18,7 @@ from torch.utils.data import DataLoader, Dataset
 from genpoint3d.model.data import MOVI, listed
 from genpoint3d.model.shape_slots import FRAMES, HEADS, LENS, METRES, NOTE, PATCHES, PI4_METRES, SIZE, SOLIDS, WIDTH, Clips, Said, Shapes, apd, average_in, bent, half_width, keep_cameras, no_hole, on_disk, printed, rate_share, raycast, share, shuffled_forever, squashed, superfrustum, to_gpu, true_solids, turn_from_6d
 
-BLOCKS, BANDS = 6, 6
+BLOCKS, BANDS = 2, 6
 ASKED, ASKED_SCORED, SCENE_POINTS, FLOOR_POINTS, NEAR_POINTS, INSIDE_POINTS = 256, 1024, 12288, 2048, 512, 128
 ON_BODIES, ON_FLOOR = 0.75, 0.15
 WIDTHS, COVER_WIDTHS, THIN = (0.003, 0.01, 0.03), (0.001, 0.003, 0.01), 0.02
@@ -139,6 +139,11 @@ def waves(x):
     return torch.cat([x] + [f(x * math.pi * 2 ** k) for k in range(BANDS) for f in (torch.sin, torch.cos)], -1)
 
 
+# box: A patch's 24 copies put together, each weighed by a learned trust
+def trusted(trust, x):
+    return (trust(x).softmax(1) * x).sum(1)
+
+
 # box: Looks at Pi4's notes from the asked patch, through the whole video; every patch hears the same few hundred others, first all of them, then those that see the same shape
 class PatchShapes(nn.Module):
     def __init__(self, rounds=BLOCKS):
@@ -150,9 +155,10 @@ class PatchShapes(nn.Module):
         self.blocks = nn.ModuleList(PatchBlock() for _ in range(rounds))
         self.done, self.code = nn.LayerNorm(WIDTH), nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, WIDTH), nn.GELU(), nn.Linear(WIDTH, CODE))
         self.form, self.each_frame = (nn.Sequential(nn.Linear(WIDTH, WIDTH), nn.GELU(), nn.Linear(WIDTH, out)) for out in (FORM, EACH_FRAME))
-        for last in (self.form[-1], self.each_frame[-1]):
+        self.trust_code, self.trust_form = nn.Linear(WIDTH, 1), nn.Linear(WIDTH, 1)
+        for last, spread in ((self.form[-1], 1e-3), (self.each_frame[-1], 1e-3), (self.trust_code, 0), (self.trust_form, 0)):
             nn.init.zeros_(last.bias)
-            nn.init.normal_(last.weight, std=1e-3)
+            nn.init.normal_(last.weight, std=spread)
 
     def rounds(self, start, notes, heard_code=None, told=None):
         x, said = start[:, None] + self.frame.weight[None, :, None], []
@@ -160,7 +166,7 @@ class PatchShapes(nn.Module):
         for i, block in enumerate(self.blocks):
             if i == len(self.blocks) - min(POOLS, len(self.blocks) - 1):
                 with torch.autocast("cuda", enabled=False):
-                    code = self.code(x.float().mean(1))
+                    code = self.code(trusted(self.trust_code, x.float()))
                     same = same_shape(code, code if heard_code is None else heard_code)
             x, own = block(x, notes[i], same, told and told[i])
             said.append(own)
@@ -178,7 +184,7 @@ class PatchShapes(nn.Module):
             x, code = (torch.cat(one, -2) for one in zip(*(self.rounds(start(some), keys, *heard)[:2] for some in asked.split(ASKED_SCORED, 1))))
         frames = asked // PATCHES ** 2
         lines_asked = eyes[clips, frames], rays.flatten(1, 2)[clips, asked], looks[clips, frames]
-        return [Answers.said(*one) for one in zip(self.form(x.mean(1)), self.each_frame(x).transpose(1, 2), *lines_asked, code)], heard[0]
+        return [Answers.said(*one) for one in zip(self.form(trusted(self.trust_form, x)), self.each_frame(x).transpose(1, 2), *lines_asked, code)], heard[0]
 
 
 def kept_model(path):
@@ -664,11 +670,15 @@ def joined(said, worst=SUREST_WORST):
 @torch.no_grad()
 def joined_by_room(said):
     left, kept, fewest = (said.off < SUREST_WORST).nonzero()[:, 0], [], FEWEST_SAY * len(said.off) / (FRAMES * PATCHES ** 2)
+    left, reach = left[said.off[left].argsort()], said.half_box().norm(dim=-1)
+    size = 8 * said.half_box().prod(-1) * (superfrustum(said.in_box(256)[0], said.shapes.knobs) < 0).float().mean(-1)
     while len(left):
-        first = left[said.off[left].argmin()]
-        gone = (shared_room(said.picked(first.expand(len(left))), said.picked(left), 256) > OVERLAPS) | (left == first)
-        kept += [first] * (gone.sum() >= fewest)
-        left = left[~gone]
+        first = left[0]
+        close = (said.shifts[left] - said.shifts[first]).norm(dim=-1).amin(1) < reach[left] + reach[first]
+        near = left[close & (torch.minimum(size[left], size[first]) > OVERLAPS * torch.maximum(size[left], size[first])) | (left == first)]
+        gone = near[(shared_room(said.picked(first.expand(len(near))), said.picked(near), 256) > OVERLAPS) | (near == first)]
+        kept += [first] * (len(gone) >= fewest)
+        left = left[~torch.isin(left, gone)]
     return torch.stack(kept) if kept else said.off.argmin()[None]
 
 
