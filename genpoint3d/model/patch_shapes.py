@@ -1,0 +1,500 @@
+import argparse
+import itertools
+import math
+import os
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+import trimesh
+from scipy.optimize import linear_sum_assignment
+from torch.utils.data import DataLoader, Dataset
+
+from genpoint3d.model.data import MOVI, listed
+from genpoint3d.model.shape_slots import FRAMES, HEADS, LENS, METRES, NOTE, PATCHES, PI4_METRES, SIZE, SIZE_RANGE, SOLIDS, WIDTH, LABELS, Clips, Said, Shapes, apd, half_width, keep_cameras, on_disk, printed, rate_share, raycast, share, squashed, superfrustum, to_gpu, true_solids, turn_from_6d
+
+BLOCKS, BANDS = 6, 6
+ASKED, ASKED_SCORED, SCENE_POINTS, FLOOR_POINTS, NEAR_POINTS, INSIDE_POINTS = 256, 1024, 12288, 2048, 512, 128
+ON_BODIES, ON_FLOOR = 0.75, 0.15
+WIDTHS, COVER_WIDTHS, THIN = (0.003, 0.01, 0.03), (0.001, 0.003, 0.01), 0.02
+TOUCH, COVER, AIR, SOFT, SKY = 3.0, 2.0, 10.0, 0.1, 6.0
+SAME, SUREST_WORST, JOIN_FRAMES = 0.5, 2.0, (0, 8, 16, 23)
+CELLS, MARGIN, GROUND_THICK, GROUND_ROUGH = 64, 0.1, 0.1, 0.05
+MADE_UP, CLEARLY_SEEN, OVERLAPS = MOVI.parent / "blocks384", 60, 0.5
+RATE, FIRST_DISTANCE = 3e-4, 8.0
+START_KNOBS, START_TURN = (0, 0, 0, 0, -3, 0, 0, -2), (1, 0, 0, 0, 1, 0)
+FORM, EACH_FRAME = 10, 9
+
+
+def knobs_from(raw):
+    outer = SIZE * (SIZE_RANGE * squashed(raw[..., :3] / SIZE_RANGE)).exp()
+    roundness, dilate, taper, bend, hollow = raw[..., 3:].unbind(-1)
+    dilate, taper = share(dilate) * 0.999 * outer.amin(-1) / 2, 2 * share(taper)
+    core = outer - 2 * dilate[..., None]
+    most = torch.atan2(core[..., 2] / 2, half_width(core, dilate, taper)) / (torch.pi / 2)
+    return torch.cat([core, torch.stack([share(roundness), dilate, taper, squashed(bend) * most, share(hollow)], -1)], -1)
+
+
+def still_shapes(knobs):
+    count = len(knobs)
+    return Shapes(knobs, torch.eye(3, device=knobs.device).expand(count, 1, 3, 3), knobs.new_zeros(count, 1, 3), knobs.new_ones(count, 1))
+
+
+# box: Each asked patch says one shape: its form, its place and turn in every frame, and how sure it is
+@dataclass
+class Answers:
+    shapes: Shapes
+    turns: torch.Tensor
+    shifts: torch.Tensor
+    off: torch.Tensor
+
+    @classmethod
+    def said(cls, form, each_frame, eyes, rays):
+        distance = FIRST_DISTANCE * form[:, 8].exp()
+        shapes = still_shapes(knobs_from(form[:, None, :8] + form.new_tensor(START_KNOBS))).scaled((distance / METRES)[:, None, None])
+        shifts = (eyes + rays * distance[:, None])[:, None] + each_frame[..., 6:] * distance[:, None, None]
+        return cls(shapes, turn_from_6d(each_frame[..., :6] + form.new_tensor(START_TURN)), shifts, form[:, 9])
+
+    def picked(self, some):
+        return Answers(self.shapes.picked(some), self.turns[some], self.shifts[some], self.off[some])
+
+    def rides(self, moving, solid=None):
+        own = (moving - self.shifts[:, :, None]) @ self.turns
+        middle = own.mean(1)
+        off = superfrustum(middle, self.shapes.knobs)
+        off = off.abs() if solid is None else torch.where(solid, off.clamp_min(0), off.abs())
+        return off + ((own - middle[:, None]).square().sum(-1) + 1e-10).sqrt().mean(1)
+
+    def inside(self, world, t):
+        return superfrustum((world - self.shifts[:, t, None]) @ self.turns[:, t], self.shapes.knobs) < 0
+
+    def half_box(self):
+        wide, deep, high, _, dilate, taper, bend, _ = self.shapes.knobs[:, 0].unbind(-1)
+        return torch.stack([wide * taper.clamp_min(1) / 2 + bend.abs() * high / 2, deep * taper.clamp_min(1) / 2, high / 2], -1) + dilate[:, None]
+
+    def in_box(self, count):
+        return (torch.rand(len(self.turns), count, 3, device=self.turns.device) * 2 - 1) * self.half_box()[:, None]
+
+    def as_said(self):
+        return Said(torch.full_like(self.off, 20), self.shapes, self.turns, self.shifts)
+
+
+class PatchBlock(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.ask, self.read, self.over_time = nn.LayerNorm(WIDTH), nn.Linear(WIDTH, 2 * WIDTH), nn.Linear(WIDTH, 3 * WIDTH)
+        self.query, self.looked, self.timed = nn.Linear(WIDTH, WIDTH), nn.Linear(WIDTH, WIDTH), nn.Linear(WIDTH, WIDTH)
+        self.before_time = nn.LayerNorm(WIDTH)
+        self.think = nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, 4 * WIDTH), nn.GELU(), nn.Linear(4 * WIDTH, WIDTH))
+
+    def attend(self, *asked):
+        q, k, v = (x.flatten(0, 1).unflatten(-1, (HEADS, -1)).transpose(1, 2) for x in asked)
+        return F.scaled_dot_product_attention(q, k, v).transpose(1, 2).flatten(-2).unflatten(0, asked[0].shape[:2])
+
+    def forward(self, x, notes):
+        x = x + self.looked(self.attend(self.query(self.ask(x)), *self.read(notes).chunk(2, -1)))
+        over = x.transpose(1, 2)
+        x = x + self.timed(self.attend(*self.over_time(self.before_time(over)).chunk(3, -1))).transpose(1, 2)
+        return x + self.think(x)
+
+
+def rays_of(camera):
+    first, second, at = camera.split(3, -1)
+    turn = torch.stack([first, second, torch.linalg.cross(first, second)], -1)
+    side = ((torch.arange(PATCHES, device=camera.device) + 0.5) / PATCHES * 2 - 1) / (2 * LENS)
+    down, across = torch.meshgrid(side, side, indexing="ij")
+    seen = torch.stack([across, down, torch.ones_like(down)], -1).flatten(0, 1)
+    return PI4_METRES * at, seen @ turn.transpose(-1, -2)
+
+
+def waves(x):
+    return torch.cat([x] + [f(x * math.pi * 2 ** k) for k in range(BANDS) for f in (torch.sin, torch.cos)], -1)
+
+
+# box: Looks at Pi4's notes from the asked patch, through the whole video
+class PatchShapes(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.note, self.line = nn.Linear(NOTE, WIDTH), nn.Sequential(nn.Linear(6 * (1 + 2 * BANDS), WIDTH), nn.GELU(), nn.Linear(WIDTH, WIDTH))
+        self.asked_note, self.asked_line, self.asked_frame, self.frame = nn.Linear(NOTE, WIDTH), nn.Linear(WIDTH, WIDTH), nn.Embedding(FRAMES, WIDTH), nn.Embedding(FRAMES, WIDTH)
+        self.blocks = nn.ModuleList(PatchBlock() for _ in range(BLOCKS))
+        self.done = nn.LayerNorm(WIDTH)
+        self.form, self.each_frame = (nn.Sequential(nn.Linear(WIDTH, WIDTH), nn.GELU(), nn.Linear(WIDTH, out)) for out in (FORM, EACH_FRAME))
+        for last in (self.form[-1], self.each_frame[-1]):
+            nn.init.zeros_(last.bias)
+            nn.init.normal_(last.weight, std=1e-3)
+
+    def forward(self, notes, camera, asked):
+        clips, notes = torch.arange(len(asked), device=asked.device)[:, None], notes.float()
+        eyes, rays = rays_of(camera)
+        with torch.autocast("cuda", torch.bfloat16):
+            lines = self.line(waves(torch.cat([rays, (eyes / METRES)[:, :, None].expand_as(rays)], -1)))
+            keys = self.note(notes.unflatten(1, (FRAMES, -1))) + lines
+            start = self.asked_note(notes[clips, asked]) + self.asked_line(lines.flatten(1, 2)[clips, asked]) + self.asked_frame(asked // PATCHES ** 2)
+            x = start[:, None] + self.frame.weight[None, :, None]
+            for block in self.blocks:
+                x = block(x, keys)
+            x = self.done(x)
+            form, each_frame = self.form(x.mean(1)), self.each_frame(x).transpose(1, 2)
+        lines_asked = eyes[clips, asked // PATCHES ** 2], rays.flatten(1, 2)[clips, asked]
+        return [Answers.said(*one) for one in zip(form.float(), each_frame.float(), *lines_asked)]
+
+
+def save_once(kept, **arrays):
+    half = kept.with_suffix(f".{os.uname().nodename}.{os.getpid()}.npz")
+    np.savez(half, **arrays)
+    half.rename(kept)
+
+
+def signed_grids(name, solids):
+    kept = MOVI / f"{name}.signed{CELLS}.npz"
+    if not kept.exists():
+        lows, highs, grids = [], [], []
+        for mesh in solids:
+            low, high = mesh.vertices.min(0), mesh.vertices.max(0)
+            margin = MARGIN * (high - low).max()
+            low, high = low - margin, high + margin
+            z, y, x = np.meshgrid(*(np.linspace(low[a], high[a], CELLS, dtype=np.float32) for a in (2, 1, 0)), indexing="ij")
+            grids.append(raycast(mesh).compute_signed_distance(np.stack([x, y, z], -1)).numpy().astype(np.float16))
+            lows.append(low)
+            highs.append(high)
+        save_once(kept, low=np.stack(lows), high=np.stack(highs), grids=np.stack(grids))
+    return {k: torch.from_numpy(v).float() for k, v in np.load(kept).items()}
+
+
+def patch_hits(name, solids, turns, shifts):
+    kept = MOVI / f"{name}.hits.npz"
+    if not kept.exists():
+        save_once(kept, **cast_hits(name, solids, turns, shifts))
+    return {k: torch.from_numpy(v) for k, v in np.load(kept).items()}
+
+
+def cast_hits(name, solids, turns, shifts):
+    camera = np.load(MOVI / f"{name}.camera.npz")
+    centres = (np.arange(PATCHES) + 0.5) / PATCHES * camera["hw"][0]
+    pixels = np.stack([*np.meshgrid(centres, centres), np.ones((PATCHES, PATCHES))], -1).reshape(-1, 3)
+    faces, hit, at = np.cumsum([len(m.faces) for m in solids]), [], []
+    for t, (to_world, lens) in enumerate(zip(np.linalg.inv(camera["extrinsics"]), camera["intrinsics"])):
+        rays = pixels @ np.linalg.inv(lens).T @ to_world[:3, :3].T
+        scene = raycast(trimesh.util.concatenate([trimesh.Trimesh(m.vertices @ turns[g, t].T + shifts[g, t], m.faces, process=False) for g, m in enumerate(solids)]))
+        cast = scene.cast_rays(np.concatenate([np.broadcast_to(to_world[:3, 3], rays.shape), rays], -1).astype(np.float32))
+        far = cast["t_hit"].numpy()
+        body = np.where(np.isfinite(far), np.searchsorted(faces, cast["primitive_ids"].numpy(), side="right"), -1)
+        places = to_world[:3, 3] + rays * np.where(body >= 0, far, 0)[:, None]
+        hit.append(body)
+        at.append(np.einsum("nji,nj->ni", turns[body, t], places - shifts[body, t]))
+    return dict(hit=np.concatenate(hit), hit_at=np.concatenate(at).astype(np.float32))
+
+
+# box: The true scene, for grading only
+@dataclass
+class Scenes(Dataset):
+    names: list
+
+    def __len__(self):
+        return len(self.names)
+
+    def __getitem__(self, i):
+        name = self.names[i]
+        (notes,), camera, truth = Clips([name], tracked=True)[0]
+        solids, _, floor_turn, _ = true_solids(name)
+        truth |= signed_grids(name, solids[:-1]) | patch_hits(name, solids, truth["turns"].numpy(), truth["shifts"].numpy())
+        return notes, camera, truth | dict(within=within(truth["around"], truth["inside"] > 0.5, truth["points"].shape[1]), up=torch.from_numpy(floor_turn[:, 2].copy()).float(), eyes=eyes_of(MOVI / f"{name}.camera.npz"))
+
+
+def within(at, solid, count):
+    return torch.stack([a[torch.multinomial(s.float(), count, replacement=True)] for a, s in zip(at, solid)])
+
+
+def eyes_of(path):
+    return torch.from_numpy(np.linalg.inv(np.load(path)["extrinsics"])[:, :3, 3]).float()
+
+
+def in_solid(shapes):
+    at = Answers(shapes, torch.zeros(len(shapes.knobs)), None, None).in_box(16384)
+    return at, superfrustum(at, shapes.knobs) < 0
+
+
+# box: A made-up scene of basic shapes, the true shapes known, the ground last
+def made_up(name):
+    kept, camera = np.load(MADE_UP / f"{name}.shapes.npz"), np.load(MADE_UP / f"{name}.camera.npz")
+    order = np.r_[1:len(kept["knobs"]), 0]
+    knobs, turns, shifts = (torch.from_numpy(kept[k][order]).float() for k in ("knobs", "turns", "shifts"))
+    up = turns[-1, :, 2]
+    shifts[-1] += up * knobs[-1, 2] / 2
+    shapes = still_shapes(knobs[:, None])
+    half = (1 + MARGIN) * Answers(shapes, None, None, None).half_box()
+    side = torch.linspace(-1, 1, CELLS)
+    cells = torch.stack(torch.meshgrid(side, side, side, indexing="ij")[::-1], -1).flatten(0, 2)
+    points, landed = shapes.surface(4096)
+    middle = LABELS // PATCHES // 2
+    labels, depths = (torch.from_numpy(np.load(MADE_UP / f"{name}.{k}384.npy")[:, middle::2 * middle, middle::2 * middle].copy()).flatten() for k in ("labels", "depth"))
+    hit = (labels.long() - 2) % len(order)
+    hit[labels == 0] = -1
+    frames, down, across = np.unravel_index(np.arange(len(hit)), (FRAMES, PATCHES, PATCHES))
+    pixels = np.stack([across * 2 * middle + middle + 0.5, down * 2 * middle + middle + 0.5, np.ones(len(hit))], -1)
+    to_world = np.linalg.inv(camera["extrinsics"])[frames]
+    places = np.einsum("nij,nj->ni", to_world[:, :3, :3] @ np.linalg.inv(camera["intrinsics"])[frames], pixels) * depths.numpy()[:, None] + to_world[:, :3, 3]
+    return dict(knobs=knobs, turns=turns[:, None].expand(-1, FRAMES, 3, 3), shifts=shifts[:, None].expand(-1, FRAMES, 3), up=up, seen=torch.from_numpy(kept["seen"][:, order]), eyes=eyes_of(MADE_UP / f"{name}.camera.npz"),
+                points=torch.stack([p[torch.multinomial(ok.float(), len(p), replacement=True)] for p, ok in zip(points.detach(), landed)]),
+                within=within(*in_solid(shapes), points.shape[1]),
+                low=-half[:-1], high=half[:-1], grids=torch.stack([superfrustum(cells * h, k).view(CELLS, CELLS, CELLS) for h, k in zip(half[:-1], knobs)]),
+                hit=hit, hit_at=torch.einsum("nji,nj->ni", turns[hit], torch.from_numpy(places).float() - shifts[hit]))
+
+
+def in_time(truth, body, at):
+    return torch.einsum("ntij,nj->nti", truth["turns"][body], at) + truth["shifts"][body]
+
+
+def above(truth, world):
+    return (world - truth["shifts"][-1, 0]) @ truth["up"]
+
+
+def scene_distance(truth, world, frames):
+    own = torch.einsum("bnji,bnj->bni", truth["turns"][:-1, frames], world - truth["shifts"][:-1, frames])
+    middle, half = (truth["high"] + truth["low"])[:, None] / 2, (truth["high"] - truth["low"])[:, None] / 2
+    inside = torch.maximum(torch.minimum(own, middle + half), middle - half)
+    near = F.grid_sample(truth["grids"][:, None], ((inside - middle) / half)[:, None, None], align_corners=True, padding_mode="border")[:, 0, 0, 0]
+    return torch.minimum((near + ((own - inside).square().sum(-1) + 1e-12).sqrt()).amin(0), (above(truth, world) + GROUND_THICK / 2).abs() - GROUND_THICK / 2)
+
+
+# box: Points on the true surface and inside it
+def scene_points(truth):
+    bodies = len(truth["points"]) - 1
+    body = torch.randint(bodies, (SCENE_POINTS,), device="cuda")
+    some = torch.randint(truth["points"].shape[1], (SCENE_POINTS,), device="cuda")
+    solid = torch.arange(SCENE_POINTS, device="cuda") % 2 == 1
+    at = torch.where(solid[:, None], truth["within"][body, some], truth["points"][body, some])
+    ground = (truth["hit"] == bodies).nonzero()[:, 0]
+    ground = truth["hit_at"][ground[torch.randint(len(ground), (FLOOR_POINTS,), device="cuda")]]
+    return in_time(truth, torch.cat([body, torch.full((FLOOR_POINTS,), bodies, device="cuda")]), torch.cat([at, ground])), torch.cat([solid, torch.zeros(FLOOR_POINTS, dtype=torch.bool, device="cuda")])
+
+
+def patches_to_ask(truth, count):
+    hit, bodies = truth["hit"], len(truth["points"]) - 1
+    seen = torch.bincount(hit + 1, minlength=bodies + 2)
+    evenly = seen.float().clamp_min(1).rsqrt()[hit + 1] * ((hit >= 0) & (hit < bodies))
+    on_bodies, on_floor = round(ON_BODIES * count), round(ON_FLOOR * count)
+    on_sky = count - on_bodies - on_floor if (hit < 0).any() else 0
+    asked = [(evenly, on_bodies), ((hit == bodies).float(), count - on_bodies - on_sky), ((hit < 0).float(), on_sky)]
+    return torch.cat([torch.multinomial(weight, n, replacement=True) for weight, n in asked if n])
+
+
+def asked_places(truth, asked):
+    each, frames = torch.arange(len(asked), device="cuda"), asked // PATCHES ** 2
+    places = in_time(truth, truth["hit"][asked], truth["hit_at"][asked])
+    line = places[each, frames] - truth["eyes"][frames]
+    return places, line.norm(dim=-1), scene_distance(truth, places[each, frames] + THIN * line, frames) > 0
+
+
+# box: Loss: each patch's shape touches the true surface it looks at and rides with it, covers as much more of the true scene as it can, and holds no air
+def grades(said, truth, asked, cover, air):
+    hit = truth["hit"][asked]
+    places, away, thin = asked_places(truth, asked)
+    widths = torch.tensor(WIDTHS, device="cuda") * away[:, None]
+    own = said.rides(places[:, :, None])[:, 0]
+    touches = TOUCH * (own[:, None] / widths).log1p().mean(-1)
+    points, solid = scene_points(truth)
+    each, seen_in = torch.arange(len(asked), device="cuda"), asked // PATCHES ** 2
+    chance = 1 / ((points[:, seen_in].transpose(0, 1) - places[each, seen_in][:, None]).square().sum(-1) + widths[:, -1:] ** 2)
+    near = torch.multinomial(chance, NEAR_POINTS, replacement=True)
+    off = said.rides(points[near].transpose(1, 2), solid[near])
+    covered = sum(1 / (1 + (off / w[:, None]) ** 2) ** 2 for w in (widths.new_tensor(COVER_WIDTHS) * away[:, None]).unbind(-1)).mean(-1) / len(COVER_WIDTHS)
+    at = said.in_box(INSIDE_POINTS).detach()
+    held = (-superfrustum(at, said.shapes.knobs) / (SOFT * said.half_box().amin(-1).detach())[:, None]).sigmoid()
+    frames, each = torch.randint(FRAMES, held.shape, device="cuda"), each[:, None]
+    world = torch.einsum("qpij,qpj->qpi", said.turns[each, frames], at) + said.shifts[each, frames]
+    out = scene_distance(truth, world.flatten(0, 1), frames.flatten()).view_as(held).clamp_min(0)
+    aired = (held * out / (out + widths[:, :1])).sum(-1) / held.sum(-1).clamp_min(1e-3)
+    arrived = 1 / (1 + own.detach() / widths[:, -1])
+    airy = -air * (1.001 - aired).log()
+    fits = airy - cover * (covered + 1e-4).log()
+    alone, worth = touches + arrived * fits, (touches + airy).detach()
+    real = hit >= 0
+    sure = F.smooth_l1_loss(said.off, torch.where(real, worth, SKY))
+    return alone, worth, sure, dict(alone=alone[real].mean(), worth=worth[real].mean(), worth_thin=worth[real & thin].mean(), own_cm_thin=100 * own[real & thin].median(), sure=sure, touches=touches[real].mean(), own_cm=100 * own[real].median(), covered=covered[real].mean(), aired=aired[real].mean())
+
+
+# box: Patches that say the same join: the largest sure shape speaks, the ones whose shape lies in it, or it in theirs, are the same shape
+@torch.no_grad()
+def keepers(said, same=SAME, worst=SUREST_WORST):
+    at = said.in_box(INSIDE_POINTS)
+    solid = superfrustum(at, said.shapes.knobs) < 0
+    size = solid.float().mean(-1) * said.half_box().prod(-1) * (-said.off).exp()
+    world = [at @ said.turns[:, t].transpose(-1, -2) + said.shifts[:, t, None] for t in JOIN_FRAMES]
+    left, keeper = said.off < worst, torch.full_like(said.off, -1, dtype=torch.long)
+    while left.any():
+        best = size.where(left, -1).argmax()[None]
+        surest = said.picked(best)
+        theirs = torch.stack([(surest.inside(w.flatten(0, 1)[None], t).view_as(solid) & solid).sum(-1) for w, t in zip(world, JOIN_FRAMES)]) / solid.sum(-1).clamp_min(1)
+        ours = torch.stack([(said.inside(w[best], t) & solid[best]).sum(-1) for w, t in zip(world, JOIN_FRAMES)]) / solid[best].sum().clamp_min(1)
+        joins = left & (torch.maximum(theirs.mean(0), ours.mean(0)) > same)
+        joins[best] = True
+        keeper[joins], left = best, left & ~joins
+    return keeper
+
+
+def joined(said, same=SAME, worst=SUREST_WORST):
+    keeper = keepers(said, same, worst)
+    return keeper[keeper >= 0].unique() if (keeper >= 0).any() else said.off.argmin()[None]
+
+
+@torch.no_grad()
+def scene_overlap(said, truth, count=4096):
+    totals, step = torch.zeros(3, device="cuda"), 8
+    around, inside = truth["around"][:-1, ::step], truth["inside"][:-1, ::step] > 0.5
+    boxes, own_boxes = (truth["around"][:-1].amax(1) - truth["around"][:-1].amin(1)).prod(-1), 8 * said.half_box().prod(-1)
+    at = said.in_box(count)
+    solid = superfrustum(at, said.shapes.knobs) < 0
+    for t in JOIN_FRAMES:
+        true_places = around @ truth["turns"][:-1, t].transpose(-1, -2) + truth["shifts"][:-1, t, None]
+        both = torch.stack([said.inside(w[None], t).any(0) for w in true_places]) & inside
+        ours = at @ said.turns[:, t].transpose(-1, -2) + said.shifts[:, t, None]
+        first = torch.stack([said.inside(w[None], t).int().argmax(0) == i for i, w in enumerate(ours)])
+        made = first & solid & (above(truth, ours) > GROUND_ROUGH)
+        totals += torch.stack([(both.float().mean(-1) * boxes).sum(), (inside.float().mean(-1) * boxes).sum(), (made.float().mean(-1) * own_boxes).sum()])
+    both, true, made = totals
+    return dict(overlap=both / (true + made - both), true_filled=both / true, made_true=both / made.clamp_min(1e-9))
+
+
+def true_shapes_found(said, truth, count=4096):
+    true = Answers(still_shapes(truth["knobs"][:-1, None]), truth["turns"][:-1], truth["shifts"][:-1], None)
+    at = [one.in_box(count) for one in (said, true)]
+    solid = [superfrustum(x, one.shapes.knobs) < 0 for x, one in zip(at, (said, true))]
+    size = [8 * one.half_box().prod(-1) * s.float().mean(-1) for one, s in zip((said, true), solid)]
+    ours, theirs = (x @ one.turns[:, 0].transpose(-1, -2) + one.shifts[:, 0, None] for x, one in zip(at, (said, true)))
+    ground = ((above(truth, ours) < 0) & solid[0]).sum(-1) > solid[0].sum(-1) / 2
+    both = torch.stack([(said.inside(w[None], 0) & s).float().sum(-1) / s.sum().clamp_min(1) for w, s in zip(theirs, solid[1])], 1) * size[1]
+    overlap = both / (size[0][:, None] + size[1] - both).clamp_min(1e-9)
+    clear, overlap = truth["seen"][:, :-1].amax(0) > CLEARLY_SEEN, overlap[~ground]
+    pairs = linear_sum_assignment(-(overlap > OVERLAPS).float().cpu() - 0.01 * overlap.cpu())
+    found = torch.zeros(overlap.shape[1], dtype=torch.bool, device="cuda")
+    found[pairs[1]] = overlap[pairs] > OVERLAPS
+    return dict(shapes=torch.tensor(float(len(overlap))), true_clear=clear.sum().float(), clear_found=found[clear].float().mean(), said_real=found.sum() / max(len(overlap), 1), clear_best_overlap=F.pad(overlap, (0, 0, 0, 1)).amax(0)[clear].mean())
+
+
+@torch.no_grad()
+def score(said, truth):
+    kept = said.picked(joined(said))
+    if "knobs" in truth:
+        return true_shapes_found(kept, truth)
+    return dict(shapes=torch.tensor(float(len(kept.off)))) | scene_overlap(kept, truth) | apd(kept.as_said(), truth)
+
+
+def keep(out, said, asked):
+    out.mkdir(parents=True, exist_ok=True)
+    torch.save(dict(knobs=said.shapes.knobs.detach().cpu(), turns=said.turns.detach().cpu(), shifts=said.shifts.detach().cpu(), off=said.off.detach().cpu(), asked=asked.cpu()), out / "answers.pt")
+
+
+def kept_answers(path):
+    kept = {k: v.cuda() for k, v in torch.load(path).items()}
+    return Answers(still_shapes(kept["knobs"]), kept["turns"], kept["shifts"], kept["off"])
+
+
+# box: The grade with no network: free numbers for each patch, to see the most the grade and the join can reach
+def free(args):
+    truth = to_gpu(made_up(args.name) if (MADE_UP / f"{args.name}.shapes.npz").exists() else Scenes([args.name])[0][2])
+    asked = patches_to_ask(truth, args.asked)
+    asked = asked[truth["hit"][asked] >= 0]
+    frames, (places, away, _) = asked // PATCHES ** 2, asked_places(truth, asked)
+    eyes = truth["eyes"][frames]
+    line = eyes, F.normalize(places[torch.arange(len(asked)), frames] - eyes, dim=-1)
+    form, each_frame = torch.zeros(len(asked), FORM, device="cuda"), torch.zeros(len(asked), FRAMES, EACH_FRAME, device="cuda")
+    worse = torch.arange(len(asked), device="cuda") % 2 > 0
+    form[worse, :3] += 1.2 * torch.randn(worse.sum(), 3, device="cuda")
+    form[:, 8] = (away / FIRST_DISTANCE).log() + torch.where(worse, 0.4, 0.1) * torch.randn(len(asked), device="cuda")
+    each_frame[worse, :, :6] += torch.randn(worse.sum(), 1, 6, device="cuda")
+    form.requires_grad_(), each_frame.requires_grad_()
+    optimizer, started = torch.optim.Adam([form, each_frame], args.rate), time.time()
+    for step in range(args.steps + 1):
+        said = Answers.said(form, each_frame, *line)
+        alone, worth, _, seen = grades(said, truth, asked, args.cover, args.air)
+        if step % args.every == 0:
+            said.off = worth
+            print(f"step {step} {time.time() - started:.0f}s {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB plain start {alone[~worse].mean():.2f} worse start {alone[worse].mean():.2f} | " + printed(seen | score(said, truth)), flush=True)
+            keep(args.out, said, asked)
+        optimizer.zero_grad()
+        alone.sum().backward()
+        if not (form.grad.isfinite().all() and each_frame.grad.isfinite().all()):
+            raise ValueError(f"step {step}: a gradient that is not finite")
+        optimizer.param_groups[0]["lr"] = args.rate * rate_share(step, args.steps + 1)
+        optimizer.step()
+
+
+# box: Check: the first body made a true box, given as its own answer, grades as near nothing
+def zero(args):
+    truth = to_gpu(Scenes([args.name])[0][2])
+    low, high = truth["points"][0].amin(0), truth["points"][0].amax(0)
+    middle, half = (low + high) / 2, (high - low) / 2
+    z, y, x = torch.meshgrid(*(torch.linspace(-1.2, 1.2, CELLS, device="cuda") * half[a] for a in (2, 1, 0)), indexing="ij")
+    past = torch.stack([x, y, z], -1).abs() - half
+    truth["low"][0], truth["high"][0], truth["grids"][0] = middle - 1.2 * half, middle + 1.2 * half, past.clamp_min(0).norm(dim=-1) + past.amax(-1).clamp_max(0)
+    shapes = still_shapes(torch.cat([2 * half, torch.tensor([0, 1e-4, 1, 0, 0], device="cuda")])[None, None])
+    truth["points"][0] = shapes.surface(truth["points"].shape[1])[0][0].detach() + middle
+    asked = (truth["hit"] == 0).nonzero()[:1, 0]
+    truth["hit_at"][asked] = truth["points"][0, :1]
+    said = Answers(shapes, truth["turns"][:1], (truth["shifts"][0] + truth["turns"][0] @ middle)[None], torch.zeros(1, device="cuda"))
+    print("a true box as its own answer: " + printed(grades(said, truth, asked, args.cover, args.air)[3]) + f" of at most {SCENE_POINTS / (SCENE_POINTS + FLOOR_POINTS) / (len(truth['points']) - 1):.3f}")
+
+
+def scores(model, scenes, out):
+    rows, asked = [], torch.randperm(FRAMES * PATCHES ** 2, generator=torch.Generator().manual_seed(0))[:ASKED_SCORED].cuda()
+    for notes, camera, truth in scenes:
+        with torch.no_grad():
+            said, = model(notes[None].cuda(), camera[None].cuda(), asked[None])
+        if not rows:
+            keep(out, said, asked)
+        rows.append(score(said, to_gpu(truth)))
+    return {k: torch.stack([r[k].float().cpu() for r in rows]).nanmean() for k in rows[0]}
+
+
+def train(args):
+    names = [args.name] if args.name else listed([args.train])
+    keep_cameras(names)
+    on_disk(names, (SOLIDS,))
+    scenes, started = list(DataLoader(Scenes(names), batch_size=None, num_workers=min(8, len(names)))), time.time()
+    truths = [to_gpu(truth) for _, _, truth in scenes]
+    model = PatchShapes().cuda()
+    optimizer = torch.optim.AdamW(model.parameters(), args.rate, weight_decay=0)
+    order = itertools.chain.from_iterable(torch.randperm(len(scenes)).tolist() for _ in itertools.count())
+    for step in range(args.steps + 1):
+        if step % args.every == 0 or step in (100, 300):
+            print(f"step {step} {time.time() - started:.0f}s scored " + printed(scores(model, scenes, args.out)), flush=True)
+            torch.save(dict(step=step, model=model.state_dict()), args.out / "step.pt")
+        clips = [next(order) for _ in range(args.batch)]
+        asked = torch.stack([patches_to_ask(truths[i], args.asked) for i in clips])
+        said = model(*(torch.stack([scenes[i][k] for i in clips]).cuda() for k in (0, 1)), asked)
+        made = [grades(s, truths[i], a, args.cover, args.air)[3] for s, i, a in zip(said, clips, asked)]
+        optimizer.zero_grad()
+        (sum(m["alone"] + m["sure"] for m in made) / len(made)).backward()
+        size = nn.utils.clip_grad_norm_(model.parameters(), 50.0, error_if_nonfinite=True)
+        optimizer.param_groups[0]["lr"] = args.rate * rate_share(step, args.steps + 1)
+        optimizer.step()
+        if step % 50 == 0 or step == 20:
+            print(f"step {step} {time.time() - started:.0f}s {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB grad {size:.1f} " + printed({k: torch.stack([m[k].detach() for m in made]).mean() for k in made[0]}), flush=True)
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("does", choices=("free", "zero", "train"))
+    p.add_argument("--name")
+    p.add_argument("--train")
+    p.add_argument("--asked", type=int, default=ASKED)
+    p.add_argument("--steps", type=int, default=1000)
+    p.add_argument("--every", type=int, default=250)
+    p.add_argument("--batch", type=int, default=1)
+    p.add_argument("--rate", type=float, default=RATE)
+    p.add_argument("--cover", type=float, default=COVER)
+    p.add_argument("--air", type=float, default=AIR)
+    p.add_argument("--out", type=Path)
+    args = p.parse_args()
+    torch.manual_seed(0)
+    dict(free=free, zero=zero, train=train)[args.does](args)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,4 +1,4 @@
-# a shape-slots model's scene beside the true meshes, both solid, each object one colour on both sides: python viewer/slots.py f000700 ~/outputs/shape_slots/<run>/step3000.pt
+# a patch-shapes scene beside the true meshes, both solid, each joined shape its own colour: python viewer/slots.py f000700 ~/outputs/patch_shapes/<run>/answers.pt
 import sys
 from pathlib import Path
 
@@ -7,7 +7,8 @@ import torch
 import trimesh
 from skimage.measure import marching_cubes
 
-from genpoint3d.model.shape_slots import MOVI, Clips, kept_model, match, on_gpu, together, true_solids
+from genpoint3d.model.shape_slots import MOVI, to_gpu, true_solids
+from genpoint3d.model.patch_shapes import Scenes, above, joined, kept_answers, superfrustum
 from save import save_meshes
 
 GRID = 64
@@ -41,22 +42,22 @@ def shape_meshes(shapes):
 
 def main():
     name, path = sys.argv[1], Path(sys.argv[2])
-    notes, cameras, (truth,) = on_gpu(*together([Clips([name])[0]]))
-    model = kept_model(path)
+    truth = to_gpu(Scenes([name])[0][2])
+    said = kept_answers(path)
+    said = said.picked(joined(said))
     with torch.no_grad():
-        said = model(notes, cameras)[0]
-        slots, groups = match(said, truth)
-        floor = len(truth["points"]) - 1
-        colours = [FLOOR_COLOUR if g == floor else COLOURS[i % len(COLOURS)] for i, g in enumerate(groups.tolist())]
-        ours, ours_colours = [], []
-        for slot, colour in zip(slots.tolist(), colours):
-            pieces = shape_meshes(said.shapes.picked([slot]))
-            ours.append(trimesh.util.concatenate(pieces))
-            ours_colours.append(np.concatenate([np.tile(np.array(colour) * (1 - 0.35 * (k % 2)), (len(p.vertices), 1)) for k, p in enumerate(pieces)]))
-        ours_poses = posed(said.turns[slots].cpu().numpy(), said.shifts[slots].cpu().numpy())
-        every_true = true_solids(name)[0]
-        true_meshes = [every_true[g] for g in groups.tolist()]
-        true_poses = posed(truth["turns"][groups].cpu().numpy(), truth["shifts"][groups].cpu().numpy())
+        at = said.in_box(2048)
+        solid = superfrustum(at, said.shapes.knobs) < 0
+        higher = above(truth, at @ said.turns[:, 0].transpose(-1, -2) + said.shifts[:, 0, None])
+        ground = ((higher * solid).sum(-1) / solid.sum(-1).clamp_min(1) < 0).tolist()
+        pieces = [shape_meshes(said.shapes.picked([i])) for i in range(len(ground))]
+        drawn = [i for i, one in enumerate(pieces) if one]
+        ours = [pieces[i][0] for i in drawn]
+        ours_colours = [np.tile(FLOOR_COLOUR if ground[i] else COLOURS[k % len(COLOURS)], (len(m.vertices), 1)) for k, (i, m) in enumerate(zip(drawn, ours))]
+        ours_poses = posed(said.turns[drawn].cpu().numpy(), said.shifts[drawn].cpu().numpy())
+        true_meshes, true_poses = true_solids(name)[0], posed(truth["turns"].cpu().numpy(), truth["shifts"].cpu().numpy())
+        colours = [*COLOURS[:len(true_meshes) - 1], FLOOR_COLOUR]
+    print(len(ours), "shapes, inside out:", sum(m.volume < 0 for m in ours))
     cameras = np.linalg.inv(np.load(MOVI / f"{name}.camera.npz")["extrinsics"])
     pictures = np.load(MOVI / f"{name}.npy")
     K = np.load(MOVI / f"{name}.camera.npz")["intrinsics"][0] * pictures.shape[1] / 512
