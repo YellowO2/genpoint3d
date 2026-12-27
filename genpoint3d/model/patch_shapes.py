@@ -38,7 +38,7 @@ FROZEN = MADE_UP.with_name("blocks384_frozen")
 NOTES_SPREAD = Path(__file__).with_name("pi4_notes.npz")
 RATE, FIRST_DISTANCE, FIRST_SIZE = 1e-3, 8.0, 0.15
 WEIGHT_DECAY, NOTES_ON_CARD, STARTER, KEPT_PULL, FLAT = 0.05, 50, 1 / 3, 0.1, 0
-SIZE_RANGE, START_KNOBS, START_TURN = 8.0, (0, 0, 0, 0, -0.95, 0, 0, -0.89), (1, 0, 0, 0, 1, 0)
+SIZE_RANGE, START_KNOBS, START_TURN = 8.0, (0, 0, -2, 0, -0.95, 0, 0, -0.89), (1, 0, 0, 0, 1, 0)
 FORM, TURN, LEAST = 11, 6, 0.002
 
 
@@ -488,7 +488,7 @@ def list_off(lists, truth, body):
     return list_reader.off_by(said, spots[..., 3]), faced
 
 
-# box: Loss in the made-up scenes: each patch's shape is pulled to the true shape it looks at, evenly by its place (along the look by the distance, sideways by its own size, a patch at least), its turn, its size and the distances its list says; the ground and any wall too huge to be seen whole say a slab, graded only by the true distance at spots on the skin the video sees, a step out of it and a step into it; what all its patches say together is pulled, and what each says by itself too. By change: the place is graded once for the whole video, and how far the shape's ends travel between every two frames is graded in cm, still and moving shapes averaged apart. By thickness: the distances the list says are graded against how thick the shape is, not how long. Depth by size: the miss along the look too is graded against the shape's own size. Still ground: how the floor's and walls' seen spots travel is graded against a patch's width where they are, averaged a shape. Fair change: every shape's change counts once, however many patches are asked on it, against how thick it is
+# box: Loss in the made-up scenes: each patch's shape is pulled to the true shape it looks at, evenly by its place (along the look by the distance, sideways by its own size, a patch at least), its turn, its size and the distances its list says; the ground and any wall too huge to be seen whole say a slab, graded only by its skin: how far it is at spots on the skin the video sees, a step out of it and a step into it, and which way it faces there; what all its patches say together is pulled, and what each says by itself too. By change: the place is graded once for the whole video, and how far the shape's ends travel between every two frames is graded in cm, still and moving shapes averaged apart. By thickness: the distances the list says are graded against how thick the shape is, not how long. Depth by size: the miss along the look too is graded against the shape's own size. Still ground: how the floor's and walls' seen spots travel is graded against a patch's width where they are, averaged a shape. Fair change: every shape's change counts once, however many patches are asked on it, against how thick it is
 def pulls(said, truths, asked, by_change, by_thickness, depth_by_size, still_ground, fair_change, pull_form, usual):
     true = Answers.together([true_answers(*one) for one in zip(truths, asked)])
     real, huge, line, at, eyes = (torch.cat(x) for x in zip(*(looked_at(*one) for one in zip(truths, asked))))
@@ -525,10 +525,14 @@ def pulls(said, truths, asked, by_change, by_thickness, depth_by_size, still_gro
     world = torch.einsum("qnij,qnj->qni", true.slab_turns[each, frames], at) + true.shifts[each, frames]
     far = (world - eyes[each, frames]).norm(dim=-1)
     steps = torch.zeros_like(far), OUT * far * torch.rand_like(far), -(UNDER * far).minimum(half.amin(-1)[:, None])
-    def skin(slab, shifts, step):
-        return superfrustum(torch.einsum("qnji,qnj->qni", slab.slab_turns[each, frames], world + step[..., None] * front - shifts[each, frames]), slab.slabs.knobs) / far
+    spots, on_skin = [world + step[..., None] * front for step in steps], world.clone().requires_grad_()
+    def skin(slab, shifts, at):
+        return superfrustum(torch.einsum("qnji,qnj->qni", slab.slab_turns[each, frames], at - shifts[each, frames]), slab.slabs.knobs) / far
+    def facing(slab, shifts):
+        return torch.autograd.grad(skin(slab, shifts, on_skin).sum(), on_skin, create_graph=True)[0]
     def skin_off(shifts):
-        return sum((skin(said, shifts, step) - skin(true, true.shifts, step)).abs() for step in steps).mean(-1)
+        turned_off = 1 - F.cosine_similarity(facing(said, shifts), facing(true, true.shifts), dim=-1).abs()
+        return (sum((skin(said, shifts, at) - skin(true, true.shifts, at)).abs() for at in spots) + turned_off).mean(-1)
     alone = torch.where(huge, PULL_PLACE * skin_off(said.shifts), PULL_PLACE * placed + PULL_ASIDE * (aside + turned) + PULL_SIZE * sized + PULL_FORM * formed)
     raised = alone + torch.where(huge, 0, (pull_form - PULL_FORM) * formed)
     votes = torch.where(huge, PULL_PLACE * skin_off(said.votes), PULL_PLACE * voted + PULL_ASIDE * (voted_aside + voted_turn))
