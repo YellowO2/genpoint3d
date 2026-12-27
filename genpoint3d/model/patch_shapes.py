@@ -66,6 +66,11 @@ class Answers:
         shifts = (eyes + rays * distance[:, None])[:, None] + each_frame[..., 6:] @ looks.transpose(-1, -2) * distance[:, None, None]
         return cls(shapes, looks[:, None] @ turn_from_6d(each_frame[..., :6] + form.new_tensor(START_TURN)), shifts, form[:, 9], code)
 
+    @classmethod
+    def together(cls, parts):
+        knobs, *rest = (torch.cat(x) for x in zip(*((one.shapes.knobs, one.turns, one.shifts, one.off, one.code) for one in parts)))
+        return cls(still_shapes(knobs), *rest)
+
     def picked(self, some):
         return Answers(self.shapes.picked(some), self.turns[some], self.shifts[some], self.off[some], self.code[some])
 
@@ -405,9 +410,18 @@ def true_answers(truth, asked):
     return Answers(still_shapes(truth["knobs"][hit][:, None]), truth["turns"][hit], truth["shifts"][hit], torch.zeros(len(hit), device="cuda"), hit[:, None].float() * SAME)
 
 
+def looked_at(truth, asked):
+    hit, ground = truth["hit"][asked], len(truth["turns"]) - 1
+    at, floor = truth["hit_at"][asked][:, None].expand(-1, SEEN_POINTS, 3), truth["hit_at"][truth["hit"] == ground]
+    if len(floor):
+        at = torch.where((hit == ground)[:, None, None], floor[torch.randint(len(floor), at.shape[:2], device="cuda")], at)
+    return hit >= 0, asked_places(truth, asked)[1], at, truth["eyes"][None].expand(len(asked), -1, -1)
+
+
 # box: Loss in the made-up scenes: each patch's shape is pulled to the whole true shape it looks at, evenly by its place, its side lengths, its turn, its form and the skin it sees
-def pulls(said, truth, asked):
-    hit, true, (_, line) = truth["hit"][asked], true_answers(truth, asked), asked_places(truth, asked)
+def pulls(said, truths, asked):
+    true = Answers.together([true_answers(*one) for one in zip(truths, asked)])
+    real, line, at, eyes = (torch.cat(x) for x in zip(*(looked_at(*one) for one in zip(truths, asked))))
     half, away = true.half_box(), line.norm(dim=-1)
     size, thin = 2 * half.norm(dim=-1), 2 * half.amin(-1)
     ours, theirs = paired_marks(said, true)
@@ -426,16 +440,11 @@ def pulls(said, truth, asked):
     in_theirs = lambda at: superfrustum(at @ turn.transpose(-1, -2) + shift[:, None], true.shapes.knobs)
     mean = lambda x, ok: (x * ok).sum(-1) / ok.sum(-1).clamp_min(1)
     formed = mean(in_ours(true_skin).abs(), on_true) + mean(in_theirs(skin).abs(), on_skin) + PULL_INSIDE * (mean(in_ours(true_inner).clamp_min(0), true_held) + mean(in_theirs(inner).clamp_min(0), held))
-    ground, looked = hit == len(truth["turns"]) - 1, truth["hit_at"][truth["hit"] == len(truth["turns"]) - 1]
-    at = truth["hit_at"][asked][:, None].expand(-1, SEEN_POINTS, 3)
-    if ground.any():
-        at = torch.where(ground[:, None, None], looked[torch.randint(len(looked), at.shape[:2], device="cuda")], at)
-    frames, each = torch.randint(FRAMES, at.shape[:2], device="cuda"), torch.arange(len(asked), device="cuda")[:, None]
+    frames, each = torch.randint(FRAMES, at.shape[:2], device="cuda"), torch.arange(len(at), device="cuda")[:, None]
     world = torch.einsum("qnij,qnj->qni", true.turns[each, frames], at) + true.shifts[each, frames]
     own = superfrustum(torch.einsum("qnji,qnj->qni", said.turns[each, frames], world - said.shifts[each, frames]), said.shapes.knobs)
-    seen = (own.abs() / (world - truth["eyes"][frames]).norm(dim=-1)).mean(-1)
+    seen = (own.abs() / (world - eyes[each, frames]).norm(dim=-1)).mean(-1)
     alone = PULL_PLACE * (placed + seen) + lengths + PULL_TURN * turned + PULL_FORM * (formed / thin / PULL_SHARP).log1p()
-    real = hit >= 0
     sure = F.smooth_l1_loss(said.off, torch.where(real, alone.detach(), SKY))
     return alone, alone.detach(), sure, dict(alone=alone[real].mean(), placed=placed[real].mean(), seen_off=seen[real].mean(), lengths=lengths[real].mean(), turned=turned[real].mean(), formed=(formed / thin)[real].mean(), sure=sure)
 
@@ -570,7 +579,7 @@ def kept_answers(path):
 
 
 def graded(said, truth, asked, args):
-    return pulls(said, truth, asked) if "knobs" in truth else grades(said, truth, asked, args.cover, args.air)
+    return pulls(said, [truth], [asked]) if "knobs" in truth else grades(said, truth, asked, args.cover, args.air)
 
 
 # box: The grade with no network: free numbers for each patch, to see the most the grade and the join can reach
@@ -637,8 +646,7 @@ def answers_of(model, notes, camera, asked):
     heard = any_patches(HEARD, 1)
     with torch.no_grad():
         parts = [model(notes[None].cuda(), camera[None].cuda(), heard[None], some[None])[0][0] for some in asked.split(ASKED_SCORED)]
-    knobs, *rest = (torch.cat(x) for x in zip(*((one.shapes.knobs, one.turns, one.shifts, one.off, one.code) for one in parts)))
-    return Answers(still_shapes(knobs), *rest)
+    return Answers.together(parts)
 
 
 # box: Every patch of every frame is asked and joined on some scenes; each patch's own errors, on a fixed random share, on all of them
@@ -691,11 +699,12 @@ def train(args):
         asked = torch.stack([patches_to_ask(truth, args.asked) for truth in truths])
         heard = torch.stack([any_patches(HEARD, args.batch * step + i) for i in range(len(truths))])
         answers, codes = model(torch.stack(notes).cuda(), torch.stack(cameras).cuda(), heard, asked)
-        made = [graded(*one, args)[3] for one in zip(answers, truths, asked)]
-        for m, *one in zip(made, answers, codes, truths, asked, heard):
-            m["same"] = same_loss(*one) if "knobs" in one[2] else torch.zeros((), device="cuda")
+        if "knobs" in truths[0]:
+            made = [pulls(Answers.together(answers), truths, asked)[3] | dict(same=torch.stack([same_loss(*one) for one in zip(answers, codes, truths, asked, heard)]).mean())]
+        else:
+            made = [grades(*one, args.cover, args.air)[3] for one in zip(answers, truths, asked)]
         optimizer.zero_grad()
-        (sum(m["alone"] + m["sure"] + m["same"] for m in made) / len(made)).backward()
+        (sum(m["alone"] + m["sure"] + m.get("same", 0) for m in made) / len(made)).backward()
         size = nn.utils.clip_grad_norm_(model.parameters(), 5.0, error_if_nonfinite=True)
         optimizer.param_groups[0]["lr"] = args.rate * rate_share(step, end + 1, args.steady) * min(1, (end - step) / args.fall)
         optimizer.step()
