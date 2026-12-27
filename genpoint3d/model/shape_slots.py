@@ -50,6 +50,7 @@ BODY_TRACKS, FLOOR_TRACKS, FPS, AWAY = 512, 4096, 12.0, 1e6
 CLOSE, SOFT, SHARING, WITHIN = 0.05, 1e-3, 0.01, 0.1
 OWNS_ENOUGH = 24 / 4096
 MOVES, MOVES_BY, MOVES_AT_START, MOVES_WEIGHT = 2.0, 0.1, 3.0, 1.0
+MOVES_FAR = 2.0
 FAR, FAR_CELLS = 30.0, 8
 MOVED_WEIGHT, MOVED_POINTS, ANY_SCALE = 1.0, 256, 2.0
 PIECE_SAMPLES = 512
@@ -258,12 +259,14 @@ class LookAround(nn.Module):
         for start in (self.where.weight, self.where.bias, self.read_notes.out_proj.weight):
             nn.init.zeros_(start)
 
-    def forward(self, slots, notes, points):
+    def forward(self, slots, notes, points, shown=None):
         B, T, N, W = slots.shape
         slots = slots + self.where(points)
         steps = (torch.arange(AROUND_IT, device=slots.device) - AROUND_IT // 2) * 2 / PATCHES
         beside = torch.cartesian_prod(steps, steps).flip(-1)
-        seen = F.grid_sample(notes.float().view(B * T, PATCHES, PATCHES, W).permute(0, 3, 1, 2), points[..., None, :2].flatten(0, 1) + beside, align_corners=False)
+        around = lambda x: F.grid_sample(x.float().view(B * T, PATCHES, PATCHES, -1).permute(0, 3, 1, 2), points[..., None, :2].flatten(0, 1) + beside, align_corners=False)
+        # box: Hide patches: a hidden patch gives nothing here, its shown neighbours stand in, and with none the spot reads as outside the picture
+        seen = around(notes) if shown is None else around(notes * shown[..., None]) * around(torch.ones_like(notes[..., :1])) / around(shown[..., None]).clamp_min(1e-6)
         seen = seen.permute(0, 2, 3, 1).flatten(0, 1) + self.beside
         x = self.norm(slots).view(B * T * N, 1, W)
         return slots + self.read_notes(x, seen, seen, need_weights=False)[0].view(B, T, N, W)
@@ -411,19 +414,20 @@ class ShapeSlots(nn.Module):
         moves, rest = self.moves(slots.mean(-2))[..., 0], place.mean(-2, keepdim=True)
         return rest + (moves.sigmoid() if self.training else (moves > 0).float())[..., None, None] * (place - rest), moves
 
-    def forward(self, notes, camera):
+    def forward(self, notes, camera, shown=None):
         notes = self.last_passes(*notes) if "last_passes" in self.options else notes[0]
         with torch.autocast("cuda", dtype=torch.bfloat16):
             read = (self.notes(notes) + self.patch + self.camera(camera)[:, :, None])
             if "whole_video" in self.options:
                 read = read + self.frame
             slots = (self.queries + self.frame).expand(len(notes), -1, -1, -1)
-            after = []
+            # box: Hide patches: the slots read only the shown half
+            seen, after = read if shown is None else read[shown].view(*read.shape[:2], -1, WIDTH), []
             for i, layer in enumerate(self.layers):
-                slots = layer(slots, read)
+                slots = layer(slots, seen)
                 if "reference_point" in self.options and i > 0:
                     placed = METRES * self.placed(self.norm(after[-1]).transpose(1, 2))[0].transpose(1, 2)[..., 6:].detach().float()
-                    slots = self.look_around[i - 1](slots, read, in_picture(placed, camera))
+                    slots = self.look_around[i - 1](slots, read, in_picture(placed, camera), shown)
                 after.append(slots)
         slots = self.norm(torch.stack(after).float()).transpose(2, 3)
         whole = slots.mean(3)
@@ -636,6 +640,11 @@ def on_gpu(notes, cameras, truths):
     return [n.cuda() for n in notes], cameras.cuda(), [to_gpu(t) for t in truths]
 
 
+# box: Hide patches (training only): a random half of every frame's patches is shown
+def random_half(clips):
+    return torch.rand(clips, FRAMES, PATCHES ** 2, device="cuda").argsort(-1) < PATCHES ** 2 // 2
+
+
 def meshes_freed_early(_):
     gc.freeze()
     gc.collect()
@@ -743,7 +752,10 @@ def patch_masks(truth):
 
 # box: Mask loss: cross-entropy and Dice, over the whole clip (training only)
 def mask_errors(logits, truth, groups):
-    made, wanted = logits.sigmoid(), patch_masks(truth)[groups]
+    wanted = patch_masks(truth)[groups]
+    if "shown" in truth:
+        logits, wanted = (x[:, truth["shown"]][:, None] for x in (logits, wanted))
+    made = logits.sigmoid()
     dice = 1 - (2 * (made * wanted).sum((-1, -2)) + 1) / (made.sum((-1, -2)) + wanted.sum((-1, -2)) + 1)
     return F.binary_cross_entropy_with_logits(logits, wanted, reduction="none").mean((-1, -2)) + dice
 
@@ -832,6 +844,10 @@ def moved_since(shifts, first):
     return shifts - shifts[torch.arange(len(first), device=first.device), first][:, None]
 
 
+def moves_over(shifts, metres):
+    return (shifts - shifts[:, :1]).norm(dim=-1).amax(-1) > metres
+
+
 # box: Moved-points loss (training only): points on the true body where it is first seen, carried by our motion since then, against where they truly go
 def moved_errors(turns, shifts, truth, groups):
     bodies = groups < len(truth["points"]) - 1
@@ -847,7 +863,7 @@ def moved_errors(turns, shifts, truth, groups):
 # box: Truly moves or not: over 10 cm from its place at frame 0, or 2 degrees
 def truly_moves(truth, groups):
     shifts, turns = truth["shifts"][groups], truth["turns"][groups]
-    return ((shifts - shifts[:, :1]).norm(dim=-1).amax(-1) > MOVES_BY) | (turning_error(torch.eye(3, device=turns.device).expand_as(turns), turns).rad2deg().amax(-1) > MOVES)
+    return moves_over(shifts, MOVES_BY) | (turning_error(torch.eye(3, device=turns.device).expand_as(turns), turns).rad2deg().amax(-1) > MOVES)
 
 
 def pose_errors(pose, truth, slots, groups, squared_turning=False, moved_points=False):
@@ -886,8 +902,9 @@ def apd(said, truth, rides_on=None):
     ours = (torch.einsum("ntij,nj->tni", said.turns[slot], own[slot, points]) + said.shifts[slot].transpose(0, 1)).cpu().numpy()
     floor = true.segment == len(truth["points"])
     still = at.expand_as(world).cpu().numpy()
-    bodies, ground, bodies_still = (tracking.score(moved[:, some], true.visible[:, some], true.world_to_cam, replace(true, tracks=true.tracks[:, some], visible=true.visible[:, some], points=np.arange(some.sum()), segment=true.segment[some]), "true", False) for moved, some in ((ours, ~floor), (ours, floor), (still, ~floor)))
-    return {f"apd_{k}": torch.tensor(v) for k, v in dict(static=bodies["static"], moving_seen=bodies["moving_seen"], moving_seen_if_still=bodies_still["moving_seen"], moving_hidden=bodies["moving_hidden"], moving_hidden_if_still=bodies_still["moving_hidden"], floor=ground["static"]).items()}
+    far = np.append(moves_over(truth["shifts"], MOVES_FAR).cpu().numpy(), True)[np.where(floor, -1, true.segment - 1)]
+    bodies, ground, bodies_still, bodies_far = (tracking.score(moved[:, some], true.visible[:, some], true.world_to_cam, replace(true, tracks=true.tracks[:, some], visible=true.visible[:, some], points=np.arange(some.sum()), segment=true.segment[some]), "true", False) for moved, some in ((ours, ~floor), (ours, floor), (still, ~floor), (ours, far)))
+    return {f"apd_{k}": torch.tensor(v) for k, v in dict(static=bodies["static"], moving_seen=bodies["moving_seen"], moving_seen_if_still=bodies_still["moving_seen"], far_moving_seen=bodies_far["moving_seen"], moving_hidden=bodies["moving_hidden"], moving_hidden_if_still=bodies_still["moving_hidden"], floor=ground["static"]).items()}
 
 
 # box: Place, split into the direction and the distance from the camera, over the frames where a body is seen; raw, and after one scale per clip
@@ -920,8 +937,9 @@ def moved_scores(mine, truth, groups):
     later = seen & (torch.arange(FRAMES, device=first.device) > first[:, None])
     moves = truly.norm(dim=-1).amax(-1, keepdim=True) > MOVES_BY
     kept, still = later & moves, later & ~moves
+    far = later & moves_over(true, MOVES_FAR)[:, None]
     along = (off * F.normalize(true - eyes, dim=-1)).sum(-1).abs()
-    return dict(moved_pairs=kept.sum().float(), moved_off_cm=100 * off.norm(dim=-1)[kept].sum(), moved_off_along_cm=100 * along[kept].sum(), moved_truly_cm=100 * truly.norm(dim=-1)[kept].sum(), still_pairs=still.sum().float(), still_off_cm=100 * off.norm(dim=-1)[still].sum())
+    return dict(moved_pairs=kept.sum().float(), moved_off_cm=100 * off.norm(dim=-1)[kept].sum(), moved_off_along_cm=100 * along[kept].sum(), moved_truly_cm=100 * truly.norm(dim=-1)[kept].sum(), far_moved_pairs=far.sum().float(), far_moved_off_cm=100 * off.norm(dim=-1)[far].sum(), far_moved_truly_cm=100 * truly.norm(dim=-1)[far].sum(), still_pairs=still.sum().float(), still_off_cm=100 * off.norm(dim=-1)[still].sum())
 
 
 # box: The moves-or-not switch: true movers it holds, and still bodies it holds; counted, so that clips pool
@@ -1063,7 +1081,7 @@ def scores(model, batches, scale_free, shaped=True):
                 clips.append({k: v.item() for k, v in score(s, t, kind == "_scaled", shaped).items()})
     means = {kind: {k: np.nanmean([c[k] for c in clips]) for k in clips[0]} for kind, clips in each.items()}
     for mean in means.values():
-        mean.update({k: mean[k] / mean["far_pairs"] for k in ("far_turning", "far_never_turning")} | {k: mean[k] / mean["moved_pairs"] for k in ("moved_off_cm", "moved_off_along_cm", "moved_truly_cm")} | dict(still_off_cm=mean["still_off_cm"] / mean["still_pairs"]) | ({k: mean[k] / mean[of] for k, of in dict(movers_held="movers", stills_held="stills").items()} if "movers" in mean else {}))
+        mean.update({k: mean[k] / mean["far_pairs"] for k in ("far_turning", "far_never_turning")} | {k: mean[k] / mean["moved_pairs"] for k in ("moved_off_cm", "moved_off_along_cm", "moved_truly_cm")} | {k: mean[k] / mean["far_moved_pairs"] for k in ("far_moved_off_cm", "far_moved_truly_cm")} | dict(still_off_cm=mean["still_off_cm"] / mean["still_pairs"]) | ({k: mean[k] / mean[of] for k, of in dict(movers_held="movers", stills_held="stills").items()} if "movers" in mean else {}))
     return {kind: (means[kind], printed(means[kind]) + "".join(f" {k} per clip " + " ".join(f"{c[k]:.3f}" for c in clips) for k in PER_CLIP if k in clips[0])) for kind, clips in each.items()}
 
 
@@ -1146,7 +1164,9 @@ def train(args):
     for step, batch in zip(range(begun + 1, args.steps + 1), loader):
         waited = time.time() - ended
         notes, cameras, truths = on_gpu(*batch)
-        each = [losses(s, t, args.copy, args.scale_free, args.outline, not args.no_shapes, args.squared_turning, args.moved_points)[0] for s, t in zip(model(notes, cameras), truths)]
+        shown = random_half(len(cameras)) if args.hide_patches else None
+        truths = [t | dict(shown=h) for t, h in zip(truths, shown)] if args.hide_patches else truths
+        each = [losses(s, t, args.copy, args.scale_free, args.outline, not args.no_shapes, args.squared_turning, args.moved_points)[0] for s, t in zip(model(notes, cameras, shown), truths)]
         made = {k: torch.stack([e[k] for e in each]).mean() for k in weights}
         total = sum(weights[k] * v * (1 if k in poses else min(1, step / SHAPES_IN)) for k, v in made.items())
         learns.zero_grad()
@@ -1208,9 +1228,11 @@ if __name__ == "__main__":
     args.add_argument("--any_origin", action="store_true")
     args.add_argument("--moved_points", action="store_true")
     args.add_argument("--any_scale", action="store_true")
+    args.add_argument("--hide_patches", action="store_true")
     args = args.parse_args()
     assert args.scale_free or not args.any_scale, "a clip in any scale needs --scale_free"
     assert not (args.any_origin and args.outline), "the outline loss reads cameras that stay at frame 0"
+    assert not (args.hide_patches and (args.last_passes or args.surface_points)), "Pi4's last passes and the surface points read every patch"
     args.clips, args.val = listed(args.clips), listed(args.val)
     torch.manual_seed(args.seed)
     if args.zero:
