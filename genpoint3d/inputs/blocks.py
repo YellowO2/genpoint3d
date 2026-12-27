@@ -37,7 +37,7 @@ NOTES = ("pi4motion", "pi4camera")
 DATA = Path.home() / "data"
 SKIES, MATERIALS = DATA / "skies", DATA / "materials"
 CROP, CROPS_EACH, FLATTEST, SKY, NOISES = 256, 1, 14.0, 1024, 32
-WILD, SHARED = 0.1, 0.5
+WILD, SHARED, ALIKE, FEW_LOOKS = 0.1, 0.5, 0.3, (1, 4)
 BLOCKS, BLOCK_SHARES, WALLS = ("wood", "stone", "cloth", "painted", "plain"), (0.3, 0.17, 0.13, 0.2, 0.2), ("stone", "painted", "plain", "wood")
 MOST_SHAPES, GROUPS, IN_GROUP = 250, (12, 36), (1, 8)
 SCALES, SCALE_SHARES = ((0.6, 2.0), (0.2, 0.6), (0.08, 0.2)), (0.25, 0.5, 0.25)
@@ -483,10 +483,12 @@ def built(rng, shapes, group, looks):
     texture(spec, "sky", sky_box(rng, picked(rng, looks["skies"])), mj.mjtTexture.mjTEXTURE_SKYBOX)
     lights(rng, spec)
     wild, walls = rng.random() < WILD, (group == 0).sum()
-    shared = (rng.random(group.max() + 1) < SHARED) & (np.arange(group.max() + 1) > 0)
+    alike = rng.random() < ALIKE
+    shared = (rng.random(group.max() + 1) < (1 if alike else SHARED)) & (np.arange(group.max() + 1) > 0)
+    looks_like = 1 + (group - 1) % (rng.integers(*FEW_LOOKS) if alike else group.max())
     for i, (_, knobs, turn, shift, (points, normals, uvs, faces)) in enumerate(shapes):
         name = f"shape{i}"
-        paint = f"shape{np.argmax(group == group[i])}" if shared[group[i]] else name
+        paint = f"shape{np.argmax(group == looks_like[i])}" if shared[group[i]] else name
         if paint == name:
             kind = "floor" if i == 0 else rng.choice(WALLS) if i < walls else rng.choice(BLOCKS, p=BLOCK_SHARES)
             texture(spec, name, wild_paint(rng, looks) if wild else calm_paint(rng, looks, kind), mj.mjtTexture.mjTEXTURE_2D)
