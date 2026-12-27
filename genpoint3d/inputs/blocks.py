@@ -1,10 +1,11 @@
-# Training stage 1: still scenes of basic shapes under a walking camera, the true shapes known
+# Training stages 1 and 3: scenes of basic shapes, still or some of them moving, under a walking camera, the true shapes known
 import argparse
 import functools
 import itertools
 import multiprocessing
 import os
 import time
+from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -14,16 +15,21 @@ import cv2
 import mujoco as mj
 import numpy as np
 import torch
+import trimesh
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial.transform import Rotation
 
-from genpoint3d.inputs.mujoco_clips import looking, min_jerk, real_shake
+from genpoint3d.inputs.mujoco_clips import FRICTION, ROLLING, SPINNING, looking, min_jerk, new_world, real_shake, still_body
+from genpoint3d.inputs.mujoco_clips import draw as drawn_from
 from genpoint3d.inputs.pi4_tokens import Pi4Reader, saved_tokens, written
+from genpoint3d.inputs.Simulator import Simulator
 from genpoint3d.model.shape_slots import FPS, FRAMES, LABELS, PATCHES, Shapes, bent, half_width
 
 KINDS = ("box", "rod", "ball", "cone")
 OUT = Path.home() / "scratch/cache/blocks384"
 LOOKS = OUT / "looks.npz"
 TRAIN, HELD_OUT = range(1000), range(900_000, 900_050)
+MOVING, MOVING_HELD_OUT = range(100_000, 900_000), range(950_000, 950_050)
 WORKERS, NOTES = 6, ("pi4motion", "pi4camera")
 DATA = Path.home() / "data"
 SKIES, MATERIALS = DATA / "skies", DATA / "materials"
@@ -37,6 +43,10 @@ CORNERS, ROUNDEST, TOUCH, DROPS, RESTING = (6, 12), 0.5, 32, 12, 0.02
 FOV, CLEAR, PATHS, VIEWS = (31.0, 97.0), 0.25, 400, 20
 CELLS, CELLS_COVERED, NEAREST = 10, 0.45, 0.05
 LEAST_IN_VIEW, CLEAR_PIXELS, LEAST_COVERED, MOST_OF_VIEW = 15, 60, 0.35, 0.4
+DENSITY, BOUNCE, HULL, FLAT = (200, 1500), (0.0, 0.5), 48, 2e-4
+SETTLING, THICK_AIR = 96, (3000, 5)
+THROWN, FROM, TOWARDS, HIGH = (1, 4), 2.0, 1.0, (0.0, 0.5)
+SINK, MOVED, LEAST_MOVING, JOINED = 0.1, 0.1, 0.02, 0.002
 CHECKED = (0, FRAMES // 2, FRAMES - 1)
 BRIGHTNESS, SMOOTHING, FINER, SUNS = (80, 135), 4, 2, 4
 
@@ -114,8 +124,7 @@ def bent_with_normals(points, normals, knobs):
     return moved, normals / np.linalg.norm(normals, axis=1, keepdims=True)
 
 
-def mesh_of(knobs):
-    corner = int(np.clip(CORNERS[1] * ((max(knobs[:3]) + 2 * knobs[4]) / ROUNDEST) ** 0.5, *CORNERS))
+def straight_mesh(knobs, corner):
     parts, inner = outline(knobs, corner)
     wide, deep, roundness = knobs[0], knobs[1], knobs[3]
     quarter = np.arange(4)[:, None]
@@ -146,7 +155,12 @@ def mesh_of(knobs):
         a, b, c, d = i * n + j, i * n + j + 1, (i + 1) * n + j + 1, (i + 1) * n + j
         faces.append(np.concatenate([np.stack([a, b, c], 1), np.stack([a, c, d], 1)]) + count)
         count += len(points[-1])
-    points, normals, uvs, faces = (np.concatenate(x) for x in (points, normals, uvs, faces))
+    return [np.concatenate(x) for x in (points, normals, uvs, faces)]
+
+
+def mesh_of(knobs):
+    corner = int(np.clip(CORNERS[1] * ((max(knobs[:3]) + 2 * knobs[4]) / ROUNDEST) ** 0.5, *CORNERS))
+    points, normals, uvs, faces = straight_mesh(knobs, corner)
     if knobs[6]:
         points, normals = bent_with_normals(points, normals, knobs)
         faces = faces[:, ::-1]
@@ -159,9 +173,14 @@ def placed(points, turn, shift):
     return points @ turn.T + shift
 
 
+def gaps(points, knobs, turns, shifts):
+    knobs = np.broadcast_to(np.array(knobs), (len(points), len(knobs), 8))
+    shapes = Shapes(*(torch.tensor(np.array(x), dtype=torch.float32) for x in (knobs, turns, shifts, np.ones(knobs.shape[:2]))))
+    return shapes.distance(torch.tensor(points, dtype=torch.float32)).min().item()
+
+
 def gap(points, knobs, turns, shifts):
-    shapes = Shapes(*(torch.tensor(np.array(x), dtype=torch.float32)[None] for x in (knobs, turns, shifts, np.ones(len(knobs)))))
-    return shapes.distance(torch.tensor(points, dtype=torch.float32)[None]).min().item()
+    return gaps(points[None], knobs, np.array(turns)[None], np.array(shifts)[None])
 
 
 def turned(rng, near):
@@ -205,7 +224,7 @@ def ground_and_walls(rng):
     return shapes
 
 
-def pile(rng):
+def pile(rng, sink):
     shapes = ground_and_walls(rng)
     centres = rng.uniform(-1.2, 1.2, (rng.integers(1, 4), 2))
     group = [0] * len(shapes)
@@ -230,12 +249,94 @@ def pile(rng):
             lift[2] -= space
             if space < RESTING:
                 break
-        lift[2] -= rng.uniform(0, 0.1) * np.ptp(points[..., 2])
+        lift[2] -= rng.uniform(0, sink) * np.ptp(points[..., 2])
         reach = np.append(reach, [np.linalg.norm(p[:, :2] - s[:2], axis=1).max() for p, s in zip(points, shifts)])
         shapes += [(k, a, turn, shift + lift, m) for k, a, turn, shift, m in new]
         group += [g] * len(new)
         touching.append(points + lift)
     return shapes, np.array(group), np.concatenate(touching[1:]).reshape(-1, 3)
+
+
+def pieces_of(knobs):
+    points = straight_mesh(knobs, 4)[0].reshape(-1, 21, 3)
+    columns = [np.arange(21)]
+    if knobs[7] and min(knobs[:2]) / 2 * (1 - knobs[7]) > CORE:
+        columns = [c for q in range(0, 20, 5) for c in (np.arange(q, q + 3), np.arange(q + 2, q + 5), np.arange(q + 4, q + 6))]
+    cuts = np.r_[-np.inf, knobs[2] * np.array([-0.25, 0, 0.25]), np.inf] if knobs[6] else (-np.inf, np.inf)
+    near = knobs[2] / 100
+    pieces = []
+    for some in columns:
+        part = points[:, some].reshape(-1, 3)
+        for low, high in itertools.pairwise(cuts):
+            piece = part[(part[:, 2] >= low - near) & (part[:, 2] <= high + near)]
+            if knobs[6]:
+                piece = bent(torch.tensor(piece), torch.tensor(knobs)).numpy()
+            if np.linalg.svd(piece - piece.mean(0), compute_uv=False)[-1] > FLAT * len(piece) ** 0.5:
+                pieces.append(piece)
+    return pieces
+
+
+def body_of(rng, shapes):
+    middle = np.mean([shift for _, _, _, shift, _ in shapes], 0)
+    pieces = tuple(placed(p, turn, shift - middle) for _, knobs, turn, shift, _ in shapes for p in pieces_of(knobs))
+    solid = trimesh.util.concatenate([trimesh.convex.convex_hull(p) for p in pieces])
+    solid.density = log_uniform(rng, *DENSITY)
+    at = np.eye(4)
+    at[:3, 3] = middle
+    return still_body(pieces, solid.mass, solid.moment_inertia, solid.center_mass, drawn_from(rng, FRICTION), rng.uniform(*BOUNCE), rng.uniform(*ROLLING), rng.uniform(*SPINNING), at)
+
+
+def carried(poses, start, turns, shifts, group):
+    poses, start = (np.concatenate([np.broadcast_to(np.eye(4), (*x.shape[:-3], 1, 4, 4)), x], -3) for x in (poses, start))
+    turn, at = poses[..., group, :3, :3], poses[..., :3, 3][..., group, :]
+    return turn @ turns, (turn @ (shifts - start[group, :3, 3])[..., None])[..., 0] + at
+
+
+def thrown(rng, body, others, there):
+    corners = np.concatenate(body.pieces)
+    while True:
+        pose = np.eye(4)
+        pose[:3, :3] = Rotation.random(random_state=rng).as_matrix()
+        pose[:2, 3] = rng.uniform(-FROM, FROM, 2)
+        pose[2, 3] = rng.uniform(*HIGH) * (rng.random() < 0.6) + 0.01 - (corners @ pose[2, :3]).min()
+        if gap(placed(corners, pose[:3, :3], pose[:3, 3]), *others) > 0 and np.linalg.norm(there - pose[:3, 3], axis=-1).min() > np.linalg.norm(corners, axis=1).min():
+            break
+    speed = np.array([*(rng.uniform(-TOWARDS, TOWARDS, 2) - pose[:2, 3]) * rng.uniform(0.3, 1), 0])
+    return replace(body, pose=pose, centre_speed=speed, spin=rng.normal(0, 2, 3))
+
+
+def touching_groups(shapes, group):
+    near = np.eye(len(shapes), dtype=bool)
+    for g in range(1, group.max() + 1):
+        some = np.flatnonzero(group == g)
+        _, knobs, turns, shifts, _ = zip(*[shapes[i] for i in some])
+        for i, j in itertools.permutations(range(len(some)), 2):
+            near[some[i], some[j]] = gap(placed(shapes[some[i]][4][0], turns[i], shifts[i]), knobs[j:j + 1], turns[j:j + 1], shifts[j:j + 1]) < JOINED
+    walls = (group == 0).sum()
+    return np.r_[group[:walls], connected_components(near[walls:, walls:], directed=False)[1] + 1]
+
+
+def played(rng, shapes, group):
+    walls, count = (group == 0).sum(), group.max()
+    bodies = [body_of(rng, [s for s, g in zip(shapes, group) if g == i]) for i in range(1, count + 1)]
+    knobs, turns, shifts = (np.array([s[i] for s in shapes]) for i in (1, 2, 3))
+    start = np.array([b.pose for b in bodies])
+    world = replace(new_world(rng, bodies), fps=FPS, hull_points=HULL, still_pieces=tuple(placed(s[4][0], s[2], s[3]) for s in shapes[1:walls]))
+    sizes = np.array([np.linalg.norm(np.concatenate(b.pieces), axis=1).max() for b in bodies])
+    flying = rng.choice(count, min(rng.integers(*THROWN), count), replace=False, p=sizes / sizes.sum())
+    aside = np.zeros((count, 4, 4))
+    aside[flying, 0, 3] = 50 + 10 * flying
+    sim = Simulator(world)
+    air = sim.model.opt.density, sim.model.opt.viscosity
+    sim.model.opt.density, sim.model.opt.viscosity = THICK_AIR
+    rest = sim.play(replace(world, bodies=tuple(replace(b, bounce=0.0, pose=b.pose + a) for b, a in zip(bodies, aside))), SETTLING)[-1]
+    sim.model.opt.density, sim.model.opt.viscosity = air
+    bodies = [replace(b, pose=p) for b, p in zip(bodies, rest)]
+    for i in flying:
+        now = carried(np.array([b.pose for b in bodies]), start, turns, shifts, group)
+        others = group != i + 1
+        bodies[i] = thrown(rng, bodies[i], (knobs[others], *(x[others] for x in now)), now[1][walls:][others[walls:]])
+    return carried(sim.play(replace(world, bodies=tuple(bodies)), FRAMES), start, turns, shifts, group)
 
 
 def path_of(rng, target, share, nearer):
@@ -261,19 +362,18 @@ def full(points, eye, look, fov):
     return np.bincount(across * CELLS + down, minlength=CELLS ** 2).astype(bool).mean() > CELLS_COVERED
 
 
-def views(rng, shapes, walls, points, fov):
-    _, knobs, turns, shifts, _ = zip(*shapes)
+def views(rng, knobs, turns, shifts, targets, points, fov):
     share = np.arange(FRAMES) / (FRAMES - 1)
     turn, move, _ = real_shake(rng, np.arange(FRAMES) / FPS)
     shake = Rotation.from_rotvec(turn).as_matrix()
     nearer = min(1, np.tan(np.pi / 8) / np.tan(np.radians(fov) / 2))
     for _ in range(PATHS):
-        eye, aim = path_of(rng, shifts[rng.integers(walls, len(shapes))] * [1, 1, 0.7], share, nearer)
-        if not all(full(points, eye[i], looking(eye[i], aim[i]), fov) for i in CHECKED):
+        eye, aim = path_of(rng, shifts[FRAMES // 2, rng.choice(targets)] * [1, 1, 0.7], share, nearer)
+        if not all(full(points[i], eye[i], looking(eye[i], aim[i]), fov) for i in CHECKED):
             continue
         looks = np.stack([looking(e, a) for e, a in zip(eye, aim)])
         eye = eye + np.einsum("nji,nj->ni", looks, move)
-        if gap(eye, knobs, turns, shifts) > CLEAR:
+        if gaps(eye[:, None], knobs, turns, shifts) > CLEAR:
             yield eye, np.einsum("nji,njk->nik", shake, looks)
 
 
@@ -404,6 +504,15 @@ def aimed(model, data, eye, turns, fov):
     mj.mj_forward(model, data)
 
 
+def seen_at(renderer, model, data, turns, shifts, i):
+    own = np.empty((model.nmesh, 9))
+    for matrix, quat in zip(own, model.mesh_quat):
+        mj.mju_quat2Mat(matrix, quat)
+    data.geom_xpos[:] = shifts[i] + np.einsum("nij,nj->ni", turns[i], model.mesh_pos)
+    data.geom_xmat[:] = (turns[i] @ own.reshape(-1, 3, 3)).reshape(-1, 9)
+    renderer.update_scene(data, camera=i)
+
+
 def labelled(renderer):
     renderer.enable_segmentation_rendering()
     labels = (renderer.render()[..., 0] + 1).astype(np.uint8)
@@ -411,19 +520,19 @@ def labelled(renderer):
     return labels
 
 
-def worth_seeing(renderer, data, walls):
+def worth_seeing(renderer, model, data, turns, shifts, walls, targets):
     for i in CHECKED:
-        renderer.update_scene(data, camera=i)
-        pixels = np.bincount(labelled(renderer).ravel(), minlength=walls + 2)[walls + 1:]
-        if (pixels > CLEAR_PIXELS).sum() < LEAST_IN_VIEW or pixels.sum() < LEAST_COVERED * LABELS ** 2 or pixels.max() > MOST_OF_VIEW * LABELS ** 2:
+        seen_at(renderer, model, data, turns, shifts, i)
+        pixels = np.bincount(labelled(renderer).ravel(), minlength=len(shifts[i]) + 1)[walls + 1:]
+        if (pixels > CLEAR_PIXELS).sum() < LEAST_IN_VIEW or pixels.sum() < LEAST_COVERED * LABELS ** 2 or pixels[targets - walls].sum() < LEAST_MOVING * LABELS ** 2 or pixels.max() > MOST_OF_VIEW * LABELS ** 2:
             return False
     return True
 
 
-def drawn(rng, renderer, data, smooth):
+def drawn(rng, renderer, smooth, model, data, turns, shifts):
     pictures, depths, labels = [], [], []
     for i in range(FRAMES):
-        renderer.update_scene(data, camera=i)
+        seen_at(renderer, model, data, turns, shifts, i)
         smooth.update_scene(data, camera=i)
         pictures.append(cv2.resize(smooth.render(), (LABELS, LABELS), interpolation=cv2.INTER_AREA))
         renderer.enable_depth_rendering()
@@ -436,16 +545,18 @@ def drawn(rng, renderer, data, smooth):
     return pictures, np.stack(depths).astype(np.float32), np.stack(labels)
 
 
-def filmed(rng, shapes, group, points, looks):
+def filmed(rng, shapes, group, turns, shifts, points, looks):
     fov, walls, model = rng.uniform(*FOV), (group == 0).sum(), None
-    for path in itertools.islice(views(rng, shapes, walls, points, fov), VIEWS):
+    moving = np.linalg.norm(shifts[-1] - shifts[0], axis=1) > MOVED
+    targets = np.flatnonzero(moving if moving.any() else group > 0)
+    for path in itertools.islice(views(rng, np.array([s[1] for s in shapes]), turns, shifts, targets, points, fov), VIEWS):
         if model is None:
             model = built(rng, shapes, group, looks)
             data = mj.MjData(model)
             renderer = label_renderer(model)
         aimed(model, data, *path, fov)
-        if worth_seeing(renderer, data, walls):
-            return (*path, fov), drawn(rng, renderer, data, renderer_of(model, FINER * LABELS, SMOOTHING))
+        if worth_seeing(renderer, model, data, turns, shifts, walls, targets):
+            return (*path, fov), drawn(rng, renderer, renderer_of(model, FINER * LABELS, SMOOTHING), model, data, turns, shifts)
     return None
 
 
@@ -465,18 +576,24 @@ def label_renderer(model):
 
 def scene(seed, looks):
     rng = np.random.default_rng(seed)
+    moves = seed in MOVING or seed in MOVING_HELD_OUT
     found = None
     while found is None:
-        shapes, group, points = pile(rng)
-        found = filmed(rng, shapes, group, points, looks)
+        shapes, group, points = pile(rng, 0 if moves else SINK)
+        kinds, knobs, own, middles, _ = zip(*shapes)
+        own, middles, walls = np.array(own), np.array(middles), (group == 0).sum()
+        of_shape = np.einsum("nji,npj->npi", own[walls:], points.reshape(-1, TOUCH, 3) - middles[walls:, None])
+        group = touching_groups(shapes, group) if moves else group
+        own, middles = played(rng, shapes, group) if moves else (np.repeat(x[None], FRAMES, 0) for x in (own, middles))
+        points = np.einsum("fnij,npj->fnpi", own[:, walls:], of_shape) + middles[:, walls:, None]
+        found = filmed(rng, shapes, group, own, middles, points.reshape(FRAMES, -1, 3), looks)
     (eye, turns, fov), (pictures, depths, labels) = found
-    kinds, knobs, own, shifts, _ = zip(*shapes)
     lens = LABELS / 2 / np.tan(np.radians(fov) / 2)
     camera = np.tile(np.eye(4), (FRAMES, 1, 1))
     camera[:, :3, :3] = turns @ turns[0].T
     camera[:, :3, 3] = np.einsum("nij,nj->ni", turns, eye[0] - eye)
     seen = np.stack([np.bincount(l.ravel(), minlength=len(shapes) + 1)[1:] for l in labels])
-    truth = dict(kinds=np.array(kinds), knobs=np.array(knobs), turns=turns[0] @ np.array(own), shifts=(np.array(shifts) - eye[0]) @ turns[0].T, group=group, seen=seen)
+    truth = dict(kinds=np.array(kinds), knobs=np.array(knobs), turns=(turns[0] @ own).swapaxes(0, 1), shifts=((middles - eye[0]) @ turns[0].T).swapaxes(0, 1), group=group, seen=seen)
     lenses = np.tile(np.array([[lens, 0, LABELS / 2], [0, lens, LABELS / 2], [0, 0, 1]]), (FRAMES, 1, 1))
     return dict(pictures=pictures, depths=depths, labels=labels, truth=truth, camera=dict(intrinsics=lenses, extrinsics=camera, hw=np.array([LABELS, LABELS])))
 
@@ -545,7 +662,7 @@ def main():
     p.add_argument("--count", type=int, default=1)
     p.add_argument("--only", choices=("draw", "notes"))
     args = p.parse_args()
-    seeds = [*TRAIN, *HELD_OUT] if args.first is None else range(args.first, args.first + args.count)
+    seeds = [*HELD_OUT, *TRAIN] if args.first is None else range(args.first, args.first + args.count)
     if not LOOKS.exists():
         save_looks()
     if args.only != "notes":

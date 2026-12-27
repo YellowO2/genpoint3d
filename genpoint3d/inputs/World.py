@@ -14,3 +14,5 @@ class World:
     floor_spinning: float
     gravity: np.ndarray
     fps: float
+    still_pieces: tuple = ()
+    hull_points: int = -1

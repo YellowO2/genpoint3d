@@ -34,13 +34,16 @@ class Simulator:
         spec.option.cone, spec.option.impratio = mj.mjtCone.mjCONE_ELLIPTIC, STICK
         spec.option.density, spec.option.viscosity = AIR_DENSITY, AIR_VISCOSITY
         spec.worldbody.add_geom(type=mj.mjtGeom.mjGEOM_PLANE, size=[0, 0, 1], condim=ROLL_AND_SPIN)
+        for i, piece in enumerate(world.still_pieces):
+            spec.add_mesh(name=f"still{i}", uservert=np.asarray(piece, np.float64).flatten())
+            spec.worldbody.add_geom(type=mj.mjtGeom.mjGEOM_MESH, meshname=f"still{i}", margin=PIECE_MARGIN, condim=ROLL_AND_SPIN)
         for i, body in enumerate(world.bodies):
             frame = spec.worldbody.add_body(name=f"body{i}", pos=[0, 0, 0])
             frame.add_freejoint()
             frame.explicitinertial = 1
             frame.mass, frame.inertia, frame.ipos, frame.iquat = 1.0, [1.0, 2.0, 3.0], UNSHARED_FRAME, UNSHARED_TURN
             for j, piece in enumerate(body.pieces):
-                spec.add_mesh(name=f"body{i}_{j}", uservert=np.asarray(piece, np.float64).flatten())
+                spec.add_mesh(name=f"body{i}_{j}", uservert=np.asarray(piece, np.float64).flatten(), maxhullvert=world.hull_points)
                 frame.add_geom(type=mj.mjtGeom.mjGEOM_MESH, meshname=f"body{i}_{j}", margin=PIECE_MARGIN, condim=ROLL_AND_SPIN)
         self.model = spec.compile()
         self.data = mj.MjData(self.model)
