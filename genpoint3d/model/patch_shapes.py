@@ -673,7 +673,7 @@ def answers_of(model, notes, camera, asked):
 
 
 # box: Every patch of every frame is asked and joined on some scenes; each patch's own errors, on a fixed random share, on all of them
-def scores(model, names, out, kept=1, joins=2):
+def scores(model, names, out, kept=1, joins=5):
     rows, some = [], any_patches(ASKED_SCORED, 0)
     for i, (notes, camera, truth) in enumerate(DataLoader(Scenes(names), batch_size=None, num_workers=min(4, len(names)))):
         truth, every = to_gpu(truth), "knobs" not in truth or i < joins
@@ -706,7 +706,7 @@ def train(args):
     end, trend = args.steps, []
     for step in itertools.count(first):
         if step > first and step % args.every == 0 or step == end:
-            count, joins = (None, args.held_out or args.scored) if step == end else (args.scored, 2)
+            count, joins = (None, args.held_out or args.scored) if step == end else (args.scored, 5)
             print(f"step {step} trained on " + printed(scores(averaged, names[:args.scored], args.out, joins=joins)) + f" {time.time() - started:.0f}s", flush=True)
             if held_out:
                 found = scores(averaged, held_out[:count], args.out, args.held_out if step == end else 1, joins)
