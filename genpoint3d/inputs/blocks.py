@@ -1,9 +1,11 @@
 # Training stages 1 and 3: scenes of basic shapes, still or some of them moving, under a walking camera, the true shapes known
 import argparse
+import copy
 import functools
 import itertools
 import multiprocessing
 import os
+import pickle
 import time
 from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
@@ -23,6 +25,7 @@ from genpoint3d.inputs.mujoco_clips import FRICTION, ROLLING, SPINNING, looking,
 from genpoint3d.inputs.mujoco_clips import draw as drawn_from
 from genpoint3d.inputs.pi4_tokens import Pi4Reader, saved_tokens, written
 from genpoint3d.inputs.Simulator import Simulator
+from genpoint3d.inputs.Unstable import Unstable
 from genpoint3d.model.shape_slots import FPS, FRAMES, LABELS, PATCHES, Shapes, bent, half_width
 
 KINDS = ("box", "rod", "ball", "cone")
@@ -30,7 +33,7 @@ OUT = Path.home() / "scratch/cache/blocks384"
 LOOKS = OUT / "looks.npz"
 TRAIN, HELD_OUT = range(1000), range(900_000, 900_050)
 MOVING, MOVING_HELD_OUT = range(100_000, 900_000), range(950_000, 950_050)
-WORKERS, NOTES = 6, ("pi4motion", "pi4camera")
+NOTES = ("pi4motion", "pi4camera")
 DATA = Path.home() / "data"
 SKIES, MATERIALS = DATA / "skies", DATA / "materials"
 CROP, CROPS_EACH, FLATTEST, SKY, NOISES = 256, 1, 14.0, 1024, 32
@@ -40,13 +43,13 @@ MOST_SHAPES, GROUPS, IN_GROUP = 250, (12, 36), (1, 8)
 SCALES, SCALE_SHARES = ((0.6, 2.0), (0.2, 0.6), (0.08, 0.2)), (0.25, 0.5, 0.25)
 THINNEST, CORE = 0.012, 0.004
 CORNERS, ROUNDEST, TOUCH, DROPS, RESTING = (6, 12), 0.5, 32, 12, 0.02
-FOV, CLEAR, PATHS, VIEWS = (31.0, 97.0), 0.25, 400, 20
+FOV, CLEAR, PATHS, VIEWS, FILMINGS = (31.0, 97.0), 0.25, 400, 20, 4
 CELLS, CELLS_COVERED, NEAREST = 10, 0.45, 0.05
 LEAST_IN_VIEW, CLEAR_PIXELS, LEAST_COVERED, MOST_OF_VIEW = 15, 60, 0.35, 0.4
 DENSITY, BOUNCE, HULL, FLAT = (200, 1500), (0.0, 0.5), 48, 2e-4
-SETTLING, THICK_AIR = 96, (3000, 5)
+SETTLING, THICK_AIR, COARSER = 60, (3000, 5), 2
 THROWN, FROM, TOWARDS, HIGH = (1, 4), 2.0, 1.0, (0.0, 0.5)
-SINK, MOVED, LEAST_MOVING, JOINED = 0.1, 0.1, 0.02, 0.002
+SIZES, SINK, MOVED, LEAST_MOVING, JOINED = (1.0, 4.5), 0.1, 0.1, 0.02, 0.002
 CHECKED = (0, FRAMES // 2, FRAMES - 1)
 BRIGHTNESS, SMOOTHING, FINER, SUNS = (80, 135), 4, 2, 4
 
@@ -292,7 +295,7 @@ def carried(poses, start, turns, shifts, group):
     return turn @ turns, (turn @ (shifts - start[group, :3, 3])[..., None])[..., 0] + at
 
 
-def thrown(rng, body, others, there):
+def thrown(rng, body, others, there, slower):
     corners = np.concatenate(body.pieces)
     while True:
         pose = np.eye(4)
@@ -302,7 +305,7 @@ def thrown(rng, body, others, there):
         if gap(placed(corners, pose[:3, :3], pose[:3, 3]), *others) > 0 and np.linalg.norm(there - pose[:3, 3], axis=-1).min() > np.linalg.norm(corners, axis=1).min():
             break
     speed = np.array([*(rng.uniform(-TOWARDS, TOWARDS, 2) - pose[:2, 3]) * rng.uniform(0.3, 1), 0])
-    return replace(body, pose=pose, centre_speed=speed, spin=rng.normal(0, 2, 3))
+    return replace(body, pose=pose, centre_speed=speed / slower, spin=rng.normal(0, 2, 3) / slower)
 
 
 def touching_groups(shapes, group):
@@ -316,7 +319,7 @@ def touching_groups(shapes, group):
     return np.r_[group[:walls], connected_components(near[walls:, walls:], directed=False)[1] + 1]
 
 
-def played(rng, shapes, group):
+def played(rng, shapes, group, size):
     walls, count = (group == 0).sum(), group.max()
     bodies = [body_of(rng, [s for s, g in zip(shapes, group) if g == i]) for i in range(1, count + 1)]
     knobs, turns, shifts = (np.array([s[i] for s in shapes]) for i in (1, 2, 3))
@@ -327,6 +330,7 @@ def played(rng, shapes, group):
     aside = np.zeros((count, 4, 4))
     aside[flying, 0, 3] = 50 + 10 * flying
     sim = Simulator(world)
+    sim.model.opt.timestep, sim.substeps = sim.model.opt.timestep * COARSER, sim.substeps // COARSER
     air = sim.model.opt.density, sim.model.opt.viscosity
     sim.model.opt.density, sim.model.opt.viscosity = THICK_AIR
     rest = sim.play(replace(world, bodies=tuple(replace(b, bounce=0.0, pose=b.pose + a) for b, a in zip(bodies, aside))), SETTLING)[-1]
@@ -335,8 +339,8 @@ def played(rng, shapes, group):
     for i in flying:
         now = carried(np.array([b.pose for b in bodies]), start, turns, shifts, group)
         others = group != i + 1
-        bodies[i] = thrown(rng, bodies[i], (knobs[others], *(x[others] for x in now)), now[1][walls:][others[walls:]])
-    return carried(sim.play(replace(world, bodies=tuple(bodies)), FRAMES), start, turns, shifts, group)
+        bodies[i] = thrown(rng, bodies[i], (knobs[others], *(x[others] for x in now)), now[1][walls:][others[walls:]], size ** 0.5)
+    return carried(sim.play(replace(world, bodies=tuple(bodies), gravity=world.gravity / size), FRAMES), start, turns, shifts, group)
 
 
 def path_of(rng, target, share, nearer):
@@ -546,17 +550,21 @@ def drawn(rng, renderer, smooth, model, data, turns, shifts):
 
 
 def filmed(rng, shapes, group, turns, shifts, points, looks):
-    fov, walls, model = rng.uniform(*FOV), (group == 0).sum(), None
+    fov, walls, renderer = rng.uniform(*FOV), (group == 0).sum(), None
     moving = np.linalg.norm(shifts[-1] - shifts[0], axis=1) > MOVED
     targets = np.flatnonzero(moving if moving.any() else group > 0)
     for path in itertools.islice(views(rng, np.array([s[1] for s in shapes]), turns, shifts, targets, points, fov), VIEWS):
-        if model is None:
+        if renderer is None:
+            paint = copy.deepcopy(rng)
             model = built(rng, shapes, group, looks)
             data = mj.MjData(model)
             renderer = label_renderer(model)
         aimed(model, data, *path, fov)
         if worth_seeing(renderer, model, data, turns, shifts, walls, targets):
-            return (*path, fov), drawn(rng, renderer, renderer_of(model, FINER * LABELS, SMOOTHING), model, data, turns, shifts)
+            renderer.close()
+            return *path, fov, paint
+    if renderer:
+        renderer.close()
     return None
 
 
@@ -574,28 +582,46 @@ def label_renderer(model):
     return renderer
 
 
-def scene(seed, looks):
+def planned(seed, looks):
     rng = np.random.default_rng(seed)
     moves = seed in MOVING or seed in MOVING_HELD_OUT
-    found = None
+    found, size = None, log_uniform(rng, *SIZES) if moves else 1
     while found is None:
         shapes, group, points = pile(rng, 0 if moves else SINK)
-        kinds, knobs, own, middles, _ = zip(*shapes)
+        _, _, own, middles, _ = zip(*shapes)
         own, middles, walls = np.array(own), np.array(middles), (group == 0).sum()
         of_shape = np.einsum("nji,npj->npi", own[walls:], points.reshape(-1, TOUCH, 3) - middles[walls:, None])
         group = touching_groups(shapes, group) if moves else group
-        own, middles = played(rng, shapes, group) if moves else (np.repeat(x[None], FRAMES, 0) for x in (own, middles))
+        try:
+            own, middles = played(rng, shapes, group, size) if moves else (np.repeat(x[None], FRAMES, 0) for x in (own, middles))
+        except Unstable as broken:
+            print(name_of(seed), broken, "piled again", flush=True)
+            continue
         points = np.einsum("fnij,npj->fnpi", own[:, walls:], of_shape) + middles[:, walls:, None]
-        found = filmed(rng, shapes, group, own, middles, points.reshape(FRAMES, -1, 3), looks)
-    (eye, turns, fov), (pictures, depths, labels) = found
+        for _ in range(FILMINGS if moves else 1):
+            found = found or filmed(rng, shapes, group, own, middles, points.reshape(FRAMES, -1, 3), looks)
+    return dict(shapes=shapes, group=group, own=own, middles=middles, size=size, film=found, rng=rng)
+
+
+def pictured(plan, looks):
+    shapes, group, own, middles, size, (eye, turns, fov, paint), rng = plan.values()
+    kinds, knobs, *_ = zip(*shapes)
+    model = built(paint, shapes, group, looks)
+    data = mj.MjData(model)
+    aimed(model, data, eye, turns, fov)
+    renderer = label_renderer(model)
+    smooth = renderer_of(model, FINER * LABELS, SMOOTHING)
+    pictures, depths, labels = drawn(rng, renderer, smooth, model, data, own, middles)
+    renderer.close()
+    smooth.close()
     lens = LABELS / 2 / np.tan(np.radians(fov) / 2)
     camera = np.tile(np.eye(4), (FRAMES, 1, 1))
     camera[:, :3, :3] = turns @ turns[0].T
-    camera[:, :3, 3] = np.einsum("nij,nj->ni", turns, eye[0] - eye)
+    camera[:, :3, 3] = np.einsum("nij,nj->ni", turns, eye[0] - eye) * size
     seen = np.stack([np.bincount(l.ravel(), minlength=len(shapes) + 1)[1:] for l in labels])
-    truth = dict(kinds=np.array(kinds), knobs=np.array(knobs), turns=(turns[0] @ own).swapaxes(0, 1), shifts=((middles - eye[0]) @ turns[0].T).swapaxes(0, 1), group=group, seen=seen)
+    truth = dict(kinds=np.array(kinds), knobs=np.array(knobs) * [size, size, size, 1, size, 1, 1, 1], turns=(turns[0] @ own).swapaxes(0, 1), shifts=((middles - eye[0]) @ turns[0].T * size).swapaxes(0, 1), group=group, seen=seen)
     lenses = np.tile(np.array([[lens, 0, LABELS / 2], [0, lens, LABELS / 2], [0, 0, 1]]), (FRAMES, 1, 1))
-    return dict(pictures=pictures, depths=depths, labels=labels, truth=truth, camera=dict(intrinsics=lenses, extrinsics=camera, hw=np.array([LABELS, LABELS])))
+    return dict(pictures=pictures, depths=depths * np.float32(size), labels=labels, truth=truth, camera=dict(intrinsics=lenses, extrinsics=camera, hw=np.array([LABELS, LABELS])))
 
 
 def save(name, made):
@@ -640,16 +666,21 @@ def save_looks():
     print({k: len(v) for k, v in looks.items()})
 
 
-def ready_to_draw():
-    global looks
-    torch.set_num_threads(1)
-    looks = dict(np.load(LOOKS))
+def plan(seed):
+    start, made = time.time(), planned(seed, looks)
+    written(plan_of(seed), lambda f: pickle.dump(made, f))
+    return name_of(seed), time.time() - start
 
 
 def draw(seed):
-    start = time.time()
-    save(name_of(seed), scene(seed, looks))
+    start, saved = time.time(), plan_of(seed)
+    save(name_of(seed), pictured(pickle.loads(saved.read_bytes()) if saved.exists() else planned(seed, looks), looks))
+    saved.unlink(missing_ok=True)
     return name_of(seed), time.time() - start
+
+
+def plan_of(seed):
+    return OUT / f"{name_of(seed)}.plan.pkl"
 
 
 def name_of(seed):
@@ -660,17 +691,22 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--first", type=int)
     p.add_argument("--count", type=int, default=1)
-    p.add_argument("--only", choices=("draw", "notes"))
+    p.add_argument("--workers", type=int, default=6)
+    p.add_argument("--only", choices=("plan", "draw", "notes"))
     args = p.parse_args()
     seeds = [*HELD_OUT, *TRAIN] if args.first is None else range(args.first, args.first + args.count)
     if not LOOKS.exists():
         save_looks()
     if args.only != "notes":
-        start, left = time.time(), [s for s in seeds if not (OUT / f"{name_of(s)}.scene.npz").exists()]
-        with multiprocessing.get_context("spawn").Pool(WORKERS, ready_to_draw) as pool:
-            for done, (name, took) in enumerate(pool.imap_unordered(draw, left), 1):
-                print(name, f"drawn in {took:.2f}s, {done} of {len(left)} in {time.time() - start:.0f}s", flush=True)
-    if args.only != "draw":
+        global looks
+        torch.set_num_threads(1)
+        cv2.setNumThreads(1)
+        looks, work, made = dict(np.load(LOOKS)), *((plan, ("scene.npz", "plan.pkl")) if args.only == "plan" else (draw, ("scene.npz",)))
+        start, left = time.time(), [s for s in seeds if not any((OUT / f"{name_of(s)}.{end}").exists() for end in made)]
+        with multiprocessing.get_context("fork").Pool(args.workers) as pool:
+            for done, (name, took) in enumerate(pool.imap_unordered(work, left), 1):
+                print(name, f"{work.__name__} in {took:.2f}s, {done} of {len(left)} in {time.time() - start:.0f}s", flush=True)
+    if args.only in (None, "notes"):
         model, start = Pi4Reader().cuda(), time.time()
         for done, seed in enumerate(seeds, 1):
             saved_tokens(model, OUT, name_of(seed), NOTES, LABELS)
