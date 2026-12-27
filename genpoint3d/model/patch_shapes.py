@@ -558,9 +558,16 @@ def huge_off(said, truth, asked):
     said, asked = said.picked(huge), asked[huge]
     body, at, t = truth["hit"][asked], looked_at(truth, asked)[3], list(JOIN_FRAMES)
     world = torch.einsum("qtij,qnj->qtni", truth["turns"][body][:, t], at) + truth["shifts"][body][:, t, None]
-    off = (said.distance(((world - said.shifts[:, t, None]) @ said.turns[:, t]).flatten(1, 2)).abs() / (world - truth["eyes"][t][:, None]).norm(dim=-1).flatten(1)).mean(-1)
-    front, theirs = (one.slab_turns[torch.arange(len(asked), device="cuda"), :, :, one.half_box().argmin(-1)] for one in (said, true_answers(truth, asked)))
-    facing = torch.rad2deg((front * theirs).sum(-1).abs().clamp(max=1).acos()).mean(1)
+    skins = []
+    for one in (said, true_answers(truth, asked)):
+        with torch.enable_grad():
+            spots = ((world - one.shifts[:, t, None]) @ one.turns[:, t]).flatten(1, 2).requires_grad_()
+            away = one.distance(spots)
+            front, = torch.autograd.grad(away.sum(), spots)
+        skins.append((away.detach(), front.unflatten(1, (len(t), -1)) @ one.turns[:, t].transpose(-1, -2)))
+    (away, front), (_, theirs) = skins
+    off = (away.abs() / (world - truth["eyes"][t][:, None]).norm(dim=-1).flatten(1)).mean(-1)
+    facing = torch.rad2deg(F.cosine_similarity(front, theirs, dim=-1).abs().clamp(max=1).acos()).mean((1, 2))
     floor, paths = body == len(truth["turns"]) - 1, true_paths(truth["shifts"][body], truth["turns"][body], at)
     jumps = [ridden(said.shifts[:, k:k + 2], said.turns[:, k:k + 2], paths[:, k:k + 2], torch.zeros(at.shape[:2], dtype=torch.long, device="cuda"))[:, 1] - paths[:, k + 1] for k in range(FRAMES - 1)]
     jump, turned = 100 * torch.stack(jumps).norm(dim=-1).mean((0, 2)), degrees(said.turns @ said.turns[:, :1].transpose(-1, -2)).amax(1)
