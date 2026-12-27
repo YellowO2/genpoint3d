@@ -108,7 +108,9 @@ class Answers:
 
     def half_box(self):
         wide, deep, high, _, dilate, taper, bend, _ = self.slabs.knobs[:, 0].unbind(-1)
-        return torch.stack([wide * taper.clamp_min(1) / 2 + bend.abs() * high / 2, deep * taper.clamp_min(1) / 2, high / 2], -1) + dilate[:, None]
+        across = wide * taper.clamp_min(1) / 2
+        lifted = across * (bend.abs() * torch.pi / 2).sin()
+        return torch.stack([across + bend.abs() * high / 2, deep * taper.clamp_min(1) / 2, high / 2 + lifted], -1) + dilate[:, None]
 
     # box: Spots spread evenly over a little room that holds the whole shape, and how big that room is
     def spots(self, count):
