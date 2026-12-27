@@ -14,11 +14,11 @@ import torch
 import torch.nn as nn
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from genpoint3d.inputs.blocks import LABELS, NOTES, STILL
+from genpoint3d.inputs.blocks import LABELS, NOTES, OUT as SCENES, STILL
 from genpoint3d.inputs.pi4_tokens import Pi4Reader, saved_tokens, written
 from genpoint3d.model.list_reader import READERS
 
-SCENES, OUT = Path.home() / "scratch/cache/blocks384", Path.home() / "outputs/true_lists"
+OUT = Path.home() / "outputs/true_lists"
 BY_THE_SKIN, REACH, SPREAD = 0.1, 0.9, 0.025
 SETTINGS = dict(compact=dict(top=1e-3, top_lists=1e-3, halvings=5, pull=1e-4), plain=dict(top=5e-4, top_lists=1e-3, halvings=4, pull=1e-3))
 NEAR, ANYWHERE, ASKED, BESIDE, THIN, WATCHED, TRIES = 60000, 30000, 10000, 0.05, 0.05, 50, 3
