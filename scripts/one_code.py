@@ -1,6 +1,5 @@
 # box: One-off test, not in the model: one connected shape of any form as one short list of numbers, read by a shared network as a signed distance
 import argparse
-import itertools
 import json
 import math
 import os
@@ -15,19 +14,15 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from scipy.ndimage import label
 from scipy.spatial import cKDTree
-from scipy.spatial.transform import Rotation
 from skimage.measure import marching_cubes
 
 from genpoint3d.model.shape_slots import Shapes, superfrustum
 
 OUT = Path.home() / "outputs/one_code"
 NEAR, ANY, SKIN, EDGE = 5000, 3000, 4096, 1.05
-TOKEN, LENGTHS = 32, (32, 512)
-WIDTH, HEADS, CELLS, PATCH, PLANE = 384, 6, 16, 6, 32
+LENGTHS, WIDTH, LAYERS = (32, 512), 512, 8
 CUT, STEP = 0.1, 0.004
-UNSEEN_FROM, JUDGED = 10_000_000, {"made": 24, "unseen": 16}
 DEVICE = os.environ.get("DEVICE", "cuda")
 
 
@@ -114,10 +109,6 @@ def onto_skin(off, p, rounds=5):
         return p[off(p).abs() < 2e-4]
 
 
-def rough_skin(off, reach, generator, count=400):
-    return onto_skin(off, (torch.rand(count, 3, generator=generator) * 2 - 1) * reach)
-
-
 def full_skin(off, reach, count, generator, cells=32):
     side = 2 * reach / cells
     line = (torch.arange(cells) + 0.5) * side - reach
@@ -126,120 +117,6 @@ def full_skin(off, reach, count, generator, cells=32):
         middle = middle[off(middle).abs() < side * 0.87]
     at = middle[torch.randint(len(middle), (count,), generator=generator)] + (torch.rand(count, 3, generator=generator) - 0.5) * side
     return onto_skin(off, at)
-
-
-def log_uniform(rng, low, high, size=None):
-    return np.exp(rng.uniform(np.log(low), np.log(high), size))
-
-
-def made_knobs(rng):
-    size = log_uniform(rng, 0.1, 1, 3) if rng.random() < 0.6 else np.array([*log_uniform(rng, 0.04, 0.15, 2), 1]) if rng.random() < 0.5 else np.array([*log_uniform(rng, 0.4, 1, 2), rng.uniform(0.03, 0.1)])
-    if rng.random() < 0.5:
-        size[1] = size[0]
-    roundness = rng.choice([0, 1, rng.uniform(0, 1)], p=[0.45, 0.4, 0.15])
-    taper = 1.0 if rng.random() < 0.6 else rng.choice([0.0, rng.uniform(0, 1.8)])
-    dilate = 0.0 if rng.random() < 0.6 else rng.uniform(0.03, 0.5) * size.min()
-    size = (size - dilate).clip(0.01)
-    hollow = 0.0 if rng.random() < 0.85 else rng.uniform(0.5, 0.85)
-    bend = 0.0 if rng.random() < 0.8 else rng.choice([-1, 1]) * rng.uniform(0.2, 0.8) * np.arctan2(size[2] / 2, size[0] / 2 + max(taper - 1, 0) * min(size[:2]) / 2 + dilate) / (np.pi / 2)
-    return [*size, roundness, dilate, taper, bend, hollow]
-
-
-def made_outline(rng):
-    if rng.random() < 0.6:
-        count = rng.integers(3, 9)
-        angle = np.arange(count) * 2 * np.pi / count + rng.uniform(-0.3, 0.3, count) * 2 * np.pi / count
-        reach = rng.uniform(0.35, 1, count)
-    else:
-        angle = np.linspace(0, 2 * np.pi, 48, endpoint=False)
-        reach = np.ones(48) + sum(rng.uniform(0, 0.35) * np.cos(k * angle + rng.uniform(0, 7)) for k in range(1, 5) if rng.random() < 0.6)
-        reach = reach.clip(0.25)
-    return np.stack([np.cos(angle) * reach, np.sin(angle) * reach * rng.uniform(0.35, 1)], 1) * 0.6
-
-
-def made_path(rng):
-    steps = rng.integers(3, 9)
-    way, at, path = rng.normal(size=3), np.zeros(3), [np.zeros(3)]
-    for _ in range(steps):
-        way = way / np.linalg.norm(way) + rng.normal(size=3) * 0.5
-        at = at + way / np.linalg.norm(way) * 0.3
-        path.append(at)
-    path = np.array(path)
-    fine = np.linspace(0, len(path) - 1, 4 * len(path))
-    path = np.stack([np.interp(fine, np.arange(len(path)), x) for x in path.T], 1)
-    for _ in range(3):
-        path[1:-1] = (path[:-2] + 2 * path[1:-1] + path[2:]) / 4
-    return path - (path.max(0) + path.min(0)) / 2
-
-
-def made_bowl(rng):
-    count = rng.integers(2, 6)
-    high = np.sort(rng.uniform(-1, 1, count)) * rng.uniform(0.2, 0.7)
-    high += np.arange(count) * 0.05
-    wide = rng.uniform(0.15, 0.6, count)
-    outer = np.stack([wide, high], 1)
-    if rng.random() < 0.5:
-        return np.array([[0, high[0]], *outer, [0, high[-1]]])
-    wall = rng.uniform(0.04, 0.12)
-    inner = outer[::-1] - [wall, 0]
-    inner[-1, 1] += wall
-    if inner[-1, 1] > inner[0, 1] - 0.05:
-        return np.array([[0, high[0]], *outer, [0, high[-1]]])
-    return np.array([[0, high[0]], *outer, *inner.clip([0.01, -9], 9), [0, inner[-1, 1]]])
-
-
-def one_piece(rng):
-    kind = rng.choice(4, p=[0.5, 0.22, 0.14, 0.14])
-    if kind == 0:
-        return knob_shape(made_knobs(rng))
-    if kind == 1:
-        thick = log_uniform(rng, 0.03, 0.5)
-        return plate(made_outline(rng), thick, rng.choice([0, rng.uniform(0, 0.45) * thick]))
-    if kind == 2:
-        return tube(made_path(rng), log_uniform(rng, 0.025, 0.15))
-    return spun(made_bowl(rng))
-
-
-def made_shape(rng, generator):
-    off, carved = one_piece(rng), False
-    for _ in range(0 if rng.random() < 0.35 else rng.integers(1, 6)):
-        size = log_uniform(rng, 0.35, 1)
-        piece, skin = one_piece(rng), rough_skin(off, 1.2, generator)
-        own = rough_skin(piece, 1.0, generator)
-        if len(skin) < 10 or len(own) < 10:
-            return None
-        at, mine = skin[rng.integers(len(skin))][None], own[rng.integers(len(own))][None]
-        out, inward = slope(off, at)[0].numpy(), -slope(piece, mine)[0].numpy()
-        if min(np.linalg.norm(out), np.linalg.norm(inward)) < 0.5:
-            return None
-        turn = Rotation.align_vectors([out], [inward])[0] * Rotation.from_rotvec(inward / max(np.linalg.norm(inward), 1e-6) * rng.uniform(0, 7)) if rng.random() < 0.6 else Rotation.random(rng=rng)
-        turn = turn.as_matrix()
-        scaled = lambda p, piece=piece, size=size: piece(p / size) * size
-        carving = rng.random() < 0.12
-        carved |= carving
-        shift = at[0].numpy() - turn @ (mine[0].numpy() * size) - out * rng.uniform(0.02, 0.08)
-        placed = moved(scaled, turn, shift)
-        off = cut(off, placed) if carving else joined(off, placed, rng.choice([0, rng.uniform(0.03, 0.2)]))
-    return off, carved
-
-
-def whole(off):
-    line = torch.linspace(-1.02, 1.02, 56)
-    with torch.no_grad():
-        held = off(torch.stack(torch.meshgrid(line, line, line, indexing="ij"), -1)) < 0.004
-    sizes = np.bincount(label(held.numpy(), np.ones((3, 3, 3)))[0].ravel())[1:]
-    return len(sizes) > 0 and sizes.max() > 0.995 * sizes.sum()
-
-
-def centred(off, generator, reach=3.5):
-    skin = full_skin(off, reach, 3000, generator)
-    if len(skin) < 1500:
-        return None
-    middle = (skin.amax(0) + skin.amin(0)) / 2
-    size = (skin - middle).norm(dim=-1).max().item() * 1.01
-    if (skin - middle).abs().max() > reach - 0.3:
-        return None
-    return lambda p: off(p * size + middle.to(p)) / size
 
 
 def measured(off, generator, near=NEAR, anywhere=ANY, skin=SKIN):
@@ -257,57 +134,6 @@ def measured(off, generator, near=NEAR, anywhere=ANY, skin=SKIN):
     true = torch.where(nearest - said.abs() < 0.02, said.abs(), nearest) * torch.where(said < 0, -1.0, 1.0)
     kept = torch.randperm(len(at), generator=generator)[:skin]
     return torch.cat([points, true[:, None]], 1).numpy(), torch.cat([at[kept], ways[kept]], 1).numpy()
-
-
-def shape_of(seed):
-    rng, generator = np.random.default_rng(seed), torch.Generator().manual_seed(seed)
-    while True:
-        made = made_shape(rng, generator)
-        off = made and centred(made[0], generator)
-        if off and (not made[1] or whole(off)):
-            return off, generator
-
-
-def packed(seed):
-    torch.set_num_threads(1)
-    made = None
-    while made is None:
-        off, generator = shape_of(seed)
-        made = measured(off, generator)
-        seed += 1_000_000
-    points, skin = made
-    return (points * 30000 / 1.2).round().clip(-32000, 32000).astype(np.int16), (skin * 30000 / 1.2).round().astype(np.int16)
-
-
-def save_goal(name):
-    torch.set_num_threads(1)
-    which, i = name.split("/")
-    off, generator = shape_of(int(i) + UNSEEN_FROM * (which == "unseen"))
-    goal = Goal(name, off, lambda p: p[..., 0].abs() < 9, torch.eye(3), generator, 20000, 64)
-    torch.save({k: v for k, v in vars(goal).items() if k not in ("off", "thin")}, OUT / f"goals/{which}_{i}.pt")
-
-
-def saved_goals(which, count):
-    goals = []
-    for i in range(count):
-        goals.append(Goal.__new__(Goal))
-        vars(goals[-1]).update(torch.load(OUT / f"goals/{which}_{i}.pt", map_location=DEVICE))
-    return goals
-
-
-def make(count, workers):
-    began = time.time()
-    (OUT / "goals").mkdir(exist_ok=True)
-    points = np.lib.format.open_memmap(OUT / "points.npy", "w+", np.int16, (count, NEAR + ANY, 4))
-    skins = np.lib.format.open_memmap(OUT / "skins.npy", "w+", np.int16, (count, SKIN, 6))
-    with get_context("spawn").Pool(workers) as pool:
-        pool.map(save_goal, [f"{which}/{i}" for which, n in JUDGED.items() for i in range(n)], chunksize=1)
-        for i, (p, s) in enumerate(pool.imap(packed, range(count), chunksize=8)):
-            points[i], skins[i] = p, s
-            if i % 1000 == 0:
-                print(f"made {i} {time.time() - began:.0f} s", flush=True)
-    points.flush(), skins.flush()
-    print(f"made all {count} in {time.time() - began:.0f} s", flush=True)
 
 
 def leaf_outline(teeth=7, long=1.9, wide=0.9, deep=0.11):
@@ -356,78 +182,25 @@ def sized(off, thin, generator):
     return (lambda p: off(back(p)) / size), (lambda p: thin(back(p)))
 
 
-class Block(nn.Module):
-    def __init__(self, looks=False):
-        super().__init__()
-        self.looks = looks
-        self.before = nn.ModuleList(nn.LayerNorm(WIDTH) for _ in range(3))
-        self.ask, self.answer, self.out = nn.Linear(WIDTH, WIDTH), nn.Linear(WIDTH, 2 * WIDTH), nn.Linear(WIDTH, WIDTH)
-        self.think = nn.Sequential(nn.Linear(WIDTH, 4 * WIDTH), nn.GELU(), nn.Linear(4 * WIDTH, WIDTH))
-
-    def forward(self, x, at=None):
-        q = self.before[0](x)
-        kv = self.before[1](at) if self.looks else q
-        split = lambda y: y.unflatten(-1, (HEADS, -1)).transpose(1, 2)
-        k, v = self.answer(kv).chunk(2, -1)
-        x = x + self.out(F.scaled_dot_product_attention(split(self.ask(q)), split(k), split(v)).transpose(1, 2).flatten(2))
-        return x + self.think(self.before[2](x))
-
-
-def waves(x, bands):
-    by = 2.0 ** torch.arange(bands, device=x.device) * torch.pi / 2
-    return torch.cat([x, (x[..., None] * by).sin().flatten(-2), (x[..., None] * by).cos().flatten(-2)], -1)
-
-
-class Writer(nn.Module):
-    def __init__(self):
-        super().__init__()
-        self.point = nn.Linear(3 + 6 * 6 + 3, WIDTH)
-        self.gather, self.layers = Block(True), nn.ModuleList(Block() for _ in range(4))
-        self.ask = nn.Parameter(torch.randn(LENGTHS[-1] // TOKEN, WIDTH) * 0.02)
-        self.answers = nn.ModuleList(Block(i % 2 == 0) for i in range(4))
-        self.say = nn.Linear(WIDTH, TOKEN)
-
-    def forward(self, skin):
-        at = self.point(torch.cat([waves(skin[..., :3], 6), skin[..., 3:]], -1))
-        x = self.gather(at[:, :256], at)
-        for layer in self.layers:
-            x = layer(x)
-        q = self.ask.expand(len(skin), -1, -1)
-        for layer in self.answers:
-            q = layer(q, x) if layer.looks else layer(q)
-        return F.layer_norm(self.say(q), (TOKEN,))
-
-
 class Reader(nn.Module):
-    def __init__(self):
+    def __init__(self, length, shapes):
         super().__init__()
-        self.hear, self.which = nn.Linear(TOKEN, WIDTH), nn.Parameter(torch.randn(LENGTHS[-1] // TOKEN, WIDTH) * 0.02)
-        self.cells = nn.Parameter(torch.randn(3 * CELLS * CELLS, WIDTH) * 0.02)
-        self.layers = nn.ModuleList(Block(i % 2 == 0) for i in range(8))
-        self.open = nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, PLANE * PATCH * PATCH))
-        self.smooth = nn.Conv2d(PLANE, PLANE, 3, padding=1)
-        self.read = nn.Sequential(nn.Linear(3 * PLANE + 27, 128), nn.SiLU(), nn.Linear(128, 128), nn.SiLU(), nn.Linear(128, 128), nn.SiLU(), nn.Linear(128, 1))
+        self.lists = nn.Parameter(torch.randn(shapes, length) / math.sqrt(length))
+        widths = [length + 3 if i == 0 else WIDTH + length + 3 if i == LAYERS // 2 else WIDTH for i in range(LAYERS)]
+        self.layers = nn.ModuleList(nn.utils.parametrizations.weight_norm(nn.Linear(w, WIDTH)) for w in widths)
+        self.say = nn.Linear(WIDTH, 1)
 
-    def planes(self, code):
-        code = F.layer_norm(code, (TOKEN,)) if code.dtype == torch.float32 else code
-        heard = self.hear(code) + self.which[:code.shape[1]]
-        x = self.cells.expand(len(code), -1, -1)
-        for layer in self.layers:
-            x = layer(x, heard) if layer.looks else layer(x)
-        x = self.open(x).view(len(code) * 3, CELLS, CELLS, PLANE, PATCH, PATCH).permute(0, 3, 1, 4, 2, 5).flatten(4, 5).flatten(2, 3)
-        return (x + self.smooth(x)).unflatten(0, (-1, 3)).float()
-
-    def forward(self, planes, points):
-        at = torch.stack([points[..., [0, 1]], points[..., [1, 2]], points[..., [2, 0]]], 1) / 1.1
-        got = F.grid_sample(planes.flatten(0, 1), at.flatten(0, 1)[:, :, None], align_corners=False, padding_mode="border")[..., 0]
-        got = got.unflatten(0, (-1, 3)).flatten(1, 2).transpose(1, 2)
-        return self.read(torch.cat([got, waves(points, 4)], -1))[..., 0] / 5
+    def forward(self, lists, points):
+        heard = torch.cat([lists[:, None].expand(-1, points.shape[1], -1), points], -1)
+        x = heard
+        for i, layer in enumerate(self.layers):
+            x = layer(torch.cat([x, heard], -1) if i == LAYERS // 2 else x).relu()
+        return self.say(x)[..., 0].float().tanh()
 
 
-class OneCode(nn.Module):
-    def __init__(self):
-        super().__init__()
-        self.writer, self.reader = Writer(), Reader()
+def list_loss(said, true):
+    side = true.sign()
+    return torch.where(true.abs() < CUT, (said - true).abs(), (CUT - side * said).clamp_min(0)).mean(1) / CUT
 
 
 def off_by(field, points, true, skin, power, slopes=1e-3, cut_at=CUT):
@@ -443,53 +216,40 @@ def off_by(field, points, true, skin, power, slopes=1e-3, cut_at=CUT):
     return distance + slopes * (size - 1).square().mean(1) + slopes * (1 - (way * ways).sum(-1) / size.clamp_min(1e-2)).mean(1)
 
 
-def unpacked(x, device):
-    return torch.from_numpy(x).to(device).float() * 1.2 / 30000
+def pool_of(goals):
+    generator, spots, inside = torch.Generator().manual_seed(3), [], []
+    for g in goals:
+        x = measured(g.off, generator, 120000, 60000, 9000)[0]
+        spots.append(x[np.argsort(x[:, 3])]), inside.append(int((x[:, 3] < 0).sum()))
+        print("spots", g.name, f"inside {np.mean(x[:, 3] < 0):.2f} outside {np.mean(x[:, 3] >= 0):.2f} within .01 of the skin {np.mean(abs(x[:, 3]) < 0.01):.2f} beyond the cut {np.mean(abs(x[:, 3]) > CUT):.2f}", flush=True)
+    return torch.from_numpy(np.stack(spots)).to(DEVICE).float(), torch.tensor(inside, device=DEVICE)[:, None]
 
 
-def a_batch(pool, count, asked=2048, skins=2048, device=DEVICE, rng=np.random.default_rng(0)):
-    each = rng.integers(len(pool[0]), size=count)
-    some, spots = np.sort(rng.choice(len(pool[0][0]), asked, False)), rng.choice(len(pool[1][0]), skins, False)
-    points, skin = unpacked(np.stack([pool[0][i][some] for i in each]), device), unpacked(np.stack([pool[1][i][spots] for i in each]), device)
-    return points[..., :3], points[..., 3], skin
-
-
-def train(name, pool, batch, power, rate, minutes, checks, every=500, settle=1000):
+def train(name, length, goals, pool, inside, steps, each, every):
     torch.manual_seed(0)
-    model = OneCode().to(DEVICE)
-    kept = torch.optim.swa_utils.AveragedModel(model, multi_avg_fn=torch.optim.swa_utils.get_ema_multi_avg_fn(0.99))
-    todo = torch.optim.AdamW(model.parameters(), rate, weight_decay=0.0, fused=True)
-    began, rng, reads, ending = time.time(), np.random.default_rng(0), [], None
-    print(name, f"{len(pool[0])} shapes, reader {sum(p.numel() for p in model.reader.parameters()):,} numbers, batch {batch}, rate {rate}, power {power}", flush=True)
-    for step in itertools.count():
+    model = Reader(length, len(pool)).to(DEVICE)
+    todo = torch.optim.Adam([{"params": [model.lists], "top": 1e-3}, {"params": [p for n, p in model.named_parameters() if n != "lists"], "top": 5e-4}], fused=True)
+    began, rows = time.time(), torch.arange(len(pool), device=DEVICE)[:, None]
+    print(name, length, f"{len(pool)} shapes, reader {sum(p.numel() for p in model.parameters()) - model.lists.numel():,} numbers", flush=True)
+    for step in range(steps + 1):
         for g in todo.param_groups:
-            g["lr"] = rate * min(step / 300, 1) * (1 if ending is None else max(0.02, (ending - step) / settle))
-        length = rng.choice(LENGTHS, p=(0.4, 0.6))
-        points, true, skin = a_batch(pool, batch, rng=rng)
+            g["lr"] = g["top"] * 0.5 ** (4 * step // (steps + 1))
+        at = torch.rand(2, len(pool), each // 2, device=DEVICE)
+        spots = torch.cat([at[0] * inside, inside + at[1] * (pool.shape[1] - inside)], 1).long().clamp_max(pool.shape[1] - 1)
+        points = pool[rows, spots]
         with torch.autocast("cuda", torch.bfloat16):
-            code = model.writer(skin)[:, :length // TOKEN]
-            planes = model.reader.planes(code + torch.randn_like(code) * 0.05)
-        loss = off_by(lambda p: model.reader(planes, p), points, true, skin[:, :384], power).mean()
+            said = model(model.lists, points[..., :3])
+        loss = (list_loss(said, points[..., 3]) + 1e-3 * model.lists.norm(dim=1)).mean()
         todo.zero_grad(set_to_none=True)
         loss.backward()
-        grown = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-        assert torch.isfinite(grown), "the loss broke"
         todo.step()
-        kept.update_parameters(model)
-        if step % every == 0:
-            told, codes, seen = checks(kept.module)
-            torch.save(kept.module.state_dict(), OUT / f"{name}.pt")
-            torch.save(codes, OUT / f"{name}_codes.pt")
-            print(f"{name} step {step} loss {loss.item():.6f} {time.time() - began:.0f} s {torch.cuda.max_memory_allocated() / 2**20:.0f} MiB | " + told, flush=True)
-            reads.append(np.array(list(seen.values())))
-            passed = min(seen[n][0] for n in ("box", "rod", "cone")) >= 0.98 and min(seen[n][1] for n in ("leaf", "table")) >= 0.9
-            still = len(reads) > 5 and (np.max(reads[-3:], 0) - np.max(reads[:-3], 0)).max() < 0.01
-            if passed or step == ending:
-                print("passed" if passed else "settled below the bars", flush=True)
+        if step % every == 0 or step == steps:
+            seen = {g.name: g.overlap(said_by(model, code)) for g, code in zip(goals, model.lists.detach())}
+            torch.save(model.state_dict(), OUT / f"{name}_{length}.pt")
+            print(f"{name} {length} step {step} loss {loss.item():.4f} {time.time() - began:.0f} s {torch.cuda.max_memory_allocated() / 2**20:.0f} MiB | " + " ".join(f"{k} {a:.3f}/{b:.3f}" for k, (a, b) in seen.items()), flush=True)
+            if all(seen[n][0] >= 0.98 for n in ("box", "rod", "cone") if n in seen) and all(seen[n][1] >= 0.9 for n in ("leaf", "table") if n in seen):
+                print("passed", length, "at step", step, flush=True)
                 return
-            if ending is None and (still or time.time() - began > 60 * minutes):
-                ending = step + settle
-                print("flat" if still else "out of time", "so the rate now falls to nothing", flush=True)
 
 
 class Goal:
@@ -561,19 +321,11 @@ def goals_of(names=None):
     return goals
 
 
-@torch.no_grad()
-def written(model, goals, length):
-    with torch.autocast("cuda", torch.bfloat16):
-        return model.writer(torch.stack([g.skin[:2048] for g in goals]))[:, :length // TOKEN].float()
-
-
 def said_by(model, code):
-    with torch.no_grad(), torch.autocast("cuda", torch.bfloat16):
-        planes = model.reader.planes(code[None])
-    return lambda p: model.reader(planes, p.reshape(1, -1, 3))
+    return lambda p: model(code[None], p.reshape(1, -1, 3))
 
 
-def fitted(model, goals, code, steps, watch=(), power=1, rate=0.03):
+def fitted(model, goals, code, steps, watch=(), rate=0.005):
     code = code.clone().requires_grad_()
     todo, seen = torch.optim.Adam([code], rate), {}
     for step in range(steps + 1):
@@ -582,10 +334,8 @@ def fitted(model, goals, code, steps, watch=(), power=1, rate=0.03):
         for group in todo.param_groups:
             group["lr"] = rate * (1 + math.cos(math.pi * step / steps)) / 2
         points, true, skin = (torch.cat(x) for x in zip(*(g.some(1) for g in goals)))
-        with torch.autocast("cuda", torch.bfloat16):
-            planes = model.reader.planes(code)
         todo.zero_grad()
-        off_by(lambda p: model.reader(planes, p), points, true, skin, power).sum().backward()
+        list_loss(model(code, points), true).sum().backward()
         todo.step()
     return code.detach(), seen
 
@@ -632,22 +382,22 @@ def flat(goal_scores):
     return " ".join(f"{k} {v:.3f}" for k, v in goal_scores.items())
 
 
-def judge(name, model):
+def judge(name, models):
     told, kept, goals = json.loads((OUT / "knobs.json").read_text()), torch.load(OUT / "knobs.pt"), goals_of()
     for length in LENGTHS:
-        for goal, code in zip(goals, written(model, goals, length)):
-            told[goal.name][f"code_{length}"], kept[f"{goal.name}/code_{length}"] = goal.score(said_by(model, code)), code.cpu()
+        for goal, code in zip(goals, models[length].lists):
+            told[goal.name][f"code_{length}"], kept[f"{goal.name}/code_{length}"] = goal.score(said_by(models[length], code)), code.cpu()
     for goal in goals:
         for way, scores in told[goal.name].items():
             print("judged", goal.name, way, flat(scores), flush=True)
     (OUT / f"{name}_scores.json").write_text(json.dumps(told, indent=1))
     torch.save(kept, OUT / f"{name}_kept.pt")
-    draw(name, model)
+    draw(name, models)
 
 
 def knobs_for(name):
     torch.set_num_threads(1), torch.manual_seed(0)
-    goal = saved_goals("made", int(name.split("/")[1]) + 1)[-1] if "/" in name else goals_of([name])[0]
+    goal = goals_of([name])[0]
     told, kept = {}, {}
     for pieces in (1, 8):
         raw = best_knobs(goal, pieces, 32 if pieces == 1 else 12, 600)
@@ -655,11 +405,11 @@ def knobs_for(name):
     return name, told, kept
 
 
-def knobs(workers, made=0):
+def knobs(workers):
     told, kept, began = {}, {}, time.time()
     os.environ["DEVICE"] = "cpu"
     with get_context("spawn").Pool(workers) as pool:
-        for name, scores, raws in pool.imap_unordered(knobs_for, [*targets()] + [f"made/{i}" for i in range(made)]):
+        for name, scores, raws in pool.imap_unordered(knobs_for, [*targets()]):
             told[name], kept = scores, kept | raws
             print(name, " | ".join(f"{k} {flat(v)}" for k, v in scores.items()), f"{time.time() - began:.0f} s", flush=True)
     (OUT / "knobs.json").write_text(json.dumps(told, indent=1))
@@ -689,25 +439,26 @@ def trap_goals():
     return {way: (goal_of_raw(way, start), goal_of_raw(way, end), start) for way, (start, end) in ways.items()}
 
 
-def traps(model, name):
+def traps(models, name):
     watch, told, ways = (0, 25, 50, 100, 200, 400), {}, trap_goals()
-    starts, ends = [x[0] for x in ways.values()], [x[1] for x in ways.values()]
+    ends = [x[1] for x in ways.values()]
     for way, (_, end, start) in ways.items():
         told[way] = {"knobs": [x[0] for x in knob_fit(end, start, 400, watch=watch)[2].values()]}
-    for length in LENGTHS:
-        for kind, begin in ((f"code_{length}", starts), (f"code_{length}_from_its_own", ends)):
-            seen = fitted(model, ends, written(model, begin, length), 400, watch)[1]
+    for length, model in models.items():
+        lists = model.lists[len(targets()):].unflatten(0, (len(ways), 2))
+        for kind, begin in ((f"code_{length}", lists[:, 0]), (f"code_{length}_from_its_own", lists[:, 1])):
+            seen = fitted(model, ends, begin, 400, watch)[1]
             for i, way in enumerate(ways):
                 told[way][kind] = [x[i] for x in seen.values()]
     for way, lines in told.items():
         for who, line in lines.items():
             print("trap", way, who, " ".join(f"{x:.3f}" for x in line), flush=True)
     goals = goals_of()
-    for length in LENGTHS:
-        codes = written(model, goals, length)
+    for length, model in models.items():
+        codes = model.lists[:len(goals)]
         for i, g in enumerate(goals):
             if g.name in ("box", "cone", "leaf", "table"):
-                begin = torch.cat([codes[:i], codes[i + 1:], torch.randn(3, *codes.shape[1:], device=DEVICE)])
+                begin = torch.cat([codes[:i], codes[i + 1:], torch.randn(3, length, device=DEVICE) * codes.std()])
                 ends = fitted(model, [g] * 10, begin, 200, (200,))[1][200]
                 told[f"reach_{g.name}_{length}"] = ends
                 print("reach", length, g.name, "from the other seven", " ".join(f"{x:.3f}" for x in ends[:7]), "| from nothing", " ".join(f"{x:.3f}" for x in ends[7:]), flush=True)
@@ -732,7 +483,7 @@ def photo(mujoco, corners, faces, eye, size):
         return look.render().copy()
 
 
-def draw(name, model, shown=("leaf", "table", "mug", "box"), size=420):
+def draw(name, models, shown=("leaf", "table", "mug", "box"), size=420):
     import mujoco
     from PIL import Image, ImageDraw
     told, kept = json.loads((OUT / f"{name}_scores.json").read_text()), torch.load(OUT / f"{name}_kept.pt")
@@ -747,7 +498,7 @@ def draw(name, model, shown=("leaf", "table", "mug", "box"), size=420):
     for row, which in enumerate(shown):
         goal = goals[which]
         for column, way in enumerate(ways):
-            field = (lambda p: goal.off(p.reshape(-1, 3).cpu()).to(DEVICE)[None]) if way == "truth" else said_by(model, kept[f"{goal.name}/{way}"].to(DEVICE)) if way.startswith("code") else knob_field(kept[f"{goal.name}/{way}"].to(DEVICE))
+            field = (lambda p: goal.off(p.reshape(-1, 3).cpu()).to(DEVICE)[None]) if way == "truth" else said_by(models[int(way.split("_")[1])], kept[f"{goal.name}/{way}"].to(DEVICE)) if way.startswith("code") else knob_field(kept[f"{goal.name}/{way}"].to(DEVICE))
             corners, faces = mesh_of(field)
             top = 30 + row * (size + 30)
             sheet.paste(Image.fromarray(photo(mujoco, corners, faces, eyes[which], size)), (column * size, top))
@@ -756,47 +507,34 @@ def draw(name, model, shown=("leaf", "table", "mug", "box"), size=420):
     sheet.save(OUT / f"{name}.png")
 
 
-def checker(goals):
-    def told(model):
-        lines, codes = [], written(model, goals, LENGTHS[-1])
-        for length in LENGTHS:
-            got = {g.name: g.overlap(said_by(model, c[:length // TOKEN])) for g, c in zip(goals, codes)}
-            lines.append(f"{length}: " + " ".join(f"{k} {a:.3f}/{b:.3f}" for k, (a, b) in got.items()))
-        return " | ".join(lines), codes.cpu(), got
-    return told
-
-
-def pool_of_goals(goals):
-    pack = lambda x: (x * 30000 / 1.2).round().clip(-32000, 32000).astype(np.int16)
-    points, skins, generator = [], [], torch.Generator().manual_seed(3)
-    for g in goals:
-        p, s = measured(g.off, generator, 40000, 20000, 9000)
-        points.append(pack(p)), skins.append(pack(s))
-    return points, skins
-
-
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("todo", choices=("make", "train", "traps", "knobs", "judge"))
-    p.add_argument("--name", default="one_code"); p.add_argument("--count", type=int, default=482); p.add_argument("--workers", type=int, default=22)
-    p.add_argument("--batch", type=int, default=12); p.add_argument("--power", type=int, default=1)
-    p.add_argument("--rate", type=float, default=3e-4); p.add_argument("--minutes", type=float, default=20)
+    p.add_argument("todo", choices=("box", "train", "traps", "knobs", "judge"))
+    p.add_argument("--name", default="one_code_plain"); p.add_argument("--workers", type=int, default=22)
+    p.add_argument("--steps", type=int, default=5000)
     args = p.parse_args()
     print(vars(args), flush=True)
     torch.backends.cuda.matmul.allow_tf32 = True
     OUT.mkdir(parents=True, exist_ok=True)
-    if args.todo == "make":
-        make(args.count, args.workers)
     if args.todo == "knobs":
         knobs(args.workers)
-    if args.todo == "train":
+    if args.todo in ("box", "train"):
         goals = goals_of()
-        pool = pool_of_goals(goals + [g for start, end, _ in trap_goals().values() for g in (start, end)])
-        train(args.name, pool, args.batch, args.power, args.rate, args.minutes, checker(goals))
+        for g in goals:
+            print("truth scored", g.name, flat(g.score(lambda p: g.off(p.reshape(-1, 3).cpu()).to(DEVICE)[None])), flush=True)
+        if args.todo == "box":
+            train(args.name + "_box", 32, goals[:1], *pool_of(goals[:1]), args.steps, 16384, 250)
+            return
+        pool = pool_of(goals + [g for start, end, _ in trap_goals().values() for g in (start, end)])
+        for length in LENGTHS:
+            train(args.name, length, goals, *pool, args.steps, 4096, 500)
     if args.todo in ("traps", "judge"):
-        model = OneCode().to(DEVICE).eval().requires_grad_(False)
-        model.load_state_dict(torch.load(OUT / f"{args.name}.pt"))
-        traps(model, args.name) if args.todo == "traps" else judge(args.name, model)
+        models = {}
+        for length in LENGTHS:
+            kept = torch.load(OUT / f"{args.name}_{length}.pt")
+            models[length] = Reader(length, len(kept["lists"])).to(DEVICE).requires_grad_(False)
+            models[length].load_state_dict(kept)
+        traps(models, args.name) if args.todo == "traps" else judge(args.name, models)
 
 
 if __name__ == "__main__":
