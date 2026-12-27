@@ -9,7 +9,6 @@ from PIL import Image
 from genpoint3d.model.data import KUBRIC_VAL, MOVI, listed, movi_clips, pi4_size
 from genpoint3d.model.pi4_layers import BLOCKS, LATE, REGISTERS, Pi4Reader
 
-MAX_SIZE = 384
 KINDS = ("pi4enc", "pi4motion", "pi4camera", "pi4late", "pi4geometry")
 
 
@@ -55,11 +54,11 @@ def pi4_tokens(model, images, kinds):
     return {kind: said.half() for kind, said in saved.items()} | camera
 
 
-def saved_tokens(model, folder, name, kinds):
-    paths = {kind: folder / f"{name}.{kind}{MAX_SIZE}.npy" for kind in kinds}
+def saved_tokens(model, folder, name, kinds, size):
+    paths = {kind: folder / f"{name}.{kind}{size}.npy" for kind in kinds}
     if all(p.exists() for p in paths.values()):
         return False
-    images = pi4_input(np.load(folder / f"{name}.npy"), MAX_SIZE)
+    images = pi4_input(np.load(folder / f"{name}.npy"), size)
     tokens = pi4_tokens(model, images, kinds)
     for kind, path in paths.items():
         if not path.exists():
@@ -72,13 +71,14 @@ def main():
     p.add_argument("clips", nargs="*")
     p.add_argument("--val", type=int, default=0)
     p.add_argument("--kinds", nargs="+", default=list(KINDS[:3]), choices=KINDS)
+    p.add_argument("--size", type=int, default=384)
     args = p.parse_args()
     model = Pi4Reader().cuda()
-    clips = sorted(listed(args.clips) or movi_clips(), key=lambda n: (MOVI / f"{n}.{args.kinds[0]}{MAX_SIZE}.npy").exists())
+    clips = sorted(listed(args.clips) or movi_clips(), key=lambda n: (MOVI / f"{n}.{args.kinds[0]}{args.size}.npy").exists())
     jobs = [(KUBRIC_VAL, f"{i:06d}") for i in range(args.val)] + [(MOVI, n) for n in clips]
     for folder, name in jobs:
         start = time.time()
-        if saved_tokens(model, folder, name, args.kinds):
+        if saved_tokens(model, folder, name, args.kinds, args.size):
             print(name, f"{time.time() - start:.1f}s", flush=True)
 
 
