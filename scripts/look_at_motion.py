@@ -17,7 +17,7 @@ from genpoint3d.model.shape_slots import FAR, FAR_CELLS, FRAMES, LENS, LOOK_BLOC
 ARMS = dict(compares=("pi4motion384",), blanked=("pi4motion384",), geometry=("pi4motion384", "pi4geometry384"))
 WINDOW, SHARPNESS, KNOTS = 5, 10.0, 5
 KEPT_POINTS, LOSS_POINTS, SCORED, SCORED_AT = 512, 128, 50, (100, 300, 500, 1000, 1500, 2000, 2500)
-JUDGED_AT, HALVED, TURNS_UNDER = 1500, 0.5, 50.0
+JUDGED_AT, HALVED, TURNS_UNDER, FELL = 1500, 0.5, 50.0, 3.0
 
 
 def notes_of(name, kinds):
@@ -314,7 +314,7 @@ def train(arm, kept, names, val, size, args, until):
         if step in SCORED_AT or step == args.steps:
             scored(step)
             torch.save(look.state_dict(), args.out / f"{arm}_{step}.pt")
-        if step == until or (until is None and step == JUDGED_AT and not works(on_val[0], on_val[-1])):
+        if step == until or (until is None and step == JUDGED_AT and on_val[-1]["far_turns"] > on_val[0]["far_turns"] - FELL):
             break
         ended = time.time()
     return on_val, step
