@@ -27,7 +27,7 @@ SKY = 6.0
 SUREST_WORST, JOIN_FRAMES = 1.0, (0, 8, 16, 23)
 SEEN_BY = dict(well=(12, math.inf), small=(0, 12), middle=(12, 101), big=(101, math.inf))
 HEARD, MATES, BESIDE, REACH, HEARD_SCORED = 256, 192, 64, 2, 1024
-POOLS, CODE, SAME, FEWEST_SAY, COMPARED = 2, 16, 8.0, 2, 32
+POOLS, CODE, SAME, FEWEST_SAY, COMPARED, SUREST = 2, 16, 8.0, 2, 32, 8
 PULL_PLACE, PULL_ASIDE, PULL_SIZE, PULL_FORM, PULL_LIST, SEEN_POINTS, SPOTS, UNDER, HUGE = 5.0, 3.0, 1.0, 5.0, 1.0, 32, 128, 0.02, 1.4
 TURNED = dict(little=(0, 6), some=(6, 25), far=(25, 181))
 NEAR_SKIN, SEEN_THROUGH, UNSEEN = 0.02, 0.95, 0.25
@@ -412,7 +412,7 @@ def by_patches_seen(name, each, truth, bodies, middle=torch.mean):
     return {f"{name}_{size}": middle(each[(seen >= low) & (seen < high)].float()) for size, (low, high) in SEEN_BY.items()}
 
 
-def shared_room(one, two, count=2048):
+def shared_room(one, two, count=512):
     at, rooms = zip(*(x.spots(count) for x in (one, two)))
     held = [some.distance(x) < 0 for x, some in zip(at, (one, two))]
     sizes = [room * ok.float().mean(-1) for room, ok in zip(rooms, held)]
@@ -453,19 +453,19 @@ def carried(said, truth, asked):
 
 # box: How far off each patch's shape is from the true one, for reading only
 @torch.no_grad()
-def errors(said, truth, asked, count=2048):
+def errors(said, truth, asked):
     hit = truth["hit"][asked]
     some = (hit >= 0) & ~truth["huge"][hit] & (truth["seen"].amax(0)[hit] > CLEARLY_SEEN)
     huge, said, asked, hit = huge_off(said, truth, asked), said.picked(some), asked[some], hit[some]
     true, middle, (_, line) = true_answers(truth, asked), truth["middle"][hit][:, None], asked_places(truth, asked)
-    overlap = shared_room(said, true, count)
+    overlap = shared_room(said, true)
     each, t, ray, away = torch.arange(len(asked), device="cuda"), asked // PATCHES ** 2, F.normalize(line, dim=-1), line.norm(dim=-1)
     def place(missed):
         along = (missed[each, t] * ray).sum(-1)
         return dict(place_off=missed.norm(dim=-1).mean(1) / away, place_cm=100 * missed.norm(dim=-1).mean(1), place_along=along.abs() / away, place_aside=(missed[each, t] - along[:, None] * ray).norm(dim=-1) / away, jump_cm=100 * missed.diff(dim=1).norm(dim=-1).mean(1))
     as_true = dict(place=dict(shifts=middle.expand_as(said.shifts)), size=dict(sizes=true.sizes), form=dict(lists=true.lists))
     as_true["place_and_size"] = as_true["place"] | as_true["size"]
-    given = {f"overlap_true_{part}": shared_room(replace(said, is_slab=-torch.ones_like(said.is_slab), **own), true, count) for part, own in as_true.items()}
+    given = {f"overlap_true_{part}": shared_room(replace(said, is_slab=-torch.ones_like(said.is_slab), **own), true) for part, own in as_true.items()}
     off, faced = list_off(said.lists, truth, hit)
     by_side = {f"{side}_side_off": (off * own).sum(-1) / own.sum(-1) for side, own in (("seen", faced), ("unseen", ~faced))}
     rows = dict(overlap=overlap, form_off=off.mean(-1), size_off=(said.sizes / true.sizes).log().abs()) | given | by_side | place(said.shifts - middle) | {f"own_{k}": v for k, v in place(said.votes - middle).items()}
@@ -500,11 +500,11 @@ def agreement(said, truth, asked):
     return dict(same_told=right / true.sum(), told_true=right / told.sum().clamp_min(1), members_overlap=shared_room(said.picked(rows), mates).median(), same_as_true=shared_room(said.picked(rows), true_answers(truth, asked[rows])).median())
 
 
-# box: The one whose skin is nearest to all the others', at spots around any of them
+# box: The one whose skin is nearest to all the others', at spots around the few surest
 def most_agreed(said, members):
     some = members[said.off[members].argsort()[:COMPARED]]
-    said, own = said.picked(some), torch.randint(len(some), (16 * SPOTS,), device="cuda")
-    at, apart = said.spots(len(own))[0][own, torch.arange(len(own), device="cuda")], 0
+    said, own = said.picked(some), torch.randint(min(len(some), SUREST), (8 * SPOTS,), device="cuda")
+    at, apart = said.picked(torch.arange(int(own.amax()) + 1, device="cuda")).spots(len(own))[0][own, torch.arange(len(own), device="cuda")], 0
     for t in JOIN_FRAMES:
         world = torch.einsum("nij,nj->ni", said.turns[own, t], at) + said.shifts[own, t]
         off = said.distance_from(world[None].expand(len(some), -1, 3), t)
@@ -549,7 +549,8 @@ def true_shapes_found(said, truth, count=512):
     solid = [one.distance(x) < 0 for x, one in zip(at, (said, true))]
     size = [room * s.float().mean(-1) for room, s in zip(rooms, solid)]
     theirs = [at[1] @ true.turns[:, t].transpose(-1, -2) + true.shifts[:, t, None] for t in JOIN_FRAMES]
-    both = torch.stack([torch.stack([((said.distance_from(w[None].expand(len(said.off), -1, 3), t) < 0) & s).float().sum(-1) / s.sum().clamp_min(1) for w, s in zip(there, solid[1])], 1) for t, there in zip(JOIN_FRAMES, theirs)]).mean(0) * size[1]
+    inside = [(said.distance_from(there.flatten(0, 1).expand(len(said.off), -1, 3), t) < 0).view(len(said.off), *solid[1].shape) for t, there in zip(JOIN_FRAMES, theirs)]
+    both = torch.stack([(one & solid[1]).float().sum(-1) for one in inside]).mean(0) / solid[1].sum(-1).clamp_min(1) * size[1]
     overlap = both / (size[0][:, None] + size[1] - both).clamp_min(1e-9)
     clear = (truth["seen"].amax(0) > CLEARLY_SEEN)[~truth["huge"]]
     pairs = linear_sum_assignment(-(overlap > OVERLAPS).float().cpu() - 0.01 * overlap.cpu())
@@ -566,8 +567,9 @@ def scene_score(said, truth, asked):
 
 # box: Each patch's errors as its own camera sees them, and in the one world all frames share
 def patch_score(said, truth, asked):
-    in_world = {f"{k}_in_world": v for k, v in errors(said, truth, asked).items() if k.startswith(("over_half", "place_off"))}
-    return errors(by_true_camera(said, truth, asked), truth, asked) | in_world | agreement(said, truth, asked)
+    whole = (truth["hit"][asked] >= 0) & ~truth["huge"][truth["hit"][asked]]
+    in_world = shared_room(said.picked(whole), true_answers(truth, asked[whole])) > OVERLAPS
+    return errors(by_true_camera(said, truth, asked), truth, asked) | dict(over_half_in_world=in_world.float().mean()) | agreement(said, truth, asked)
 
 
 def keep(out, said, asked):
@@ -620,7 +622,7 @@ def answers_of(model, notes, camera, asked):
 
 # box: Every patch of every frame is asked and joined on some scenes; each patch's own errors, on a fixed random share, on all of them
 def scores(model, names, out, step, kept=1, joins=5):
-    rows, some = [], any_patches(ASKED_SCORED, 0)
+    rows, some = [], any_patches(ASKED_SCORED // 2, 0)
     for i, (notes, camera, truth) in enumerate(DataLoader(Scenes(names), batch_size=None, num_workers=min(4, len(names)))):
         truth, every = to_gpu(truth), i < joins
         asked = torch.arange(FRAMES * PATCHES ** 2, device="cuda")
@@ -652,7 +654,7 @@ def train(args):
     print(f"{len(names)} scenes in memory {time.time() - started:.0f}s", flush=True)
     for step in itertools.count(first):
         if step > first and (step % args.every == 0 or step == args.also) or step == args.steps:
-            found = scores(averaged, names[:args.scored], args.out, step, joins=args.scored)
+            found = scores(averaged, names[:args.scored], args.out, step, joins=args.scored if step == args.steps else 5)
             print(f"step {step} trained on " + printed(found) + f" {time.time() - started:.0f}s", flush=True)
             if held_out:
                 found = scores(averaged, held_out, args.out, step, args.held_out if step == args.steps else 1)

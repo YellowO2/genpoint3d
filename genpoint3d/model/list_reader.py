@@ -69,7 +69,8 @@ def distance(lists, points):
     held = points.abs().amax(-1) <= 1
     which, _ = held.nonzero(as_tuple=True)
     for own, at, where in zip(which.split(AT_ONCE), points[held].split(AT_ONCE), held.nonzero().split(AT_ONCE)):
-        out[tuple(where.T)] = frozen()(lists[own], at[:, None])[:, 0]
+        with torch.autocast("cuda", torch.bfloat16):
+            out[tuple(where.T)] = frozen()(lists[own], at[:, None])[:, 0]
     return out
 
 
