@@ -1,14 +1,17 @@
 import argparse
 import itertools
 import math
+import os
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, fields, replace
+from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
 import torch
+import torch.distributed as dist
 import torch.nn as nn
 import torch.nn.functional as F
 from scipy.optimize import linear_sum_assignment
@@ -32,8 +35,8 @@ PULL_PLACE, PULL_ASIDE, PULL_CHANGE, PULL_SIZE, PULL_FORM, PULL_LIST, SEEN_POINT
 WRITTEN, STILL, TOUCH = 0.9, 0.01, 0.002
 USUAL_HALF, THINNEST = 0.2, 0.05
 NEAR_SKIN, SEEN_THROUGH, UNSEEN, FARTHEST = 0.02, 0.95, 0.25, 300.0
-MADE_UP, CLEARLY_SEEN, OVERLAPS = MOVI.parent / "blocks384", 60, 0.5
-FROZEN = MADE_UP.with_name("blocks384_frozen")
+MADE_UP, CLEARLY_SEEN, OVERLAPS = [MOVI.parent / "blocks384"], 60, 0.5
+FROZEN = MOVI.parent / "blocks384_frozen"
 NOTES_SPREAD = Path(__file__).with_name("pi4_notes.npz")
 RATE, FIRST_DISTANCE, FIRST_SIZE = 1e-3, 8.0, 0.15
 WEIGHT_DECAY, NOTES_ON_CARD, STARTER, KEPT_PULL, FLAT = 0.05, 50, 1 / 3, 0.1, 0
@@ -287,11 +290,15 @@ class Scenes(Dataset):
 
     def __getitem__(self, i):
         name = self.names[i]
-        return torch.from_numpy(np.load(MADE_UP / f"{name}.pi4motion384.npy")).flatten(0, 2), made_up_camera(name), made_up(name)
+        return torch.from_numpy(np.load(file_of(name, "pi4motion384.npy"))).flatten(0, 2), made_up_camera(name), made_up(name)
+
+
+def file_of(name, kind):
+    return next(folder / f"{name}.{kind}" for folder in MADE_UP if (folder / f"{name}.scene.npz").exists())
 
 
 def every_scene(*starts):
-    ready = [{f.name.split(".")[0] for f in MADE_UP.glob(f"*.{kind}")} for kind in ("lists.npz", "scene.npz", "pi4motion384.npy", "pi4camera384.npy")]
+    ready = [{f.name.split(".")[0] for folder in MADE_UP for f in folder.glob(f"*.{kind}")} for kind in ("lists.npz", "scene.npz", "pi4motion384.npy", "pi4camera384.npy")]
     kinds = [sorted(name for name in set.intersection(*ready) if name.startswith(start)) for start in starts]
     return [name for some in itertools.zip_longest(*kinds) for name in some if name]
 
@@ -321,10 +328,10 @@ def weight_of(faced):
     return torch.where(faced, 1.0, UNSEEN)
 
 
-def made_up_camera(name, folder=MADE_UP):
-    poses = torch.from_numpy(np.load(folder / f"{name}.pi4camera384.npy"))
+def made_up_camera(name, frozen=False):
+    poses = torch.from_numpy(np.load(FROZEN / f"{name}.pi4camera384.npy" if frozen else file_of(name, "pi4camera384.npy")))
     poses = torch.linalg.inv(poses[0]) @ poses
-    return torch.cat([poses[:, :3, 0], poses[:, :3, 1], poses[:, :3, 3], torch.full((FRAMES, 1), float(np.load(MADE_UP / f"{name}.scene.npz")["intrinsics"][0, 0, 0] / 384))], -1)
+    return torch.cat([poses[:, :3, 0], poses[:, :3, 1], poses[:, :3, 3], torch.full((FRAMES, 1), float(np.load(file_of(name, "scene.npz"))["intrinsics"][0, 0, 0] / 384))], -1)
 
 
 # box: The whole true scene moved once, as one, to where Pi4's own cameras best lie on the true ones, so every patch and every frame has the one same target
@@ -339,7 +346,7 @@ def into_pi4s_world(truth, to_world, own_eyes, own_looks, pieces):
 
 # box: A made-up scene of basic shapes, each a shape of its own, the huge walls and the ground slabs of their own, the ground last, at the size and in the world Pi4 sees it; each shape has its true list, its size, its place and turn in every frame from the first frame it is seen in, where its list is written, and spots around it with how far its skin truly is, for the loss only
 def made_up(name):
-    kept, listed, (own_eyes, own_rays, own_looks) = np.load(MADE_UP / f"{name}.scene.npz"), np.load(MADE_UP / f"{name}.lists.npz"), rays_of(made_up_camera(name).double())
+    kept, listed, (own_eyes, own_rays, own_looks) = np.load(file_of(name, "scene.npz")), np.load(file_of(name, "lists.npz")), rays_of(made_up_camera(name).double())
     assert np.allclose(kept["extrinsics"][0], np.eye(4)[:len(kept["extrinsics"][0])], atol=1e-4)
     order, to_world, of = np.r_[1:len(kept["knobs"]), 0], torch.from_numpy(np.linalg.inv(kept["extrinsics"])).double(), torch.from_numpy(np.roll(listed["of"], -1)).long()
     scale = (own_eyes * to_world[:, :3, 3]).sum() / to_world[:, :3, 3].square().sum()
@@ -409,15 +416,28 @@ def few_to_ask(truth, asked, count):
     return torch.multinomial(few * ((hit >= 0) & ~truth["huge"][hit] & (truth["seen"].amax(0)[hit] > CLEARLY_SEEN)) + 1e-9 * (hit >= 0), count, replacement=True)
 
 
+# box: On several cards, each with its own scenes, every count is added over the cards before dividing by it, so the pulls of all cards add up to what one card holding all the scenes would say
+def over_cards(total):
+    if dist.is_initialized():
+        dist.all_reduce(total)
+    return total
+
+
+def middle_and_spread(each):
+    each = each.double()
+    count, total, squares = (over_cards(x) for x in (each.new_tensor(len(each)), each.sum(0), each.square().sum(0)))
+    return (total / count).float(), ((squares - total ** 2 / count) / (count - 1)).sqrt().float()
+
+
 # box: Patches asked on top add their pull and never thin the others' out
 def mean_of(each, among, first):
-    return each[among].sum() / (among & first).sum().clamp_min(1)
+    return each[among].sum() / over_cards((among & first).sum()).clamp_min(1)
 
 
 # box: Averaged over a shape's patches first, then over the shapes, so each shape has one say however often it is asked
 def one_say_each(each, who):
     _, of, asks = who.unique(return_inverse=True, return_counts=True)
-    return (each / asks[of]).sum() / len(asks)
+    return (each / asks[of]).sum() / over_cards(torch.tensor(len(asks), device="cuda")).clamp_min(1)
 
 
 # box: While learning, a patch hears random others, some that see the same shape in other frames, every shape as often, and some just beside it in the picture; true shapes only choose who is heard
@@ -555,7 +575,8 @@ def pulls(said, truths, asked, by_change, by_thickness, depth_by_size, still_gro
     if fair_change:
         moved, voted_moved = moved * thinner, voted_moved * thinner
     group = lambda each, own: one_say_each(each[own], who[own]) if fair_change else mean_of(each, own, first)
-    apart = lambda each: PULL_CHANGE * by_change * torch.stack([group(each, own) for own in (shape & moving, shape & ~moving) if own.any()]).mean()
+    ways = shape & moving, shape & ~moving
+    apart = lambda each: PULL_CHANGE * by_change * sum(group(each, own) for own in ways) / over_cards(torch.stack([own.sum() for own in ways])).sign().sum()
     if still_ground:
         since, paths = torch.randint(FRAMES, at[huge].shape[:2], device="cuda"), true_paths(true.shifts[huge], true.slab_turns[huge], at[huge])
         nearer = USUAL_HALF * PATCHES / length(paths - eyes[huge][:, :, None])
@@ -568,10 +589,10 @@ def pulls(said, truths, asked, by_change, by_thickness, depth_by_size, still_gro
     alone = torch.where(huge, walls, PULL_PLACE * placed + PULL_ASIDE * (aside + turned) + PULL_SIZE * sized + PULL_FORM * formed)
     raised = alone + torch.where(huge, 0, (pull_form - PULL_FORM) * formed)
     votes = torch.where(huge, walls_votes, PULL_PLACE * voted + PULL_ASIDE * (voted_aside + voted_turn))
-    listed = PULL_LIST * mean_of((said.lists - true.lists).abs().mean(-1), real & written, first) / true.lists[real & written].std()
+    listed = PULL_LIST * mean_of((said.lists - true.lists).abs().mean(-1), real & written, first) / middle_and_spread(true.lists[real & written].flatten())[1]
     sure = mean_of(F.smooth_l1_loss(said.off, torch.where(real, alone.detach(), SKY), reduction="none"), torch.ones_like(real), first)
     slab = mean_of(F.binary_cross_entropy_with_logits(said.is_slab, huge.float(), reduction="none"), real, first)
-    return dict(alone=mean_of(raised, real, first), placed=placed[shape].mean(), aside=aside[shape].mean(), turned=turned[shape].mean(), moved=apart(moved), voted_moved=apart(voted_moved), still=still, sized=sized[shape].mean(), formed=formed[shape].mean(), listed=listed, huge=alone[huge].mean(), votes=mean_of(votes, real, first), sure=sure, slab=slab)
+    return dict(alone=mean_of(raised, real, first), placed=mean_of(placed, shape, first), aside=mean_of(aside, shape, first), turned=mean_of(turned, shape, first), moved=apart(moved), voted_moved=apart(voted_moved), still=still, sized=mean_of(sized, shape, first), formed=mean_of(formed, shape, first), listed=listed, huge=mean_of(alone, huge, first), votes=mean_of(votes, real, first), sure=sure, slab=slab)
 
 
 def by_patches_seen(name, each, truth, bodies, middle=torch.mean):
@@ -819,7 +840,7 @@ def keep(out, said, asked):
 # box: The middle and spread of each channel of Pi4's notes, over block scenes and MOVi clips, half each
 def spread(args):
     totals = []
-    for folder in (MADE_UP, MOVI):
+    for folder in (MADE_UP[0], MOVI):
         kept = sorted(folder.glob("*.pi4motion384.npy"))
         notes = [torch.from_numpy(np.load(path)[::6].astype(np.float32)).flatten(0, -2) for path in kept[::max(1, len(kept) // 50)]]
         totals += [torch.stack([torch.stack([n.mean(0), n.square().mean(0)]) for n in notes]).mean(0)]
@@ -845,7 +866,7 @@ def answers_of(model, notes, camera, asked):
 @torch.no_grad()
 def frozen_video(model, name, truth):
     notes = torch.from_numpy(np.load(FROZEN / f"{name}.pi4motion384.npy")).flatten(0, 2)
-    said = answers_of(model, notes, made_up_camera(name, FROZEN), torch.arange(len(notes), device="cuda"))
+    said = answers_of(model, notes, made_up_camera(name, True), torch.arange(len(notes), device="cuda"))
     hit = truth["hit"][:PATCHES ** 2].repeat(FRAMES)
     clear = (hit >= 0) & ~truth["huge"][hit] & (truth["seen"][0][hit] > CLEARLY_SEEN)
     shapes, of, by_shape = by_true_shape(hit[clear])
@@ -868,6 +889,8 @@ def scores(model, names, out, step, kept=1, joins=5, frozen=False):
 
 
 def train(args):
+    card, cards = (dist.get_rank(), dist.get_world_size()) if dist.is_initialized() else (0, 1)
+    own = lambda names: [name for name in names if int(name[1:]) % cards == card]
     print(vars(args) | {k: v for k, v in globals().items() if k.isupper() and isinstance(v, (int, float, str, tuple, dict))}, flush=True)
     names = [args.name] if args.name else [f"b{args.first + i:06d}" for i in range(args.blocks)]
     held_out = [f"b{args.held_from + i:06d}" for i in range(args.held_out)]
@@ -876,15 +899,21 @@ def train(args):
         names, held_out = [name for name in every_scene("b0", "b1") if name not in left_out][:args.blocks or None], every_scene("b90", "b95")
         assert len(names) >= args.fewest
         print(of_each_kind(names + held_out), flush=True)
+    scored, names, batch = names[:args.scored], own(names), args.batch // cards
+    assert batch * cards == args.batch
     started, first = time.time(), 0
     on_card = len(names) <= NOTES_ON_CARD
     notes, cameras, truths = map(list, zip(*read_side_by_side(one_scene, names, on_card, args.workers)))
-    lists = torch.cat([truth["lists"][truth["written"]] for truth in truths])
+    lists = torch.cat([truth["lists"][truth["written"]] for truth in truths]).cuda()
     model = PatchShapes(lists.shape[1], args.rounds, args.one_place).cuda()
-    model.list_middle.copy_(lists.mean(0)), model.list_spread.copy_(lists.std(0))
+    for kept, right in zip((model.list_middle, model.list_spread), middle_and_spread(lists)):
+        kept.copy_(right)
+    if cards > 1:
+        for kept in model.state_dict().values():
+            dist.broadcast(kept, 0)
     optimizer, averaged = torch.optim.AdamW(model.parameters(), args.rate, weight_decay=WEIGHT_DECAY if args.every_scene and not args.blocks else 0), AveragedModel(model, multi_avg_fn=average_in)
     if args.resume:
-        kept = torch.load(args.out / "step.pt")
+        kept = torch.load(args.out / "step.pt", map_location="cuda")
         model.load_state_dict(kept["model"]), averaged.load_state_dict(kept["averaged"]), optimizer.load_state_dict(kept["optimizer"])
         assert kept["steps"] == args.steps
         first = kept["step"]
@@ -892,24 +921,26 @@ def train(args):
     print(f"{len(names)} scenes in memory {time.time() - started:.0f}s", flush=True)
     for step in itertools.count(first):
         if step > first and (step % args.every == 0 or step == args.also) or step == args.steps:
-            torch.save(dict(averaged=averaged.state_dict()), args.out / f"weights{step}.pt")
-            torch.save(dict(step=step, steps=args.steps, model=model.state_dict(), averaged=averaged.state_dict(), optimizer=optimizer.state_dict()), args.out / "saving.pt")
-            (args.out / "saving.pt").replace(args.out / "step.pt")
-            found = scores(averaged, names[:args.scored], args.out, step, 2, joins=args.scored if step == args.steps else 5, frozen=args.frozen)
-            print(f"step {step} trained on " + printed(found) + f" {time.time() - started:.0f}s", flush=True)
-            if held_out:
-                some = held_out if step == args.steps else held_out[:args.held_out]
-                found = scores(averaged, some, args.out, step, 2, joins=len(some) if step == args.steps else 5, frozen=args.frozen)
-                print(f"step {step} held out " + printed(found) + f" {time.time() - started:.0f}s", flush=True)
-                if args.flat_by and step >= args.flat_by and found["over_half"] < FLAT:
-                    print(f"stopped: unseen scenes are still flat at step {step}", flush=True)
-                    return
-            new = [name for name in every_scene("b0", "b1") if name not in names and name not in left_out] if args.every_scene and not args.blocks and step < args.steps else []
+            if card == 0:
+                torch.save(dict(averaged=averaged.state_dict()), args.out / f"weights{step}.pt")
+                torch.save(dict(step=step, steps=args.steps, model=model.state_dict(), averaged=averaged.state_dict(), optimizer=optimizer.state_dict()), args.out / "saving.pt")
+                (args.out / "saving.pt").replace(args.out / "step.pt")
+                found = scores(averaged, scored, args.out, step, 2, joins=args.scored if step == args.steps else 5, frozen=args.frozen)
+                print(f"step {step} trained on " + printed(found) + f" {time.time() - started:.0f}s", flush=True)
+                if held_out:
+                    some = held_out if step == args.steps else held_out[:args.held_out]
+                    found = scores(averaged, some, args.out, step, 2, joins=len(some) if step == args.steps else 5, frozen=args.frozen)
+                    print(f"step {step} held out " + printed(found) + f" {time.time() - started:.0f}s", flush=True)
+                    if args.flat_by and step >= args.flat_by and found["over_half"] < FLAT:
+                        print(f"stopped: unseen scenes are still flat at step {step}", flush=True)
+                        return
+            new = [name for name in own(every_scene("b0", "b1")) if name not in names and name not in left_out] if args.every_scene and not args.blocks and step < args.steps else []
             read = dict(zip(new, read_side_by_side(one_scene_or_none, new, on_card, args.workers)))
             good = [name for name in new if read[name]]
             if len(good) < len(new):
                 left_out |= set(new) - set(good)
-                (args.out / "left_out.txt").write_text("\n".join(sorted(left_out)))
+                with (args.out / "left_out.txt").open("a") as f:
+                    f.write("".join(f"\n{name}" for name in new if name not in good))
             if good:
                 more_notes, more_cameras, more_truths = map(list, zip(*(read[name] for name in good)))
                 names, notes, cameras, truths = names + good, notes + more_notes, cameras + more_cameras, truths + more_truths
@@ -920,28 +951,32 @@ def train(args):
         made = []
         optimizer.zero_grad()
         for part in range(args.parts):
-            some = list(itertools.islice(order, args.batch))
+            some = list(itertools.islice(order, batch))
             shown = [to_gpu(truths[i]) for i in some]
             asked = torch.stack([patches_to_ask(truth, args.asked, args.equal) for truth in shown])
-            heard = torch.stack([patches_to_hear(*one, args.batch * (args.parts * step + part) + i, args.heard) for i, one in enumerate(zip(shown, asked))])
+            heard = torch.stack([patches_to_hear(*one, args.batch * (args.parts * step + part) + cards * i + card, args.heard) for i, one in enumerate(zip(shown, asked))])
             if args.extra_asked:
                 asked = torch.cat([asked, torch.stack([few_to_ask(*one, args.extra_asked) for one in zip(shown, asked)])], 1)
             answers, codes = model(torch.stack([notes[i].cuda(non_blocking=True) for i in some]), torch.stack([cameras[i] for i in some]), heard, asked)
-            seen = pulls(Answers.together(answers), shown, asked, args.by_change, args.by_thickness, args.depth_by_size, args.still_ground, args.fair_change, args.pull_form, args.asked) | dict(same=torch.stack([same_loss(*one, args.asked) for one in zip(answers, codes, shown, asked, heard)]).mean())
+            seen = pulls(Answers.together(answers), shown, asked, args.by_change, args.by_thickness, args.depth_by_size, args.still_ground, args.fair_change, args.pull_form, args.asked) | dict(same=torch.stack([same_loss(*one, args.asked) for one in zip(answers, codes, shown, asked, heard)]).sum() / args.batch)
             ((seen["alone"] + seen["votes"] + seen["moved"] + seen["voted_moved"] + seen["still"] + seen["sure"] + seen["same"] + seen["slab"] + max(KEPT_PULL, 1 - step / (STARTER * args.steps)) * seen["listed"]) / args.parts).backward()
             made.append({k: v.detach() for k, v in seen.items()})
+        for kept in model.parameters():
+            over_cards(kept.grad)
         size = nn.utils.clip_grad_norm_(model.parameters(), 5.0, error_if_nonfinite=True)
         optimizer.param_groups[0]["lr"] = args.rate * min(1, (step + 1) / args.warm) * rate_share(step, args.steps)
         optimizer.step()
         averaged.update_parameters(model)
         if step % 50 == 0 or step - first in (10, 20):
-            print(f"step {step} {time.time() - started:.0f}s {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB grad {size:.1f} " + printed({k: torch.stack([m[k] for m in made]).mean() for k in made[0]}), flush=True)
+            read = over_cards(torch.stack([torch.stack(list(m.values())) for m in made]).mean(0))
+            print(f"step {step} {time.time() - started:.0f}s {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB grad {size:.1f} " + printed(dict(zip(made[0], read))), flush=True)
 
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("does", choices=("spread", "train"))
     p.add_argument("--name")
+    p.add_argument("--folders", nargs="+", default=["blocks384"])
     p.add_argument("--blocks", type=int, default=0)
     p.add_argument("--first", type=int, default=0)
     p.add_argument("--held-out", type=int, default=0)
@@ -975,7 +1010,11 @@ def main():
     p.add_argument("--rate", type=float, default=RATE)
     p.add_argument("--out", type=Path)
     args = p.parse_args()
-    torch.manual_seed(args.seed)
+    MADE_UP[:] = [MOVI.parent / folder for folder in args.folders]
+    if "LOCAL_RANK" in os.environ:
+        os.environ["CUDA_VISIBLE_DEVICES"] = os.environ["CUDA_VISIBLE_DEVICES"].split(",")[int(os.environ["LOCAL_RANK"])]
+        dist.init_process_group(os.environ.get("BETWEEN_CARDS", "nccl"), timeout=timedelta(hours=1))
+    torch.manual_seed(args.seed + int(os.environ.get("RANK", 0)))
     dict(spread=spread, train=train)[args.does](args)
 
 
