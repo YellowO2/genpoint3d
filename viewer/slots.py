@@ -1,5 +1,4 @@
 # a made-up scene as a trained model says it, every patch asked, each shape in the colour of the true shape its patch looks at: python viewer/slots.py b000000 ~/outputs/blocks_one/step.pt
-# a patch-shapes scene beside the true meshes, both solid, each joined shape its own colour: python viewer/slots.py f000700 ~/outputs/patch_shapes/<run>/answers.pt
 import sys
 from pathlib import Path
 
@@ -9,8 +8,8 @@ import torch
 import trimesh
 from skimage.measure import marching_cubes
 
-from genpoint3d.model.shape_slots import MOVI, to_gpu, true_solids
-from genpoint3d.model.patch_shapes import FRAMES, MADE_UP, PATCHES, SUREST_WORST_PULL, Answers, Scenes, above, answers_of, joined, kept_answers, kept_model, still_shapes, superfrustum, true_shapes_found
+from genpoint3d.model.shape_slots import to_gpu
+from genpoint3d.model.patch_shapes import FRAMES, MADE_UP, PATCHES, Answers, Scenes, answers_of, joined, kept_model, still_shapes, true_shapes_found
 from save import save_meshes
 
 GRID = 64
@@ -54,7 +53,7 @@ def made_up_scene(name, path):
     notes, camera, truth = Scenes([name])[0]
     truth = to_gpu(truth)
     said = answers_of(kept_model(path), notes, camera, torch.arange(FRAMES * PATCHES ** 2, device="cuda"))
-    kept = joined(said, worst=SUREST_WORST_PULL)
+    kept = joined(said)
     print({k: round(v.item(), 3) for k, v in true_shapes_found(said.picked(kept), truth).items()})
     true = Answers(still_shapes(truth["knobs"][:, None]), truth["turns"], truth["shifts"], truth["knobs"][:, 0], truth["knobs"])
     looked, saved = truth["hit"][truth["hit"] >= 0].unique(), np.load(MADE_UP / f"{name}.scene.npz")
@@ -68,35 +67,5 @@ def made_up_scene(name, path):
     print("saved", out)
 
 
-def main():
-    name, path = sys.argv[1], Path(sys.argv[2])
-    if (MADE_UP / f"{name}.scene.npz").exists():
-        return made_up_scene(name, path)
-    truth = to_gpu(Scenes([name])[0][2])
-    said = kept_answers(path)
-    said = said.picked(joined(said))
-    with torch.no_grad():
-        at = said.in_box(2048)
-        solid = superfrustum(at, said.shapes.knobs) < 0
-        higher = above(truth, at @ said.turns[:, 0].transpose(-1, -2) + said.shifts[:, 0, None])
-        ground = ((higher * solid).sum(-1) / solid.sum(-1).clamp_min(1) < 0).tolist()
-        pieces = [shape_meshes(said.shapes.picked([i])) for i in range(len(ground))]
-        drawn = [i for i, one in enumerate(pieces) if one]
-        ours = [pieces[i][0] for i in drawn]
-        ours_colours = [np.tile(FLOOR_COLOUR if ground[i] else COLOURS[k % len(COLOURS)], (len(m.vertices), 1)) for k, (i, m) in enumerate(zip(drawn, ours))]
-        ours_poses = posed(said.turns[drawn].cpu().numpy(), said.shifts[drawn].cpu().numpy())
-        true_meshes, true_poses = true_solids(name)[0], posed(truth["turns"].cpu().numpy(), truth["shifts"].cpu().numpy())
-        colours = [*COLOURS[:len(true_meshes) - 1], FLOOR_COLOUR]
-    print(len(ours), "shapes, inside out:", sum(m.volume < 0 for m in ours))
-    cameras = np.linalg.inv(np.load(MOVI / f"{name}.camera.npz")["extrinsics"])
-    pictures = np.load(MOVI / f"{name}.npy")
-    K = np.load(MOVI / f"{name}.camera.npz")["intrinsics"][0] * pictures.shape[1] / 512
-    K[2, 2] = 1
-    out = Path.home() / "outputs/show" / name
-    save_meshes(out / "true_meshes.npz", true_meshes, [np.tile(c, (len(m.vertices), 1)) for c, m in zip(colours, true_meshes)], true_poses, cameras, K, pictures)
-    save_meshes(out / f"model_{path.parent.name}.npz", ours, ours_colours, ours_poses, cameras, K, pictures)
-    print("saved", out)
-
-
 if __name__ == "__main__":
-    main()
+    made_up_scene(sys.argv[1], Path(sys.argv[2]))
