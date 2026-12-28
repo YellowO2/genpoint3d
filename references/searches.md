@@ -1506,3 +1506,9 @@ How: references first, then web searches; TeX tables of Plain DETR, Deformable D
 Found: README section "Small things: how the leaders get them right".
 
 Not found: a 3D loss with depth measured against the thing's own size, tested; a 3D test of practising small things more often.
+
+## Making a shape's list sayable from pictures (28 Dec 2026)
+
+How: the README and summaries first, then the web on short shape codes, one-pass picture to code, number of training shapes.
+Found: UniPR, LatentDreamer, CRISP (2412.01052), SDFer, ZipTok3D (2609.01740).
+Not found: a fitted list against a writer's code from pictures; code against distances for the picture side; a curve over the number of shapes; a short-code writer and reader giving signed distance, trained on many real shapes. Not read: SDFit (2409.16178).

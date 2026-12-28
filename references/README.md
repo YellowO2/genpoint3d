@@ -1536,3 +1536,11 @@ What was learned since DeepSDF:
 | several passes | one list of 32 gives IoU 75.2, the later passes mostly sharpen thin parts | ZipTok3D; inside/outside only |
 
 Not found: thin parts measured on their own with one short list; joining, shifting and attention compared for a signed distance (2025, 2026).
+
+### Making a shape's list sayable from pictures (28 Dec 2026)
+
+- UniPR (2603.19616): a writer that sees the surface gives one code of 64 numbers; the picture side is graded on that code only, in one pass, shape turned as the camera sees it. About 6,300 scans, randomly turned.
+- LatentDreamer (2511.19512): same order, 4,096 numbers, writer and reader trained only on made-up blocks. The said code is a start, refined through the reader.
+- SDFer (2612.07916): everything trained together, graded only on distances, three planes and not a short list, 100K things.
+- CRISP (2412.01052, crisp_pose): distances only, no writer, 57 shapes: recalls a trained shape for an unseen one.
+- Nothing found compares a fitted list with a writer's code for saying from pictures, or gives unseen quality against the number of shapes.
