@@ -1590,3 +1590,22 @@ Few places are inside a shape (3 to 6% in these papers), so a grade averaged ove
 
 Outline through a distance: IDR 2003.09852 (2020), S = sigmoid(-a min over the look of f), cross-entropy with the mask over the looks that miss or lie outside the mask, divided by a and the number of looks, a from 50 doubled 5 times. The nearest place on the look is pulled even when nothing is hit. ObjectSDF++ 2308.07868 (2023): each shape's opacity drawn with the whole scene's see-through, absolute error to its mask, so what is hidden behind another is not pulled empty.
 Not found: a paper on the absolute error of distance through a frozen reader preferring empty.
+
+## Shapes as corners and faces, or curved patches (28 Dec 2026)
+
+Question: who goes from a picture to a surface said by its own corners, edges, faces or curved patches, in one pass, with no denoiser and no points or depth in.
+
+Nobody we found does all of it. The leaders that join corners or patches all denoise or write piece by piece. The one-pass ones say loose convex pieces (I2CD) or one loose triangle per pixel (TriSplat).
+
+| Paper | In, out | One pass | Curves | Hollow | Solid | Unseen shapes | Code, weights |
+|---|---|---|---|---|---|---|---|
+| I2CD 2610.03453 (i2cd/) | picture; up to 12 convex pieces of 12 planes | yes, on a frozen Hunyuan3D-2-mini, .51 s | flat faces only | only by several pieces | yes | IoU 65.7 on OmniObject3D and GSO | promised |
+| TriSplat 2605.26115 (trisplat/) | several pictures; a triangle per pixel | yes, .57 s | by many triangles | seen side only | no, loose | ScanNet normals off 27.9 degrees | both out, MIT |
+| DreamCAD 2603.05607 (dreamcad/) | picture; joined Bezier patches, one per voxel face | no, flow, 15 s | yes | openings yes, small holes can be lost | a joined skin, can be made a CAD solid | Chamfer x1000 20.16 on Objaverse | none found |
+| BVHMesh 2612.33031 (bvhmesh/) | picture; about 6,000 triangles | no, flow, 14.8 s | by many triangles | yes | no, open edges | Toys4K Chamfer 53.54, level with TRELLIS.2 | both out, MIT |
+| UniBRep 2610.04092 (unibrep/) | picture; CAD solid | no, flow, then fitting, 3.88 min | yes | yes | yes, when valid | 72.5% valid on 40 furniture | promised |
+| PixARMesh 2603.05888 (pixarmesh/) | picture, masks and depth; a room's meshes | no, token by token | by many triangles | yes | not checked | scene F 33.55 | see its row |
+
+Why joining is hard in one pass: DreamCAD says patches said straight from the numbers come out apart or overlapping, and losses alone do not join them; it starts from a voxel skin whose neighbours share border points (Sec. 4.1). TriSplat names the same limit for itself: a loose heap, with as many triangles as pixels (conclusion).
+
+By abstract only, all denoising or token by token: Meshy T2 2607.28675 (repo has no code yet), TaoFlowForge 2609.37139, MeshCarve 2610.09723, Rattan 2611.36991, MeshOctave 2609.38985 (corners and edges); HoLa 2504.14257, Img2CADSeq 2605.13293, ConCAD 2609.34494, CAD-Coder 2505.14646 (CAD). One pass but not from a picture: SurfDist 2507.08223 (closed smooth patches, from 3D volumes), 2603.09285 (convex pieces, from a 3D shape), 2606.02406 (roof edges as a DETR set, from points, segmentation and depth). MeRM 2611.35307 is one pass, but from 4 to 8 pictures with known cameras to a dense field, not corners.

@@ -1527,3 +1527,11 @@ Not checked: anything put out after 24 Dec; OpenReview; papers citing D4RT or Pi
 How: references first, then TeX or code of ZeroShape, 3D-DLP, IDR, ObjectSDF++, DiMeR, MeshLRM, InstantMesh, V-Net, UniPR's supplement; 5 web searches.
 Found: README section "Shapes left empty, and how one-pass methods grade form".
 Not found: the same fault named for an absolute distance error through a frozen reader. Humt 2511.11074 gives no loss text. Only snippets seen: FDR-Occ 2607.03822, 2405.16099 (both weighted cross-entropy and dice). Not read: NeuS and VolSDF mask terms.
+
+## Shapes as corners and faces, or curved patches (28 Dec 2026)
+
+How: references first, 7 web searches, about 32 arXiv queries, about 20 abstracts; TeX read of DreamCAD, BVHMesh, UniBRep, TriSplat, and MeRM in part.
+Found: README section "Shapes as corners and faces, or curved patches".
+Not found: a 2025 or 2026 model from one picture to joined corners and faces, or curved patches, in one pass with no denoiser and no points or depth in.
+Seen as snippets only: FTSplat 2603.05932, FLAT 2606.24876 (abstract), BrepGPT 2511.22171, CMT 2504.20830, CADDreamer 2502.20732, NURBGen 2511.06194, BRepFacetGen 2612.03899, BrepGaussian 2602.21105, View2CAD 2504.04000, Point2Primitive 2505.02043, MIRAGE-CAD 2608.28669, CADRoom3D 2612.06233, FACE 2603.01515, Q-MAGIC 2610.19777, OptimusMesh 2610.01148, Mesh BDF 2606.31777, MeshWeaver 2606.04688, Strips as Tokens 2604.09132, HiFi-Mesh 2601.21314, MeshRipple 2512.07514, FlashMesh 2511.15618, FastMesh 2508.19188, TSSR 2510.21264, CLR-Wire 2504.19174, MV2Cyl 2406.10853, 2607.05568.
+Not read: the older one-pass ones (AtlasNet, BSP-Net, CvxNet), MeshAnything and Meshtron themselves (both take points in).
