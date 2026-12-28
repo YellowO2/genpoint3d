@@ -10,6 +10,7 @@ Last searched: 28 Dec 2026 (searches.md, "28 Dec 2026: closest projects, 23 to 2
 
 | project | paper | what it already does like us | what it does not do | code and weights |
 | --- | --- | --- | --- | --- |
+| C4RT (28 Dec) | arXiv 2612.29812, c4rt/ | a video to a full surface per frame, hidden sides included, and the move of any point on it, seen or not, between any two frames; Objaverse-Anim Chamfer 2.25, next best 3.80; answering in one go blurs the hidden side, its denoiser does not | one thing per video; points along rays, not shapes; the room version is one still picture; a 50-step denoiser; weak outdoors | no code line found |
 | PHYSCAST (28 Dec) | arXiv 2612.41311, physcast/ | learned rigid-body simulator that says each body's place and turn for all future frames at once; MOVi-C 33.5 mm, 7.2 degrees over 2 s against RigidFormer 143, 17.9; saying points and fitting the body after doubles the error (10.6 to 22.4 mm, MOVi-A), going step by step makes it ten times worse | needs the true shapes, places and speeds at the start; made-up data only; 1 million simulations, no gain over RigidFormer with 1,000 | project page; code not checked |
 | SIFT-4D (28 Dec, main tables read) | arXiv 2612.40950 | DA3 made into a one-pass 3D tracker (any point to any time), then taught on real videos with other models' answers, moving points picked and weighted; WorldTrack moving points APD 79.0, EPE .190, against V-DPM 77.8, .216; most of the gain on real video is from the real videos themselves (Stereo4D moving APD 37.0 to 60.7), the picking adds 2.6 | points only; no Memor or Aion in its table | project page (zhengxunzhi.github.io/sift4d) |
 | Inner PieceS (28 Dec, not read) | arXiv 2612.40637 | no training: cuts moving things into small nearly rigid pieces, one rigid move per piece averaged over many frame pairs, and steadies the depth with it; wobble on moving parts down 21 to 35% for VGGT-Omega, MegaSaM and DA3; scores wobble by 3D moves along tracks | works on depth maps after the fact; no shapes | not checked |
@@ -1469,7 +1470,7 @@ Said in one pass from pictures:
 | Work | Says | Loss | How well |
 |---|---|---|---|
 | SDFer 2612.07916, sdfer/ | three feature planes and a tiny shared net giving the signed distance | distance cut at 0.1 (only the truth cut), slope one, normal | 50 unseen GSO things: F@0.01 .550, TRELLIS .335, SAM3D .327; 0.11 s. One thing, scaled to unit size, untextured renders only |
-| Fus3D 2603.25827, fus3d/ | a whole-scene grid of signed distance | | under 3 s; plausible where unseen, over-smoothed, no separate shapes |
+| Fus3D 2603.25827, fus3d/ | one signed distance grid, single things only (corrected 28 Dec) | | under 3 s; plausible where unseen, over-smoothed, no separate shapes |
 | I2CD 2610.03453, i2cd/ | up to 12 convex pieces | inside or outside, both classes weighed the same | IoU 65.7, Hunyuan3D cut by CoACD 62.8; 0.51 s; code not out |
 | DinoComplete 2605.26949 | a 32^3 grid from a partial one | | unseen ShapeNet kinds IoU 71.1, generators 67.5 to 70.1 |
 
@@ -1609,3 +1610,47 @@ Nobody we found does all of it. The leaders that join corners or patches all den
 Why joining is hard in one pass: DreamCAD says patches said straight from the numbers come out apart or overlapping, and losses alone do not join them; it starts from a voxel skin whose neighbours share border points (Sec. 4.1). TriSplat names the same limit for itself: a loose heap, with as many triangles as pixels (conclusion).
 
 By abstract only, all denoising or token by token: Meshy T2 2607.28675 (repo has no code yet), TaoFlowForge 2609.37139, MeshCarve 2610.09723, Rattan 2611.36991, MeshOctave 2609.38985 (corners and edges); HoLa 2504.14257, Img2CADSeq 2605.13293, ConCAD 2609.34494, CAD-Coder 2505.14646 (CAD). One pass but not from a picture: SurfDist 2507.08223 (closed smooth patches, from 3D volumes), 2603.09285 (convex pieces, from a 3D shape), 2606.02406 (roof edges as a DETR set, from points, segmentation and depth). MeRM 2611.35307 is one pass, but from 4 to 8 pictures with known cameras to a dense field, not corners.
+
+## From pictures straight to the shapes of a whole scene, no depth in between (28 Dec 2026)
+
+Asked by the user: is our idea already done? Nobody found does all of it. But the narrow part, a picture straight to the shapes of a whole still scene, is done: DistScene (separate whole things and the room, by a denoiser) and FLM-Occ (simple solids, one pass). A video straight to one still room surface was done in 2020 (Atlas). What we did not find: a video to separate whole shapes, floor and walls included, with motion, in one pass and with no depth.
+
+The closest (method read in the TeX):
+
+| work | no depth in between | separate shapes | unseen back | floor and walls | moving things | one pass | trained on | how good | code or weights |
+|---|---|---|---|---|---|---|---|---|---|
+| DistScene 2610.06960, distscene/ | yes | yes, each whole, no masks | yes | yes, one piece; ceiling often missing | no, one picture | no, a denoiser, then each thing refined | 125k made-up scenes | 3D-FRONT scene F 71.6, MIDI 53.5; box IoU 0.369 | project page only |
+| FLM-Occ 2606.21373, flm_occ/ | yes (Depth Anything notes, not its depth) | simple solids, not whole things | yes, coarse | yes | no, one picture | yes | true occupied voxels of rooms | Occ-ScanNet IoU 65.3 with 32 solids | not checked |
+| C4RT 2612.29812, c4rt/ | says depths of every surface on a ray, from one shared set | no, one thing | yes | only in its still room version | yes, hidden points too | no, 50 steps | 690K still, 49K moving assets | Objaverse-Anim Chamfer 2.25 | none found |
+| ProxyVerse-15K 2611.36315, proxyverse/ | no, Pi3X notes and depth, cameras given | boxes of 27 classes | by template | ground, walls as a map from above | yes, 8 frames | yes, then rules put it together | 112 h of real video, automatic labels | walking vehicle F1 0.404, building IoU 0.154 | to be released |
+| OVOW 2606.31388, ovow/ | no, VGGT depth | yes, whole meshes of named things | yes | ground only, a fitted plane | yes, stiff and bending | no, a chain of ready models | nothing | own bench, 3 to 5 things, scene IoU 0.440 | code out |
+
+A single surface for the whole scene, no separate shapes, still:
+
+| work | what it is | verdict |
+|---|---|---|
+| Atlas 2003.10432 (2020), NeuralRecon 2104.00681 (2021), atlas/ | video with cameras to a signed distance room, no depth map; ScanNet F 0.636 and 0.619 | the first to do it |
+| SimpleRecon 2208.14743, FineRecon 2304.01480, atlas/ | good depth plus plain fusion, F 0.671; or depth fed into the grid | why depth won: finer and cheaper on the seen surface |
+| IVGT 2605.16258, ivgt/ | pictures without cameras to a signed distance askable anywhere, on VGGT's notes; ScanNet F 0.647 | the 2026 Atlas; depth only on the side |
+| Fus3D 2603.25827, fus3d/ | the same from learned 3D questions; single things | reads the notes before the depth head, and beats that head plus fusion |
+| Seeing Behind the Frames 2612.39658, behind_frames/ | is any spot surface, spots no frame saw included; unseen F1 0.56, VGGT-style 0.17 to 0.23; cameras given, depth guessed inside | trained with questions on unseen spots |
+| ViGT 2602.05573 (agent read) | driving pictures to occupancy at any spot, taught by LiDAR; Occ3D IoU 0.566; code out | no shapes, one moment |
+| LatentSurflo 2612.29386 (abstract) | pictures without cameras to a whole room, unseen parts included, by two denoisers and a mesher | the strongest claim on unseen rooms; read next |
+| IPDRecon 2509.25744 (agent, table only) | Atlas line, cameras given, ScanNet F 0.722 | depth inside not checked |
+| Surf3R 2508.04508; PanoRecon, CVPR 2024 (snippet) | through Gaussians; through depth, split into things and walls | no |
+| VSurf 2612.10398, Grog3D 2612.16782, GPOcc 2602.21552, GPOcc++ 2607.13481, OccAny 2603.23502 (agent) | VGGT-type depth or points first, then surface or occupancy | depth in between |
+
+Others seen, not already in this file:
+
+| work | what it is | why not all of ours |
+|---|---|---|
+| CADRoom3D 2612.06233 (agent) | one picture to CAD models and wall planes in 63 ms | shapes picked from a library, through points and masks |
+| InstanceRecon 2611.37891 (agent) | things and the room as volumes | DA3 depth, SAM 3 masks, still |
+| WorldSculpt 2609.05416 (agent) | up to 701 separate meshes | cameras, masks and boxes given; one by one; still |
+| Building Rome 2610.08790 (agent) | one mesh up to 280 m, unseen filled | through MoGe-3 points; one piece; still |
+| AGT 2612.12136 (agent) | driving video to moving Gaussians, code out | through depth; fills only behind what is stuck to the car |
+| Unified 4D Reconstructor 2612.01487 (agent) | per-pixel depth over time | seen side only |
+| PhysVerse 2612.04049 (agent) | depth, Gaussians and material in one pass | through depth |
+| UniGaussianGPT 2612.07585 (agent), Splatialize 2612.01512, TracksTo4DGS 2612.00210, DreamTraj 2608.00486, ReGIC 2612.07983, GENA3D 2511.21945 (snippets) | mostly Gaussians or generators | not read |
+
+What the closest ones show, by their own tests: a network's notes hold more than its depth head gives (Fus3D); making the room together with the things makes the things better (DistScene, F 30.0 to 41.0); answering in one go blurs the unseen back while a denoiser does not (C4RT); a point needs to know which surface it is on, or its motion is averaged with what it touches (C4RT).

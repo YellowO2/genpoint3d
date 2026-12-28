@@ -6,4 +6,10 @@ Numbers: tab:indoor_geometry on 3D-FRONT, CD-S / F-S / CD-O / F-O / IoU: DistSce
 
 For us: 3D-Fixer is second only to DistScene here, ahead of SAM 3D and MIDI on scene CD.
 
-Read: abstract and sections/experiments.tex.
+Read again 28 Dec 2026, method and limits: no masks, depth or layout step; the picture goes in and the room plus N things come out of one denoiser together, each in its own slot. 20 slots at test, up to 30 in training; a slot that comes out empty is dropped. So the count is the model's own.
+
+Making the room along with the things helps the things (ablation table, before refining): thing Chamfer 0.2444 to 0.2037, F 29.98 to 40.98, box IoU 0.1798 to 0.2544.
+
+Trained on about 125k made-up scenes (106k indoor, 18k outdoor) put together from things and empty rooms made by TRELLIS.2 itself. Limits it gives: ceilings are often missing, large outdoor scenes get holes and lose detail. One still picture, no motion.
+
+Read: abstract, method, experiments, supplement in part.
