@@ -1,4 +1,4 @@
-# Pi4's tokens for each cached clip: what its encoder says, the motion tokens its track head reads (whole, or before the last two passes with the geometry they read), and where its camera head puts the camera
+# Pi4's tokens for each cached clip: what its encoder says, the motion tokens its track head reads, the tokens its point head reads, and where its camera head puts the camera
 import argparse
 import os
 import time
@@ -8,9 +8,9 @@ import torch
 from PIL import Image
 
 from genpoint3d.model.data import KUBRIC_VAL, MOVI, listed, movi_clips, pi4_size
-from genpoint3d.model.pi4_layers import BLOCKS, LATE, REGISTERS, Pi4Reader
+from genpoint3d.model.pi4_layers import BLOCKS, REGISTERS, Pi4Reader
 
-KINDS = ("pi4enc", "pi4motion", "pi4camera", "pi4late", "pi4geometry")
+KINDS = ("pi4enc", "pi4motion", "pi4point", "pi4camera")
 
 
 def pi4_input(frames, max_size):
@@ -60,11 +60,9 @@ def pi4_tokens(model, images, kinds):
         if set(kinds) - {"pi4enc"}:
             positions = BLOCKS.patch_positions(B * T, H // 16, W // 16, images.device)
             tokens, initial = model.geometry_decoder(saved["pi4enc"][:, REGISTERS:], positions, B, T)
-            passes = []
-            watched = model.motion_decoder.global_block.register_forward_hook(lambda block, given, said: passes.append(said))
-            motion = model.motion_decoder(initial, tokens, positions, B, T)[:, REGISTERS:]
-            watched.remove()
-            saved |= dict(pi4motion=motion.reshape(T, H // 16, W // 16, -1), pi4late=passes[LATE - 1].reshape(tokens.shape), pi4geometry=tokens)
+            saved["pi4point"] = tokens[:, REGISTERS:]
+            if "pi4motion" in kinds:
+                saved["pi4motion"] = model.motion_decoder(initial, tokens, positions, B, T)[:, REGISTERS:].reshape(T, H // 16, W // 16, -1)
             with torch.autocast("cuda", enabled=False):
                 poses = model.camera_head(tokens, positions).double()
             camera = dict(pi4camera=(torch.linalg.inv(poses[0]) @ poses).float())
@@ -72,14 +70,13 @@ def pi4_tokens(model, images, kinds):
 
 
 def saved_tokens(model, folder, name, kinds, size):
-    paths = {kind: folder / f"{name}.{kind}{size}.npy" for kind in kinds}
-    if all(p.exists() for p in paths.values()):
+    paths = {kind: path for kind in kinds if not (path := folder / f"{name}.{kind}{size}.npy").exists()}
+    if not paths:
         return False
     images = pi4_input(pictures_of(folder, name), size)
-    tokens = pi4_tokens(model, images, kinds)
+    tokens = pi4_tokens(model, images, paths)
     for kind, path in paths.items():
-        if not path.exists():
-            written(path, lambda f: np.save(f, tokens[kind].cpu().numpy()))
+        written(path, lambda f: np.save(f, tokens[kind].cpu().numpy()))
     return True
 
 
@@ -88,7 +85,7 @@ def main():
     p.add_argument("clips", nargs="*")
     p.add_argument("--val", type=int, default=0)
     p.add_argument("--frozen", nargs="+", default=[])
-    p.add_argument("--kinds", nargs="+", default=list(KINDS[:3]), choices=KINDS)
+    p.add_argument("--kinds", nargs="+", default=list(KINDS), choices=KINDS)
     p.add_argument("--size", type=int, default=384)
     args = p.parse_args()
     model = Pi4Reader().cuda()

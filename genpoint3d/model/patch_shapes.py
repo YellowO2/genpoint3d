@@ -39,7 +39,7 @@ USUAL_HALF, THINNEST = 0.2, 0.05
 NEAR_SKIN, SEEN_THROUGH, UNSEEN, FARTHEST = 0.02, 0.95, 0.25, 300.0
 MADE_UP, CLEARLY_SEEN, OVERLAPS = [MOVI.parent / "blocks384"], 60, 0.5
 FROZEN = MOVI.parent / "blocks384_frozen"
-NOTES_SPREAD = Path(__file__).with_name("pi4_notes.npz")
+NOTES, NOTES_SPREAD = ("pi4motion384.npy", "pi4point384.npy"), Path(__file__).with_name("pi4_notes.npz")
 RATE, FIRST_DISTANCE, FIRST_SIZE = 1e-3, 8.0, 0.15
 STARTER, KEPT_PULL = 1 / 3, 0.1
 SIZE_RANGE, START_KNOBS, START_TURN = 8.0, (0, 0, -2, 0, -0.95, 0, 0, -0.89), (1, 0, 0, 0, 1, 0)
@@ -199,7 +199,7 @@ def trusted(trust, x):
     return (trust(x).softmax(1) * x).sum(1)
 
 
-# box: Looks at Pi4's notes from the asked patch, through the whole video; every patch hears the same few hundred others, first all of them, then those that see the same shape
+# box: Looks at Pi4's motion notes and its point head's notes, side by side, from the asked patch, through the whole video; every patch hears the same few hundred others, first all of them, then those that see the same shape
 class PatchShapes(nn.Module):
     def __init__(self, length, rounds=BLOCKS):
         super().__init__()
@@ -291,11 +291,11 @@ class Scenes(Dataset):
 
     def __getitem__(self, i):
         name = self.names[i]
-        return notes_of(name), made_up_camera(name), made_up(name)
+        return notes_of(file_of(name, "scene.npz").parent, name), made_up_camera(name), made_up(name)
 
 
-def notes_of(name):
-    return torch.from_numpy(np.load(file_of(name, "pi4motion384.npy"))).flatten(0, 2)
+def notes_of(folder, name):
+    return torch.cat([torch.from_numpy(np.load(folder / f"{name}.{kind}")).flatten(0, -2) for kind in NOTES], -1)
 
 
 def file_of(name, kind):
@@ -303,8 +303,11 @@ def file_of(name, kind):
 
 
 def every_scene(*starts):
-    ready = [{f.name.split(".")[0] for folder in MADE_UP for f in folder.glob(f"*.{kind}")} for kind in ("lists.npz", "scene.npz", "pi4motion384.npy", "pi4camera384.npy")]
-    kinds = [sorted(name for name in set.intersection(*ready) if name.startswith(start)) for start in starts]
+    ready = [{f.name.split(".")[0] for folder in MADE_UP for f in folder.glob(f"*.{kind}")} for kind in ("lists.npz", "scene.npz", "pi4camera384.npy", *NOTES)]
+    whole = {name for name in set.intersection(*ready[:3]) if name.startswith(starts)}
+    lacking = sorted(whole - set.intersection(*ready[3:]))
+    assert not lacking, f"{len(lacking)} scenes lack Pi4's motion or point notes, made by genpoint3d.inputs.blocks --only notes: {lacking[:5]}"
+    kinds = [sorted(name for name in whole if name.startswith(start)) for start in starts]
     return [name for some in itertools.zip_longest(*kinds) for name in some if name]
 
 
@@ -864,8 +867,8 @@ def keep(out, said, asked):
 def spread(args):
     totals = []
     for folder in (MADE_UP[0], MOVI):
-        kept = sorted(folder.glob("*.pi4motion384.npy"))
-        notes = [torch.from_numpy(np.load(path)[::6].astype(np.float32)).flatten(0, -2) for path in kept[::max(1, len(kept) // 50)]]
+        kept = sorted(path.name.split(".")[0] for path in folder.glob(f"*.{NOTES[-1]}"))
+        notes = [notes_of(folder, name).unflatten(0, (FRAMES, -1))[::6].flatten(0, 1).float() for name in kept[::max(1, len(kept) // 50)]]
         totals += [torch.stack([torch.stack([n.mean(0), n.square().mean(0)]) for n in notes]).mean(0)]
     middle, square = torch.stack(totals).mean(0)
     np.savez(NOTES_SPREAD, notes_middle=middle, notes_spread=(square - middle ** 2).sqrt())
@@ -888,7 +891,7 @@ def answers_of(model, notes, camera, asked):
 # box: The first picture shown 24 times, so nothing moves, the camera included: how far the model still says the shapes go, and how much of the way they go in the real video it plays from memory, for reading only
 @torch.no_grad()
 def frozen_video(model, name, truth):
-    notes = torch.from_numpy(np.load(FROZEN / f"{name}.pi4motion384.npy")).flatten(0, 2)
+    notes = notes_of(FROZEN, name)
     said = answers_of(model, notes, made_up_camera(name, True), torch.arange(len(notes), device="cuda"))
     hit = truth["hit"][:PATCHES ** 2].repeat(FRAMES)
     clear = (hit >= 0) & ~truth["huge"][hit] & (truth["seen"][0][hit] > CLEARLY_SEEN)
@@ -944,7 +947,7 @@ def train(args):
 
     def next_batch():
         some = list(itertools.islice(order, batch))
-        return some, [readers.submit(lambda name: notes_of(name).pin_memory(), names[i]) for i in some]
+        return some, [readers.submit(lambda name: notes_of(file_of(name, "scene.npz").parent, name).pin_memory(), names[i]) for i in some]
     coming = next_batch()
     print(f"{len(names)} scenes read {time.time() - started:.0f}s", flush=True)
     for step in itertools.count(first):

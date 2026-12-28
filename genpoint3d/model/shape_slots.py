@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 import torch
 import torch.nn.functional as F
 
-FRAMES, PATCHES, NOTE = 24, 24, 1024
+FRAMES, PATCHES, NOTE = 24, 24, 2048
 WIDTH, HEADS = 256, 8
 AVERAGE = 0.999
 METRES, SIZE = 10.0, 0.5

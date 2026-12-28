@@ -190,7 +190,7 @@ def hand_over(lists, shares, pieces):
 
 
 def ready(*starts):
-    kinds = [{f.name.split(".")[0] for f in SCENES.glob(f"*.{kind}")} for kind in ("lists.npz", "pi4motion384.npy", "pi4camera384.npy")]
+    kinds = [{f.name.split(".")[0] for f in SCENES.glob(f"*.{kind}")} for kind in ("lists.npz", *(f"{kind}{LABELS}.npy" for kind in NOTES))]
     return {start: sum(name.startswith(start) for name in set.intersection(*kinds)) for start in starts}
 
 
