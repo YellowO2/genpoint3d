@@ -1474,7 +1474,7 @@ Said in one pass from pictures:
 | I2CD 2610.03453, i2cd/ | up to 12 convex pieces | inside or outside, both classes weighed the same | IoU 65.7, Hunyuan3D cut by CoACD 62.8; 0.51 s; code not out |
 | DinoComplete 2605.26949 | a 32^3 grid from a partial one | | unseen ShapeNet kinds IoU 71.1, generators 67.5 to 70.1 |
 
-No 2025 or 2026 work found that says a code of any form plus a pose per query or per patch on scenes in one pass. Nearest are old: ShAPO 2207.13691 (RGB-D, known kinds, refined after), PriSMONet 2010.04030 (made-up planes). SDFer's backbone kept frozen halves its score (F .563 to .264, on 8K objects), and its inside/outside loss scored .119.
+No 2025 or 2026 work found that says a code of any form plus a pose per query or per patch on scenes in one pass. Nearest are old: ShAPO 2207.13691 (RGB-D, known kinds, refined after), PriSMONet 2010.04030 (made-up planes). SDFer's network from picture notes to planes kept frozen (its picture network is frozen in every row) halves its score (F .563 to .264, on 8K objects), and its inside/outside loss scored .119.
 
 The unseen back: one pass gives the average back. Humt 2511.11074: on ShapeNet one pass is as good as diffusion (CD 0.1178 against 0.1217); on unseen Kinect scans it is worse (F1 46.0 against 52.9). A signed distance always closes.
 
