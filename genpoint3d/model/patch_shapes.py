@@ -394,11 +394,15 @@ def in_time(truth, body, at):
     return torch.einsum("ntij,nj->nti", truth["turns"][body], at) + truth["shifts"][body]
 
 
-# box: While learning, a shape seen by more patches is asked more often, by the root of their number
-def patches_to_ask(truth, count):
+# box: While learning, a shape seen by more patches is asked more often, by the root of their number, or every shape but the floor and the huge walls as often
+def patches_to_ask(truth, count, equal):
     hit, bodies = truth["hit"], len(truth["turns"]) - 1
     seen = torch.bincount(hit + 1, minlength=bodies + 2)
     evenly = seen.float().clamp_min(1).pow(-0.5)[hit + 1] * ((hit >= 0) & (hit < bodies))
+    if equal:
+        listed = (hit >= 0) & ~truth["huge"][hit]
+        alike = listed / seen[hit + 1].clamp_min(1)
+        evenly = torch.where(listed, alike * evenly[listed].sum() / alike.sum(), evenly)
     on_bodies, on_floor = round(ON_BODIES * count), round(ON_FLOOR * count)
     on_sky = count - on_bodies - on_floor if (hit < 0).any() else 0
     asked = [(evenly, on_bodies), ((hit == bodies).float(), count - on_bodies - on_sky), ((hit < 0).float(), on_sky)]
@@ -976,7 +980,7 @@ def train(args):
         for part in range(args.parts):
             (some, reading), coming = coming, next_batch()
             shown = [to_gpu(truths[i]) for i in some]
-            asked = torch.stack([patches_to_ask(truth, args.asked) for truth in shown])
+            asked = torch.stack([patches_to_ask(truth, args.asked, args.equal) for truth in shown])
             heard = torch.stack([patches_to_hear(*one, args.batch * (args.parts * step + part) + cards * i + card, args.heard) for i, one in enumerate(zip(shown, asked))])
             answers, codes = model(torch.stack([notes.result().cuda(non_blocking=True) for notes in reading]), torch.stack([cameras[i] for i in some]), heard, asked)
             seen = pulls(Answers.together(answers), shown, asked, args.outline) | dict(same=torch.stack([same_loss(*one) for one in zip(answers, codes, shown, asked, heard)]).sum() / args.batch)
@@ -1011,6 +1015,7 @@ def main():
     p.add_argument("--resume", action="store_true")
     p.add_argument("--frozen", action="store_true")
     p.add_argument("--outline", action="store_true")
+    p.add_argument("--equal", action="store_true")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--warm", type=int, default=500)
     p.add_argument("--rounds", type=int, default=BLOCKS)
