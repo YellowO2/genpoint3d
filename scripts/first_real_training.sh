@@ -34,7 +34,7 @@ source $settings
 cd $HOME/scratch/$CODE
 export OMP_NUM_THREADS=4 PYTHONPATH=$PWD
 sha256sum genpoint3d/model/patch_shapes.py
-same="--batch 24 --asked 512 --rounds 2 --rate 1e-3 --warm 500 --every 1000 --held-out 8 $FLAGS"
+same="--batch 24 --every 1000 --held-out 8"
 again() { [ -f $1/step.pt ] && echo --resume || true; }
 
 if [ ! -f $out/check/passed ]; then
@@ -44,8 +44,7 @@ if [ ! -f $out/check/passed ]; then
     last in least { ok = $1 ~ /^[0-9.]+$/ && $1 >= least[last]; print "24 scenes:", last, $1, ok ? "passed" : "FAILED"; read++; bad += !ok }
     { last = $1 }
     END { exit !(read == 2 && !bad) }' || {
-    echo "24 SCENES FAILED, no real training. still_24_form for comparison:"
-    grep "trained on" $HOME/scratch/still_24_form.live.log | tail -1
+    echo "24 SCENES FAILED, no real training"
     kill $lists $distances 2>/dev/null
     exit 1
   }
