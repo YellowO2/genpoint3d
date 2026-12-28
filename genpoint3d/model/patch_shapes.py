@@ -32,7 +32,7 @@ SUREST_WORST, JOIN_FRAMES = 1.0, (0, 8, 16, 23)
 SEEN_BY = dict(well=(12, math.inf), small=(0, 12), middle=(12, 101), big=(101, math.inf))
 HEARD, MATES, BESIDE, REACH, HEARD_SCORED = 256, 192, 64, 2, 1024
 POOLS, CODE, SAME, FEWEST_SAY, MOST_SAID, COMPARED, SUREST = 2, 16, 8.0, 2, 512, 32, 8
-PULL_PLACE, PULL_ASIDE, PULL_CHANGE, PULL_SIZE, PULL_FORM, SURE_FORM, PULL_LIST, SEEN_POINTS, SPOTS, UNDER, HUGE = 5.0, 3.0, 5.0, 1.0, 100.0, 5.0, 1.0, 32, 128, 0.02, 1.4
+PULL_PLACE, PULL_ASIDE, PULL_CHANGE, PULL_SIZE, PULL_FORM, SURE_FORM, PULL_LIST, SEEN_POINTS, SPOTS, OUT, UNDER = 5.0, 3.0, 5.0, 1.0, 100.0, 5.0, 1.0, 32, 128, 0.2, 0.02
 LINES = 16
 WRITTEN, STILL, TOUCH = 0.9, 0.01, 0.002
 USUAL_HALF, THINNEST = 0.2, 0.05
@@ -357,8 +357,7 @@ def made_up(name):
     if not moves:
         turns, shifts = turns[:, None].expand(-1, FRAMES, 3, 3), shifts[:, None].expand(-1, FRAMES, 3)
     shifts, eyes = shifts * scale, to_world[:, :3, 3] * scale
-    huge = (knobs[:, :3] + 2 * knobs[:, 4:5]).norm(dim=-1) > HUGE * (shifts[:, 0] - eyes.mean(0)).norm(dim=-1)
-    huge[-1] = True
+    huge = of < 0
     labels = torch.from_numpy(kept["labels"]).flatten().long()
     hit = torch.where(labels == 0, -1, (labels - 2) % len(order))
     frames, down, across = np.unravel_index(np.arange(len(hit)), (FRAMES, PATCHES, PATCHES))
@@ -368,7 +367,6 @@ def made_up(name):
     places = torch.einsum("nij,nj->ni", to_world[frames, :3, :3], rays) * torch.from_numpy(kept["depths"]).flatten()[:, None] * scale + eyes[frames]
     shown = torch.isin(torch.arange(len(order)), hit)
     shown[-1] = True
-    assert (of[shown] < 0).eq(huge[shown]).all()
     pieces, alone = len(listed["size"]), ((of < 0) & shown).nonzero()[:, 0]
     each, first = torch.arange(pieces), torch.stack([(of == k).nonzero()[0, 0] for k in range(pieces)])
     written = torch.from_numpy(listed["frame"]).long() if moves else torch.zeros(pieces, dtype=torch.long)
@@ -516,14 +514,15 @@ def looked_past(truth, body):
     return truth["eyes"][frames] + along.where(past, 1)[of[:, None], some, None] * truth["rays"][some], frames, past.any(-1)[of]
 
 
-# box: How far the slab said for the floor or a wall is from the true one where the video looks at it, as a share of the distance: on the skin it sees and a step into it by how far the skin is, and which way it faces there; where it sees past an end of the true one, the said slab's end on that side is to be as far away, graded like a size, since the skin of a thin slab is near everywhere and never tells where it ends
+# box: How far the slab said for the floor or a wall is from the true one where the video looks at it, as a share of the distance: on the skin it sees, a random step out of it and a step into it by how far the skin is, and which way it faces there; where it sees past an end of the true one, the said slab's end on that side is to be as far away, graded like a size, since the skin of a thin slab is near everywhere and never tells where it ends
 def slabs_off(said, true, at, eyes, past_at, past_frames, passed):
     frames, each, half = torch.randint(FRAMES, at.shape[:2], device="cuda"), torch.arange(len(at), device="cuda")[:, None], true.half_box()
     narrow = half.argmin(-1)
     front = true.slab_turns[each, frames, :, narrow[:, None]] * at[each[:, 0], :, narrow].sign()[..., None]
     world = torch.einsum("qnij,qnj->qni", true.slab_turns[each, frames], at) + true.shifts[each, frames]
     far, past_far = (world - eyes[each, frames]).norm(dim=-1), (past_at - eyes[each, past_frames]).norm(dim=-1)
-    inside, on_skin = world - (UNDER * far).minimum(half.amin(-1)[:, None])[..., None] * front, world.clone().requires_grad_()
+    steps = torch.zeros_like(far), OUT * far * torch.rand_like(far), -(UNDER * far).minimum(half.amin(-1)[:, None])
+    spots, on_skin = [world + step[..., None] * front for step in steps], world.clone().requires_grad_()
     def ridden_by(slab, shifts, at, frames):
         return torch.einsum("qnji,qnj->qni", slab.slab_turns[each, frames], at - shifts[each, frames])
     def skin(slab, shifts, at):
@@ -540,7 +539,7 @@ def slabs_off(said, true, at, eyes, past_at, past_frames, passed):
         return torch.asinh(out[..., 0] / past_far)
     def off(shifts):
         turned = 1 - F.cosine_similarity(facing(said, shifts), facing(true, true.shifts), dim=-1).abs()
-        on = sum((skin(said, shifts, at) - skin(true, true.shifts, at)).abs() for at in (world, inside)) + turned
+        on = sum((skin(said, shifts, at) - skin(true, true.shifts, at)).abs() for at in spots) + turned
         return PULL_PLACE * on.mean(-1) + PULL_SIZE * (past_end(said, shifts) - past_end(true, true.shifts)).abs().mean(-1) * passed
     return off(said.shifts), off(said.votes)
 

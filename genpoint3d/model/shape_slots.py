@@ -7,7 +7,6 @@ import torch.nn.functional as F
 
 FRAMES, PATCHES, NOTE = 24, 24, 1024
 WIDTH, HEADS = 256, 8
-WARM_UP = 100
 AVERAGE = 0.999
 METRES, SIZE = 10.0, 0.5
 PI4_METRES = 6.0
@@ -130,7 +129,7 @@ def printed(numbers):
 
 
 def rate_share(step, steps):
-    return min(1, (step + 1) / WARM_UP) * (1 + math.cos(math.pi * step / steps)) / 2
+    return (1 + math.cos(math.pi * step / steps)) / 2
 
 
 def average_in(kept, new, count):
