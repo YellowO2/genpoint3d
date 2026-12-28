@@ -12,3 +12,5 @@ One untextured picture of one thing to its signed distance in one pass: TripoSR'
 For us: the only strong evidence that a signed distance of any form can be said in one pass, and the loss to copy. It has no place, turn or size, and a plane code is long, not a short list.
 
 Read: method, experiments and ablations from TeX.
+
+Added 29 Dec 2026: trained on 4 A6000 (48 GB), 32 views a step; LoRA rank 16 on every linear layer of TripoSR's 16 blocks, its upsampler tuned in full. It keeps the overall shape, hidden extents included, but smooths fine structure, loses cables and fills the gap between parts that overlap in the picture (failure section). Not tested by its authors on textured renders, real photos, clutter or other camera heights.

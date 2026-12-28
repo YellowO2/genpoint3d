@@ -1543,3 +1543,12 @@ How: references first; three search agents in parallel (what cites Atlas and Neu
 Found: README section "From pictures straight to the shapes of a whole scene, no depth in between".
 Not found: one that does all of ours. DistScene and FLM-Occ do the still, one-picture part.
 Not checked: arXiv's search refused us part of the time, so completing hidden parts, real to sim in one pass and signed distance questions were searched thinly; ScanNet's leaderboard; what cites DistScene, I-Scene and AGT; most code links. Not opened: LatentSurflo beyond the abstract, TrackOcc 2503.08471, OccTrack360 2603.08521, 2606.30754, SparseWorld-TC 2511.22039 (occupancy over time), VGGT-Occ 2605.16911, GenRecon 2605.23888, JRM 2603.25985, SPOON 2609.39590, SceneReGen 2608.23930, phi-Scene 2606.21596, InSpace 2607.03990, WorldBind 2612.11686, Edit4D 2610.21668, PhysCoder 2612.16566, survey 2612.21639.
+
+## Borrowing the taught lifting part of a picture-to-shape model (29 Dec 2026)
+
+Question: asked by the user, is there an encoder or a part of an image-to-3D model worth borrowing.
+How: references first; 11 arXiv API queries (2025 and 2026), 7 web searches, 4 GitHub searches; TeX of ZeroShape-W, TripoSR, Real3D and SDFer again; TripoSR's config and code, the pages of Real3D, Fus3D, ZeroShape and ZeroShape-W. No weights or packages.
+Found: README section of the same name.
+Not found: a one-pass part of 2025 or 2026 with weights that beats SDFer on one picture; any test of such a part fed with another network's notes; SDFer's code or weights; ZeroShape-W's code or weights.
+Seen by abstract, not fitting: Surflo 2606.13644 (VGGT notes to a short list, but points by a denoiser), Point-MF 2604.24586 (one-step points, ShapeNet kinds), Code Any Shape 2612.11712 (a language model writes the shape as a program), EscherNet++ 2507.07410 (makes new views by a denoiser), LSRM 2604.05182 (12 to 18 views, snippet).
+Not checked: OpenLRM's weights licence, MeshLRM, NU-MCC; the size of Fus3D's lifting part alone.

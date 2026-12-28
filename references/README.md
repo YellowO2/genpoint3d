@@ -1654,3 +1654,22 @@ Others seen, not already in this file:
 | UniGaussianGPT 2612.07585 (agent), Splatialize 2612.01512, TracksTo4DGS 2612.00210, DreamTraj 2608.00486, ReGIC 2612.07983, GENA3D 2511.21945 (snippets) | mostly Gaussians or generators | not read |
 
 What the closest ones show, by their own tests: a network's notes hold more than its depth head gives (Fus3D); making the room together with the things makes the things better (DistScene, F 30.0 to 41.0); answering in one go blurs the unseen back while a denoiser does not (C4RT); a point needs to know which surface it is on, or its motion is averaged with what it touches (C4RT).
+
+## Borrowing the taught lifting part of a picture-to-shape model (29 Dec 2026)
+
+Question: is there a ready network part, after the picture encoder, that turns picture notes into a whole shape and is worth borrowing? One pass, signed distance or occupancy, for one shape in clutter, tunable with our notes, free for research, small enough.
+
+Yes, one: TripoSR's. Nothing newer fits better. No paper tests any of these with another network's notes on single shapes in a cluttered scene.
+
+| part | takes in | gives | one picture, unseen things | code, weights, licence | verdict |
+|---|---|---|---|---|---|
+| TripoSR 2403.02151 (triposr/), 16-layer transformer | a list of 768-number notes, cross-attention | three planes, read at any point | as released F@0.01 .257; tuned by SDFer to signed distance .550 (sdfer/) | all out, MIT; about 6 GB | best |
+| Fus3D 2603.25827 (fus3d/), 3D questions | middle notes of VGGT, a cousin of Pi4 | signed distance grid 64^3 | .259, taught on 2 to 8 views | all out, MIT but its VGGT part; 7 to 17 GB | runner-up |
+| Real3D 2406.08479 (in triposr/) | as TripoSR | as TripoSR | pictures only, no shape score | weights tagged MIT | another start for the same part |
+| ZeroShape-W 2403.14539 (zeroshape_w/) | depth and masks, not notes | occupancy | real covered things F 34.2, ZeroShape 30.2 | none found | the best in clutter, nothing to take |
+| LaRI 2504.18424 (lari/) | picture | ray crossings, a kind of depth layers | near TRELLIS on GSO | out, no licence file | not a signed distance |
+| Mix3R 2605.03359 (abstract) | notes of a reconstruction network, tied into TRELLIS | voxels, then a surface | not read | not checked | a denoiser; shows such notes can feed a taught generator |
+
+SDFer's own test of the borrowed part (8K things): all of TripoSR frozen .264, tuned .563. So it must be tuned, not only plugged in.
+
+Where only a denoiser is strong: a sharp, sure-looking hidden back when the picture says little (TRELLIS.2, TripoSG, SAM 3D). One-pass parts give the average back there.
