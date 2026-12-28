@@ -6,10 +6,19 @@ A menu of the works we know, by topic, newest first. A paper read has its own fo
 
 Projects that do much of what we want to do. We take their ideas, details and priors. The model expert searches for new ones every 3 days.
 
-Last searched: 25 Dec 2026 (searches.md, "25 Dec 2026: closest projects, 22 to 24 Dec"). Rows marked 25 Dec, 22 Dec, 19 Dec, 17 Dec, 16 Dec or 13 Dec were added or rewritten then.
+Last searched: 28 Dec 2026 (searches.md, "28 Dec 2026: closest projects, 23 to 28 Dec, and shapes never seen"). Rows marked 28 Dec, 25 Dec, 22 Dec, 19 Dec, 17 Dec, 16 Dec or 13 Dec were added or rewritten then.
 
 | project | paper | what it already does like us | what it does not do | code and weights |
 | --- | --- | --- | --- | --- |
+| PHYSCAST (28 Dec) | arXiv 2612.41311, physcast/ | learned rigid-body simulator that says each body's place and turn for all future frames at once; MOVi-C 33.5 mm, 7.2 degrees over 2 s against RigidFormer 143, 17.9; saying points and fitting the body after doubles the error (10.6 to 22.4 mm, MOVi-A), going step by step makes it ten times worse | needs the true shapes, places and speeds at the start; made-up data only; 1 million simulations, no gain over RigidFormer with 1,000 | project page; code not checked |
+| SIFT-4D (28 Dec, main tables read) | arXiv 2612.40950 | DA3 made into a one-pass 3D tracker (any point to any time), then taught on real videos with other models' answers, moving points picked and weighted; WorldTrack moving points APD 79.0, EPE .190, against V-DPM 77.8, .216; most of the gain on real video is from the real videos themselves (Stereo4D moving APD 37.0 to 60.7), the picking adds 2.6 | points only; no Memor or Aion in its table | project page (zhengxunzhi.github.io/sift4d) |
+| Inner PieceS (28 Dec, not read) | arXiv 2612.40637 | no training: cuts moving things into small nearly rigid pieces, one rigid move per piece averaged over many frame pairs, and steadies the depth with it; wobble on moving parts down 21 to 35% for VGGT-Omega, MegaSaM and DA3; scores wobble by 3D moves along tracks | works on depth maps after the fact; no shapes | not checked |
+| From Parts to Sim (28 Dec, not read) | arXiv 2612.39800, ICLR 2027 | says a thing one part at a time, fine shapes first, then which of them move as one body, the joints and the physical properties; loads in a simulator | one made-up thing at a time, not a scene from video | project page (yinoqifu00.github.io/parts-to-sim) |
+| I-Scene (28 Dec) | arXiv 2512.13683, iscene/ | one picture to separate whole things; writing the scene in the camera's axes lifts scenes unlike the trained ones from F 63.2 to 68.9, random piles of varied things to 72.4 | masks given; still picture; no motion | project page; code not checked |
+| PAGE (28 Dec, tables read in part) | arXiv 2612.28724 | ties each image patch to a 3D place in the shape maker's own axes, so VGGT's notes are read where they belong; training VGGT along with it lowers the error per thing by 24% (.0990 to .0757) and also betters VGGT's own points on rooms | one picture; a generator; no motion | not checked |
+| GenSfM (28 Dec, not read) | arXiv 2610.35522, NeurIPS 2026 | a few views, no cameras given: the shape's code and each view's pose are worked out together; poses within 5 degrees for 96%, middle Chamfer 2.8 to 3.8 times lower than a strong shape maker | one still thing; a generator | project page (dotb1ue.github.io/GenSfm) |
+| AgentSTAR (28 Dec, not read) | arXiv 2609.24487 | an agent builds the shape and its joints from a video, then fits its pose by drawing and comparing; says it beats all rigid trackers it ran on HOT3D | a search per video, not a learned model | not checked |
+| Velox (28 Dec, not read) | arXiv 2605.04527, CVPR 2026 | one set of shape numbers for a moving thing over time, used for 3D tracking too | starts from coloured 3D points over time, not video; one thing | project page (apple.github.io/ml-velox) |
 | HO4RT (25 Dec) | arXiv 2612.32264, ho4rt/ | frozen DA3, 3D point queries told which entity they are on, then corrected by looking at the target frame and by up to four local rigid moves of neighbours on the same entity; hidden points on rigid objects 44.2 to 39.1 mm; on ADT the neighbours' motion adds nothing for hidden points | hands and held objects, masks given; points only, no shapes or physics | project page only |
 | CoWTracker2 (25 Dec) | arXiv 2612.37752, cowtracker2/ | tracks on VGGT-Omega's notes plus one linear layer that says if a point moves in the world, taught on Kubric; TAPVid-3D minival 48 frames, ADT APD 45.8 (Pi4 alone 44.5), 83.3 with true depth, so depth is the limit | 2D tracker lifted with another model's depth; no objects | inference and weights out, FAIR noncommercial; about 20 GB for 100 frames |
 | ReSegMap (25 Dec) | arXiv 2612.34265, resegmap/ | joins torn pieces of an object by votes over frames, for and against, and cuts wrong joins; SceneNN AP 16.7 to 19.4, but 12.7 when it only joins | RGB-D and cameras given, no training; objects do not move while seen | not found |
@@ -1543,4 +1552,24 @@ Not found: thin parts measured on their own with one short list; joining, shifti
 - LatentDreamer (2511.19512): same order, 4,096 numbers, writer and reader trained only on made-up blocks. The said code is a start, refined through the reader.
 - SDFer (2612.07916): everything trained together, graded only on distances, three planes and not a short list, 100K things.
 - CRISP (2412.01052, crisp_pose): distances only, no writer, 57 shapes: recalls a trained shape for an unseen one.
-- Nothing found compares a fitted list with a writer's code for saying from pictures, or gives unseen quality against the number of shapes.
+- Nothing found compares a fitted list with a writer's code for saying from pictures. Unseen quality against the number of shapes: see MCC below.
+
+#### Shapes never seen, when the trained ones are learnt by heart (28 Dec 2026)
+
+The tests of tilting and of the amount of data are old, from 2020 and 2023. The 2025 and 2026 works test only the choice of axes and the random scenes.
+
+| what was changed | work | on things unlike the trained ones |
+| --- | --- | --- |
+| standard axes to the camera's axes | SDFNet 2006.07752 (2020), true depth and normals given | overlap trained .71, unseen .58 in standard axes; .77 and .74 in the camera's: the gap nearly closes |
+| the thing also tilted at random, not only seen from around | same | graded on tilted things, unseen overlap .70 to .75, F .38 to .51; on upright ones nothing lost |
+| trained on ABC's machine parts, tested on ShapeNet's unseen kinds | same | as good as trained on ShapeNet (.74 against .75), the hidden side too; the other way round fails (.64 against .79) |
+| 4 times the things, or 4 times the kinds | MCC 2301.08247 (2023), mcc/, seen points given | F1 51.6 to 54.8, or 49.8 to 54.8: slow, and kinds count more |
+| the scene in the camera's axes, then random piles of varied things added | I-Scene 2512.13683, iscene/ | F 63.2 to 68.9 to 72.4; hardly any change on scenes like the trained ones |
+| the code in the camera's axes, on a short code | UniPR 2603.19616, unipr/ | easy, middle, hard .370, .330, .196 to .702, .764, .752 |
+| the shape's surface first worked out in 3D, then the whole | ZeroShape 2312.14198 (2023) | F at 1% .211 to .230, 90,000 things |
+| random turns while training the writer and reader | Eq-WaLa 2612.03882 | better overlap on held-out Thingi10K; the numbers are only in a picture |
+
+- MCC turns the seen points, the asked places and the truth together by any angle at each step, and leaves the picture alone. It has no test without the turns.
+- Points2Medial (2611.36442, abstract only) says a signed distance from few points of the whole surface, trained on ABC alone, and holds on Thingi10K: each place joins its near surface with the whole shape.
+- Against: G3T (2605.27372, abstract only) finds upright axes easier than the camera's for point maps, since real scenes share one up. That is about scenes, not a shape's form.
+- For us: turn each shape and its points together by a new random angle at every look, graded on distances so no list has to be made again; it is free, so try it before more scenes. If the gap stays, add different shapes (ABC is the tested source) rather than more scenes of the same ones. With Pi4's notes, do as MCC does with its picture: leave the notes alone and turn the points or camera lines and the answer together. This is our reading: the tests above are on one thing at a time with true depth or seen points given, or on a ready shape maker, none on frozen notes.
