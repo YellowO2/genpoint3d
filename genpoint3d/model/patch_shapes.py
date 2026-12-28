@@ -685,7 +685,9 @@ def form_errors(said, true, truth, asked):
         groups |= by_patches_seen(name, one, truth, hit, torch.nanmedian)
     for kind, own in (("still", ~truth["moving"][hit]), ("moving", truth["moving"][hit])):
         groups[f"over_half_{kind}"] = (overlap[own] > OVERLAPS).float().mean()
-    return dict(over_half=(overlap > OVERLAPS).float().mean(), overlap_each=overlap.median()) | groups
+    shapes, _, by_shape = by_true_shape(hit)
+    groups |= by_patches_seen("overlap_once", by_shape(overlap), truth, shapes, torch.nanmedian)
+    return dict(over_half=(overlap > OVERLAPS).float().mean(), overlap_each=overlap.median(), overlap_once=by_shape(overlap).nanmedian()) | groups
 
 
 # box: How far off each patch's shape is from the true one, for reading only: form only where the true list is well written, since the true shape is read from it
