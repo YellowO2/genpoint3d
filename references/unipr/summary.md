@@ -28,6 +28,6 @@ Quotes
 
 What was read
 
-Abstract, method (3), experiments (4) in full from the TeX. Not read: intro, related work, supplement, code (none found).
+Abstract, method (3), experiments (4) in full from the TeX. Not read: intro, related work, most of the supplement (only the shape loss read), code (none found).
 
-The shape code (added 28 Dec 2026, sec 3.2, 4): writer and reader trained first, then frozen. Writer sees 2,048 surface points, one code of 64 numbers (mean and spread), graded on inside/outside and a pull to a Gaussian (weight not found). About 6,300 scans, each randomly turned, "approximately 76M training pairs". The picture side says mean and spread in one pass, graded only on the code (KL to the writer's), plus place and size. The turn is inside the code: as the camera sees it, AP easy/medium/hard .702/.764/.752, standard axes .370/.330/.196; ACD on hard 1.224 against 12.363. One picture instead of stereo: AP .173/.266/.270.
+The shape code (added 28 Dec 2026, sec 3.2, 4): writer and reader trained first, then frozen. Writer sees 2,048 surface points, one code of 64 numbers (mean and spread), graded on inside/outside and a pull to a Gaussian (weight not found). About 6,300 scans, each randomly turned, "approximately 76M training pairs". The picture side says mean and spread in one pass, graded on the code (KL to the writer's) and on the reader's inside/outside (supplement; corrected 28 Dec: without the KL AP .752 to .675, ACD 1.224 to 2.947), plus place and size. The turn is inside the code: as the camera sees it, AP easy/medium/hard .702/.764/.752, standard axes .370/.330/.196; ACD on hard 1.224 against 12.363. One picture instead of stereo: AP .173/.266/.270.

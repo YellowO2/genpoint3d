@@ -1548,7 +1548,7 @@ Not found: thin parts measured on their own with one short list; joining, shifti
 
 ### Making a shape's list sayable from pictures (28 Dec 2026)
 
-- UniPR (2603.19616): a writer that sees the surface gives one code of 64 numbers; the picture side is graded on that code only, in one pass, shape turned as the camera sees it. About 6,300 scans, randomly turned.
+- UniPR (2603.19616): a writer that sees the surface gives one code of 64 numbers; the picture side is graded on that code plus the reader's inside/outside (supplement; without the code part AP .752 to .675, ACD 1.224 to 2.947), in one pass, shape turned as the camera sees it. About 6,300 scans, randomly turned.
 - LatentDreamer (2511.19512): same order, 4,096 numbers, writer and reader trained only on made-up blocks. The said code is a start, refined through the reader.
 - SDFer (2612.07916): everything trained together, graded only on distances, three planes and not a short list, 100K things.
 - CRISP (2412.01052, crisp_pose): distances only, no writer, 57 shapes: recalls a trained shape for an unseen one.
@@ -1573,3 +1573,20 @@ The tests of tilting and of the amount of data are old, from 2020 and 2023. The 
 - Points2Medial (2611.36442, abstract only) says a signed distance from few points of the whole surface, trained on ABC alone, and holds on Thingi10K: each place joins its near surface with the whole shape.
 - Against: G3T (2605.27372, abstract only) finds upright axes easier than the camera's for point maps, since real scenes share one up. That is about scenes, not a shape's form.
 - For us: turn each shape and its points together by a new random angle at every look, graded on distances so no list has to be made again; it is free, so try it before more scenes. If the gap stays, add different shapes (ABC is the tested source) rather than more scenes of the same ones. With Pi4's notes, do as MCC does with its picture: leave the notes alone and turn the points or camera lines and the answer together. This is our reading: the tests above are on one thing at a time with true depth or seen points given, or on a ready shape maker, none on frozen notes.
+
+#### Shapes left empty, and how one-pass methods grade form (28 Dec 2026)
+
+Few places are inside a shape (3 to 6% in these papers), so a grade averaged over places is cheap for an empty shape.
+
+| Who | The grade as written | What they saw |
+|---|---|---|
+| I2CD 2610.03453 (2026), i2cd/, one picture to 12 pieces, trained head on frozen notes | inside/outside cross-entropy, inside places times (1-p)/p, p the share inside; half the places near the skin, half uniform | names it: without the weight "collapses to predicting empty space". IoU 62.2 weighted, 54.7 not; squared error 127 of 127 empty |
+| SDFer 2612.07916 (2026), sdfer/, one picture to distance | (f - clamp(s, -.1, .1))^2 + .001 slope + .001 normals; 75% uniform, 25% near the skin | cutting the answer too "collapsed the output to a single constant". Without slope 8 of 100 empty. Half the places inside: no change. Weighted sign cross-entropy added on top: worse, 6 of 100 empty |
+| 3D-DLP 2606.19451 (2026), voxels | cross-entropy, inside times (1-f)/f, + .2 dice; last layer's bias starts at a 5% chance of inside | same reason given; squared error .090 against .262 |
+| ZeroShape 2312.14198 (2024), code | plain inside/outside cross-entropy, a near-skin weight that is set to 1 | does not name it |
+| SuperFlex, superflex/ | .2 of minus log overlap of the union, inside = sigmoid(-distance/.001) | overlap makes them solid |
+| V-Net 1606.04797 (2016), where dice comes from | dice 2 sum(pg) / (sum p^2 + sum g^2) | "trapped in local minima", "strongly biased towards background" |
+| InstantMesh 2404.07191 (2024), code | a shape all of one sign gets its middle set inside and its edge outside, by hand | mesh cannot be drawn when empty |
+
+Outline through a distance: IDR 2003.09852 (2020), S = sigmoid(-a min over the look of f), cross-entropy with the mask over the looks that miss or lie outside the mask, divided by a and the number of looks, a from 50 doubled 5 times. The nearest place on the look is pulled even when nothing is hit. ObjectSDF++ 2308.07868 (2023): each shape's opacity drawn with the whole scene's see-through, absolute error to its mask, so what is hidden behind another is not pulled empty.
+Not found: a paper on the absolute error of distance through a frozen reader preferring empty.
