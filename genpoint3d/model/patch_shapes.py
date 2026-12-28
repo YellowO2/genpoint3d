@@ -39,7 +39,7 @@ MADE_UP, CLEARLY_SEEN, OVERLAPS = [MOVI.parent / "blocks384"], 60, 0.5
 FROZEN = MOVI.parent / "blocks384_frozen"
 NOTES_SPREAD = Path(__file__).with_name("pi4_notes.npz")
 RATE, FIRST_DISTANCE, FIRST_SIZE = 1e-3, 8.0, 0.15
-NOTES_ON_CARD, STARTER, KEPT_PULL = 50, 1 / 3, 0.1
+STARTER, KEPT_PULL = 1 / 3, 0.1
 SIZE_RANGE, START_KNOBS, START_TURN = 8.0, (0, 0, -2, 0, -0.95, 0, 0, -0.89), (1, 0, 0, 0, 1, 0)
 FORM, TURN, LEAST = 11, 6, 0.002
 
@@ -290,7 +290,11 @@ class Scenes(Dataset):
 
     def __getitem__(self, i):
         name = self.names[i]
-        return torch.from_numpy(np.load(file_of(name, "pi4motion384.npy"))).flatten(0, 2), made_up_camera(name), made_up(name)
+        return notes_of(name), made_up_camera(name), made_up(name)
+
+
+def notes_of(name):
+    return torch.from_numpy(np.load(file_of(name, "pi4motion384.npy"))).flatten(0, 2)
 
 
 def file_of(name, kind):
@@ -307,21 +311,17 @@ def of_each_kind(names):
     return {start: sum(name.startswith(start) for name in names) for start in ("b0", "b1", "b90", "b95")}
 
 
-def one_scene(name, on_card):
+def one_scene(name):
     notes, camera, truth = Scenes([name])[0]
-    return (notes.cuda(), camera.cuda(), to_gpu(truth)) if on_card else (notes.pin_memory(), camera.cuda(), truth)
+    assert notes.shape == (FRAMES * PATCHES ** 2, NOTE)
+    return camera.cuda(), truth
 
 
-def one_scene_or_none(name, on_card):
+def one_scene_or_none(name):
     try:
-        return one_scene(name, on_card)
+        return one_scene(name)
     except Exception:
         print(f"BAD SCENE {name}, left out of this training:\n{traceback.format_exc()}", flush=True)
-
-
-def read_side_by_side(read, names, on_card, workers):
-    with ThreadPoolExecutor(workers) as pool:
-        return list(pool.map(read, names, itertools.repeat(on_card)))
 
 
 def weight_of(faced):
@@ -902,8 +902,8 @@ def train(args):
     scored, names, batch = names[:args.scored], own(names), args.batch // cards
     assert batch * cards == args.batch
     started, first = time.time(), 0
-    on_card = len(names) <= NOTES_ON_CARD
-    notes, cameras, truths = map(list, zip(*read_side_by_side(one_scene, names, on_card, args.workers)))
+    readers = ThreadPoolExecutor(args.workers)
+    cameras, truths = map(list, zip(*readers.map(one_scene, names)))
     lists = torch.cat([truth["lists"][truth["written"]] for truth in truths]).cuda()
     model = PatchShapes(lists.shape[1], args.rounds, args.one_place).cuda()
     for kept, right in zip((model.list_middle, model.list_spread), middle_and_spread(lists)):
@@ -918,7 +918,12 @@ def train(args):
         assert kept["steps"] == args.steps
         first = kept["step"]
     order = shuffled_forever(len(names))
-    print(f"{len(names)} scenes in memory {time.time() - started:.0f}s", flush=True)
+
+    def next_batch():
+        some = list(itertools.islice(order, batch))
+        return some, [readers.submit(lambda name: notes_of(name).pin_memory(), names[i]) for i in some]
+    coming = next_batch()
+    print(f"{len(names)} scenes read {time.time() - started:.0f}s", flush=True)
     for step in itertools.count(first):
         if step > first and (step % args.every == 0 or step == args.also) or step == args.steps:
             if card == 0:
@@ -932,29 +937,30 @@ def train(args):
                     found = scores(averaged, some, args.out, step, 2, joins=len(some) if step == args.steps else 5, frozen=args.frozen)
                     print(f"step {step} held out " + printed(found) + f" {time.time() - started:.0f}s", flush=True)
             new = [name for name in own(every_scene("b0", "b1")) if name not in names and name not in left_out] if args.every_scene and not args.blocks and step < args.steps else []
-            read = dict(zip(new, read_side_by_side(one_scene_or_none, new, on_card, args.workers)))
+            read = dict(zip(new, readers.map(one_scene_or_none, new)))
             good = [name for name in new if read[name]]
             if len(good) < len(new):
                 left_out |= set(new) - set(good)
                 with (args.out / "left_out.txt").open("a") as f:
                     f.write("".join(f"\n{name}" for name in new if name not in good))
             if good:
-                more_notes, more_cameras, more_truths = map(list, zip(*(read[name] for name in good)))
-                names, notes, cameras, truths = names + good, notes + more_notes, cameras + more_cameras, truths + more_truths
+                more_cameras, more_truths = map(list, zip(*(read[name] for name in good)))
+                names, cameras, truths = names + good, cameras + more_cameras, truths + more_truths
                 order = shuffled_forever(len(names))
+                coming = next_batch()
                 print(f"step {step} now on {len(names)} scenes {of_each_kind(names)} {time.time() - started:.0f}s", flush=True)
         if step == args.steps:
             break
         made = []
         optimizer.zero_grad()
         for part in range(args.parts):
-            some = list(itertools.islice(order, batch))
+            (some, reading), coming = coming, next_batch()
             shown = [to_gpu(truths[i]) for i in some]
             asked = torch.stack([patches_to_ask(truth, args.asked, args.equal) for truth in shown])
             heard = torch.stack([patches_to_hear(*one, args.batch * (args.parts * step + part) + cards * i + card, args.heard) for i, one in enumerate(zip(shown, asked))])
             if args.extra_asked:
                 asked = torch.cat([asked, torch.stack([few_to_ask(*one, args.extra_asked) for one in zip(shown, asked)])], 1)
-            answers, codes = model(torch.stack([notes[i].cuda(non_blocking=True) for i in some]), torch.stack([cameras[i] for i in some]), heard, asked)
+            answers, codes = model(torch.stack([notes.result().cuda(non_blocking=True) for notes in reading]), torch.stack([cameras[i] for i in some]), heard, asked)
             seen = pulls(Answers.together(answers), shown, asked, args.by_change, args.by_thickness, args.depth_by_size, args.still_ground, args.fair_change, args.pull_form, args.asked) | dict(same=torch.stack([same_loss(*one, args.asked) for one in zip(answers, codes, shown, asked, heard)]).sum() / args.batch)
             ((seen["alone"] + seen["votes"] + seen["moved"] + seen["voted_moved"] + seen["still"] + seen["sure"] + seen["same"] + seen["slab"] + max(KEPT_PULL, 1 - step / (STARTER * args.steps)) * seen["listed"]) / args.parts).backward()
             made.append({k: v.detach() for k, v in seen.items()})
