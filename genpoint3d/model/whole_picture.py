@@ -105,7 +105,7 @@ class Lessons:
         for k in ("knobs", "turns", "at", "middle", "half", "huge", "seen", "spots", "picture"):
             setattr(self, k, kept[k][few].cuda())
         self.form = form_of(self.knobs)
-        self.ways = ways_to_write(self.knobs, self.turns)
+        self.answers = torch.cat([nearest_way(ways_to_write(self.knobs, self.turns), self.form, kind_starts.cuda()[self.form]), self.at], -1)
         self.within, self.looks, self.points, self.lens, self.true_lens = within[few].cuda(), kept["looks"].cuda(), kept["points"].cuda(), kept["lens"].cuda(), kept["true_lens"].cuda()
         print(f"{(~few).sum()} of {len(few)} shapes left out: past the {QUESTIONS} most seen of their photo", flush=True)
         deep = self.middle[:, 2:]
@@ -179,12 +179,11 @@ def bearing(missed):
     return (missed.log1p() * missed.new_tensor(BEARING)).sum(-1)
 
 
-# box: The lessons: the true kind and that kind's guess against the true shape written exactly, in the way nearest to the guess, the place, and whether a shape is there
+# box: The lessons: the true kind and that kind's guess against the true shape written exactly, the place, and whether a shape is there
 def pulls(data, said, rows, which):
     raws, sures, place, exists, marks, *_ = (x.flatten(0, 1) for x in said)
-    kind = data.form[rows]
+    kind, want = data.form[rows], data.answers[rows]
     raw = raws[which, kind]
-    want = torch.cat([nearest_way(data.ways[rows], kind, raw), data.at[rows]], -1)
     shape = shape_of(raw)
     wrong = (raw[..., :8] - want[..., :8]).abs().mean(-1) + (shape[1] - turn_from_6d(want[..., 8:14])).abs().mean((-1, -2)) + (shape[2] - want[..., 14:]).abs().mean(-1)
     there = torch.zeros_like(exists).index_fill_(0, which, 1.)
@@ -278,7 +277,7 @@ def main(lessons, arm, out, begun_from, steps, at_once, taught, *reads):
     data.flat_middles = flat_rays().mean(1)
     learnt = data.picture < taught
     deep = data.place[learnt, 3]
-    ceiling = overlap(filled_by(shape_of(torch.cat([data.ways[:, 0], data.at], -1))), filled_by([data.knobs, data.turns, data.at]))
+    ceiling = overlap(filled_by(shape_of(data.answers)), filled_by([data.knobs, data.turns, data.at]))
     print(f"{taught} photos taught with {learnt.sum()} shapes, {len(data.names) - taught} not | no network, the true shapes as written: " + ", ".join(f"{name} {ceiling[data.kind == j].mean():.3f}" for j, name in enumerate(KINDS)), flush=True)
     torch.manual_seed(0)
     head = Whole(deep.mean(), deep.std(), (data.lens / data.true_lens)[:taught].median(), kind_starts, sum(x.shape[-1] for x in data.notes) - NOTE, own_look="own_look" in arm, marks="marks" in arm, picture="picture" in arm).cuda()
