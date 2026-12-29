@@ -5,7 +5,7 @@ from genpoint3d.model.patch_shapes import knobs_from
 from genpoint3d.model.shape_slots import superfrustum, turn_from_6d
 
 WIDTH, SPOTS, FITTED_AT, FIT_STEPS, FIT_RATE, AS_GOOD = 512, 2048, 256, 500, 3e-2, .01
-SIDE, INSIDE, CELLS, MARCH, FARTHEST, TOUCHES = 24, 4, 24, 160, 400., 5e-4
+SIDE, INSIDE, CELLS, MARCH, FARTHEST, TOUCHES, LEAST_LOOK = 24, 4, 24, 160, 400., 5e-4, -6.
 
 
 def flat(wide, deep, high, roundness, taper, bend=0, dilate=-.95):
@@ -124,6 +124,21 @@ class Block(nn.Module):
         asks, keys, values = self.ask(self.calm(x)).unflatten(-1, (3, 8, -1)).permute(2, 0, 3, 1, 4)
         x = x + self.join(nn.functional.scaled_dot_product_attention(asks, keys, values).transpose(1, 2).flatten(2))
         return x + self.think(x)
+
+
+# box: The asks look at what is seen alone, mostly where each has marked its shape when marks are given, then among themselves
+class Asker(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.calm, self.calm_seen, self.ask, self.told, self.join = nn.LayerNorm(WIDTH), nn.LayerNorm(WIDTH), nn.Linear(WIDTH, WIDTH), nn.Linear(WIDTH, 2 * WIDTH), nn.Linear(WIDTH, WIDTH)
+        self.even_asks, self.even_keys, self.among = nn.LayerNorm(WIDTH // 8), nn.LayerNorm(WIDTH // 8), Block()
+
+    def forward(self, asks, seen, marks=None):
+        wants = self.even_asks(self.ask(self.calm(asks)).unflatten(-1, (8, -1)).transpose(1, 2))
+        keys, values = self.told(self.calm_seen(seen)).unflatten(-1, (2, 8, -1)).permute(2, 0, 3, 1, 4)
+        mostly = None if marks is None else nn.functional.logsigmoid(marks.detach().float()).clamp_min(LEAST_LOOK)[:, None].to(values.dtype)
+        looked = nn.functional.scaled_dot_product_attention(wants.to(values.dtype), self.even_keys(keys).to(values.dtype), values, attn_mask=mostly)
+        return self.among(asks + self.join(looked.transpose(1, 2).flatten(2)))
 
 
 def two(wide):
