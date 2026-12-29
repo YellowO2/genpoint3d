@@ -2,6 +2,8 @@
 import math
 import sys
 import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -13,7 +15,7 @@ from genpoint3d.model.shape_slots import BANDS, NOTE, NOTES_SPREAD, waves
 from genpoint3d.model.scene import Scene, nearest_way, stands_at, ways_to_write
 from genpoint3d.model.simple_shapes import FORMS, INSIDE, SIDE, SPOTS, WIDTH, Asker, best_of, cells, ending, farther, filled_by, flat_rays, form_of, kind_starts, knobs_away, overlap, scene_drawn, shape_of, turn_from_6d, two, ways_of
 
-QUESTIONS, LAYERS, ASKED_AT, RATE, READ_ON, READ_EVERY = 64, 6, 64, 5e-4, 200, 1000
+QUESTIONS, LAYERS, ASKED_AT, RATE, READ_ON, READ_EVERY, READERS = 64, 6, 64, 5e-4, 200, 1000, 4
 FAR, SAYS_SO, SURE, PLACED, EXISTS, MARKED, LENS, BEARING = 10., 5., 1., .5, 5., 5., 1., (2., 2., 6.)
 KINDS = ("floor and huge walls", "big", "middle", "small")
 
@@ -125,12 +127,16 @@ class Lessons:
         self.kind = torch.where(self.huge, 0, 1 + (self.seen < 12).long() + (self.seen < 4).long())
         self.of_picture = [(self.picture == i).nonzero()[:, 0] for i in range(len(self.names))]
 
-    def photo(self, pictures):
-        ours, where, notes = pictures.cpu(), [], []
+    def notes_of(self, ours):
+        where, notes = [], []
         for beside, first, end in zip(self.notes, self.first_photo, self.first_photo[1:]):
             mine = ((ours >= first) & (ours < end)).nonzero()[:, 0]
-            where.append(mine), notes.append(torch.cat([x[ours[mine] - first].cuda() for x in beside], -1))
-        return torch.cat(notes)[torch.cat(where).argsort().cuda()], self.points[pictures], self.lens[pictures]
+            where.append(mine), notes.append([x[ours[mine] - first] for x in beside])
+        return torch.cat(where).argsort(), notes
+
+    def photo(self, pictures, read=None):
+        order, notes = read or self.notes_of(pictures.cpu())
+        return torch.cat([torch.cat([x.cuda() for x in beside], -1) for beside in notes])[order.cuda()], self.points[pictures], self.lens[pictures]
 
     def patches_of(self, rows):
         return (self.looks[self.picture[rows]] == self.within[rows, None]).float()
@@ -280,6 +286,24 @@ def shares(head, data, parts, said, rows, which):
     return f"by lesson {told(by_lesson, by_lesson.values())} | by kind {told(KINDS, by_kind)}"
 
 
+def drawn(first_photos, taught, by_set):
+    orders = [torch.empty(0, dtype=torch.long)] * len(taught)
+    while True:
+        orders = [torch.cat([order, first + torch.randperm(many)]) if len(order) < asked else order for order, first, many, asked in zip(orders, first_photos, taught, by_set)]
+        yield torch.cat([order[:asked] for order, asked in zip(orders, by_set)])
+        orders = [order[asked:] for order, asked in zip(orders, by_set)]
+
+
+def read_ahead(data, some):
+    with ThreadPoolExecutor(READERS) as readers:
+        coming = deque()
+        for pictures in some:
+            coming.append((pictures, readers.submit(data.notes_of, pictures)))
+            if len(coming) > 2 * READERS:
+                pictures, read = coming.popleft()
+                yield pictures.cuda(), read.result()
+
+
 def main(lessons, out, begun_from, steps, at_once, taught, *reads):
     began, out = time.time(), Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -308,15 +332,10 @@ def main(lessons, out, begun_from, steps, at_once, taught, *reads):
         groups["TAUGHT" + which_set] = (j, first + torch.linspace(0, many - 1, min(READ_ON, many)).round().long().cuda())
         groups["UNSEEN" + which_set] = (j, span(first + many, data.set_photo[j + 1]))
     groups = {title: (j, some) for title, (j, some) in groups.items() if len(some)}
-    orders, begun = [torch.empty(0, dtype=torch.long, device="cuda")] * len(paths), time.time()
+    begun, lessons_read = time.time(), read_ahead(data, drawn(data.set_photo, taught, by_set))
     last = {} if begun_from == "new" else {title: read(head, data, some, title, 0) for title, (_, some) in groups.items()}
-    for step in range(1, steps + 1):
-        for j, many in enumerate(taught):
-            while len(orders[j]) < by_set[j]:
-                orders[j] = torch.cat([orders[j], data.set_photo[j] + torch.randperm(many, device="cuda")])
-        pictures = torch.cat([order[:many] for order, many in zip(orders, by_set)])
-        orders = [order[many:] for order, many in zip(orders, by_set)]
-        said, (rows, batch) = head(*data.photo(pictures)), data.rows_of(pictures)
+    for step, (pictures, notes) in zip(range(1, steps + 1), lessons_read):
+        said, (rows, batch) = head(*data.photo(pictures, notes)), data.rows_of(pictures)
         said, lens_missed = in_the_picture(said, data.true_lens[pictures])
         which = matched(data, said, rows, batch)
         parts = pulls(data, said, rows, which) | dict(lens=lens_missed)
