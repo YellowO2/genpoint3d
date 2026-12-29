@@ -18,10 +18,10 @@ from genpoint3d.model.patch_shapes import BANDS, SIZE_RANGE, waves
 from genpoint3d.model.scene import DRAWN_SIDE, MOVES, PICTURE_SIDE, SPOTS_TO_STAND, Build, drawn, form_stood, moved, painted, picture_rays, standing_spots, swapped, written
 from genpoint3d.model.shape_slots import SIZE, squashed, superfrustum, turn_from_6d
 from genpoint3d.model.simple_shapes import FORMS, SIDE, WIDTH, Block, cells, ending, kind_starts, two
-from genpoint3d.model.whole_picture import LAYERS, MARKED, QUESTIONS, RATE, Lessons, Whole, bearing, mismarked, told_forms
+from genpoint3d.model.whole_picture import LAYERS, QUESTIONS, RATE, Lessons, Whole, bearing, mismarked, told_forms
 
 STANDS, READ_AT, FINE, WAVES, FARTHEST_MOVE = len(SPOTS_TO_STAND), (1, 5), 2 * SIDE, 1 + 2 * BANDS, 2.
-POOL, BLIND, OFF, FACING, NO_GAIN, HELD, WRITINGS, FORM_COUNTS = 64, 16, .1, .8, .02, 2., 24, (1., .25, 2.)
+POOL, BLIND, OFF, FACING, NO_GAIN, HELD, MARKED, WRITINGS, FORM_COUNTS = 64, 16, .1, .8, .02, 2., 2., 24, (1., .25, 2.)
 DINOV3, LOOKED_AT, READ_ON, READS, READ_TOGETHER = "dinov3at18_", 18, 200, 8, 16
 BOX, ROD, BALL, CONE, DISC = range(len(FORMS))
 READ_RAYS = torch.arange(DRAWN_SIDE ** 2).view(SIDE, DRAWN_SIDE // SIDE, SIDE, -1)[:, READ_AT][..., READ_AT].permute(0, 2, 1, 3).flatten()
@@ -119,7 +119,7 @@ class Player(Whole):
                 marks.append(self.marked(x[:, :QUESTIONS], self.marks[1](both).transpose(1, 2) / WIDTH ** .5))
                 x = look(x, both, nn.functional.pad(marks[-1][:, :, 0], (0, 0, 0, 1), value=100.))
             go = self.go(x[:, -1]).float()
-            return self.answers(x, wide, self.begin), FARTHEST_MOVE * squashed(self.fix(x[:, :QUESTIONS]).float() / FARTHEST_MOVE), go[:, :-1], go[:, -1], self.looks_wrong(both)[..., 0].float(), torch.cat(marks, 2).float()
+            return self.answers(x, wide), FARTHEST_MOVE * squashed(self.fix(x[:, :QUESTIONS]).float() / FARTHEST_MOVE), go[:, :-1], go[:, -1], self.looks_wrong(both)[..., 0].float(), torch.cat(marks, 2).float()
 
     def rays(self, flat, lens):
         return flat * (self.lens_off / lens)[:, None, None]
