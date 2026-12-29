@@ -6,6 +6,7 @@ from pathlib import Path
 
 import torch
 import torch.nn as nn
+from torch.utils.checkpoint import checkpoint
 
 from genpoint3d.model.scene import stands_at
 from genpoint3d.model.shape_slots import BANDS, NOTE, waves
@@ -98,6 +99,10 @@ class MorePhotos(nn.Module):
         there = place + torch.cat([put[..., :2] * size, put[..., 2:3], put[..., 3:] * size.clamp_max(1)], -1)
         return raws + seen_from_the_camera(guesses[..., :17], place), sures + guesses[..., 17], there, exists + said[..., -1]
 
+    # box: One look: its spots, read in every photo, weighed; worked out again on the way back, so three rounds fit on the card
+    def looked(self, x, raws, sures, place, *photos):
+        return self.weighed(x, *self.look(*photos, self.spots(x.float(), raws, sures, place), place))
+
     def forward(self, first, notes, depths, alone, cameras, shown):
         x, *said, marks, wide = first
         rounds = []
@@ -105,8 +110,7 @@ class MorePhotos(nn.Module):
             seen = self.seen(notes)
             for _ in range(ROUNDS):
                 raws, sures, place, _ = said = [one.detach() for one in said]
-                spots = self.spots(x.float(), raws, sures, place)
-                x = self.weighed(x, *self.look(seen, depths, alone, cameras, wide[:, 0], shown, spots, place))
+                x = checkpoint(self.looked, x, raws, sures, place, seen, depths, alone, cameras, wide[:, 0], shown, use_reentrant=False)
                 said = self.moved(x, *said)
                 rounds.append((*said, marks, wide))
         return rounds
