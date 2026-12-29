@@ -18,12 +18,13 @@ from genpoint3d.model.patch_shapes import BANDS, SIZE_RANGE, waves
 from genpoint3d.model.scene import MOVES, SPOTS_TO_STAND, Build, drawn, form_stood, moved, painted, picture_rays, standing_spots, swapped, written
 from genpoint3d.model.shape_slots import SIZE, squashed, superfrustum, turn_from_6d
 from genpoint3d.model.simple_shapes import FORMS, SIDE, WIDTH, Block, cells, ending, kind_starts, two
-from genpoint3d.model.whole_picture import EXISTS, LAYERS, QUESTIONS, RATE, Lessons, Whole, bearing, told_forms
+from genpoint3d.model.whole_picture import LAYERS, QUESTIONS, RATE, Lessons, Whole, bearing, told_forms
 
 STANDS, RAYS, FINE, WAVES, FARTHEST_MOVE = len(SPOTS_TO_STAND), (0, 2, 8, 10), 2 * SIDE, 1 + 2 * BANDS, 2.
 POOL, BLIND, OFF, FACING, NO_GAIN, HELD, WRITINGS, FORM_COUNTS = 64, 16, .1, .8, .02, 2., 24, (1., .25, 2.)
 DINOV3, LOOKED_AT, READ_ON, READS, READ_TOGETHER = "dinov3at18_", 18, 200, 8, 16
 BOX, ROD, BALL, CONE, DISC = range(len(FORMS))
+PULLS = dict(add=.25, mend=.25, kind=4., keep=2.5, done=1., marks=1., go=1.)
 
 
 class Clock:
@@ -350,7 +351,7 @@ class Teacher:
             gains = torch.zeros(len(some), device="cuda").index_add_(0, batch, (~held | (missed < (1 - NO_GAIN) * was)).float())
             finished = (gains == 0) & ~(old & ~right).any(-1)
             parts = {name: these.float().mean() * missed[these].mean() for name, these in (("mend", held), ("add", ~held)) if these.any()}
-            parts |= dict(kind=nn.functional.cross_entropy(said[1].flatten(0, 1)[which], kind[:, 0]), keep=EXISTS * bce(said[3], right.float()), done=bce(done, finished.float()),
+            parts |= dict(kind=nn.functional.cross_entropy(said[1].flatten(0, 1)[which], kind[:, 0]), keep=bce(said[3], right.float()), done=bce(done, finished.float()),
                           marks=bce(marks, before[b, games.stand].unflatten(-1, (SIDE ** 2, -1)).mean(-1)))
         with clock("new games"), torch.no_grad():
             ends = (done > 0) & old.any(-1)
@@ -437,11 +438,12 @@ def main(lessons, out, steps, at_once, taught, turns, seed, *words):
         clock.on = told = step in (1, 10, 100) or step % 250 == 0
         clock.spent.clear()
         parts = teacher.turn(torch.randperm(POOL, device="cuda")[:at_once])
+        weighed = {name: PULLS[name] * lesson for name, lesson in parts.items()}
         if step in (1, 100, 1000, steps // 2, steps):
-            print(f"PULL step {step} by lesson {shares(player, parts)}", flush=True)
+            print(f"PULL step {step} by lesson {shares(player, weighed)}", flush=True)
         with clock("learning"):
             fast.zero_grad()
-            sum(parts.values()).backward()
+            sum(weighed.values()).backward()
             nn.utils.clip_grad_norm_(player.parameters(), 1., error_if_nonfinite=True)
             fast.step(), rate.step()
         if told:
