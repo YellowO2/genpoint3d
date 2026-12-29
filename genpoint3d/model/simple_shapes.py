@@ -118,8 +118,8 @@ class Asker(nn.Module):
         return self.among(asks + self.join(looked.transpose(1, 2).flatten(2)), heard)
 
 
-def two(wide):
-    return nn.Sequential(nn.Linear(wide, WIDTH), nn.GELU(), nn.Linear(WIDTH, WIDTH))
+def two(wide, says=WIDTH):
+    return nn.Sequential(nn.Linear(wide, WIDTH), nn.GELU(), nn.Linear(WIDTH, says))
 
 
 def ending(wide):

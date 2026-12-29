@@ -46,19 +46,29 @@ bce = nn.functional.binary_cross_entropy_with_logits
 
 
 def quiet(layers, *ends):
-    for end in ends:
+    for end in ends or [layers]:
         nn.init.zeros_(end.weight), nn.init.zeros_(end.bias)
     return layers
 
 
-def quiet_two(wide):
-    layers = two(wide)
+def quiet_two(wide, says=WIDTH):
+    layers = two(wide, says)
     return quiet(layers, layers[-1])
 
 
 def quiet_ending(wide):
     end = ending(wide)
     return quiet(end, end[-1])
+
+
+# box: The moves for a shape, said from what its question knows and from how the shape stands now
+class Fix(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.calm, self.say = nn.LayerNorm(WIDTH), quiet_two(2 * WIDTH, sum(MOVES.values()))
+
+    def forward(self, x, stands):
+        return self.say(torch.cat([self.calm(x), stands], -1))
 
 
 def quiet_block():
@@ -116,8 +126,8 @@ class Player(Whole):
         super().__init__(*torch.tensor([0., 1., 1.]), kind_starts, beside, own_look=True, marks=True, picture=any(name.startswith("lens.") for name in head))
         self.load_state_dict(head)
         assert STANDS == 1
-        self.now, self.look, self.pair, self.whose, self.me = quiet_two(17 + 4 * WAVES), Look(beside), quiet_two(2 * WIDTH), nn.Linear(WIDTH, WIDTH), nn.Parameter(torch.randn(1, WIDTH) * .02)
-        self.meet, self.fix, self.go, self.looks_wrong = nn.ModuleList(quiet_block() for _ in range(LAYERS)), quiet_ending(sum(MOVES.values())), quiet_ending(STANDS + 1), quiet_ending(1)
+        self.now, self.hear, self.look, self.pair, self.whose, self.me = nn.Sequential(two(17 + 4 * WAVES), nn.LayerNorm(WIDTH)), quiet(nn.Linear(WIDTH, WIDTH)), Look(beside), quiet_two(2 * WIDTH), nn.Linear(WIDTH, WIDTH), nn.Parameter(torch.randn(1, WIDTH) * .02)
+        self.meet, self.fix, self.go, self.looks_wrong = nn.ModuleList(quiet_block() for _ in range(LAYERS)), Fix(), quiet_ending(STANDS + 1), quiet_ending(1)
         heard = torch.ones(QUESTIONS + 1, QUESTIONS + 1, dtype=torch.bool)
         heard[:-1, -1] = False
         self.register_buffer("heard", heard)
@@ -127,7 +137,8 @@ class Player(Whole):
             wide, told = self.patches(notes, points, lens)
             middles = self.flat.mean(1).expand(len(lens), -1, -1)
             put = torch.cat([build.place[..., :2] / own, build.place[..., 2:3] - own.log(), (build.place[..., 3:] - self.deep_middle) / self.deep_spread], -1).clamp(-4, 4)
-            cards = self.questions + self.now(torch.cat([build.raw[..., :8], turn_from_6d(build.raw[..., 8:14]).flatten(-2), waves(put)], -1)) * build.there[..., None]
+            now = self.now(torch.cat([build.raw[..., :8], turn_from_6d(build.raw[..., 8:14]).flatten(-2), waves(put)], -1))
+            cards = self.questions + self.hear(now) * build.there[..., None]
             seen = nn.functional.pad(cards, (0, 0, 0, 1))[torch.arange(len(lens), device=lens.device)[:, None], view.first]
             before = self.look(self, view, middles) + self.whose(seen.unflatten(1, (SIDE ** 2, -1)).mean(2))
             stands, x = build.there.any(1)[:, None, None], torch.cat([cards, self.me.expand(len(lens), -1, -1)], 1)
@@ -138,7 +149,7 @@ class Player(Whole):
                 x = look(x, both, nn.functional.pad(marks[-1][:, :, 0], (0, 0, 0, 1), value=100.), self.heard)
                 marks.append(self.marks_on(x, both))
             go = self.go(x[:, -1]).float()
-            return self.answers(x, own), FARTHEST_MOVE * squashed(self.fix(x[:, :QUESTIONS]).float() / FARTHEST_MOVE), go[:, :-1], go[:, -1], self.looks_wrong(both)[..., 0].float(), torch.cat(marks, 2).float(), self.lens_said(x, wide)
+            return self.answers(x, own), FARTHEST_MOVE * squashed(self.fix(x[:, :QUESTIONS], now).float() / FARTHEST_MOVE), go[:, :-1], go[:, -1], self.looks_wrong(both)[..., 0].float(), torch.cat(marks, 2).float(), self.lens_said(x, wide)
 
     def marks_on(self, x, both):
         return self.marked(x[:, :QUESTIONS], self.marks[1](both).transpose(1, 2) / WIDTH ** .5)
@@ -369,7 +380,7 @@ class Teacher:
             parts = {name: these.float().mean() * missed[these].mean() for name, these in (("mend", held), ("add", ~held)) if these.any()}
             each = bce(said[3], right.float(), reduction="none")
             parts |= {name: each[these].mean() for name, these in (("keep", old), ("new", ~old)) if these.any()}
-            self.told = "miss a shape " + " ".join(f"{name} {missed[these].mean():.2f}" for name, these in (("mend", held), ("add", ~held)) if these.any()) + f", standing {old.sum(-1).float().mean():.1f} a game, at most {old.sum(-1).max()}"
+            self.told = "miss a shape " + " ".join(f"{name} {missed[these].mean():.2f}" for name, these in (("mend", held), ("add", ~held)) if these.any()) + (f", {was[held].mean():.2f} before the move" if held.any() else "") + f", standing {old.sum(-1).float().mean():.1f} a game, at most {old.sum(-1).max()}"
             parts |= dict(kind=nn.functional.cross_entropy(said[1].flatten(0, 1)[which], kind[:, 0]), done=bce(done, finished.float()),
                           wrong=bce(looks_wrong, before[b, games.stand].unflatten(-1, (SIDE ** 2, -1)).mean(-1)), marks=mismarked(marks.flatten(0, 1)[which], data.patches_of(rows)[:, None]).mean())
             if player.lens:
