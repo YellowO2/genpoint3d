@@ -18,6 +18,7 @@ import mujoco as mj
 import numpy as np
 import torch
 import trimesh
+from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import ConvexHull
 from scipy.spatial.transform import Rotation
@@ -65,12 +66,14 @@ if EASY:
     FORM_SHARES = (0.25, 0.2, 0.2, 0.2, 0.15, 0, 0)
 IN_PICTURE, LIFTS, LYING, SCALED = (0.02, 0.3) if EXACTLY else (0.1, 0.7), (8, 65), 1 / 3, (0.5, 1.6)
 SKIN, FREE_OF, THINGS_SHARES, STUCK, FLUSH, SUNK, CUT, CUT_BY, SHOWN = 3000, 0.03, (0.6, 0.4), 0.7, (0.02, 0.04), (0.05, 0.15), 0.2, (0.1, 0.5), 0.4
-NEAT, HOLD, AGAIN, SUITS, SMALLEST, STEADY = 0.8, (0.01, 0.02), 0.6, ((0.2, 0.4), (0.45, 0.95), (1.5, 2.8)), 0.07, 0.08
+MOST_IN_PILE, BROKEN_SKIES = 10, ("courtyard", "interior", "night")
+STUCK_ALIKE, LOOSE_ALIKE, BANDED, TOLD_APART = 0.6, 0.4, 0.2, 60
+NEAT, HOLD, AGAIN, SUITS, SMALLEST, STEADY = 0.8, (0.01, 0.02), 0.6, ((0.2, 0.4), (0.45, 0.9), (1.5, 2.8)), 0.07, 0.08
 FLAT_FORMS = ("box", "disc")
 if VARIED:
     TOUCH, PATHS, CHECKED, LEAST_COVERED, CELLS_COVERED = 256, 100, (0,), 0.015, 0
 if COMPOUND:
-    CLEAR_PIXELS, MOST_OF_VIEW, APART = 250, 0.15, 0.2
+    CLEAR_PIXELS, MOST_OF_VIEW, APART, BRIGHTNESS = 250, 0.15, 0.2, (105, 145)
 
 
 def log_uniform(rng, low, high, size=None):
@@ -359,7 +362,7 @@ def left_by(rng, onto):
     if KINDS[kind] in ("box", "rod") and turn[2, 2] > 0.99 and half > HOLDS and rng.random() < 0.6:
         kind, knobs, own = easy_shape(rng, form, False)
         reach = np.linalg.norm(mesh_of(knobs)[0][:, :2], axis=1).max()
-        knobs[[0, 1, 2, 4]] *= min(1, rng.uniform(0.7, 1) * half / reach)
+        knobs[[0, 1, 2, 4]] *= min(1, rng.uniform(0.6, 0.9) * half / reach)
         return moved(on_the_floor(kind, knobs, own), [*middle[:2], top])
     if skin(onto)[:, 2].min() > JOINED:
         return None
@@ -455,7 +458,8 @@ def stood(rng, shapes, upright):
 def compound_pile(rng):
     stuck = rng.random(1 + rng.choice(2, p=THINGS_SHARES)) < STUCK
     things = [thing(rng, one) for one in stuck]
-    for form in rng.choice(FORMS, sum(map(len, things)) + rng.integers(-1, 2), p=FORM_SHARES):
+    joined = sum(map(len, things))
+    for form in rng.choice(FORMS, min(joined + rng.integers(-1, 2), MOST_IN_PILE - joined), p=FORM_SHARES):
         kind, knobs, turn = easy_shape(rng, form, form not in FLAT_FORMS and rng.random() < LYING)
         knobs[[0, 1, 2, 4]] *= log_uniform(rng, *SCALED)
         things.append([on_the_floor(kind, knobs, turn)])
@@ -726,6 +730,39 @@ def calm_paint(rng, looks, kind):
     return tinted(image, min(rng.uniform(80, 170) / image.mean(), 2) * (1 + rng.uniform(-0.06, 0.06) * np.array([1, 0, -1])))
 
 
+def banded(rng):
+    base, other = natural(rng), natural(rng)
+    while np.abs(base - other).max() < TOLD_APART:
+        other = natural(rng)
+    low, high = rng.uniform(0.25, 0.5), rng.uniform(0.6, 1.2)
+    rows = np.arange(CROP) / CROP
+    return np.tile(np.where(((rows > low) & (rows < high))[:, None], other, base)[:, None], (1, 8, 1)).astype(np.uint8)
+
+
+# two like parts across a third, in one line: in one colour they would be one part going through it
+def goes_through(shapes):
+    for (kind, knobs, turn, shift, _), (other_kind, other_knobs, _, other_shift, _) in itertools.combinations(shapes, 2):
+        apart = other_shift - shift
+        if kind == other_kind and KINDS[kind] in ("box", "rod") and np.allclose(knobs, other_knobs) and abs(turn[:, 2] @ apart) > 0.99 * np.linalg.norm(apart):
+            return True
+    return False
+
+
+# which shape's look each one wears: touching ones sometimes all the same, stuck or not; and which single ones have a band
+def worn(rng, shapes, group):
+    pairs = touching(shapes, group)["pairs"]
+    a, b = pairs[pairs[:, 0] > 0].T
+    looks_of, with_band = np.arange(len(shapes)), np.zeros(len(shapes), bool)
+    of_thing = connected_components(coo_matrix((np.ones(len(a)), (a, b)), shape=[len(shapes)] * 2))[1]
+    for one in range(1, of_thing.max() + 1):
+        parts = np.flatnonzero(of_thing == one)
+        if len(parts) == 1:
+            with_band[parts] = rng.random() < BANDED
+        elif rng.random() < (STUCK_ALIKE if np.ptp(group[parts]) == 0 else LOOSE_ALIKE) and not goes_through([shapes[i] for i in parts]):
+            looks_of[parts] = parts[0]
+    return looks_of, with_band
+
+
 def tinted(image, tint):
     return cv2.merge([cv2.convertScaleAbs(c, alpha=t) for c, t in zip(cv2.split(image), tint)])
 
@@ -785,18 +822,23 @@ def built(rng, shapes, group, looks):
     alike = rng.random() < ALIKE
     shared = (rng.random(group.max() + 1) < (1 if alike else SHARED)) & (np.arange(group.max() + 1) > 0)
     looks_like = 1 + (group - 1) % (rng.integers(*FEW_LOOKS) if alike else group.max())
+    looks_of, with_band = worn(rng, shapes, group) if COMPOUND else (np.where(shared[group], [np.argmax(group == g) for g in looks_like], np.arange(len(shapes))), np.zeros(len(shapes), bool))
+    tiles = {}
     for i, (_, knobs, turn, shift, (points, normals, uvs, faces)) in enumerate(shapes):
-        name = f"shape{i}"
-        paint = f"shape{np.argmax(group == looks_like[i])}" if shared[group[i]] else name
+        name, paint = f"shape{i}", f"shape{looks_of[i]}"
         if paint == name:
             kind = "floor" if i == 0 else rng.choice(WALLS) if i < walls else rng.choice(BLOCKS, p=BLOCK_SHARES)
-            texture(spec, name, wild_paint(rng, looks) if wild else calm_paint(rng, looks, kind), mj.mjtTexture.mjTEXTURE_2D)
+            texture(spec, name, banded(rng) if with_band[i] else wild_paint(rng, looks) if wild else calm_paint(rng, looks, kind), mj.mjtTexture.mjTEXTURE_2D)
             material = spec.add_material(name=name, specular=rng.uniform(0, SHINE) ** 2, shininess=rng.uniform(0, 1))
             material.textures[mj.mjtTextureRole.mjTEXROLE_RGB] = name
         tile = np.clip(np.sort(knobs[:3])[1] + 2 * knobs[4], 0.05, 3) * log_uniform(rng, 0.5, 3) if wild else log_uniform(rng, 1.5, 3) if i < walls else log_uniform(rng, 0.4, 1.2)
+        tile = tiles.setdefault(paint, tile) if COMPOUND else tile
+        if with_band[i]:
+            along = points[:, rng.integers(3)]
+            uvs, tile = np.repeat((0.01 + 0.98 * (along - along.min()) / np.ptp(along))[:, None], 2, 1), 1
         spec.add_mesh(name=name, uservert=points.ravel(), userface=faces.ravel(), usertexcoord=(uvs / tile).ravel(), userfacetexcoord=faces.ravel(),
                       usernormal=normals.ravel(), userfacenormal=faces.ravel(), inertia=mj.mjtMeshInertia.mjMESH_INERTIA_SHELL)
-        spec.worldbody.add_geom(type=mj.mjtGeom.mjGEOM_MESH, meshname=name, material=paint, contype=0, conaffinity=0,
+        spec.worldbody.add_geom(type=mj.mjtGeom.mjGEOM_MESH, meshname=name, material=paint, contype=0, conaffinity=0, castshadow=i > 0 or not COMPOUND,
                                 pos=shift, quat=np.roll(Rotation.from_matrix(turn).as_quat(), 1))
     for i in range(FRAMES):
         spec.worldbody.add_camera(name=f"camera{i}")
@@ -843,6 +885,11 @@ def worth_seeing(renderer, model, data, turns, shifts, walls, targets, clear):
     return True
 
 
+def with_a_band(model):
+    pictured_by = model.mat_texid[model.geom_matid, mj.mjtTextureRole.mjTEXROLE_RGB]
+    return model.tex_height[pictured_by] > model.tex_width[pictured_by]
+
+
 def drawn(rng, renderer, smooth, model, data, turns, shifts):
     pictures, depths, labels = [], [], []
     for i in range(DRAWN):
@@ -853,10 +900,11 @@ def drawn(rng, renderer, smooth, model, data, turns, shifts):
         depths.append(renderer.render())
         renderer.disable_depth_rendering()
         labels.append(labelled(renderer))
-    pictures = np.stack(pictures)
-    exposure = min(rng.uniform(*BRIGHTNESS) / pictures.mean(), 250 / np.percentile(pictures, 99), 3)
+    pictures, labels = np.stack(pictures), np.stack(labels)
+    lit = pictures[labels > 0] if COMPOUND else pictures
+    exposure = min(rng.uniform(*BRIGHTNESS) / lit.mean(), 250 / np.percentile(lit, 99), 3)
     pictures = (pictures * exposure).clip(0, 255).astype(np.uint8)
-    return pictures, np.stack(depths).astype(np.float32), np.stack(labels)
+    return pictures, np.stack(depths).astype(np.float32), labels
 
 
 def filmed(rng, shapes, group, turns, shifts, points, looks, share_seen):
@@ -932,7 +980,7 @@ def pictured(plan, looks):
     camera[:, :3, :3] = turns @ turns[0].T
     camera[:, :3, 3] = np.einsum("nij,nj->ni", turns, eye[0] - eye) * size
     seen = np.stack([np.bincount(l.ravel(), minlength=len(shapes) + 1)[1:] for l in labels])
-    truth = dict(kinds=np.array(kinds), knobs=np.array(knobs) * [size, size, size, 1, size, 1, 1, 1], turns=(turns[0] @ own).swapaxes(0, 1), shifts=((middles - eye[0]) @ turns[0].T * size).swapaxes(0, 1), group=group, seen=seen, **(touching(shapes, group) if COMPOUND else {}))
+    truth = dict(kinds=np.array(kinds), knobs=np.array(knobs) * [size, size, size, 1, size, 1, 1, 1], turns=(turns[0] @ own).swapaxes(0, 1), shifts=((middles - eye[0]) @ turns[0].T * size).swapaxes(0, 1), group=group, seen=seen, **(dict(touching(shapes, group), look=model.geom_matid.copy(), banded=with_a_band(model)) if COMPOUND else {}))
     lenses = np.tile(np.array([[lens, 0, LABELS / 2], [0, lens, LABELS / 2], [0, 0, 1]]), (FRAMES, 1, 1))
     return dict(pictures=pictures, depths=depths * np.float32(size), labels=labels, truth=truth, camera=dict(intrinsics=lenses, extrinsics=camera, hw=np.array([LABELS, LABELS])))
 
@@ -1015,6 +1063,8 @@ def main():
         torch.set_num_threads(1)
         cv2.setNumThreads(1)
         looks, work, made = dict(np.load(LOOKS)), *((plan, ("scene.npz", "plan.pkl")) if args.only == "plan" else (draw, ("scene.npz",)))
+        if COMPOUND:
+            looks["skies"] = looks["skies"][[path.stem not in BROKEN_SKIES for path in sorted(SKIES.glob("*.hdr"))]]
         start, left = time.time(), [s for s in seeds if not any((OUT / f"{name_of(s)}.{end}").exists() for end in made)]
         with multiprocessing.get_context("fork").Pool(args.workers) as pool:
             for done, (name, took) in enumerate(pool.imap_unordered(work, left), 1):
