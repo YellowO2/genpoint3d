@@ -12,9 +12,16 @@ from genpoint3d.inputs.blocks import mesh_of
 from genpoint3d.model.scene import Scene
 from genpoint3d.model.whole_picture import QUESTIONS, scene_of, seen_most
 from save import save_meshes
-from slots import COLOURS, FLOOR_COLOUR, posed
 
 EXTRA = [150, 150, 150]
+COLOURS = np.array([[228, 26, 28], [55, 126, 184], [77, 175, 74], [152, 78, 163], [255, 127, 0], [166, 86, 40], [247, 129, 191], [0, 170, 170], [200, 180, 0], [90, 90, 220], [140, 200, 60], [220, 90, 120], [120, 180, 255], [255, 190, 90], [150, 40, 40], [40, 120, 40]])
+FLOOR_COLOUR = [214, 178, 120]
+
+
+def posed(turns, shifts):
+    poses = np.tile(np.eye(4), (*turns.shape[:2], 1, 1))
+    poses[..., :3, :3], poses[..., :3, 3] = turns, shifts
+    return poses
 
 
 def saved_scene(path, scene, colours, blocks_side, *picture):

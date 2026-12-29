@@ -4,8 +4,7 @@ from dataclasses import dataclass
 import torch
 import torch.nn.functional as F
 
-from genpoint3d.model.patch_shapes import SIZE_RANGE, knobs_from
-from genpoint3d.model.shape_slots import SIZE, superfrustum, turn_from_6d
+from genpoint3d.model.shape_slots import SIZE, SIZE_RANGE, knobs_from, superfrustum, turn_from_6d
 from genpoint3d.model.simple_shapes import FARTHEST, FORMS, TOUCHES, form_of, kind_starts, ways_of
 
 MOVES = {"slide": 2, "push": 1, "grow": 1, "turn": 3, "stretch": 3, "press": 5}

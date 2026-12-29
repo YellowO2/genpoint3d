@@ -9,7 +9,7 @@ import torch
 import torch.nn as nn
 from scipy.optimize import linear_sum_assignment
 
-from genpoint3d.model.patch_shapes import BANDS, NOTE, NOTES_SPREAD, waves
+from genpoint3d.model.shape_slots import BANDS, NOTE, NOTES_SPREAD, waves
 from genpoint3d.model.scene import Scene, nearest_way, stands_at, ways_to_write
 from genpoint3d.model.simple_shapes import FORMS, INSIDE, SIDE, SPOTS, WIDTH, Asker, Block, best_of, cells, ending, farther, filled_by, flat_rays, form_of, kind_starts, knobs_away, overlap, scene_drawn, shape_of, turn_from_6d, two, ways_of
 

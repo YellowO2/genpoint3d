@@ -1,8 +1,7 @@
 import torch
 import torch.nn as nn
 
-from genpoint3d.model.patch_shapes import knobs_from
-from genpoint3d.model.shape_slots import superfrustum, turn_from_6d
+from genpoint3d.model.shape_slots import knobs_from, superfrustum, turn_from_6d
 
 WIDTH, SPOTS = 512, 2048
 SIDE, INSIDE, CELLS, MARCH, FARTHEST, TOUCHES, LEAST_LOOK = 24, 4, 24, 160, 400., 5e-4, -6.

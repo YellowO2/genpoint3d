@@ -1,18 +1,17 @@
-import itertools
+# box: One stretchy shape with 8 knobs: how far any spot is from its skin, and its knobs and turn from the numbers a network says
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
+from pathlib import Path
 
 import torch
 import torch.nn.functional as F
 
 FRAMES, PATCHES, NOTE = 24, 24, 2048
-WIDTH, HEADS = 256, 8
-AVERAGE = 0.999
-METRES, SIZE = 10.0, 0.5
-PI4_METRES = 6.0
-LABELS = 384
-FPS = 12.0
+SIZE, PI4_METRES = 0.5, 6.0
+LABELS, FPS = 384, 12.0
 HAIRLINE, STRAIGHT = 0.05, 2e-4
+BANDS, SIZE_RANGE, LEAST = 6, 8.0, 0.002
+NOTES_SPREAD = Path(__file__).with_name("pi4_notes.npz")
 
 
 def turn_from_6d(six):
@@ -101,36 +100,33 @@ class Shapes:
     shifts: torch.Tensor
     used: torch.Tensor
 
-    def each(self, change):
-        return Shapes(change(self.knobs), change(self.turns), change(self.shifts), change(self.used))
-
-    def picked(self, slots):
-        return self.each(lambda x: x[slots])
-
-    def scaled(self, by):
-        grows = torch.tensor([1, 1, 1, 0, 1, 0, 0, 0], dtype=bool, device=self.knobs.device)
-        return replace(self, knobs=torch.where(grows, self.knobs * by, self.knobs), shifts=self.shifts * by)
-
     def distance(self, points):
         own = torch.einsum("gpsi,gsij->gpsj", points[:, :, None] - self.shifts[:, None], self.turns)
         return superfrustum(own, self.knobs[:, None])
 
 
-def to_gpu(truth):
-    return {k: v.cuda() if torch.is_tensor(v) else v for k, v in truth.items()}
+# box: A knob held between its two ends: at an end only the pull back in passes, and it never weakens
+class HeldBetween(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, x, low, high):
+        ctx.past = x < low, x > high
+        return x.clamp(low, high)
+
+    @staticmethod
+    def backward(ctx, pull):
+        below, above = ctx.past
+        return pull.masked_fill(below & (pull > 0) | above & (pull < 0), 0), None, None
 
 
-def shuffled_forever(count):
-    return itertools.chain.from_iterable(torch.randperm(count).tolist() for _ in itertools.count())
+def knobs_from(raw):
+    outer = SIZE * (SIZE_RANGE * squashed(raw[..., :3] / SIZE_RANGE)).exp()
+    roundness, dilate, taper, bend, hollow = raw[..., 3:].unbind(-1)
+    roundness, dilate, taper, hollow = HeldBetween.apply((1 + torch.stack([roundness, dilate, taper, hollow])) / 2, LEAST, 1 - LEAST)
+    dilate, taper = dilate * outer.amin(-1) / 2, 2 * taper
+    core = outer - 2 * dilate[..., None]
+    most = torch.atan2(core[..., 2] / 2, half_width(core, dilate, taper)) / (torch.pi / 2)
+    return torch.cat([core, torch.stack([roundness, dilate, taper, HeldBetween.apply(bend, LEAST - 1, 1 - LEAST) * most, hollow], -1)], -1)
 
 
-def printed(numbers):
-    return " ".join(f"{k} {v:.4f}" for k, v in numbers.items())
-
-
-def rate_share(step, steps):
-    return (1 + math.cos(math.pi * step / steps)) / 2
-
-
-def average_in(kept, new, count):
-    torch._foreach_lerp_(kept, new, 1 - min(AVERAGE, (1 + count.item()) / (10 + count.item())))
+def waves(x):
+    return torch.cat([x] + [f(x * math.pi * 2 ** k) for k in range(BANDS) for f in (torch.sin, torch.cos)], -1)

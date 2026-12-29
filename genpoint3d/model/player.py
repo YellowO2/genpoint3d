@@ -12,9 +12,8 @@ import torch.nn as nn
 from transformers import DINOv3ViTModel
 
 from genpoint3d.inputs.dinov3_notes import WEIGHTS, dinov3_notes
-from genpoint3d.model.patch_shapes import BANDS, waves
 from genpoint3d.model.scene import DRAWN_SIDE, MOVES, PICTURE_SIDE, SPOTS_TO_STAND, Build, drawn, form_off, form_stood, moved, nearest_way, painted, picture_rays, standing_spots, swapped, ways_to_write, written
-from genpoint3d.model.shape_slots import squashed, superfrustum, turn_from_6d
+from genpoint3d.model.shape_slots import BANDS, squashed, superfrustum, turn_from_6d, waves
 from genpoint3d.model.simple_shapes import FORMS, SIDE, WIDTH, Block, cells, ending, kind_starts, two
 from genpoint3d.model.whole_picture import LAYERS, LENS, QUESTIONS, RATE, SAYS_SO, Lessons, Whole, bearing, mismarked, paired, told_forms
 
