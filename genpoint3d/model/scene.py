@@ -9,7 +9,7 @@ from genpoint3d.model.simple_shapes import FARTHEST, MARCH, TOUCHES, form_of, ki
 
 MOVES = {"slide": 2, "push": 1, "grow": 1, "turn": 3, "stretch": 3, "press": 5}
 SPOTS_TO_STAND = {"the photo": (0, 0)}
-SIEVE, NUDGE, DRAWN_SIDE, PICTURE_SIDE, DRAWN_TOGETHER = 8, 1e-3, 192, 384, 128
+SIEVE, NUDGE, DRAWN_SIDE, PICTURE_SIDE, DRAWN_TOGETHER, STAND_AT_MOST = 8, 1e-3, 192, 384, 128, 16
 BACKGROUND, LIT, LIGHT = .45, (.35, .65), (.4, -.8, -.45)
 COLOURS = torch.tensor([(.9, .55, .3), (.35, .6, .9), (.45, .8, .4), (.85, .4, .6), (.9, .85, .35), (.55, .45, .85), (.4, .8, .8), (.8, .8, .8)])
 
@@ -88,6 +88,7 @@ def standing_spots(deep, rays):
 # box: Engine draws the build from where the player stands: along every line of sight, which shape is met first, how far off, and which way it faces
 @torch.no_grad()
 def drawn(build, eyes, ways):
+    assert build.there.sum(-1).max() <= STAND_AT_MOST, f"{build.there.sum(-1).max()} shapes stand in one game"
     of, slot = build.there.nonzero(as_tuple=True)
     if len(of) > DRAWN_TOGETHER and len(eyes) > 1:
         halves = [slice(0, len(eyes) // 2), slice(len(eyes) // 2, None)]
