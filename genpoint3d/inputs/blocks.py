@@ -18,6 +18,7 @@ import mujoco as mj
 import numpy as np
 import torch
 import trimesh
+from mujoco.rendering.classic import gl_context
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import ConvexHull
@@ -33,6 +34,7 @@ from genpoint3d.model.shape_slots import FPS, FRAMES, HAIRLINE, LABELS, PATCHES,
 KINDS = ("box", "rod", "ball", "cone")
 EASY, EXACTLY, VARIED = "EASY" in os.environ, int(os.environ.get("EXACTLY", 0)), "VARIED" in os.environ
 COMPOUND = "COMPOUND" in os.environ
+WALK = int(os.environ.get("WALK", 0))
 CACHE = Path.home() / "scratch/cache"
 OUT, LOOKS = CACHE / os.environ.get("BLOCKS", "blocks_easy" if EASY else "blocks384"), CACHE / "blocks384/looks.npz"
 TRAIN, HELD_OUT = range(1000), range(900_000, 900_050)
@@ -74,6 +76,10 @@ if VARIED:
     TOUCH, PATHS, CHECKED, LEAST_COVERED, CELLS_COVERED = 256, 100, (0,), 0.015, 0
 if COMPOUND:
     CLEAR_PIXELS, MOST_OF_VIEW, APART, BRIGHTNESS = 250, 0.15, 0.2, (105, 145)
+AROUND, OF_THE_WALKS_AROUND, WALKED, PASSED_BY, NEARER, STRIDE, LONGEST = (60, 180), 0.8, (0.4, 1.2), (0.3, 0.8), (0.7, 1.3), (0.4, 1.2), 12
+WALKS, GOOD_WALKS, MOST_NEAR, IN_COMMON, GLANCES = 200, 10, 0.35, 0.5, 15
+if WALK:
+    DRAWN = WALK
 
 
 def log_uniform(rng, low, high, size=None):
@@ -845,9 +851,59 @@ def built(rng, shapes, group, looks):
     return spec.compile()
 
 
+class NoWalk(Exception):
+    pass
+
+
+# a person's walk from where the first photo stood, around the pile or past it, looking at it all the while
+def walk(rng, start, turn, middle):
+    share, away = np.linspace(0, 1, WALK), start - middle
+    if rng.random() < OF_THE_WALKS_AROUND:
+        angles = np.arctan2(away[1], away[0]) + rng.choice([-1, 1]) * np.radians(rng.uniform(*AROUND)) * share
+        reach = np.linalg.norm(away[:2]) * (1 + (rng.uniform(*NEARER) - 1) * share)
+        flat = middle[:2] + reach[:, None] * np.stack([np.cos(angles), np.sin(angles)], 1)
+    else:
+        ahead = -away[:2] / np.linalg.norm(away[:2])
+        beside = middle[:2] + rng.choice([-1, 1]) * rng.uniform(*PASSED_BY) * np.linalg.norm(away[:2]) * np.array([-ahead[1], ahead[0]])
+        flat = start[:2] + rng.uniform(*WALKED) * share[:, None] * (beside - start[:2])
+    eye = np.column_stack([flat, np.full(WALK, start[2])])
+    seconds = min(np.linalg.norm(np.diff(flat, axis=0), axis=1).sum() / rng.uniform(*STRIDE), LONGEST)
+    shake, move, _ = real_shake(rng, seconds * share)
+    framed = Rotation.from_matrix(turn @ looking(start, middle).T).as_rotvec()
+    glance = np.radians(rng.normal(0, GLANCES)) * np.sin(share * rng.uniform(1, 3) * np.pi)
+    turns = np.stack([Rotation.from_rotvec(framed * (1 - part)).as_matrix() @ looking(at, middle) @ Rotation.from_euler("z", aside).as_matrix() for at, part, aside in zip(eye, min_jerk((3 * share).clip(0, 1)), glance)])
+    shaken = Rotation.from_rotvec(shake - shake[0]).as_matrix()
+    return eye + np.einsum("nji,nj->ni", turns, move - move[0]), np.einsum("nji,njk->nik", shaken, turns)
+
+
+def walked(rng, renderer, model, data, own, middles, walls, knobs, points, first, turn, fov):
+    middle, good = (points.min(0) + points.max(0)) / 2, []
+    for _ in range(WALKS):
+        eye, turns = walk(rng, first, turn, middle)
+        if gaps(eye[:, None], knobs, own[:WALK], middles[:WALK]) < CLEAR:
+            continue
+        aimed(model, data, eye, turns, fov)
+        seen, cut = [], []
+        for i in range(WALK):
+            seen_at(renderer, model, data, own, middles, i)
+            labels = labelled(renderer)
+            count = lambda pixels: np.bincount(pixels.ravel(), minlength=model.ngeom + 1)[walls + 1:]
+            seen.append(count(labels))
+            cut.append(count(np.concatenate([labels[[0, -1]], labels[:, [0, -1]].T])))
+        seen, cut = np.stack(seen), np.stack(cut)
+        clear, covered = seen > CLEAR_PIXELS, seen.sum(1) / LABELS ** 2
+        if (covered >= IN_COMMON * covered[0]).all() and seen.max() < MOST_NEAR * LABELS ** 2 and ((clear[1:] & clear[:-1]).sum(1) >= IN_COMMON * clear[:-1].sum(1)).all() and clear.any(1).all():
+            good.append(((clear & (cut == 0)).any(0).sum(), eye, turns))
+            if good[-1][0] == clear.shape[1] or len(good) == GOOD_WALKS:
+                break
+    if not good:
+        raise NoWalk
+    return max(good, key=lambda one: one[0])[1:]
+
+
 def aimed(model, data, eye, turns, fov):
-    model.cam_pos[:], model.cam_fovy[:] = eye, fov
-    model.cam_quat[:] = np.roll(Rotation.from_matrix((turns * np.array([1, -1, -1])[:, None]).transpose(0, 2, 1)).as_quat(), 1, axis=1)
+    model.cam_pos[:len(eye)], model.cam_fovy[:] = eye, fov
+    model.cam_quat[:len(eye)] = np.roll(Rotation.from_matrix((turns * np.array([1, -1, -1])[:, None]).transpose(0, 2, 1)).as_quat(), 1, axis=1)
     mj.mj_forward(model, data)
 
 
@@ -901,7 +957,7 @@ def drawn(rng, renderer, smooth, model, data, turns, shifts):
         renderer.disable_depth_rendering()
         labels.append(labelled(renderer))
     pictures, labels = np.stack(pictures), np.stack(labels)
-    lit = pictures[labels > 0] if COMPOUND else pictures
+    lit = pictures[:1][labels[:1] > 0] if COMPOUND else pictures
     exposure = min(rng.uniform(*BRIGHTNESS) / lit.mean(), 250 / np.percentile(lit, 99), 3)
     pictures = (pictures * exposure).clip(0, 255).astype(np.uint8)
     return pictures, np.stack(depths).astype(np.float32), labels
@@ -920,11 +976,21 @@ def filmed(rng, shapes, group, turns, shifts, points, looks, share_seen):
         aimed(model, data, *path, fov)
         clear = np.maximum(CLEAR_PIXELS, SHOWN * outlines(points[0], path[0][0], path[1][0], fov)) if COMPOUND else CLEAR_PIXELS
         if worth_seeing(renderer, model, data, turns, shifts, walls, targets, clear):
+            if WALK:
+                path = walked(copy.deepcopy(rng), renderer, model, data, turns, shifts, walls, np.array([s[1] for s in shapes]), points[0], path[0][0], path[1][0], fov)
             renderer.close()
             return *path, fov, paint
     if renderer:
         renderer.close()
     return None
+
+
+class KeptContext(gl_context.GLContext):
+    def free(self):
+        pass
+
+
+gl_context.GLContext = functools.cache(KeptContext)
 
 
 def renderer_of(model, side, smoothing):
@@ -967,6 +1033,7 @@ def planned(seed, looks):
 def pictured(plan, looks):
     shapes, group, own, middles, size, (eye, turns, fov, paint), rng = plan.values()
     kinds, knobs, *_ = zip(*shapes)
+    own, middles = own[:len(eye)], middles[:len(eye)]
     model = built(paint, shapes, group, looks)
     data = mj.MjData(model)
     aimed(model, data, eye, turns, fov)
@@ -976,20 +1043,29 @@ def pictured(plan, looks):
     renderer.close()
     smooth.close()
     lens = LABELS / 2 / np.tan(np.radians(fov) / 2)
-    camera = np.tile(np.eye(4), (FRAMES, 1, 1))
+    camera = np.tile(np.eye(4), (len(eye), 1, 1))
     camera[:, :3, :3] = turns @ turns[0].T
     camera[:, :3, 3] = np.einsum("nij,nj->ni", turns, eye[0] - eye) * size
     seen = np.stack([np.bincount(l.ravel(), minlength=len(shapes) + 1)[1:] for l in labels])
     truth = dict(kinds=np.array(kinds), knobs=np.array(knobs) * [size, size, size, 1, size, 1, 1, 1], turns=(turns[0] @ own).swapaxes(0, 1), shifts=((middles - eye[0]) @ turns[0].T * size).swapaxes(0, 1), group=group, seen=seen, **(dict(touching(shapes, group), look=model.geom_matid.copy(), banded=with_a_band(model)) if COMPOUND else {}))
-    lenses = np.tile(np.array([[lens, 0, LABELS / 2], [0, lens, LABELS / 2], [0, 0, 1]]), (FRAMES, 1, 1))
+    lenses = np.tile(np.array([[lens, 0, LABELS / 2], [0, lens, LABELS / 2], [0, 0, 1]]), (len(eye), 1, 1))
     return dict(pictures=pictures, depths=depths * np.float32(size), labels=labels, truth=truth, camera=dict(intrinsics=lenses, extrinsics=camera, hw=np.array([LABELS, LABELS])))
 
 
+def assert_same_scene(name, truth, labels):
+    photo = np.load(CACHE / "blocks_compound" / f"{name}.scene.npz")
+    same = {k: np.array_equal(truth[k], photo[k]) for k in ("kinds", "knobs", "group")} | {k: np.allclose(truth[k][:, 0], photo[k][:, 0], atol=1e-5) for k in ("turns", "shifts")} | {"labels": np.array_equal(labels[0], photo["labels"][0])}
+    assert all(same.values()), (name, same)
+
+
 def save(name, made):
-    strip = made["pictures"].reshape(-1, LABELS, 3)[..., ::-1]
-    (OUT / f"{name}.png").write_bytes(cv2.imencode(".png", strip)[1].tobytes())
     step = LABELS // PATCHES
     at_patches = {k: made[k][:, step // 2::step, step // 2::step] for k in ("depths", "labels")}
+    if WALK:
+        assert_same_scene(name, made["truth"], at_patches["labels"])
+        written(OUT / f"{name}.pixels.npz", lambda f: np.savez_compressed(f, labels=made["labels"], depths=made["depths"].astype(np.float16)))
+    strip = made["pictures"].reshape(-1, LABELS, 3)[..., ::-1]
+    (OUT / f"{name}.png").write_bytes(cv2.imencode(".png", strip)[1].tobytes())
     written(OUT / f"{name}.scene.npz", lambda f: np.savez(f, **made["truth"], **made["camera"], **at_patches))
 
 
@@ -1034,7 +1110,12 @@ def plan(seed):
 
 def draw(seed):
     start, saved = time.time(), plan_of(seed)
-    save(name_of(seed), pictured(pickle.loads(saved.read_bytes()) if saved.exists() else planned(seed, looks), looks))
+    try:
+        made = pictured(pickle.loads(saved.read_bytes()) if saved.exists() else planned(seed, looks), looks)
+    except NoWalk:
+        print(name_of(seed), "no walk found, not drawn", flush=True)
+        return name_of(seed), time.time() - start
+    save(name_of(seed), made)
     saved.unlink(missing_ok=True)
     return name_of(seed), time.time() - start
 
