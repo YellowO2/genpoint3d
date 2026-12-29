@@ -1984,3 +1984,28 @@ Loops that did not beat one shot:
 Same-size tests: ReSplat, one step four times deeper 28.40, four shared rounds 29.07. LoopMap, four loops 67.6 against at most 62.1. Against the shared network: Cascade R-CNN, same head again 34.9 to 35.4, separate heads 38.9; WAPR uses a wide-start network, then a small-correction one.
 
 Not found: a loop that writes a simple shape's own numbers from one photo with only frozen notes, no depth. SPARC without its predicted depth falls from 31.8 to 18.8.
+
+## Placing helps: what the software gives a person, and what models got from them (29 Dec 2026)
+
+Question: a modeller is not asked for the exact place, the software helps. Which helps, and did they help a model? 13 papers, TeX read in part (method, ablations, limits).
+
+Software: Unreal has steps for move, turn and scale, End drops to the floor, V snaps corners, surface snap can also turn to the surface (Epic's actor snapping page, read). Blender (steps, corner, face, turn to the face), Unity (V corner, Ctrl+Shift surface), SolidWorks, Onshape and Fusion (mates: touching, parallel, concentric, distance, lock) from search extracts only. Blockout guides keep naming two, steps and surface snap; nobody measured use.
+
+| work | who finds the place | with against without | when it goes wrong |
+| --- | --- | --- | --- |
+| scenerig/ 2610.28585 | model picks the thing and the kind of move, a search near by finds the amount, after standing it on what is below | robot replay 20/25 against 11/25 when the model says the amounts; mask overlap .819 against .792; layout the same (F1 .93, .92) | settling raw places all at once hurts: overlap .705 to .664 |
+| layoutvlm/ 2412.02193 | model says rough numbers and relations, solver joins them | score 58.8; numbers only 6.7; relations only 41.0. Taught small model 39.5 against 6.8 on numbers | relations that disagree with its own rough numbers are dropped; without that 46.4 |
+| scene_programs/ 2510.16147 | program with relations, local search fixes | errors 12.3 to 1.1 a scene; preferred 74.3% over unfixed | gradient on each thing alone leaves fewer errors (.5) but loses the arrangement, preferred only 38.6% over ours |
+| physcensis/ 2602.14968 | model says on, left of, solver places | moves .003 on settling against .154 for numbers; VQA .704 against .592 | not tested |
+| robosnap/ 2607.06699 | fit with a support graph, then settle | collisions 2.6%; settle only 35.6%; no graph 42.8% | |
+| rest3d/ 2605.30338 | fit following the support tree | stable 94.9%, 0 failed; all at once 89.4%, 10% failed | walls not modelled: pillows leaning on one end up on the ground. A missed shelf shifts the layout |
+| simuscene/ 2606.03994 | settle one by one | error .555 to .128 over all steps | order matters, an early mistake is never mended |
+| simnetpp/ 2612.13621 | repair by least motion | stable 41.9 to 80.5%, chamfer .82 to 1.06 cm | unchecked repair 6.11 cm |
+| sceneassistant/ 2603.12238 | model says numbers and looks again | argues a fixed list of relations misses unusual layouts | |
+| directlayout/ 2506.05341 | model says numbers, taught with a reward | collisions 6.31, without reward 16.77 | |
+
+Also opened: artisan3d 2612.14445, fysiverse 2609.31715 (supported things are corrected along gravity, not snapped to the floor one by one), clutter_real2sim 2602.12633, robolayout 2603.05522.
+
+Tolerances they grade with: SceneRig calls overlap a fault past 8 mm and only if it got over 5 mm worse, a fall past 45 degrees; REST3D unstable past .1 m or .1 rad; BlenderFORGE placed at .5. SceneRig's 5 to 10 cm layout score cannot see what its replay test sees.
+
+Not found: a test that feeds a wrong relation or a wrong floor on purpose; snap on and off in a taught small network that builds from a photo.

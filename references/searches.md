@@ -1611,3 +1611,9 @@ Read: the works in README "How a player that acts in a 3D world is built and tau
 Not found: one list of flying and editing for a whole scene from video with a small network; a test of one move against many per turn; a grader fed to the player as an input, tested with and without; a price on turns tested alone.
 Abstract or snippet only: Think3D-RL 2601.13029, NitroGen 2601.02427, Stop-RAG 2510.14337, 2606.27009 (choosing the best round beats a stop rule), 2610.36346, EditRefiner 2605.07457, AgentStop 2605.15206, VRR-Stop 2607.17641, 2601.05016, 2605.19748, RLCAD 2503.18549, Active3D 2511.20050, 2607.09492, OmniVerifier-M1 2605.28805, SPIRAL 1804.01118.
 Not checked: whether any of the code links hold weights.
+
+## 2026-12-29: placing helps in 3D software, and given to models that build scenes
+
+How: references first; web searches on relations against coordinates, agents with snap, support or settling, support in sim-ready scenes, snapping in Unreal, Blender, Unity and CAD, blockout workflow; TeX of 13 papers, read in part.
+Read: README section "Placing helps". Epic's actor snapping page; Blender's manual answered 403, so Blender, Unity and CAD are from search extracts.
+Not found: a test with a wrong relation or floor on purpose; a count of which snaps modellers use; snap on and off in a taught small network.
