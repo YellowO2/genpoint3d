@@ -1,0 +1,56 @@
+# what the block-out built from photos and the true shapes, one folder a photo for view.py and sheet.py; a built shape has the colour of the true shape it was matched to, an extra one is grey, a wall that would hide the side view is marked: python viewer/whole_picture.py <lessons.pt> <step.pt> <TAUGHT or UNSEEN> <photos>
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+import torch
+
+from genpoint3d.inputs.blocks import mesh_of
+from genpoint3d.model.scene import Scene
+from genpoint3d.model.whole_picture import QUESTIONS, scene_of, seen_most
+from save import save_meshes
+from slots import COLOURS, FLOOR_COLOUR, posed
+
+EXTRA = [150, 150, 150]
+
+
+def saved_scene(path, scene, colours, blocks_side, *picture):
+    shown = scene.there.nonzero()[:, 0].tolist()
+    meshes = [SimpleNamespace(**dict(zip(("vertices", "vertex_normals", "uvs", "faces"), mesh_of(scene.knobs[i].double().numpy())))) for i in shown]
+    save_meshes(path, meshes, [np.tile(colours[i], (len(mesh.vertices), 1)) for i, mesh in zip(shown, meshes)], posed(scene.turns[shown, None].numpy(), scene.middles[shown, None].numpy()), *picture, blocks_side=blocks_side[shown].numpy())
+
+
+def main(lessons, step, part, photos):
+    kept, said = torch.load(lessons, weights_only=False), torch.load(step, map_location="cpu", weights_only=False)[part]
+    few = seen_most(kept)
+    true = {k: kept[k][few].float() for k in ("knobs", "turns", "at", "middle", "half")}
+    huge, half = kept["huge"][few], true["half"][:, None]
+    grown = torch.tensor([1, 1, 1, 0, 1, 0, 0, 0], dtype=bool)
+    knobs = torch.where(grown, true["knobs"] * half, true["knobs"])
+    spread = torch.linspace(0, len(said["pictures"]) - 1, int(photos)).round().long().tolist()
+    for k in spread:
+        picture = int(said["pictures"][k])
+        name, mine = kept["names"][picture], said["which"].div(QUESTIONS, rounding_mode="floor") == k
+        folder = Path.home() / "scratch/cache/blocks384_first_picture_850"
+        scene = np.load(folder / f"{name}.scene.npz")
+        first = (kept["picture"] == picture).nonzero()[0]
+        floor = few.cumsum(0)[first] - 1 if few[first] and (scene["labels"] == 1).any() else -1
+        rows, asked = said["rows"][mine], said["which"][mine] % QUESTIONS
+        colours = np.array([FLOOR_COLOUR if row == floor else COLOURS[i % len(COLOURS)] for i, row in enumerate(rows)])
+        of_question = np.full((QUESTIONS, 3), EXTRA)
+        of_question[asked] = colours
+        walls = huge[rows] & (rows != floor)
+        blocks = torch.zeros(QUESTIONS, dtype=bool).index_put_((asked,), walls)
+        height, width = scene["hw"]
+        photo = cv2.imread(str(folder / f"{name}.png"))[:height, :, ::-1]
+        out, seen_by = Path.home() / "outputs/show" / name, (np.eye(4)[None], scene["intrinsics"][0], photo[None])
+        saved_scene(out / f"built_{Path(step).parent.name}_{Path(step).stem}.npz", scene_of(*(said[k_].view(-1, QUESTIONS, *said[k_].shape[1:])[k] for k_ in ("raws", "sures", "place", "exists"))), of_question, blocks, *seen_by)
+        always = torch.ones(len(rows))
+        saved_scene(out / "true.npz", Scene(knobs[rows], true["turns"][rows], (true["middle"] + half * true["at"])[rows], None, always, always > 0), colours, walls, *seen_by)
+        print("saved", out, flush=True)
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])

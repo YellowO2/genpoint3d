@@ -19,8 +19,8 @@ def save_depth(path, depth, cameras, K, pictures):
 
 
 # solid bodies: one mesh each, held still in its own frame and moved every frame by its pose
-def save_meshes(path, meshes, colours, poses, cameras, K, pictures):
+def save_meshes(path, meshes, colours, poses, cameras, K, pictures, **per_body):
     path.parent.mkdir(parents=True, exist_ok=True)
     np.savez(path, corners=np.concatenate([m.vertices for m in meshes]).astype(np.float32), normals=np.concatenate([m.vertex_normals for m in meshes]).astype(np.float32),
              walls=np.concatenate([m.faces for m in meshes]).astype(np.int32), corner_colours=np.concatenate(colours).astype(np.uint8),
-             corner_counts=[len(m.vertices) for m in meshes], wall_counts=[len(m.faces) for m in meshes], poses=poses, cameras=cameras, K=K, pictures=pictures)
+             corner_counts=[len(m.vertices) for m in meshes], wall_counts=[len(m.faces) for m in meshes], poses=poses, cameras=cameras, K=K, pictures=pictures, **per_body)

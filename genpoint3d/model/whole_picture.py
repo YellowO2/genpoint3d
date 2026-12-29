@@ -1,4 +1,4 @@
-# One photo in, all its simple shapes out, floor and walls included: python -m genpoint3d.model.whole_picture <lessons.pt> <out folder> <steps> <photos a step> <photos taught> <steps read at, or more>
+# One photo in, read by Pi4 on its own, and all its simple shapes out, floor and walls included, the 64 most seen at most: python -m genpoint3d.model.whole_picture <lessons.pt> <out folder> <steps> <photos a step> <photos taught> <steps read at, or more>
 import math
 import sys
 import time
@@ -61,20 +61,24 @@ def scene_of(raws, sures, place, exists):
     return Scene(knobs, turns, middle + size * at, torch.full_like(middle, .7), exists.sigmoid(), exists > 0)
 
 
+def seen_most(kept):
+    rank = torch.zeros_like(kept["picture"])
+    for i in range(len(kept["names"])):
+        rows = (kept["picture"] == i).nonzero()[:, 0]
+        rank[rows[kept["seen"][rows].argsort(descending=True)]] = torch.arange(len(rows))
+    return rank < QUESTIONS
+
+
 class Lessons:
     def __init__(self, path, taught):
         kept = torch.load(path, weights_only=False)
         self.names, self.taught = kept["names"], taught
         self.notes = kept.pop("notes").pin_memory()
-        rank = torch.zeros_like(kept["picture"])
-        for i in range(len(self.names)):
-            rows = (kept["picture"] == i).nonzero()[:, 0]
-            rank[rows[kept["seen"][rows].argsort(descending=True)]] = torch.arange(len(rows))
-        within = torch.arange(len(rank)) - torch.searchsorted(kept["picture"], kept["picture"])
-        few = rank < QUESTIONS
+        within, few = torch.arange(len(kept["picture"])) - torch.searchsorted(kept["picture"], kept["picture"]), seen_most(kept)
         for k in ("knobs", "turns", "at", "middle", "half", "huge", "seen", "spots", "picture", "fitted", "right"):
             setattr(self, k, kept[k][few].cuda())
         self.within, self.looks, self.points, self.lens, self.true_lens = within[few].cuda(), kept["looks"].cuda(), kept["points"].cuda(), kept["lens"].cuda(), kept["true_lens"].cuda()
+        print(f"{(~few).sum()} of {len(few)} shapes left out: past the {QUESTIONS} most seen of their photo", flush=True)
         deep = self.middle[:, 2:]
         self.place = torch.cat([self.middle[:, :2] / deep, (self.half[:, None] / deep).log(), deep.log()], -1)
         assert self.place.isfinite().all()
