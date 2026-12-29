@@ -1,4 +1,4 @@
-# Does the close look mend the photo network's own answers: python scripts/zoom_test.py <folder of lessons> <photos taught, the rest unseen> <the photo network's save> <photo folder> <out folder> <steps> <drawn, blank: the drawing of the build blanked, or true: the true scene drawn by the engine in place of the photo> <photos learnt by heart and read again, or 0: all taught, the unseen read>
+# Does the close look mend the photo network's own answers: python scripts/zoom_test.py <folder of lessons> <photos taught, the rest unseen> <the photo network's save> <photo folder> <out folder> <steps> <drawn, blank: the drawing of the build blanked, or true: the true scene drawn by the engine in place of the photo> <share of the lesson from the photo network's own answers, the rest true shapes knocked>
 import sys, time
 from pathlib import Path
 
@@ -13,15 +13,14 @@ from genpoint3d.model.whole_picture import looking_at
 from genpoint3d.model.zoom import AROUND, DOTS, PHOTO, Close, Zoom, grid, layer
 
 started = time.time()
-lessons, save, folder, out = (Path(sys.argv[i]).expanduser() for i in (1, 3, 4, 5)); TAUGHT, steps, arm, by_heart = int(sys.argv[2]), int(sys.argv[6]), sys.argv[7], int(sys.argv[8])
+lessons, save, folder, out = (Path(sys.argv[i]).expanduser() for i in (1, 3, 4, 5)); TAUGHT, steps, arm, REAL = int(sys.argv[2]), int(sys.argv[6]), sys.argv[7], float(sys.argv[8])
 assert arm in ("drawn", "blank", "true")
-AT_ONCE, HIGHEST, USES, POOL, TURN_PULL, REAL, READ_AT = 16, 3e-4, 5, 20, 12., 0. if by_heart else .5, (500, 1000, 2000, 3000, 4000)
+AT_ONCE, HIGHEST, USES, POOL, TURN_PULL, READ, READ_AT = 16, 3e-4, 5, 20, 12., 64, (500, 1000, 2000, 3000, 4000)
 out.mkdir(parents=True, exist_ok=True)
 data = Lessons([lessons], [TAUGHT])
 MANY = len(data.names)
 photos = torch.stack([torch.from_numpy(cv2.imread(str(folder / f"{name}.png"))[..., ::-1].copy()) for name in data.names]).cuda()
-LEARNT = by_heart or TAUGHT
-read_on, loose = torch.arange(LEARNT, device="cuda") if by_heart else torch.arange(TAUGHT, MANY, device="cuda"), ~data.huge
+loose, taught, unseen = ~data.huge, torch.arange(READ, device="cuda"), torch.arange(TAUGHT, TAUGHT + READ, device="cuda")
 
 
 @torch.no_grad()
@@ -150,7 +149,7 @@ def copied(build):
     return {name: one.cpu().clone() for name, one in vars(build).items()}
 
 
-MISS, TURN, STRETCH = 0, SORTS.index("turn deg"), SORTS.index("stretch %")
+MISS, SIDEWAYS, TURN, STRETCH = 0, SORTS.index("sideways %"), SORTS.index("turn deg"), SORTS.index("stretch %")
 
 
 def change(one, sort, turn=1):
@@ -173,30 +172,30 @@ def report(step, turns, on, whose):
     return kept
 
 
-def learnt_by_heart(kept):
+def compares(step, kept):
     one, form, _ = kept["copied misses"]
-    left = {which: (one[1, these][:, [TURN, STRETCH]].mean(0) / one[0, these][:, [TURN, STRETCH]].mean(0)).tolist() for which, these in groups(form)[:2]}
-    passed = max(map(max, left.values())) <= .5
-    print(f"BAR {'PASSED' if passed else 'NOT PASSED'}: share of the turn and stretch misses left after one move, half at most asked, {left}", flush=True)
-    return passed
+    left = {which: (one[1, these][:, [TURN, STRETCH, SIDEWAYS]].mean(0) / one[0, these][:, [TURN, STRETCH, SIDEWAYS]].mean(0)).tolist() for which, these in groups(form)[:2]}
+    passed, hopeless = max(max(share[:2]) for share in left.values()) <= .5, step >= 1000 and min(left["all"]) > .9
+    print(f"BAR {'PASSED' if passed else 'NOT PASSED'}: share of the knocked turn, stretch and sideways left on unseen photos after one move, half of turn and stretch at most asked, {left}", flush=True)
+    return passed or hopeless
 
 
 def mends(kept):
     one, form, _ = kept["the network's own answers"]
     fell = {which: {SORTS[i]: change(one[:, these], i) for i in (MISS, TURN, STRETCH)} for which, these in groups(form)[:2]}
     passed = all(by < -give for by, give in fell["all"].values())
-    print(f"BAR {'PASSED' if passed else 'NOT PASSED'}: the miss, the turn and the stretch each fall by more than their give or take on unseen photos after one move, {fell}", flush=True)
+    print(f"OWN ANSWERS {'MENDED' if passed else 'NOT MENDED'}: the miss, the turn and the stretch each fall by more than their give or take on unseen photos after one move, {fell}", flush=True)
 
 
 torch.manual_seed(0)
 zoom = Zoom().cuda()
 learn = torch.optim.AdamW(zoom.parameters(), lr=HIGHEST, weight_decay=.05)
 rate = torch.optim.lr_scheduler.OneCycleLR(learn, HIGHEST, steps, pct_start=.05)
-print(f"{LEARNT} photos learnt, {len(read_on)} read, {loose.sum()} shapes off the floor in all {MANY}, {missing.sum()} of them missing and left out, {len(real_sort)} real misses to copy, {sum(p.numel() for p in zoom.parameters()) / 1e6:.1f} M numbers, ready after {time.time() - started:.0f} s", flush=True)
+print(f"{TAUGHT} photos learnt, {READ} of them and {READ} unseen read, {loose.sum()} shapes off the floor in all {MANY}, {missing.sum()} of them missing and left out, {len(real_sort)} real misses to copy, {sum(p.numel() for p in zoom.parameters()) / 1e6:.1f} M numbers, ready after {time.time() - started:.0f} s", flush=True)
 pool, began, reading, lost, turned, reads = [], time.time(), 0., 0., 0, {}
 for step in range(1, steps + 1):
     if step % USES == 1:
-        pictures = torch.randint(LEARNT, (AT_ONCE,), device="cuda")
+        pictures = torch.randint(TAUGHT, (AT_ONCE,), device="cuda")
         build, rows, batch, slot = begun(pictures, REAL)
         close = look(build, batch, slot, pictures)
         pool = pool[-POOL + 1:] + [(close, rows, truth.nearest(close.raw, rows))]
@@ -212,12 +211,10 @@ for step in range(1, steps + 1):
         spent = time.time() - began - reading
         print(f"step {step} lesson {lost.item() / 100:.3f}, rate {rate.get_last_lr()[0]:.1e}, {1000 * spent / step:.0f} ms a step, {turned / spent:.0f} turns a second, card {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True); lost = 0.
     if step in READ_AT or step == steps:
-        paused = time.time(); kept = reads[step] = report(step, 4 if step == steps else 1, read_on, "BY HEART" if by_heart else "UNSEEN"); reading += time.time() - paused
+        paused, turns = time.time(), 4 if step == steps else 1
+        reads[step] = kept, _ = report(step, turns, unseen, "UNSEEN"), report(step, turns, taught, "TAUGHT"); reading += time.time() - paused
         torch.save(dict(zoom=zoom.state_dict(), read=reads), out / "zoom.pt")
-        if by_heart and learnt_by_heart(kept):
+        if compares(step, kept):
             break
-if not by_heart:
-    mends(kept)
-    reads["taught"] = report(step, 4, torch.arange(MANY - TAUGHT, device="cuda"), "TAUGHT")
-    torch.save(dict(zoom=zoom.state_dict(), read=reads), out / "zoom.pt")
+mends(kept)
 print(f"ENDED after {(time.time() - started) / 60:.0f} minutes, {reading:.0f} s of it reading", flush=True)
