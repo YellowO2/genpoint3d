@@ -1674,6 +1674,33 @@ SDFer's own test of the borrowed part (8K things): all of TripoSR frozen .264, t
 
 Where only a denoiser is strong: a sharp, sure-looking hidden back when the picture says little (TRELLIS.2, TripoSG, SAM 3D). One-pass parts give the average back there.
 
+## Newer than TripoSR (29 Dec 2026)
+
+Question, from the user: is there a newer and better TripoSR? Yes in score, but no released one-pass part with a free licence. Scores compare only inside one paper's table.
+
+One pass, no denoiser:
+
+| model | against TripoSR | shape written as | code, weights, licence |
+|---|---|---|---|
+| SDFer 2612.07916 (Dec 2026) | F@0.01 .550 against .257 | three planes, signed distance | none found; it is TripoSR tuned |
+| ReLi3D 2603.19753 (Mar 2026) | not in its table. CD .105, SF3D .132, SPAR3D .152, Hunyuan3D .133; but FS@0.1 .322, SF3D .543 (tab:comparison_3d) | three planes, 3 x 40 x 384 x 384 | code, weights open to download, Stability community; asks for camera poses |
+| SPAR3D 2501.04689 (2025) | CD .120 against .145 | three planes, after a small point denoiser | weights gated, Stability community |
+| SF3D 2408.00653 (2024) | CD .098 against .111 | three planes, 3 x 40 x 384 x 384 | weights gated, Stability community |
+
+TripoSR itself: 3 x 32 x 32 notes of 1,024 numbers, enlarged to three planes of 40 channels (its config.yaml); MIT.
+
+Denoisers:
+
+| model | score | shape written as | code, weights, licence |
+|---|---|---|---|
+| TRELLIS.2 | JoVox's table, Toys4K: CD .524 against TripoSR .781, voxel IoU .402 against .320 | small cubes, about 2,200 x 32 numbers at 512 | all out with training code, MIT |
+| Hunyuan3D 2.1 | UniLat3D's table, Toys4K: ULIP 42.67 against TripoSR 35.30 | a list | all out with training code, Tencent licence |
+| TripoSG | JoVox's table: CD .525, IoU .372 | a list, 512 to 4,096 notes | weights MIT, no training code |
+| SAM 3D | no TripoSR row. Real clutter: F1@0.01 .234, TripoSG .153, TRELLIS .148, Hunyuan3D 2.1 .140 | small cubes | weights gated, SAM licence, no training code |
+| FILIGREE3D 2609.34900 (Sep 2026) | no TripoSR row. Toys4K F1@0.01 .974, Hunyuan3D 2.1 .668, TRELLIS.2 .632, own claim | small cubes, up to 2048^3 | no link in the paper |
+| Direct3D-V3 2611.26511 (Nov 2026) | no TripoSR row. Uni3D .4198, Hunyuan3D 2.1 .4187, TRELLIS.2 .4172 | small cubes of raw signed distance | weights MIT, training code not yet; needs a rough mesh first |
+| FLiTo 2612.29504 (Dec 2026) | no TripoSR row. One step, about 0.2 s; Uni3D .381, SAM 3D one step .360, SAM 3D full .392 | a list, read into Gaussians and a mesh | all out with training recipes, weights for research only |
+
 ## Why a network with one list per shape falls to the average on new shapes (29 Dec 2026)
 
 Question: ours learns its taught shapes (.70 to .89) but stays at the average on new ones (.29), even on the seen side with the true points given (.32). Is it known, and what makes the seen side followed?

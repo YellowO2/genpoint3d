@@ -1577,3 +1577,12 @@ How: references first; 2 web searches; TeX passages of 10 papers; code of RAFT, 
 Found: README section of the same name.
 Not found: a 2025 or 2026 learnt loop that writes primitive or CAD numbers from one photo without depth.
 Not checked: GSteeR 2612.07225, how SAM 3D Body's layers pass guesses on, CosyPose's gradient (MegaPose says its loss is the same).
+
+## Newer than TripoSR (29 Dec 2026)
+
+Question: the best one-pass and the best overall picture-to-shape models of 2025 and 2026, beside TripoSR.
+How: references first; 4 web searches; Hugging Face's newest and most liked image-to-3d models; 5 arXiv API queries; TeX tables of ReLi3D, FILIGREE3D, Direct3D-V3, FLiTo, Grog3D; model cards.
+Found: README section of the same name.
+Not found: a one-pass model of 2025 or 2026 that beats TripoSR with weights under a free licence; code or weights of SDFer and FILIGREE3D.
+Seen, not fitting: Grog3D 2612.16782 (whole scenes, TRELLIS.2 fed VGGT-Omega's points, noncommercial), IDOL of speridlabs (Gaussians only, no paper).
+Not checked: PRISM 2606.25430, TRELLIS.2-Turbo 2610.18472, 2603.27797; ReLi3D's training code; the number of notes in FLiTo's list.
