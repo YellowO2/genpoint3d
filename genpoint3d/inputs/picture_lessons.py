@@ -50,6 +50,13 @@ def seen_by_dinov3(folder, names):
     return torch.cat(said)
 
 
+# box: Which shapes of the photo touch, and which of those are stuck together
+def pairs_of(scene, bodies):
+    pairs = torch.from_numpy(np.column_stack([scene["pairs"] + 1, scene["stuck"]])).long()
+    pairs = pairs[torch.isin(pairs[:, :2], bodies).all(1)]
+    return torch.cat([torch.searchsorted(bodies, pairs[:, :2].contiguous()), pairs[:, 2:]], 1)
+
+
 # box: The true shapes, the floor as a disc as wide as what is seen of it
 def lessons_of(folder, name, pi4_depths):
     scene = np.load(folder / f"{name}.scene.npz")
@@ -93,7 +100,7 @@ def lessons_of(folder, name, pi4_depths):
         room = torch.rand(SPOTS // 4, 3, device="cuda") * 2 - 1
         spots = torch.cat([near, before, room, some_of(past if len(past) else near, SPOTS // 8)])
         made.append(dict(knobs=own, turns=turns[k], at=shape[2][0], middle=middle, half=half, huge=huge[k], seen=(looked_at == k).sum(), spots=torch.cat([spots, knobs_away(shape, spots[None])[0, :, None]], -1)))
-    return {k: torch.stack([one[k] for one in made]) for k in made[0]}, dict(true_lens=float(true_lens), agrees=agrees, looks=looked_at)
+    return {k: torch.stack([one[k] for one in made]) for k in made[0]}, dict(true_lens=float(true_lens), agrees=agrees, looks=looked_at, pairs=pairs_of(scene, bodies.cpu()))
 
 
 @torch.no_grad()
@@ -112,6 +119,8 @@ def main(folder, out, *few):
     agrees = torch.tensor([one["agrees"] for one in pictures])
     data["spots"] = data["spots"].half()
     kept = {k: v.cpu() for k, v in data.items()} | {"lens": torch.tensor([one["lens"] for one in read]), "true_lens": torch.tensor([one["true_lens"] for one in pictures])}
+    firsts = torch.searchsorted(kept["picture"], torch.arange(len(names)))
+    kept["pairs"] = torch.cat([one["pairs"] + torch.tensor([first, first, 0]) for one, first in zip(pictures, firsts.tolist())])
     kept |= dict(names=names, looks=torch.stack([one["looks"] for one in pictures]).cpu(), points=torch.stack([one["points"] for one in read]), notes=torch.stack([one["notes"] for one in read]), dinov3=beside)
     torch.save(kept, out)
     off = (kept["lens"] / kept["true_lens"]).log()

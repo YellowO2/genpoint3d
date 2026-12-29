@@ -63,12 +63,12 @@ def quiet_ending(wide):
 
 # box: The moves for a shape, said from what its question knows and from how the shape stands now
 class Fix(nn.Module):
-    def __init__(self):
+    def __init__(self, told=1):
         super().__init__()
-        self.calm, self.say = nn.LayerNorm(WIDTH), quiet_two(2 * WIDTH, sum(MOVES.values()))
+        self.calm, self.say = nn.LayerNorm(WIDTH), quiet_two((1 + told) * WIDTH, sum(MOVES.values()))
 
-    def forward(self, x, stands):
-        return self.say(torch.cat([self.calm(x), stands], -1))
+    def forward(self, x, *told):
+        return self.say(torch.cat([self.calm(x), *told], -1))
 
 
 def quiet_block():
@@ -301,8 +301,8 @@ class Teacher:
         self.own = torch.cat([player.own_lens(*data.photo(some)) for some in torch.arange(len(data.names), device="cuda").split(16)])
         self.truth = Truth(data, self.own)
         self.whose = torch.cat([self.first_seen(some) for some in torch.arange(len(data.names), device="cuda").split(16)])
-        self.true_far, self.true_faces = map(torch.cat, zip(*(self.truth_of(some) for some in torch.arange(data.taught, device="cuda").split(16))))
-        self.games = Games(*(torch.cat(x) for x in zip(*(vars(self.dealt(some)).values() for some in torch.randint(data.taught, (pool,), device="cuda").split(16)))))
+        self.true_far, self.true_faces = map(torch.cat, zip(*(self.truth_of(some) for some in torch.arange(data.taught[0], device="cuda").split(16))))
+        self.games = Games(*(torch.cat(x) for x in zip(*(vars(self.dealt(some)).values() for some in torch.randint(data.taught[0], (pool,), device="cuda").split(16)))))
 
     def around(self, pictures):
         return Around.of(self.data.points[pictures], self.data.lens[pictures], self.own[pictures])
@@ -404,7 +404,7 @@ class Teacher:
                 parts["lens"] = (lens[:, 0, 0] * data.true_lens[games.pictures]).log().abs().log1p().mean()
         with clock("new games"), torch.no_grad():
             ends = (done > 0) & old.any(-1)
-            over, after, fresh = ends | (games.left <= 1), after_turn(build, said, amounts, ends), torch.randint(data.taught, (len(some),), device="cuda")
+            over, after, fresh = ends | (games.left <= 1), after_turn(build, said, amounts, ends), torch.randint(data.taught[0], (len(some),), device="cuda")
             new, anywhere = self.begun(fresh), torch.randint(STANDS, games.stand.shape, device="cuda")
             new_around = self.around(torch.where(over, fresh, games.pictures))
             after = Build(*(torch.where(over.view(-1, *(1,) * (one.dim() - 1)), one, other) for one, other in zip(vars(new).values(), vars(after).values())))
@@ -486,9 +486,9 @@ def shares(player, parts):
 def main(lessons, begun_from, out, steps, at_once, taught, turns, seed, reads, *starts):
     assert reads in ("reads", "by_heart", "speed") and starts and set(starts) <= {"empty", "nudged"}
     began, out, (steps, at_once, taught, turns, seed) = time.time(), Path(out), map(int, (steps, at_once, taught, turns, seed))
-    data = Lessons(lessons, taught, "kind_dinov3")
+    data = Lessons([lessons], [taught], "kind_dinov3")
     torch.manual_seed(seed)
-    player = Player(begun_from, data.notes[1].shape[-1]).cuda()
+    player = Player(begun_from, data.notes[0][1].shape[-1]).cuda()
     teacher = Teacher(data, player, Eyes(), turns, IN_PLAY * at_once, starts)
     highest = RATE / 2 * (at_once / RATE_FOR) ** .5
     fast = torch.optim.AdamW(player.parameters(), lr=highest, weight_decay=.05)
