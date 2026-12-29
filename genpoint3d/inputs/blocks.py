@@ -19,6 +19,7 @@ import numpy as np
 import torch
 import trimesh
 from scipy.sparse.csgraph import connected_components
+from scipy.spatial import ConvexHull
 from scipy.spatial.transform import Rotation
 
 from genpoint3d.inputs.mujoco_clips import FRICTION, ROLLING, SPINNING, looking, min_jerk, new_world, real_shake, still_body
@@ -29,7 +30,7 @@ from genpoint3d.inputs.Unstable import Unstable
 from genpoint3d.model.shape_slots import FPS, FRAMES, LABELS, PATCHES, Shapes, bent, half_width
 
 KINDS = ("box", "rod", "ball", "cone")
-EASY, EXACTLY = "EASY" in os.environ, int(os.environ.get("EXACTLY", 0))
+EASY, EXACTLY, VARIED = "EASY" in os.environ, int(os.environ.get("EXACTLY", 0)), "VARIED" in os.environ
 CACHE = Path.home() / "scratch/cache"
 OUT, LOOKS = CACHE / os.environ.get("BLOCKS", "blocks_easy" if EASY else "blocks384"), CACHE / "blocks384/looks.npz"
 TRAIN, HELD_OUT = range(1000), range(900_000, 900_050)
@@ -61,6 +62,9 @@ if EASY:
     LEAST_IN_VIEW, CLEAR_PIXELS, LEAST_COVERED, CELLS_COVERED = 3, 600, 0.06, 0.06
     REACH, HEIGHT, BULBS, SHINE, WALLED, DRAWN = (3.0, 9.0), (1.2, 3.5), 1, 0.3, 0, 1
     FORM_SHARES = (0.25, 0.2, 0.2, 0.2, 0.15, 0, 0)
+IN_PICTURE, LIFTS = (0.02, 0.3), (8, 65)
+if VARIED:
+    TOUCH, PATHS, CHECKED, LEAST_COVERED, CELLS_COVERED = 256, 100, (0,), 0.015, 0
 
 
 def log_uniform(rng, low, high, size=None):
@@ -218,7 +222,13 @@ def one_group(rng):
     return shapes
 
 
-def easy_shape(rng, form):
+def on_its_side(rng, knobs):
+    poses, odds = trimesh.convex.convex_hull(mesh_of(knobs)[0]).compute_stable_poses()
+    side = np.abs(poses[:, 2, 2]) < 0.99
+    return Rotation.from_matrix(rng.choice(poses[side], p=odds[side] / odds[side].sum())[:3, :3])
+
+
+def easy_shape(rng, form, lying):
     heading, up = Rotation.from_euler("z", rng.uniform(0, 360), degrees=True), Rotation.identity()
     round_, dilate, taper, bend, hollow = float(form != "box"), 0.0, 1.0, 0.0, 0.0
     wide = rng.uniform(0.4, 1.0)
@@ -243,7 +253,10 @@ def easy_shape(rng, form):
     elif form == "tube":
         round_, hollow = float(rng.random() < 0.7), rng.uniform(0.6, 0.85)
     kind = {"box": "box", "ball": "ball", "cone": "cone"}.get(form, "rod" if round_ else "box")
-    return KINDS.index(kind), np.array([*size, round_, dilate, taper, bend, hollow]), (heading * up).as_matrix()
+    knobs = np.array([*size, round_, dilate, taper, bend, hollow])
+    if lying and form != "ball":
+        up = on_its_side(rng, knobs)
+    return KINDS.index(kind), knobs, (heading * up).as_matrix()
 
 
 def easy_pile(rng, seed):
@@ -251,7 +264,7 @@ def easy_pile(rng, seed):
     walls, free, placed_at = len(shapes), [], []
     forms = [FORMS[seed // 5 ** i % 5] for i in range(EXACTLY)] or rng.choice(FORMS, rng.integers(*EASY_SHAPES), p=FORM_SHARES)
     for form in forms:
-        kind, knobs, turn = easy_shape(rng, form)
+        kind, knobs, turn = easy_shape(rng, form, VARIED and seed // 5 % 3 == 0)
         reach = np.linalg.norm((mesh_of(knobs)[0] @ turn.T)[:, :2], axis=1).max()
         if free and rng.random() < ON_ANOTHER:
             at, base, half = free.pop(rng.integers(len(free)))
@@ -437,13 +450,27 @@ def full(points, eye, look, fov):
     return np.bincount(across * CELLS + down, minlength=CELLS ** 2).astype(bool).mean() > CELLS_COVERED
 
 
-def views(rng, knobs, turns, shifts, targets, points, fov):
+def brought(rng, eye, aim, points, fov, share):
+    middle, wide, far = (points.min(0) + points.max(0)) / 2, np.tan(np.radians(fov) / 2), 4.0
+    around, lift, place = rng.uniform(0, 2 * np.pi), np.radians(rng.uniform(*LIFTS)), rng.uniform(-1, 1, 2)
+    away = np.array([np.cos(lift) * np.cos(around), np.cos(lift) * np.sin(around), np.sin(lift)])
+    for _ in range(6):
+        start = middle + far * away
+        goal = middle - far * wide * place @ looking(start, middle)[:2]
+        x, y, z = looking(start, goal) @ (points - start).T
+        far *= (ConvexHull(np.stack([x, y], 1) / np.maximum(z, NEAREST)[:, None] / wide).volume / 4 / share) ** 0.5
+    return eye - eye[0] + start, aim - aim[0] + goal
+
+
+def views(rng, knobs, turns, shifts, targets, points, fov, share_seen):
     share = np.arange(FRAMES) / (FRAMES - 1)
     turn, move, _ = real_shake(rng, np.arange(FRAMES) / FPS)
     shake = Rotation.from_rotvec(turn).as_matrix()
     nearer = min(1, np.tan(np.pi / 8) / np.tan(np.radians(fov) / 2))
     for _ in range(PATHS):
         eye, aim = path_of(rng, shifts[FRAMES // 2, rng.choice(targets)] * [1, 1, 0.7], share, nearer)
+        if VARIED:
+            eye, aim = brought(rng, eye, aim, points[0], fov, share_seen)
         if not all(full(points[i], eye[i], looking(eye[i], aim[i]), fov) for i in CHECKED):
             continue
         looks = np.stack([looking(e, a) for e, a in zip(eye, aim)])
@@ -625,11 +652,11 @@ def drawn(rng, renderer, smooth, model, data, turns, shifts):
     return pictures, np.stack(depths).astype(np.float32), np.stack(labels)
 
 
-def filmed(rng, shapes, group, turns, shifts, points, looks):
+def filmed(rng, shapes, group, turns, shifts, points, looks, share_seen):
     fov, walls, renderer = rng.uniform(*FOV), (group == 0).sum(), None
     moving = np.linalg.norm(shifts[-1] - shifts[0], axis=1) > MOVED
     targets = np.flatnonzero(moving if moving.any() else group > 0)
-    for path in itertools.islice(views(rng, np.array([s[1] for s in shapes]), turns, shifts, targets, points, fov), VIEWS):
+    for path in itertools.islice(views(rng, np.array([s[1] for s in shapes]), turns, shifts, targets, points, fov, share_seen), VIEWS):
         if renderer is None:
             paint = copy.deepcopy(rng)
             model = built(rng, shapes, group, looks)
@@ -662,6 +689,7 @@ def planned(seed, looks):
     rng = np.random.default_rng(seed)
     moves = seed in MOVING or seed in MOVING_HELD_OUT
     found, size = None, log_uniform(rng, *SIZES) if moves else 1
+    share_seen = rng.uniform(*IN_PICTURE) if VARIED else None
     while found is None:
         shapes, group, points = easy_pile(rng, seed) if EASY else pile(rng, 0 if moves else SINK)
         _, _, own, middles, _ = zip(*shapes)
@@ -675,7 +703,7 @@ def planned(seed, looks):
             continue
         points = np.einsum("fnij,npj->fnpi", own[:, walls:], of_shape) + middles[:, walls:, None]
         for _ in range(FILMINGS if moves else 1):
-            found = found or filmed(rng, shapes, group, own, middles, points.reshape(FRAMES, -1, 3), looks)
+            found = found or filmed(rng, shapes, group, own, middles, points.reshape(FRAMES, -1, 3), looks, share_seen)
     return dict(shapes=shapes, group=group, own=own, middles=middles, size=size, film=found, rng=rng)
 
 
