@@ -10,7 +10,7 @@ import torch.nn as nn
 from scipy.optimize import linear_sum_assignment
 
 from genpoint3d.model.patch_shapes import BANDS, NOTE, NOTES_SPREAD, waves
-from genpoint3d.model.scene import Scene
+from genpoint3d.model.scene import Scene, stands_at
 from genpoint3d.model.simple_shapes import GUESSES, INSIDE, SIDE, SPOTS, WIDTH, Block, best_of, cells, ending, farther, filled_by, flat_rays, knobs_away, overlap, scene_drawn, shape_of, starts, turn_from_6d, two, ways_of
 
 QUESTIONS, LAYERS, ASKED_AT, GRADED_AT, RATE, READ_ON, READ_EVERY = 64, 6, 64, 128, 5e-4, 40, 2000
@@ -32,26 +32,29 @@ class Whole(nn.Module):
         self.questions, self.begin = nn.Parameter(torch.randn(QUESTIONS, WIDTH) * .02), nn.Parameter(spread_out)
         self.blocks, self.say = nn.ModuleList(Block() for _ in range(LAYERS)), ending(GUESSES * 18 + 5)
 
-    def forward(self, notes, points, lens):
+    def patches(self, notes, points, lens):
         wide = (self.lens_off / lens)[:, None, None]
-        deep = points[..., 2:].clamp_min(.05)
-        points = torch.cat([points[..., :2] / deep, (deep.log() - self.deep_middle) / self.deep_spread], -1).clamp(-4, 4)
         middles = self.flat.mean(1).expand(len(lens), -1, -1)
-        with torch.autocast("cuda", torch.bfloat16):
-            told = self.note((notes.float() - self.notes_middle) / self.notes_spread)
-            told = told + self.where(torch.cat([waves(middles * wide), wide.log().expand(-1, SIDE ** 2, 1), middles], -1)) + self.reference(waves(points).flatten(-2))
-            x = torch.cat([self.questions.expand(len(lens), -1, -1), told], 1)
-            for block in self.blocks:
-                x = block(x)
-            said = self.say(x[:, :QUESTIONS]).float()
+        told = self.note((notes.float() - self.notes_middle) / self.notes_spread)
+        return wide, told + self.where(torch.cat([waves(middles * wide), wide.log().expand(-1, SIDE ** 2, 1), middles], -1)) + self.reference(waves(self.written(points)).flatten(-2))
+
+    def written(self, points):
+        deep = points[..., 2:].clamp_min(.05)
+        return torch.cat([points[..., :2] / deep, (deep.log() - self.deep_middle) / self.deep_spread], -1).clamp(-4, 4)
+
+    def answers(self, x, wide):
+        said = self.say(x[:, :QUESTIONS]).float()
         guesses, put = said[..., :-5].unflatten(-1, (GUESSES, 18)), self.begin + said[..., -5:-1]
         place = torch.cat([put[..., :2] * wide, put[..., 2:3] + wide.log(), self.deep_middle + self.deep_spread * put[..., 3:]], -1)
         return self.starts + guesses[..., :17], guesses[..., 17], place, said[..., -1]
 
-
-def stands_at(place):
-    deep = place[..., 3:].exp()
-    return torch.cat([place[..., :2] * deep, deep], -1), place[..., 2:3].exp() * deep
+    def forward(self, notes, points, lens):
+        with torch.autocast("cuda", torch.bfloat16):
+            wide, told = self.patches(notes, points, lens)
+            x = torch.cat([self.questions.expand(len(lens), -1, -1), told], 1)
+            for block in self.blocks:
+                x = block(x)
+            return self.answers(x, wide)
 
 
 # box: The scene so far: the said shapes that are there, a list of simple shapes in the first camera's frame and Pi4's unit of that photo
