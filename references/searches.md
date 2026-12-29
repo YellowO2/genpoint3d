@@ -1617,3 +1617,10 @@ Not checked: whether any of the code links hold weights.
 How: references first; web searches on relations against coordinates, agents with snap, support or settling, support in sim-ready scenes, snapping in Unreal, Blender, Unity and CAD, blockout workflow; TeX of 13 papers, read in part.
 Read: README section "Placing helps". Epic's actor snapping page; Blender's manual answered 403, so Blender, Unity and CAD are from search extracts.
 Not found: a test with a wrong relation or floor on purpose; a count of which snaps modellers use; snap on and off in a taught small network.
+
+## 2026-12-30: how a refiner is shown the difference between its build and the pictures
+
+How: grep over references first (aha3d, resplat, waft, cowtracker, coop, genflow already had the tests), then 9 web searches: overlay against side by side, refiner inputs, photo cast on geometry and seen from elsewhere, warp error as input, language models spotting small shifts.
+Read: README section "Showing the player what is off". WAFT and AHa-3D ablations from TeX.
+Not found: photo cast on the build and seen from another spot, tested as a help; a split by place, turn and depth; one test of all three ways.
+Search extracts only: DiffSpot 2605.29615, VLM-SubtleBench 2603.07888, SA4Depth 2605.28477, Virtual Rephotography 1601.06950.

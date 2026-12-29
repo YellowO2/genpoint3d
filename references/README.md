@@ -2009,3 +2009,17 @@ Also opened: artisan3d 2612.14445, fysiverse 2609.31715 (supported things are co
 Tolerances they grade with: SceneRig calls overlap a fault past 8 mm and only if it got over 5 mm worse, a fall past 45 degrees; REST3D unstable past .1 m or .1 rad; BlenderFORGE placed at .5. SceneRig's 5 to 10 cm layout score cannot see what its replay test sees.
 
 Not found: a test that feeds a wrong relation or a wrong floor on purpose; snap on and off in a taught small network that builds from a photo.
+
+## Showing the player what is off: beside, laid over, or cast onto the build (30 Dec 2026)
+
+Question: how a refiner is shown the difference between its build and the pictures, and which way shows a small error best.
+
+| way | work | with against without |
+| --- | --- | --- |
+| beside, laid over, compared directly | aha3d/ 2612.15487, table xray (language agent, one photo) | names the error: side by side 84%, + edges on the photo 86%, + depth difference 89%, + both 94%. Repairs under 1 cm: 30% to 45% when edges join the depth difference; no help when the shape is wrong too |
+| difference handed over | resplat/ 2510.08575, ablation_render_error (taught network, several photos) | 27.19 dB without, 27.90 pixel difference, 28.77 feature difference, 29.07 both |
+| video frame brought over by the current guess | waft/ 2506.21526, tab:ablations (taught network, flow) | points off by over 1 px: 9.44% left beside, 1.43% brought over at half size, 1.82% at an eighth. Pixels 1.37%, features 1.43% |
+| same, tracking | cowtracker/ | 54.6 without bringing over, 78.0 with |
+| matched by place | coop/, genflow/, gotrack/ | same start: MegaPose, answer straight 54.7, GenFlow 56.8, Co-op 58.3; other parts differ too |
+
+WAFT and CoWTracker move by 2D flow, not by a 3D build. Not found: the photo cast onto the build and looked at from another spot, tested as a help; a split by place, turn and depth; one test of all three ways.
