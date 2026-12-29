@@ -13,7 +13,7 @@ LAYERS = {f"dinov3at{depth}_": depth for depth in (18, 21, 22, 23, 24)}
 
 
 @torch.inference_mode()
-def dinov3_notes(model, pictures):
+def dinov3_notes(model, pictures, layers=LAYERS):
     mean, deviation = (torch.tensor(x, device=pictures.device).view(3, 1, 1) for x in ((0.485, 0.456, 0.406), (0.229, 0.224, 0.225)))
     images = (pictures.permute(0, 3, 1, 2).float() / 255 - mean) / deviation
     x, places, said = model.embeddings(images), model.rope_embeddings(images), {}
@@ -21,7 +21,7 @@ def dinov3_notes(model, pictures):
         x = layer(x, position_embeddings=places)
         said[depth] = x
     side = pictures.shape[1] // PATCH
-    patches = {kind: said[depth][:, 1 + model.config.num_register_tokens:] for kind, depth in LAYERS.items()}
+    patches = {kind: said[depth][:, 1 + model.config.num_register_tokens:] for kind, depth in layers.items()}
     return {kind: torch.nn.functional.layer_norm(x, x.shape[-1:]).unflatten(1, (side, side)) for kind, x in patches.items()}
 
 

@@ -5,11 +5,13 @@ import torch.nn.functional as F
 
 from genpoint3d.model.patch_shapes import knobs_from
 from genpoint3d.model.shape_slots import superfrustum, turn_from_6d
-from genpoint3d.model.simple_shapes import FARTHEST, MARCH, TOUCHES, ways_of
+from genpoint3d.model.simple_shapes import FARTHEST, MARCH, TOUCHES, form_of, kind_starts, ways_of
 
 MOVES = {"slide": 2, "push": 1, "grow": 1, "turn": 3, "stretch": 3, "press": 5}
-SPOTS_TO_STAND = {"the photo": (0, 0), "left": (45, 15), "right": (-45, 15), "far left": (90, 15), "far right": (-90, 15), "above": (0, 60)}
-SIEVE, NUDGE = 8, 1e-3
+SPOTS_TO_STAND = {"the photo": (0, 0)}
+SIEVE, NUDGE, DRAWN_SIDE, PICTURE_SIDE = 8, 1e-3, 192, 384
+BACKGROUND, LIT, LIGHT = .45, (.35, .65), (.4, -.8, -.45)
+COLOURS = torch.tensor([(.9, .55, .3), (.35, .6, .9), (.45, .8, .4), (.85, .4, .6), (.9, .85, .35), (.55, .45, .85), (.4, .8, .8), (.8, .8, .8)])
 
 
 # box: The scene so far: a list of simple shapes, in the first camera's frame and Pi4's unit of that photo
@@ -64,6 +66,16 @@ def moved(build, amounts):
     return torch.cat([build.raw[..., :8] + torch.cat([stretch, press], -1), turned[..., 0], turned[..., 1]], -1), place
 
 
+def form_stood(raw):
+    return form_of(knobs_from(raw[..., :8]).flatten(0, -2)).view(raw.shape[:-1])
+
+
+# box: Swap: a shape becomes another kind from the menu, where it stands, as large and turned as it was; a rod and a disc differ only in their sides, which stretching does
+def swapped(raw, kind):
+    begin, sideless = kind_starts.to(raw.device)[kind][..., :8], lambda x: form_stood(torch.cat([x[..., :3] * 0, x[..., 3:8]], -1))
+    return torch.where((sideless(raw) == sideless(begin))[..., None], raw, torch.cat([raw[..., :3], begin[..., 3:], raw[..., 8:]], -1))
+
+
 # box: Where the player can stand: at the photo, or around the middle of what Pi4 saw, to the sides and above
 def standing_spots(deep, rays):
     side, up = torch.tensor(list(SPOTS_TO_STAND.values()), device=deep.device).deg2rad().unbind(-1)
@@ -108,3 +120,20 @@ def drawn(build, eyes, ways):
     rise = superfrustum(at[:, None] + steps, knob[wins, None]) - superfrustum(at[:, None] - steps, knob[wins, None])
     faces = torch.zeros(len(nearest), 3, device=at.device).index_put_((line[wins],), torch.einsum("ni,nji->nj", F.normalize(rise, dim=-1), turns[b[wins], k[wins]]))
     return first.view(ways.shape[:3]), nearest.view(ways.shape[:3]), faces.view(ways.shape)
+
+
+def picture_rays(wide, looks):
+    along = (torch.arange(DRAWN_SIDE, device=wide.device) + .5) / DRAWN_SIDE - .5
+    flat = torch.stack(torch.meshgrid(along, along, indexing="ij")[::-1], -1).view(1, -1, 2)
+    return torch.einsum("bij,brj->bri", looks, ways_of(flat * wide[:, None, None]))
+
+
+# box: The same drawing as a picture, each shape in its own colour under one light, for the eyes that also look at the photo
+@torch.no_grad()
+def painted(build, eyes, ways):
+    first, _, faces = (x[:, 0] for x in drawn(build, eyes[:, None], ways[:, None]))
+    light, (dark, lit) = F.normalize(torch.tensor(LIGHT, device=eyes.device), dim=0), LIT
+    colours = COLOURS.to(eyes.device)[first % len(COLOURS)] * (dark + lit * (faces @ light).clamp_min(0))[..., None]
+    picture = torch.where(first[..., None] >= 0, colours, BACKGROUND).unflatten(1, (DRAWN_SIDE, DRAWN_SIDE))
+    grow = PICTURE_SIDE // DRAWN_SIDE
+    return (255 * picture).byte().repeat_interleave(grow, 1).repeat_interleave(grow, 2)
