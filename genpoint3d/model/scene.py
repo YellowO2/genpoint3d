@@ -1,15 +1,16 @@
+import itertools
 from dataclasses import dataclass
 
 import torch
 import torch.nn.functional as F
 
-from genpoint3d.model.patch_shapes import knobs_from
-from genpoint3d.model.shape_slots import superfrustum, turn_from_6d
-from genpoint3d.model.simple_shapes import FARTHEST, MARCH, TOUCHES, form_of, kind_starts, ways_of
+from genpoint3d.model.patch_shapes import SIZE_RANGE, knobs_from
+from genpoint3d.model.shape_slots import SIZE, superfrustum, turn_from_6d
+from genpoint3d.model.simple_shapes import FARTHEST, FORMS, MARCH, TOUCHES, form_of, kind_starts, ways_of
 
 MOVES = {"slide": 2, "push": 1, "grow": 1, "turn": 3, "stretch": 3, "press": 5}
 SPOTS_TO_STAND = {"the photo": (0, 0)}
-SIEVE, NUDGE, DRAWN_SIDE, PICTURE_SIDE, DRAWN_TOGETHER, STAND_AT_MOST = 8, 1e-3, 192, 384, 128, 16
+SIEVE, NUDGE, DRAWN_SIDE, PICTURE_SIDE, DRAWN_TOGETHER, FORM_COUNTS = 8, 1e-3, 192, 384, 128, (1., .25, 2.)
 BACKGROUND, LIT, LIGHT = .45, (.35, .65), (.4, -.8, -.45)
 COLOURS = torch.tensor([(.9, .55, .3), (.35, .6, .9), (.45, .8, .4), (.85, .4, .6), (.9, .85, .35), (.55, .45, .85), (.4, .8, .8), (.8, .8, .8)])
 
@@ -88,7 +89,6 @@ def standing_spots(deep, rays):
 # box: Engine draws the build from where the player stands: along every line of sight, which shape is met first, how far off, and which way it faces
 @torch.no_grad()
 def drawn(build, eyes, ways):
-    assert build.there.sum(-1).max() <= STAND_AT_MOST, f"{build.there.sum(-1).max()} shapes stand in one game"
     of, slot = build.there.nonzero(as_tuple=True)
     if len(of) > DRAWN_TOGETHER and len(eyes) > 1:
         halves = [slice(0, len(eyes) // 2), slice(len(eyes) // 2, None)]
@@ -138,3 +138,41 @@ def painted(first, faces):
     colours = COLOURS.to(first.device)[first % len(COLOURS)] * (dark + lit * (faces @ light).clamp_min(0))[..., None]
     picture = torch.where(first[..., None] >= 0, colours, BACKGROUND).unflatten(-2, (DRAWN_SIDE, DRAWN_SIDE))
     return (255 * picture).byte()
+
+
+# box: A true shape's numbers as the network would write them, in every way that gives the very same shape: a box on any of its sides, a rod or disc either way up
+def ways_to_write(knobs, turns):
+    assert (knobs[:, 6:] == 0).all()
+    swaps = [torch.eye(3)[list(order)] * torch.tensor(signs) for order in itertools.permutations(range(3)) for signs in itertools.product((1., -1.), repeat=3)]
+    any_side = torch.stack([one for one in swaps if one.det() > 0])
+    upright = torch.eye(3).repeat(len(any_side), 1, 1)
+    either_way = upright.clone()
+    either_way[1::2] = torch.diag(torch.tensor([1., -1., -1.]))
+    own = torch.stack([any_side, either_way, upright, upright, either_way]).to(knobs.device)[form_of(knobs)]
+    outer = knobs[:, :3] + 2 * knobs[:, 4:5]
+    inner = (torch.einsum("rgij,ri->rgj", own.abs(), outer) / SIZE).log() / SIZE_RANGE
+    assert (inner.abs() < 1).all()
+    none = torch.zeros_like(outer[:, 0])
+    press = torch.stack([2 * knobs[:, 3] - 1, 4 * knobs[:, 4] / outer.amin(-1) - 1, knobs[:, 5] - 1, none, none - 1], -1)
+    turned = turns[:, None] @ own
+    return torch.cat([SIZE_RANGE * inner / (1 - inner ** 2).sqrt(), press[:, None].expand(-1, len(any_side), -1), turned[..., 0], turned[..., 1]], -1)
+
+
+def form_off(raw, want):
+    sides, press, turn = FORM_COUNTS
+    return sides * (raw[..., :3] - want[..., :3]).abs().sum(-1) + press * (raw[..., 3:8] - want[..., 3:8]).abs().sum(-1) + turn * (turn_from_6d(raw[..., 8:14]) - turn_from_6d(want[..., 8:14])).abs().mean((-1, -2))
+
+
+# box: The way of writing a true shape that is nearest to a shape that stands; a round one is spun, and a ball turned, to it
+@torch.no_grad()
+def nearest_way(ways, form, raw):
+    stands, form = turn_from_6d(raw[..., None, 8:14]), form[..., None, None, None]
+    turns = turn_from_6d(ways[..., 8:14])
+    lean = turns.transpose(-1, -2) @ stands
+    spin = torch.atan2(lean[..., 1, 0] - lean[..., 0, 1], lean[..., 0, 0] + lean[..., 1, 1])[..., None]
+    x, y = turns[..., 0], turns[..., 1]
+    spun = torch.stack([spin.cos() * x + spin.sin() * y, spin.cos() * y - spin.sin() * x, turns[..., 2]], -1)
+    turns = torch.where(form == FORMS.index("ball"), stands.expand_as(turns), torch.where(form == FORMS.index("box"), turns, spun))
+    ways = torch.cat([ways[..., :8], turns[..., 0], turns[..., 1]], -1)
+    best = form_off(raw[..., None, :], ways).argmin(-1)
+    return ways.gather(-2, best[..., None, None].expand(*best.shape, 1, 14))[..., 0, :]
