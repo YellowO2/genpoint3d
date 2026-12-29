@@ -59,14 +59,18 @@ REACH, HEIGHT, BULBS, SHINE, WALLED, DRAWN = (0.7, 3.5), (0.4, 2.2), 4, 0.8, 0.6
 FORMS, FORM_SHARES = ("box", "rod", "cone", "ball", "disc", "arch", "tube"), (0.25, 0.17, 0.15, 0.13, 0.12, 0.09, 0.09)
 EASY_SHAPES, ON_ANOTHER, HOLDS, SPREAD, APART = (3, 10), 0, 0.22, 1.2, 0.05
 if EASY:
-    WILD, SHARED, ALIKE, BLOCK_SHARES = 0, 0, 0, (0.12, 0.08, 0, 0.2, 0.6)
+    WILD, SHARED, ALIKE, BLOCK_SHARES = 0, 0, 0, BLOCK_SHARES if COMPOUND else (0.12, 0.08, 0, 0.2, 0.6)
     LEAST_IN_VIEW, CLEAR_PIXELS, LEAST_COVERED, CELLS_COVERED = 3, 600, 0.06, 0.06
     REACH, HEIGHT, BULBS, SHINE, WALLED, DRAWN = (3.0, 9.0), (1.2, 3.5), 1, 0.3, 0, 1
     FORM_SHARES = (0.25, 0.2, 0.2, 0.2, 0.15, 0, 0)
 IN_PICTURE, LIFTS, LYING, SCALED = (0.02, 0.3) if EXACTLY else (0.1, 0.7), (8, 65), 1 / 3, (0.5, 1.6)
-SKIN, FREE_OF, THINGS_SHARES, STUCK, FLUSH, SUNK, CUT, CUT_BY, SHOWN = 3000, 0.03, (0.6, 0.4), 0.6, (0.02, 0.04), (0.12, 0.35), 0.2, (0.1, 0.5), 0.4
+SKIN, FREE_OF, THINGS_SHARES, STUCK, FLUSH, SUNK, CUT, CUT_BY, SHOWN = 3000, 0.03, (0.6, 0.4), 0.7, (0.02, 0.04), (0.05, 0.15), 0.2, (0.1, 0.5), 0.4
+NEAT, HOLD, AGAIN, SUITS, SMALLEST, STEADY = 0.8, (0.01, 0.02), 0.6, ((0.2, 0.4), (0.45, 0.95), (1.5, 2.8)), 0.07, 0.08
+FLAT_FORMS = ("box", "disc")
 if VARIED:
     TOUCH, PATHS, CHECKED, LEAST_COVERED, CELLS_COVERED = 256, 100, (0,), 0.015, 0
+if COMPOUND:
+    CLEAR_PIXELS, MOST_OF_VIEW, APART = 250, 0.15, 0.2
 
 
 def log_uniform(rng, low, high, size=None):
@@ -328,7 +332,7 @@ def stuck_to(rng, onto):
     _, onto_knobs, turn, middle, _ = onto
     form = rng.choice(FORMS, p=FORM_SHARES)
     kind, knobs, own = easy_shape(rng, form, False)
-    knobs[[0, 1, 2, 4]] *= log_uniform(rng, 0.5, 1)
+    knobs[[0, 1, 2, 4]] *= log_uniform(rng, 0.25, 1)
     round_top = onto_knobs[4] > onto_knobs[2] or onto_knobs[5] == 0
     on_top = rng.random() < 0.5
     if on_top:
@@ -360,34 +364,99 @@ def left_by(rng, onto):
     if skin(onto)[:, 2].min() > JOINED:
         return None
     angle = rng.uniform(0, 2 * np.pi)
-    shape = on_the_floor(*easy_shape(rng, form, form != "box" and rng.random() < LYING))
+    shape = on_the_floor(*easy_shape(rng, form, form not in FLAT_FORMS and rng.random() < LYING))
     return slid(moved(shape, [*middle[:2], 0]), onto, np.array([np.cos(angle), np.sin(angle), 0]))
 
 
+def facing(way):
+    return Rotation.align_vectors([way], [[0, 0, 1]])[0].as_matrix()
+
+
+def dip(across, curve):
+    return curve - np.sqrt(max(curve ** 2 - (across / 2) ** 2, 0))
+
+
+# the same part once or more, its end in the middle of a face of another or evenly set on it, of a size that suits the face
+def lined_up(rng, onto, most):
+    kind, onto_knobs, turn, middle, _ = onto
+    kind, outer = KINDS[kind], onto_knobs[:3] + 2 * onto_knobs[4]
+    axis, side = rng.choice(3, p=(0.2, 0.2, 0.6)), rng.choice((-1, 1))
+    curve = outer[0] / 2 if kind == "ball" or kind == "rod" and axis < 2 else 0
+    wide, tall = np.delete(outer, axis) * (onto_knobs[5] if kind == "cone" and side > 0 else 1)
+    if kind == "cone" and axis < 2 or min(wide, tall) < 2 * SMALLEST:
+        return []
+    count = rng.integers(2, most + 1) if most > 1 and rng.random() < AGAIN else 1
+    across = count == 2 and (kind == "ball" or rng.random() < 0.5)
+    if across and kind == "cone" or count > 1 and not across and (kind == "ball" or count == 3 and axis < 2):
+        return []
+    form = rng.choice(FORMS, p=FORM_SHARES)
+    new_kind, knobs, _ = easy_shape(rng, form, False)
+    own_width = knobs[:2].max() + 2 * knobs[4]
+    beside = count > 1 and not across
+    suits = SUITS[0] if beside or curve else SUITS[2] if min(wide, tall) < 0.4 and rng.random() < 0.6 else SUITS[rng.integers(2)]
+    width = rng.uniform(*suits) * min(wide, tall) * (0.7 if beside else 1)
+    if width < SMALLEST:
+        return []
+    knobs[[0, 1, 2, 4]] *= width / own_width
+    if form == "box" and suits == SUITS[1]:
+        knobs[:2] = np.delete(outer, axis)[::-1 if axis == 1 else 1] * width / min(wide, tall) - 2 * knobs[4]
+    long = knobs[2] + 2 * knobs[4]
+    end = 0 if form == "ball" else width * (2 ** 0.5 if form == "box" and kind == "ball" else 1)
+    deep = rng.uniform(*HOLD) + (dip(end, curve) if curve else 0) + (rng.uniform(0.08, 0.2) * width if form == "ball" else 0)
+    if deep > long / 3:
+        return []
+    over, spots = rng.choice((1, -1)) if form == "cone" and knobs[5] else 1, []
+    out = (np.array([wide, tall]) / 2 - width / 2) * rng.uniform(0.7, 0.95)
+    for i in range(count):
+        way, aside = np.zeros(3), np.zeros(3)
+        way[axis] = side * (-1) ** i if across else side
+        if beside and count == 2:
+            aside[np.delete(range(3), axis)[1 if curve else np.argmax([wide, tall])]] = (-1) ** i * (out[1] if curve else out.max())
+        elif beside:
+            aside[:2] = out.min() * np.array([np.cos(i * 2 * np.pi / count), np.sin(i * 2 * np.pi / count)])
+        spots.append((new_kind, knobs, turn @ facing(over * way), middle + turn @ (aside + way * (outer[axis] / 2 + long / 2 - deep)), mesh_of(knobs)))
+    return spots
+
+
 def thing(rng, stuck):
-    form, count = rng.choice(FORMS, p=FORM_SHARES), rng.integers(2, 4)
-    shapes = [on_the_floor(*easy_shape(rng, form, not stuck and form != "box" and rng.random() < LYING))]
-    while len(shapes) < count:
-        near = rng.integers(len(shapes))
-        new = (stuck_to if stuck else left_by)(rng, shapes[near])
-        if new and all(space(new, other) > FREE_OF for i, other in enumerate(shapes) if i != near):
-            shapes.append(new)
-    return stood(shapes) if stuck else shapes
+    neat, count = stuck and rng.random() < NEAT, rng.integers(2, 5)
+    while True:
+        form = rng.choice(FORMS, p=FORM_SHARES)
+        kind, knobs, turn = easy_shape(rng, form, not stuck and form not in FLAT_FORMS and rng.random() < LYING)
+        shapes = [on_the_floor(kind, knobs, facing([1, 0, 0]) if neat and rng.random() < LYING else np.eye(3) if neat else turn)]
+        for _ in range(DROPS):
+            if len(shapes) == count:
+                break
+            near = rng.integers(len(shapes))
+            new = lined_up(rng, shapes[near], count - len(shapes)) if neat else [(stuck_to if stuck else left_by)(rng, shapes[near])]
+            others = [shape for i, shape in enumerate(shapes) if i != near]
+            if new and new[0] and all(space(one, other) > FREE_OF for i, one in enumerate(new) for other in others + new[:i]):
+                shapes += new
+        shapes = stood(rng, shapes, neat) if stuck else shapes
+        if shapes and len(shapes) == count:
+            return shapes
 
 
-def stood(shapes):
-    poses, _ = trimesh.convex.convex_hull(np.concatenate([placed(mesh[0], turn, shift) for _, _, turn, shift, mesh in shapes])).compute_stable_poses()
-    up = poses[poses[:, 2, 2].argmax(), :3, :3]
-    shapes = [(kind, knobs, up @ turn, up @ shift, mesh) for kind, knobs, turn, shift, mesh in shapes]
-    low = min(skin(shape)[:, 2].min() for shape in shapes)
-    return [moved(shape, [0, 0, -low]) for shape in shapes]
+# the steady way to stand that is nearest to how it was made: its weight well inside what touches the floor
+def stood(rng, shapes, upright):
+    solid = trimesh.convex.convex_hull(np.concatenate([placed(mesh[0], turn, shift) for _, _, turn, shift, mesh in shapes]))
+    for up in sorted(solid.compute_stable_poses()[0][:, :3, :3], key=lambda up: -up[2, 2]):
+        points = (solid.vertices - solid.center_mass) @ up.T
+        low = points[:, 2].min()
+        foot = points[points[:, 2] < low + 0.01, :2]
+        if upright and up[2, 2] < 0.98:
+            return None
+        if len(foot) > 2 and np.ptp(foot, 0).min() > JOINED and -ConvexHull(foot, qhull_options="QJ").equations[:, 2].max() > STEADY * np.ptp(points[:, 2]):
+            up = Rotation.from_euler("z", rng.uniform(0, 360), degrees=True).as_matrix() @ up
+            return [(kind, knobs, up @ turn, up @ (shift - solid.center_mass) - [0, 0, low], mesh) for kind, knobs, turn, shift, mesh in shapes]
+    return None
 
 
 def compound_pile(rng):
     stuck = rng.random(1 + rng.choice(2, p=THINGS_SHARES)) < STUCK
     things = [thing(rng, one) for one in stuck]
     for form in rng.choice(FORMS, sum(map(len, things)) + rng.integers(-1, 2), p=FORM_SHARES):
-        kind, knobs, turn = easy_shape(rng, form, form != "box" and rng.random() < LYING)
+        kind, knobs, turn = easy_shape(rng, form, form not in FLAT_FORMS and rng.random() < LYING)
         knobs[[0, 1, 2, 4]] *= log_uniform(rng, *SCALED)
         things.append([on_the_floor(kind, knobs, turn)])
         stuck = np.append(stuck, True)
