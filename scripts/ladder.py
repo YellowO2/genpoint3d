@@ -1,4 +1,4 @@
-import subprocess, sys, time, torch
+import gc, subprocess, sys, time, torch
 import genpoint3d.model.player as P
 import genpoint3d.model.scene as S
 from genpoint3d.model.shape_slots import turn_from_6d
@@ -113,7 +113,7 @@ for name, how, sure_pairs, pulls in RUNGS:
         if step:
             P.ONCE_MORE, P.MISSING = (0, 0) if sure_pairs else luck
             parts = teacher.turn(torch.randperm(64, device="cuda")[:16]); weighed = {k: pulls[k] * v for k, v in parts.items() if k in pulls}
-            if step in (1, 10, 50, 100, 200): print(f"  PULL {step}: {P.shares(player, weighed)} | {teacher.told}", flush=True)
+            if step in (10, 50, 100, 200): print(f"  PULL {step}: {P.shares(player, weighed)} | {teacher.told}", flush=True)
             fast.zero_grad(); sum(weighed.values()).backward(); torch.nn.utils.clip_grad_norm_(player.parameters(), 1., error_if_nonfinite=True); fast.step(); rate.step()
             if step == 1: print("  first step done", flush=True)
         if step % 25 == 0:
@@ -126,4 +126,4 @@ for name, how, sure_pairs, pulls in RUNGS:
     print(f"{'PASSED' if passed else 'DIED'} {name}", flush=True)
     if sure_pairs: passes[how] = passed
     elif died: break
-    del player, teacher, fast, rate; torch.cuda.empty_cache()
+    del player, teacher, fast, rate, parts, weighed; gc.collect(); torch.cuda.empty_cache()
