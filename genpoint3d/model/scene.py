@@ -13,6 +13,7 @@ SPOTS_TO_STAND = {"the photo": (0, 0)}
 MARCH, SIEVE, NUDGE, DRAWN_SIDE, PICTURE_SIDE, DRAWN_TOGETHER, FORM_COUNTS = 64, 8, 1e-3, 96, 384, 512, (1., .25, 2.)
 BACKGROUND, LIT, LIGHT = .45, (.35, .65), (.4, -.8, -.45)
 NEXT_HUE, STRONG = .618034, (.45, 1., .7)
+BENDS = math.pi / 3
 
 
 # box: The scene so far: a list of simple shapes, in the first camera's frame and Pi4's unit of that photo
@@ -26,9 +27,20 @@ class Scene:
     there: torch.Tensor
 
 
+# box: The first photo's picture, flat as far as 60 degrees from straight ahead and bent round behind the camera past that, so a shape beside or behind it has a place too: where on it, and how deep
 def stands_at(place):
     deep = place[..., 3:].exp()
-    return torch.cat([place[..., :2] * deep, deep], -1), place[..., 2:3].exp() * deep
+    aside = place[..., :2].square().sum(-1, keepdim=True).clamp_min(math.tan(BENDS) ** 2).sqrt()
+    angle, far = BENDS + (aside - math.tan(BENDS)) * math.cos(BENDS) ** 2, (1 + aside ** 2).sqrt()
+    return torch.cat([place[..., :2] * far * angle.sin() / aside, far * angle.cos()], -1) * deep, place[..., 2:3].exp() * deep
+
+
+def placed(middle):
+    across = middle[..., :2].norm(dim=-1, keepdim=True).clamp_min(1e-6)
+    angle = torch.atan2(across, middle[..., 2:])
+    aside = math.tan(BENDS) + (angle - BENDS).clamp_min(0) / math.cos(BENDS) ** 2
+    deep = torch.where(angle > BENDS, middle.norm(dim=-1, keepdim=True) / (1 + aside ** 2).sqrt(), middle[..., 2:]).clamp_min(.05)
+    return torch.where(angle > BENDS, middle[..., :2] / across * aside, middle[..., :2] / deep), deep
 
 
 # box: The scene so far as the player holds it: every shape's knobs and turn as the network writes them, where it stands in the photo, how large and how deep, and which kind from the menu it was made as
@@ -58,8 +70,8 @@ def whole_in_place(raw, place):
 def written(raw, place):
     middle, size = stands_at(place)
     middle, size = middle + size * raw[..., 14:17], size[..., 0]
-    deep = middle[..., 2].clamp_min(.05)
-    return whole_in_place(raw[..., :14], torch.stack([middle[..., 0] / deep, middle[..., 1] / deep, (size / deep).log(), deep.log()], -1))
+    aside, deep = placed(middle)
+    return whole_in_place(raw[..., :14], torch.cat([aside, (size[..., None] / deep).log(), deep.log()], -1))
 
 
 def turned_by(vector):
