@@ -250,6 +250,7 @@ def read(head, data, pictures, title, step):
     stands = standing(best, place[which], data, rows)
     form, stood, off = overlap(own, true), overlap(stands, true), misses(data, place[which], rows)
     beyond = on_the_backdrop(data, marks, pictures, which)
+    in_picture = in_the_picture(said, data.true_lens[pictures])[0][2].flatten(0, 1)[which]
     near, says = (off[:, 0] < .5) & (off[:, 1] < math.log(1.5)), exists[which] > 0
     found = near & says
     scene, ways = scene_of(raws, sures, place, exists), ways_of(data.flat_middles / data.true_lens[pictures, None, None])
@@ -266,12 +267,11 @@ def read(head, data, pictures, title, step):
     print(f"FOUND step {step} {title}: {100 * found[loose].float().mean():.1f}% of the {loose.sum()} off the floor, extra {extra:.2f} a photo, not counting {((exists > 0) & beyond).sum().item() / len(pictures):.2f} on the backdrop", flush=True)
     print(f"TURN step {step} {title}: degrees off the nearest right way, off the floor, {told_turns(data, raws, rows, which)}", flush=True)
     print(f"TOGETHER step {step} {title}: {told_together(data, rows, found, stood * says)}", flush=True)
-    print(f"BUILT step {step} {title}: overlap where it stands, 0 when it does not say yes, off the floor {built(loose)} (" + ", ".join(f"{name} {built(data.kind[rows] == j)}" for j, name in enumerate(KINDS) if (data.kind[rows] == j).any()) + f"), said there but no shape's {extra:.2f} a photo", flush=True)
+    print(f"BUILT step {step} {title}: overlap where it stands, 0 when it does not say yes, off the floor {built(loose)} (" + ", ".join(f"{name} {built(data.kind[rows] == j)}" for j, name in enumerate(KINDS) if (data.kind[rows] == j).any()) + f"), through the true lens {(overlap(standing(best, in_picture, data, rows), true) * says)[loose].mean():.3f}, said there but no shape's {extra:.2f} a photo", flush=True)
     print(f"FORMS step {step} {title}: {told_forms(data.form[rows][loose], form_of(best[0])[loose], found[loose])}", flush=True)
     print(f"KIND SAID step {step} {title}: {told_forms(data.form[rows][loose], sures[which].argmax(-1)[loose], found[loose] | True)}", flush=True)
     print(f"APART step {step} {title}: off the floor, said to be there {says[loose].float().mean():.2f}, near enough {near[loose].float().mean():.2f}, sideways of those said to be there {100 * off[loose & says, 0].median():.0f}%", flush=True)
-    true_lens = data.true_lens[pictures]
-    pictured, lens_off = misses(data, in_the_picture(said, true_lens)[0][2].flatten(0, 1)[which], rows), (said[5][:, 0] * true_lens).log().abs()
+    pictured, lens_off = misses(data, in_picture, rows), (said[5][:, 0] * data.true_lens[pictures]).log().abs()
     print(f"IN THE PICTURE step {step} {title}: off the floor, sideways {100 * pictured[loose, 0].median():.0f}% size {100 * pictured[loose, 1].median():.0f}%, in the world {100 * off[loose, 0].median():.0f}% and {100 * off[loose, 1].median():.0f}%; the lens off by {100 * lens_off.median():.0f}%, 9 in 10 under {100 * lens_off.quantile(.9):.0f}%", flush=True)
     by_marks = paired(mismarked(marks.unflatten(0, (-1, QUESTIONS))[batch, :, -1], data.patches_of(rows)[:, None]), batch)
     print(f"KIND BY MARKS step {step} {title}: {told_forms(data.form[rows][loose], sures[by_marks].argmax(-1)[loose], found[loose] | True)}", flush=True)
