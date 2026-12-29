@@ -325,7 +325,8 @@ def main(lessons, arm, out, begun_from, steps, at_once, taught, *reads):
     shown = torch.cat([span(first, first + many) for first, many in zip(data.set_photo, taught)])
     learnt = torch.isin(data.picture, shown)
     deep = data.place[learnt, 3]
-    ceiling = overlap(filled_by(shape_of(torch.cat([data.ways[:, 0], data.at], -1))), filled_by([data.knobs, data.turns, data.at]))
+    written = shape_of(torch.cat([data.ways[:, 0], data.at], -1))
+    ceiling = torch.cat([overlap(filled_by([x[one] for x in written]), filled_by([data.knobs[one], data.turns[one], data.at[one]])) for one in span(0, len(data.kind)).split(256)])
     print(f"{len(shown)} photos taught with {learnt.sum()} shapes, {len(data.names) - len(shown)} not | no network, the true shapes as written: " + ", ".join(f"{name} {ceiling[data.kind == j].mean():.3f}" for j, name in enumerate(KINDS)), flush=True)
     torch.manual_seed(0)
     head = Whole(deep.mean(), deep.std(), (data.lens / data.true_lens)[shown].median(), kind_starts, sum(x.shape[-1] for x in data.notes[0]) - NOTE, own_look="own_look" in arm, marks="marks" in arm, picture="picture" in arm, sight="sight" in arm).cuda()
