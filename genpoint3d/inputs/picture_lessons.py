@@ -1,4 +1,4 @@
-# What Pi4 and DINOv3 say of each photo when shown that photo alone, and the photo's true simple shapes, floor and huge walls included, each in its own box with the spots it is taught on: python -m genpoint3d.inputs.picture_lessons shapes <workers> <folder> <out> [<folder> <out> ...], on the processor alone, then the same with notes and no workers, on the card; for walks, together <workers> <folder> <file of names> <out> does both for the named ones, their frames read together, everything told from frame 1; alone <folder> <file of names> <out> writes only the notes, points, depths and lens of the same frames, each read by itself
+# What Pi4 and DINOv3 say of each photo when shown that photo alone, and the photo's true simple shapes, floor and huge walls included, each in its own box with the spots it is taught on: python -m genpoint3d.inputs.picture_lessons shapes <workers> <folder> <out> [<folder> <out> ...], on the processor alone, then the same with notes and no workers, on the card; for walks, together <workers> <folder> <file of names> <out> does both for the named ones, their frames read together, everything told from frame 1; alone <folder> <file of names> <out> writes only the notes, points, depths and lens of the same frames, each read by itself, and notes_alone <folder of together's pieces> <folder of alone's pieces> <out> joins the two
 import importlib
 import sys
 import time
@@ -196,6 +196,20 @@ def alone(folder, names, out):
     print(f"{out}: {len(read)} frames, each read by itself {time.time() - began:.0f}s", flush=True)
 
 
+# box: The walk's lessons with every frame's notes read by itself, and all brought to the size Pi4 reads frame 1 at by itself
+@torch.no_grad()
+def notes_alone(walks, frames, out):
+    walks, frames = Path(walks), Path(frames)
+    for piece in sorted(walks.glob("*.pt")):
+        kept, own = (torch.load(folder / piece.name, weights_only=False, mmap=True) for folder in (walks, frames))
+        assert kept["names"] == own["names"]
+        sizes = (own["points"][:, 0, ..., 2] / kept["points"][:, 0, ..., 2]).flatten(1).median(1).values
+        cameras, by_shape = kept["cameras"].clone(), sizes[kept["picture"]]
+        cameras[..., :3, 3] *= sizes[:, None, None]
+        torch.save(kept | dict(notes=own["notes"], cameras=cameras, points=kept["points"] * sizes[:, None, None, None, None], middle=kept["middle"] * by_shape[:, None], half=kept["half"] * by_shape), Path(out) / piece.name)
+        print(f"{piece.name}: frame 1 read by itself over read in the walk {sizes.min():.2f} {sizes.median():.2f} {sizes.max():.2f} times", flush=True)
+
+
 @torch.no_grad()
 def notes(*places):
     began, pieces, start = time.time(), pieces_of(places), 0
@@ -213,4 +227,4 @@ def notes(*places):
 
 
 if __name__ == "__main__":
-    dict(shapes=shapes, notes=notes, together=together, alone=alone)[sys.argv[1]](*sys.argv[2:])
+    dict(shapes=shapes, notes=notes, together=together, alone=alone, notes_alone=notes_alone)[sys.argv[1]](*sys.argv[2:])
