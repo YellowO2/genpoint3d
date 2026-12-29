@@ -1,5 +1,4 @@
 # The player: one network that builds a photo's simple shapes with an engine's tools: it looks at its own drawing beside the photo with the same eyes, and adds, swaps, moves, resizes, turns, presses and drops shapes turn after turn until it says done; taught the right next moves from any state of play: python -m genpoint3d.model.player <lessons.pt> <the photo network's save> <out folder> <steps> <games a step> <photos taught> <turns a game> <seed> <what games start from: empty, spoilt, or both>
-import itertools
 import math
 import sys
 import time
@@ -13,18 +12,17 @@ import torch.nn as nn
 from transformers import DINOv3ViTModel
 
 from genpoint3d.inputs.dinov3_notes import WEIGHTS, dinov3_notes
-from genpoint3d.model.patch_shapes import BANDS, SIZE_RANGE, waves
-from genpoint3d.model.scene import DRAWN_SIDE, MOVES, PICTURE_SIDE, SPOTS_TO_STAND, Build, drawn, form_stood, moved, painted, picture_rays, standing_spots, swapped, written
-from genpoint3d.model.shape_slots import SIZE, squashed, superfrustum, turn_from_6d
+from genpoint3d.model.patch_shapes import BANDS, waves
+from genpoint3d.model.scene import DRAWN_SIDE, MOVES, PICTURE_SIDE, SPOTS_TO_STAND, Build, drawn, form_off, form_stood, moved, nearest_way, painted, picture_rays, standing_spots, swapped, ways_to_write, written
+from genpoint3d.model.shape_slots import squashed, superfrustum, turn_from_6d
 from genpoint3d.model.simple_shapes import FORMS, SIDE, WIDTH, Block, cells, ending, kind_starts, two
-from genpoint3d.model.whole_picture import LAYERS, QUESTIONS, RATE, SAYS_SO, Lessons, Whole, bearing, mismarked, paired, told_forms
+from genpoint3d.model.whole_picture import LAYERS, LENS, QUESTIONS, RATE, SAYS_SO, Lessons, Whole, bearing, mismarked, paired, told_forms
 
-STANDS, READ_AT, FINE, WAVES, FARTHEST_MOVE = len(SPOTS_TO_STAND), (1, 5), 2 * SIDE, 1 + 2 * BANDS, 2.
-POOL, BLIND, OFF, FACING, NO_GAIN, HELD, MARKED, WRITINGS, FORM_COUNTS = 64, 16, .1, .8, .02, 2., 2., 24, (1., .25, 2.)
+STANDS, READ_AT, FINE, WAVES, FARTHEST_MOVE = len(SPOTS_TO_STAND), (0, 2), 2 * SIDE, 1 + 2 * BANDS, 2.
+POOL, BLIND, OFF, FACING, NO_GAIN, HELD, MARKED = 64, 16, .1, .8, .02, 2., 2.
 DINOV3, LOOKED_AT, READ_ON, READS, READ_TOGETHER = "dinov3at18_", 18, 200, 8, 16
-BOX, ROD, BALL, CONE, DISC = range(len(FORMS))
 READ_RAYS = torch.arange(DRAWN_SIDE ** 2).view(SIDE, DRAWN_SIDE // SIDE, SIDE, -1)[:, READ_AT][..., READ_AT].permute(0, 2, 1, 3).flatten()
-PULLS = dict(add=.25, mend=.25, kind=4., keep=2.5, new=5., done=1., wrong=1., marks=1., go=1.)
+PULLS = dict(add=.25, mend=.25, kind=4., keep=2.5, new=5., done=1., wrong=1., marks=1., go=1., lens=LENS)
 
 
 class Clock:
@@ -118,11 +116,11 @@ class Player(Whole):
         heard[:-1, -1] = False
         self.register_buffer("heard", heard)
 
-    def turn(self, notes, points, lens, build, view):
+    def turn(self, notes, points, lens, own, build, view):
         with torch.autocast("cuda", torch.bfloat16):
             wide, told = self.patches(notes, points, lens)
             middles = self.flat.mean(1).expand(len(lens), -1, -1)
-            put = torch.cat([build.place[..., :2] / wide, build.place[..., 2:3] - wide.log(), (build.place[..., 3:] - self.deep_middle) / self.deep_spread], -1).clamp(-4, 4)
+            put = torch.cat([build.place[..., :2] / own, build.place[..., 2:3] - own.log(), (build.place[..., 3:] - self.deep_middle) / self.deep_spread], -1).clamp(-4, 4)
             cards = self.questions + self.now(torch.cat([build.raw[..., :8], turn_from_6d(build.raw[..., 8:14]).flatten(-2), waves(put)], -1)) * build.there[..., None]
             seen = nn.functional.pad(cards, (0, 0, 0, 1))[torch.arange(len(lens), device=lens.device)[:, None], view.first]
             before = self.look(self, view, middles) + self.whose(seen.unflatten(1, (SIDE ** 2, -1)).mean(2))
@@ -134,19 +132,20 @@ class Player(Whole):
                 x = look(x, both, nn.functional.pad(marks[-1][:, :, 0], (0, 0, 0, 1), value=100.), self.heard)
                 marks.append(self.marks_on(x, both))
             go = self.go(x[:, -1]).float()
-            return self.answers(x, self.lens_said(x, wide)), FARTHEST_MOVE * squashed(self.fix(x[:, :QUESTIONS]).float() / FARTHEST_MOVE), go[:, :-1], go[:, -1], self.looks_wrong(both)[..., 0].float(), torch.cat(marks, 2).float()
+            return self.answers(x, own), FARTHEST_MOVE * squashed(self.fix(x[:, :QUESTIONS]).float() / FARTHEST_MOVE), go[:, :-1], go[:, -1], self.looks_wrong(both)[..., 0].float(), torch.cat(marks, 2).float(), self.lens_said(x, wide)
 
     def marks_on(self, x, both):
         return self.marked(x[:, :QUESTIONS], self.marks[1](both).transpose(1, 2) / WIDTH ** .5)
 
-    def rays(self, flat, lens):
-        return flat * (self.lens_off / lens)[:, None, None]
+    # box: The lens the player says itself, in its one go at the photo: the whole game is drawn, built and looked at through it
+    @torch.no_grad()
+    def own_lens(self, *photo):
+        return self(*photo)[5][:, :1, None]
 
 
 # box: Pi4's rough points seen from where the player stands: the nearest point in every fine square of the view
-def sketched(player, points, lens, looks, eyes):
-    wide = (player.lens_off / lens)[:, None, None]
-    at = torch.cat([points[..., :2] * player.lens_off, points[..., 2:]], -1).flatten(1, 2)
+def sketched(points, lens, wide, looks, eyes):
+    at = torch.cat([points[..., :2] * (lens[:, None, None] * wide)[..., None], points[..., 2:]], -1).flatten(1, 2)
     own = torch.einsum("bsni,sij->bsnj", at[:, None] - eyes[:, :, None], looks)
     square = ((own[..., :2] / own[..., 2:].clamp_min(.05) / wide[..., None] + .5) * FINE).floor().long()
     column, row = square.unbind(-1)
@@ -165,9 +164,9 @@ class Around:
     sketch: torch.Tensor
 
     @classmethod
-    def of(cls, player, points, lens):
-        looks, eyes, ways = standing_spots(points[..., 2].flatten(1).median(1).values, player.rays(picture_rays().cuda(), lens))
-        return cls(looks, eyes, ways, sketched(player, points, lens, looks, eyes))
+    def of(cls, points, lens, wide):
+        looks, eyes, ways = standing_spots(points[..., 2].flatten(1).median(1).values, picture_rays().cuda() * wide)
+        return cls(looks, eyes, ways, sketched(points, lens, wide, looks, eyes))
 
     # box: The build drawn once from every spot: what each patch reads of it, and the picture for the eyes
     def drawing(self, build):
@@ -212,10 +211,11 @@ def after_turn(build, said, amounts, done):
 # box: The whole game on photos: look, use the tools and go, turn after turn, until done, with the build kept after every turn
 @torch.no_grad()
 def played(player, see, shown, turns, build, *photo):
-    around, stand = Around.of(player, *photo[1:]), torch.zeros(len(photo[2]), dtype=torch.long, device="cuda")
+    own = player.own_lens(*photo)
+    around, stand = Around.of(*photo[1:], own), torch.zeros(len(photo[2]), dtype=torch.long, device="cuda")
     ended, kept = stand < 0, []
     for _ in range(turns):
-        said, amounts, go, done, *_ = player.turn(*photo, build, around.view(see, stand, around.drawing(build), torch.full_like(ended, shown)))
+        said, amounts, go, done, *_ = player.turn(*photo, own, build, around.view(see, stand, around.drawing(build), shown & build.there.any(-1)))
         ended = ended | (done > 0) & build.there.any(-1)
         build, stand = after_turn(build, said, amounts, ended), go.argmax(-1)
         kept.append((build, ended))
@@ -228,38 +228,19 @@ def wrong(far, faces, true_far, true_faces):
     return ((far.isfinite() != true_far.isfinite()) | far.isfinite() & (~near | ((faces * true_faces).sum(-1) < FACING))).float()
 
 
-# box: The true shapes as the player would write them, each in every way that gives the very same shape: a box on any of its sides, a rod or disc either way up; a round one is spun, and a ball turned, to whatever stands
+# box: The true shapes as the player would write them, each as large as its longest side, where they stand in the world, and where the photo shows them through the player's own lens
 class Truth:
-    def __init__(self, data):
-        middle = data.middle + data.half[:, None] * data.at
-        outer, dilate = (data.knobs[:, :3] + 2 * data.knobs[:, 4:5]) * data.half[:, None], data.knobs[:, 4] * data.half
-        size, deep, self.form = outer.amax(-1), middle[:, 2], data.form
-        assert (data.knobs[:, 6:] == 0).all()
-        swaps = [torch.eye(3)[list(order)] * torch.tensor(signs) for order in itertools.permutations(range(3)) for signs in itertools.product((1., -1.), repeat=3)]
-        any_side = torch.stack([one for one in swaps if one.det() > 0]).cuda()
-        either_way = torch.eye(3, device="cuda").repeat(WRITINGS, 1, 1)
-        upright, either_way[1::2] = either_way.clone(), torch.diag(torch.tensor([1., -1., -1.], device="cuda"))
-        own = torch.stack([any_side, either_way, upright, upright, either_way])[self.form]
-        sides = torch.einsum("rgij,ri->rgj", own.abs(), outer / size[:, None])
-        inner = (sides / SIZE).log() / SIZE_RANGE
-        press = torch.stack([2 * data.knobs[:, 3] - 1, 4 * dilate / outer.amin(-1) - 1, data.knobs[:, 5] - 1, torch.zeros_like(size), torch.full_like(size, -1.)], -1)
-        turns = data.turns[:, None] @ own
-        self.raw = torch.cat([SIZE_RANGE * inner / (1 - inner ** 2).sqrt(), press[:, None].expand(-1, WRITINGS, -1), turns[..., 0], turns[..., 1]], -1)
-        self.place = torch.stack([middle[:, 0] / deep, middle[:, 1] / deep, (size / deep).log(), deep.log()], -1)
+    def __init__(self, data, own):
+        middle, whole = data.middle + data.half[:, None] * data.at, (data.knobs[:, :3] + 2 * data.knobs[:, 4:5]).amax(-1)
+        size, deep, self.form, knobs = whole * data.half, middle[:, 2], data.form, data.knobs.clone()
+        knobs[:, [0, 1, 2, 4]] /= whole[:, None]
+        self.raw = ways_to_write(knobs, data.turns)
+        self.world = torch.stack([middle[:, 0] / deep, middle[:, 1] / deep, (size / deep).log(), deep.log()], -1)
+        off = (own[:, 0, 0] * data.true_lens)[data.picture, None]
+        self.place = torch.cat([self.world[:, :2] * off, self.world[:, 2:3] + off.log(), self.world[:, 3:]], -1)
 
-    # box: The nearest right writing of a true shape to a shape that stands
-    @torch.no_grad()
     def nearest(self, raw, rows):
-        want, stands, form = self.raw[rows], turn_from_6d(raw[..., None, 8:14]), self.form[rows][..., None, None, None]
-        turns = turn_from_6d(want[..., 8:14])
-        lean = turns.transpose(-1, -2) @ stands
-        spin = torch.atan2(lean[..., 1, 0] - lean[..., 0, 1], lean[..., 0, 0] + lean[..., 1, 1])[..., None]
-        x, y = turns[..., 0], turns[..., 1]
-        spun = torch.stack([spin.cos() * x + spin.sin() * y, spin.cos() * y - spin.sin() * x, turns[..., 2]], -1)
-        turns = torch.where(form == BALL, stands.expand_as(turns), torch.where(form == BOX, turns, spun))
-        want = torch.cat([want[..., :8], turns[..., 0], turns[..., 1]], -1)
-        best = form_off(raw[..., None, :], want).argmin(-1)
-        return want.gather(-2, best[..., None, None].expand(*best.shape, 1, 14))[..., 0, :]
+        return nearest_way(self.raw[rows], self.form[rows], raw)
 
     def off(self, raw, place, want, rows):
         stands = self.place[rows]
@@ -268,11 +249,6 @@ class Truth:
 
     def build(self, rows):
         return Build(self.raw[rows, 0], self.place[rows], torch.ones_like(rows, dtype=torch.bool))
-
-
-def form_off(raw, want):
-    sides, press, turn = FORM_COUNTS
-    return sides * (raw[..., :3] - want[..., :3]).abs().sum(-1) + press * (raw[..., 3:8] - want[..., 3:8]).abs().sum(-1) + turn * (turn_from_6d(raw[..., 8:14]) - turn_from_6d(want[..., 8:14])).abs().mean((-1, -2))
 
 
 # box: Photos the player is in the middle of: how each is built so far, where it stands, turns left, and the build drawn from every spot
@@ -300,16 +276,17 @@ class Games:
         return Build(self.raw, self.place, self.there)
 
 
-# box: The floor is left out for now: the photo shows it, the player neither builds it nor is graded on it
 class Teacher:
     def __init__(self, data, player, see, turns, starts):
         assert min(map(len, data.of_picture)) > 0
-        self.data, self.player, self.see, self.turns, self.starts, self.truth = data, player, see, turns, starts, Truth(data)
+        self.data, self.player, self.see, self.turns, self.starts = data, player, see, turns, starts
+        self.own = torch.cat([player.own_lens(*data.photo(some)) for some in torch.arange(len(data.names), device="cuda").split(16)])
+        self.truth = Truth(data, self.own)
         self.true_far, self.true_faces = map(torch.cat, zip(*(self.truth_of(some) for some in torch.arange(data.taught, device="cuda").split(16))))
         self.games = Games(*(torch.cat(x) for x in zip(*(vars(self.dealt(some)).values() for some in torch.randint(data.taught, (POOL,), device="cuda").split(16)))))
 
     def around(self, pictures):
-        return Around.of(self.player, self.data.points[pictures], self.data.lens[pictures])
+        return Around.of(self.data.points[pictures], self.data.lens[pictures], self.own[pictures])
 
     def true_scene(self, pictures):
         rows, batch = self.data.rows_of(pictures)
@@ -361,9 +338,9 @@ class Teacher:
         build, before, old = games.build(), self.looks_wrong(games), games.there
         with clock("sketch"):
             around = self.around(games.pictures)
-        view = around.view(self.see, games.stand, (games.first, games.far, games.faces, games.picture), some >= BLIND)
+        view = around.view(self.see, games.stand, (games.first, games.far, games.faces, games.picture), (some >= BLIND) & games.there.any(-1))
         with clock("network"):
-            said, amounts, go, done, looks_wrong, marks = player.turn(*photo, build, view)
+            said, amounts, go, done, looks_wrong, marks, lens = player.turn(*photo, self.own[games.pictures], build, view)
         with clock("pairing"):
             kind = self.truth.form[rows][:, None].expand(-1, QUESTIONS)
             raw, place = tools_used(build[batch], [x[batch] for x in said], amounts[batch], kind)
@@ -382,6 +359,8 @@ class Teacher:
             self.told = "miss a shape " + " ".join(f"{name} {missed[these].mean():.2f}" for name, these in (("mend", held), ("add", ~held)) if these.any()) + f", standing {old.sum(-1).float().mean():.1f} a game, at most {old.sum(-1).max()}"
             parts |= dict(kind=nn.functional.cross_entropy(said[1].flatten(0, 1)[which], kind[:, 0]), done=bce(done, finished.float()),
                           wrong=bce(looks_wrong, before[b, games.stand].unflatten(-1, (SIDE ** 2, -1)).mean(-1)), marks=mismarked(marks.flatten(0, 1)[which], data.patches_of(rows)[:, None]).mean())
+            if player.lens:
+                parts["lens"] = (lens[:, 0, 0] * data.true_lens[games.pictures]).log().abs().log1p().mean()
         with clock("new games"), torch.no_grad():
             ends = (done > 0) & old.any(-1)
             over, after, fresh = ends | (games.left <= 1), after_turn(build, said, amounts, ends), torch.randint(data.taught, (len(some),), device="cuda")
@@ -413,14 +392,14 @@ def shared(build, true):
 def scored(teacher, build, pictures, ended, title, step):
     data, rows, batch = teacher.data, *teacher.data.rows_of(pictures)
     which = teacher.paired(build.there.float(), build.there, build.raw[batch], build.place[batch], rows, batch)
-    mine, true = Build(*(x.flatten(0, 1)[which] for x in vars(build).values())), teacher.truth.build(rows)
+    mine, pictured, true = Build(*(x.flatten(0, 1)[which] for x in vars(build).values())), teacher.truth.build(rows), Build(teacher.truth.raw[rows, 0], teacher.truth.world[rows], torch.ones_like(rows, dtype=torch.bool))
     there, off = mine.there, (mine.place - true.place).abs()
-    (stands, form), loose = (torch.where(there, x, 0.) for x in shared(mine, true)), data.kind[rows] > 0
+    (stands, form), (own, _), loose = *([torch.where(there, x, 0.) for x in shared(mine, one)] for one in (true, pictured)), data.kind[rows] > 0
     names, told = form_stood(mine.raw), lambda x: f"{100 * x[there].median():.0f}%"
-    print(f"SCORE step {step} {title}: off the floor, overlap where it stands {stands[loose].mean():.3f}, middles put together {form[loose].mean():.3f}; the floor {stands[~loose].mean():.3f} | built {100 * there.float().mean():.0f}%, extra a photo {(build.there.sum() - there.sum()) / len(pictures):.2f}, done {100 * ended.float().mean():.0f}%"
-          + (f" | sideways {told(off[:, :2].norm(dim=-1) / true.place[:, 2].exp())} size {told(off[:, 2])} distance {told(off[:, 3])}" if there.any() else "") + f" | kind {told_forms(data.form[rows], names, there)} | overlap by kind " + " ".join(f"{name} {stands[of].mean():.2f}" for j, name in enumerate(FORMS) if (of := data.form[rows] == j).any()), flush=True)
+    print(f"SCORE step {step} {title}: off the floor, overlap where it stands through its own lens {own[loose].mean():.3f}, in the world {stands[loose].mean():.3f}, there with middles put together {form[loose].mean():.3f}; the floor {own[~loose].mean():.3f}, {stands[~loose].mean():.3f} | built {100 * there.float().mean():.0f}%, extra a photo {(build.there.sum() - there.sum()) / len(pictures):.2f}, done {100 * ended.float().mean():.0f}%"
+          + (f" | sideways {told(off[:, :2].norm(dim=-1) / true.place[:, 2].exp())} size {told(off[:, 2])} distance {told(off[:, 3])}" if there.any() else "") + f" | kind {told_forms(data.form[rows], names, there)} | overlap by kind through its own lens " + " ".join(f"{name} {own[of].mean():.2f}" for j, name in enumerate(FORMS) if (of := data.form[rows] == j).any()), flush=True)
     raws = torch.nn.functional.pad(build.raw, (0, 3))[:, :, None]
-    return {k: v.flatten(0, 1).cpu() for k, v in dict(raws=raws, sures=raws[..., 0], place=build.place, exists=2. * build.there - 1).items()} | dict(which=which.cpu(), rows=rows.cpu(), pictures=pictures.cpu(), stands=stands.cpu(), ended=ended.cpu())
+    return {k: v.flatten(0, 1).cpu() for k, v in dict(raws=raws, sures=raws[..., 0], place=build.place, exists=2. * build.there - 1).items()} | dict(which=which.cpu(), rows=rows.cpu(), pictures=pictures.cpu(), stands=stands.cpu(), own=own.cpu(), ended=ended.cpu())
 
 
 def together(builds):

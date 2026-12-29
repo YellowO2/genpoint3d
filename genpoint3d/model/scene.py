@@ -6,11 +6,11 @@ import torch.nn.functional as F
 
 from genpoint3d.model.patch_shapes import SIZE_RANGE, knobs_from
 from genpoint3d.model.shape_slots import SIZE, superfrustum, turn_from_6d
-from genpoint3d.model.simple_shapes import FARTHEST, FORMS, MARCH, TOUCHES, form_of, kind_starts, ways_of
+from genpoint3d.model.simple_shapes import FARTHEST, FORMS, TOUCHES, form_of, kind_starts, ways_of
 
 MOVES = {"slide": 2, "push": 1, "grow": 1, "turn": 3, "stretch": 3, "press": 5}
 SPOTS_TO_STAND = {"the photo": (0, 0)}
-SIEVE, NUDGE, DRAWN_SIDE, PICTURE_SIDE, DRAWN_TOGETHER, FORM_COUNTS = 8, 1e-3, 192, 384, 128, (1., .25, 2.)
+MARCH, SIEVE, NUDGE, DRAWN_SIDE, PICTURE_SIDE, DRAWN_TOGETHER, FORM_COUNTS = 64, 8, 1e-3, 96, 384, 512, (1., .25, 2.)
 BACKGROUND, LIT, LIGHT = .45, (.35, .65), (.4, -.8, -.45)
 COLOURS = torch.tensor([(.9, .55, .3), (.35, .6, .9), (.45, .8, .4), (.85, .4, .6), (.9, .85, .35), (.55, .45, .85), (.4, .8, .8), (.8, .8, .8)])
 
