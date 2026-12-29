@@ -846,6 +846,11 @@ Static scene for physics, what the papers say (20 Dec 2026): engines get either 
 | --- | --- | --- | --- | --- | --- |
 | CodingDINO | 2026-11 | writes Blender programs, looks, writes again; likeness .450 to .887 only after reward; chamfer no better | arXiv; main text; code Apache-2.0 | how to teach the loop | 2611.40817, codingdino/ |
 | BlenderFORGE | 2026-11 | small model moves things in Blender to match a picture; 1.5 to 36.0 at .5 | NeurIPS 2026; main text; code MIT | lessons by disturbing finished scenes | 2611.10768, blenderforge/ |
+| Tree Diffusion | 2024-05 | looks at its own drawing and list, says one edit; taught by spoiling true lists, no play, one GPU, 2D | NeurIPS 2024; main text | the nearest recipe with known truth | 2405.20519, tree_diffusion/ |
+| SOV-CAD | 2026-07 | pictures to CAD steps, looks after every step, one GPU, no play | arXiv; read | kind plus amounts in 256 steps | 2607.04119, sov_cad/ |
+| TVRBench | 2026-06 | flies to match a photo and says stop; shown 53.0, then play 77.0 | arXiv; read | last 3 looks as memory, stop as a move | 2606.01247, tvrbench/ |
+| ViewSuite | 2026-05 | flies to a hidden view; play alone 3.2, shortest paths from own play 47.8 | arXiv; read | play from nothing fails | 2605.29563, viewsuite/ |
+| CriticHack | 2026-10 | a learnt grader as reward: right +10.2, wrong +10.9 points | arXiv; read | never the grader as reward | 2610.02527, critichack/ |
 | Procedural facades | 2026-11 | facade photo to split and repeat rules, with 2 look-and-fix rounds | arXiv; main text; no code | nearest learnt loop on buildings | 2611.03143, facade_procedural/ |
 | L2D2-GS | 2026-06 | learns where to add Gaussians from the drop in picture error | arXiv; main text; no code | how to teach adding without true shapes | 2606.29374, l2d2_gs/ |
 | SEIG | 2026-06 | untrained agent, blockout then detail, a checker per stage | arXiv; main text; no code | the stages | 2606.02580, seig/ |
@@ -1861,6 +1866,95 @@ Sources: 80.lv (cozy wooden house, modular buildings, ruined tower), Tuts+ photo
 5. Last, a reward from the picture laid on and seen from another frame, always with a shape cue beside it.
 
 This joins parts of different papers; nobody has run them together. Unsolved: a learnt add, split and stop for a whole scene from video, and step 5 as a teacher of solid shapes.
+
+## How a player that acts in a 3D world is built and taught (29 Dec 2026)
+
+Question: the player that flies around its own build, edits it and says when it is done. How are the best agents of this kind built and taught? Found: nobody flies and edits from one list for a whole scene from a video with a small network. The nearest are tree_diffusion/ (edits, 2D) and tvrbench/ (flying).
+
+### 1. What it sees in one turn, and memory
+
+| who | sees | memory | what it showed |
+| --- | --- | --- | --- |
+| tree_diffusion/ | target, its render now, its list now | none | without its render "drastically" worse |
+| sov_cad/ | target from 3 sides, its render from 3 sides | all steps | without its render .23 to .31 Chamfer |
+| tvrbench/ | view now, target | last 3 views and moves | 77.0 against 64.8 with moves only; untrained, everything 3.2 against 7.2 for nothing |
+| hestia/, GenNBV 2402.16174 | view, camera, a map of cells and which faces were seen | the map | GenNBV map alone 84.6% seen, camera alone 76.6, all 98.3 |
+| alphastar_unplugged/ | the game as lists | none | none 84, LSTM 70, Transformer 85 to 89 |
+| stale_history/ | frames and own old moves | full | old moves get copied: -51.5 to -93.4 points |
+
+So: the build itself is the memory, plus a map of what was seen from where, and at most the last 3 looks. Not the list of old moves.
+
+### 2. The list of moves
+
+| who | how it is said | per turn |
+| --- | --- | --- |
+| alphastar_unplugged/ | which move, which units (pointed at), which place, one after another | one |
+| tree_diffusion/ | where in the list, then what goes there, forbidden ones masked | one |
+| sov_cad/ | kind (12) and up to 20 amounts in 256 steps | one |
+| tvrbench/, viewsuite/ | fixed steps (.25 m, 45 degrees), saying it again is the amount | one; several |
+| hestia/ | where to look, then where to stand, plain numbers | one |
+| blenderforge/, ComActor 2606.13239 | writes code; blenderforge has look and edit in one list | many |
+
+Nobody measured one against many. Only the language models have looking and editing in one list.
+
+### 3. When to stop
+
+- Stop as one move of the list, taught by examples that end: tvrbench/ wrong stops from over 75% to 0 to 2%.
+- A set count: Hestia, GenNBV, VIN-NBV all just run out.
+- A grader's bar: critichack/ "over .6" fires on 89% of wrong runs.
+- A price on turns: COSMO-Agent 2604.05547 takes .02 per turn after the first good answer, at most .10. No test of it alone.
+- No reward for the way there: COSMO stopped using its tools and guessed, 74.5 to 36.0.
+- ComActor sometimes stops when the code runs, wrong shape or not.
+
+### 4. The grader
+
+| use | who | result |
+| --- | --- | --- |
+| guesses how far from done, taught from the true count, picks which try to go on with | tree_diffusion/ | fewer tries needed |
+| guesses the gain of each next view, taught from truth, in 15 steps | vin_nbv/ | .20 against .33 by play |
+| value only, thrown away after | Hestia, GenNBV, alphastar_unplugged/ | normal |
+| the reward itself | critichack/ | right +10.2, wrong +10.9 |
+| the reward, checking only that enough is there | Optimistic Verifiers 2611.21538 | grader says 1.0, truth .731 to .667 or .639; it pads. A price for what should not be there is what they advise |
+
+A grader that points at the wrong spot and is fed to the player as an input was not found tested with and without. From truth we can check it ourselves.
+
+### 5. How taught, how much, on what
+
+| who | how | how much | machine |
+| --- | --- | --- | --- |
+| tree_diffusion/ | spoil a true list 1 to 5 times, teach the shortest way back; 1 in 5 from a random list; no play | endless | 3 days, one A6000 |
+| sov_cad/ | recorded builds, no play | 39,430 builds | one A6000, hours not said |
+| vin_nbv/ | true gain, no play | not said | 1 day, 4 A6000 |
+| hestia/ | play | 5 million steps, 256 worlds | 1 day, one A6000 |
+| GenNBV | play | 32 million steps, 256 worlds | 1 day, one V100 |
+| tvrbench/ | shown 46.8 or 53.0, then play 64.8 or 77.0 | 1,600 paths, then up to 6,400 plays | not said |
+| viewsuite/ | play alone 3.2; own play turned into shortest paths 47.8 | 3 rounds | 8 GPUs |
+| ComActor | shown 58 to 88, then play 90 | 42,000, then 2,156 | 8 A100, hours not said |
+| blenderforge/ | shown, then play | 64, then up to 3,840 GPU-hours | 8 to 16 RTX 5090 |
+| prim_agent/ | the right fix on its own mistakes, then play | see its folder | see its folder |
+
+So: showing gives most of it and is cheap. Play from nothing fails when the reward is rare (viewsuite/, prim_agent/), and works in a day only for small networks with a reward every step.
+
+### One turn of our loop, put together from these
+
+Joined by us; nobody has run it together.
+
+| step | what happens | fixed or learnt | from |
+| --- | --- | --- | --- |
+| 1 draw | the engine draws the build from where the player stands: how far, which way it faces, which shape | fixed | tree_diffusion/, sov_cad/ |
+| 2 lay beside | on a real frame's camera, that frame's notes; elsewhere none, marked as none | fixed | |
+| 3 grade | marks on the drawing where it is wrong, and how far from done in steps | learnt, from truth | tree_diffusion/, vin_nbv/ |
+| 4 say one move | which move (fly, edit, add, drop, done), then which shape (pointed at), then how far in steps; forbidden ones masked | learnt | alphastar_unplugged/, sov_cad/ |
+| 5 do it | the engine moves the camera or the shape, and marks which sides were now seen | fixed | hestia/ |
+| 6 again | the player gets only the build, the seen map and the last 3 looks; ends on done or at a set count | done learnt, count fixed | tvrbench/, stale_history/ |
+
+Lessons: a true scene, spoilt 1 to 5 times, with 1 in 5 from our own block-out; the answer is the first step of the shortest way back. If the mistake cannot be seen from here, the answer is to fly to where it shows best. If nothing is left to mend, the answer is done. Then the same on the player's own builds. The flying and done lessons are ours, not from a paper.
+
+If play is added later: the reward is the true drop in 3D distance each turn, less a price per shape and per turn, never the learnt grader.
+
+Leave out of a first version: play, the picture in its mind, free flying (choose among the video's frames and a set ring of side views, as VIN-NBV chooses among 120), nudging the camera, push and pull, a long memory, many moves in one turn, the grader as a reward.
+
+Main unknown: a whole street with 64 shapes at one edit per turn may need hundreds of turns; the papers here work with 5 to 40.
 
 ## How a learnt look and fix is taught (29 Dec 2026)
 

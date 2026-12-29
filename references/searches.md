@@ -1603,3 +1603,11 @@ How: web searches and page reads of Blender tutorials, search results on CAD ste
 Read: mug (desarrollolibre.net/blog/blender/creating-a-mug-in-blender-tutorial): add a cylinder, inset the top, delete the inner top and give it thickness, pull the handle out of two bevelled patches. Leaf (runningsam.github.io/blender-beginner, chapter 26 b): a plane stretched long, a few loop cuts, each cut given its own width, bent, thickened.
 From search snippets only, papers not opened: CADOps-Net 2208.10555 (extrude side 35%, cut-extrude side 34% of the labelled faces), CADEvolve 2602.16317 (extrude in 83%, fillet 28%, revolve 5% of its programs).
 Verdict: four moves cover it: place a simple shape and stretch, turn, taper or bend it; cut one simple shape out of it; give the outline its own width at about 5 stations, then thin and bend; join shapes. The first three are a fixed list of numbers, so a network can say them in one go. Checked by hand against our own mug, leaf and table with no network: mug .998 (cylinder and bent handle, both cut by one inner cylinder), leaf .90 with 5 widths (.78 as a flat box), table 1.000 from five boxes.
+
+## 2026-12-29: how agents that act in a 3D world, choose views, or play games are built and taught
+
+How: web searches on 3D editing agents, next best view, game agents shown then played, learnt stopping, graders that get pleased; TeX of 17 papers read by three reading agents and one by me.
+Read: the works in README "How a player that acts in a 3D world is built and taught"; also SceneReVis 2602.09432, ToolCAD 2604.07960, SIMA 2 2512.04797, behaviour cloning at scale 2601.04575 (part of the appendix not read).
+Not found: one list of flying and editing for a whole scene from video with a small network; a test of one move against many per turn; a grader fed to the player as an input, tested with and without; a price on turns tested alone.
+Abstract or snippet only: Think3D-RL 2601.13029, NitroGen 2601.02427, Stop-RAG 2510.14337, 2606.27009 (choosing the best round beats a stop rule), 2610.36346, EditRefiner 2605.07457, AgentStop 2605.15206, VRR-Stop 2607.17641, 2601.05016, 2605.19748, RLCAD 2503.18549, Active3D 2511.20050, 2607.09492, OmniVerifier-M1 2605.28805, SPIRAL 1804.01118.
+Not checked: whether any of the code links hold weights.
