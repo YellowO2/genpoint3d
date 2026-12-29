@@ -1561,3 +1561,11 @@ Found: README section of the same name; HPN 2104.00476 is the closest test.
 Not found: a one-pass, depth-free network of 2025 or 2026 that reports the seen side apart on new shapes, or a curve against the number of taught shapes.
 Seen by snippet only: CUPID 2510.20776 (local picture notes put into voxels, a denoiser).
 Not checked: PIFu, pixelNeRF and their followers beyond what these papers say; how many shapes HPN's 1% is.
+
+## A shape as a few flat or curved surfaces that meet at sharp edges (29 Dec 2026)
+
+Question: asked by the user, is another way to write a shape better than a blended signed distance: simple surfaces, flat or curved, meeting at sharp edges.
+How: references first (README section "Shapes as corners and faces, or curved patches" answers most of it); 6 web searches; CAPRI-Net's abstract opened, the rest from search results only.
+Found: the old family that writes a solid as surfaces cutting each other: CvxNet 1909.05736 and BSP-Net 1911.06971 (flat, have a one-picture test), CAPRI-Net 2104.05652 and D2CSG 2301.11497 (curved ones too, from points or voxels, tuned again per shape), Patch-Grid 2308.13934 and MPU implicits (2003) (local surfaces joined sharply, a fit). DualPrim 2603.16133 (superquadrics added and taken away, fitted from many pictures).
+Not found: a 2025 or 2026 network where each patch of a picture writes its own surface and the ones that cut it.
+Not checked: what cites CAPRI-Net and D2CSG.
