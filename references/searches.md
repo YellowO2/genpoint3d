@@ -1596,3 +1596,10 @@ Not found: the whole loop learnt for a scene; a one-pass shape network taught or
 Abstract only: VIGA 2601.11109, IR4RL 2609.34587, RLRF 2505.20793, MetaSpatial 2503.18470, F4Splat 2603.21304, EcoSplat 2512.18692, AstraLOD3 2609.28061, CADre 2612.41858, Selfi 2512.08930, VGGRPO 2603.26599, VLRC 2607.02707, LGTM 2603.25745, Lucida 2608.30821, CRISP 2512.14696, NeuralPlane.
 Read but without a summary: ArcPro 2503.02745 and 2501.17044 (points to building programs), Reliev3R 2604.00548, FTSplat 2603.05932.
 Not checked: weights of BlenderFORGE and CodingDINO, code of Prim-Agent, appendix of 2611.03143.
+
+## 2026-12-29: how a modeller makes a mug and a leaf, and which moves carry most of the work
+
+How: web searches and page reads of Blender tutorials, search results on CAD step datasets.
+Read: mug (desarrollolibre.net/blog/blender/creating-a-mug-in-blender-tutorial): add a cylinder, inset the top, delete the inner top and give it thickness, pull the handle out of two bevelled patches. Leaf (runningsam.github.io/blender-beginner, chapter 26 b): a plane stretched long, a few loop cuts, each cut given its own width, bent, thickened.
+From search snippets only, papers not opened: CADOps-Net 2208.10555 (extrude side 35%, cut-extrude side 34% of the labelled faces), CADEvolve 2602.16317 (extrude in 83%, fillet 28%, revolve 5% of its programs).
+Verdict: four moves cover it: place a simple shape and stretch, turn, taper or bend it; cut one simple shape out of it; give the outline its own width at about 5 stations, then thin and bend; join shapes. The first three are a fixed list of numbers, so a network can say them in one go. Checked by hand against our own mug, leaf and table with no network: mug .998 (cylinder and bent handle, both cut by one inner cylinder), leaf .90 with 5 widths (.78 as a flat box), table 1.000 from five boxes.
