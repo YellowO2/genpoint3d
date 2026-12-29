@@ -354,7 +354,7 @@ class Teacher:
         cost = off - SAYS_SO * sure[batch] - HELD * there[batch]
         return paired(cost if marks is None else cost + MARKED * mismarked(marks[batch, :, -1], self.data.patches_of(rows)[:, None]), batch)
 
-    # box: The lesson, one turn of games in play: the true kind, the right moves with the tools from what stands, which shapes to keep, which patches of the photo are each one's, where to go, done, and what looks wrong; a game that ends makes room for a new one, drawn in the same go
+    # box: The lesson, one turn of games in play: the true kind, every shape said anew from the photo, the right moves with the tools from what stands, which shapes to keep, which patches of the photo are each one's, where to go, done, and what looks wrong; a game that ends makes room for a new one, drawn in the same go
     def turn(self, some):
         games, data, player, b = self.games[some], self.data, self.player, torch.arange(len(some), device="cuda")
         with clock("data"):
@@ -377,10 +377,13 @@ class Teacher:
             right = torch.zeros_like(old).view(-1).index_fill_(0, which, True).view_as(old)
             gains = torch.zeros(len(some), device="cuda").index_add_(0, batch, (~held | (missed < (1 - NO_GAIN) * was)).float())
             finished = (gains == 0) & ~(old & ~right).any(-1)
-            parts = {name: these.float().mean() * missed[these].mean() for name, these in (("mend", held), ("add", ~held)) if these.any()}
+            new_raw, new_place = [x[r, q] for x in added([x[batch] for x in said], kind)]
+            anew = self.truth.off(new_raw, new_place, self.truth.nearest(new_raw, rows), rows)
+            parts = dict(add=anew.mean()) | (dict(mend=held.float().mean() * missed[held].mean()) if held.any() else {})
             each = bce(said[3], right.float(), reduction="none")
             parts |= {name: each[these].mean() for name, these in (("keep", old), ("new", ~old)) if these.any()}
-            self.told = "miss a shape " + " ".join(f"{name} {missed[these].mean():.2f}" for name, these in (("mend", held), ("add", ~held)) if these.any()) + (f", {was[held].mean():.2f} before the move" if held.any() else "") + f", standing {old.sum(-1).float().mean():.1f} a game, at most {old.sum(-1).max()}"
+            went, needed = [torch.cat([apart[:, :2] / self.truth.place[rows][:, 2:3].exp(), apart[:, 2:]], -1)[held] for apart in (place - build.place[batch, q], self.truth.place[rows] - build.place[batch, q])]
+            self.told = f"miss a shape said anew {anew.mean():.2f}" + (f", {held.sum()} moved {missed[held].mean():.2f}, {was[held].mean():.2f} before the move, moves {went.norm(dim=-1).median():.3f} long, {needed.norm(dim=-1).median():.3f} needed, {100 * nn.functional.cosine_similarity(went, needed).median():.0f}% the right way" if held.any() else "") + f", standing {old.sum(-1).float().mean():.1f} a game, at most {old.sum(-1).max()}"
             parts |= dict(kind=nn.functional.cross_entropy(said[1].flatten(0, 1)[which], kind[:, 0]), done=bce(done, finished.float()),
                           wrong=bce(looks_wrong, before[b, games.stand].unflatten(-1, (SIDE ** 2, -1)).mean(-1)), marks=mismarked(marks.flatten(0, 1)[which], data.patches_of(rows)[:, None]).mean())
             if player.lens:
@@ -463,7 +466,7 @@ def glanced(teacher, pictures, step):
 def shares(player, parts):
     last = [*player.meet[-1].parameters(), *player.blocks[-1].parameters()]
     pulled = {k: torch.stack([x.norm() for x in torch.autograd.grad(v, last, retain_graph=True, allow_unused=True, materialize_grads=True)]).norm().item() for k, v in parts.items()}
-    return ", ".join(f"{k} {100 * v / sum(pulled.values()):.0f}%" for k, v in pulled.items())
+    return ", ".join(f"{k} {100 * v / sum(pulled.values()):.1f}%" for k, v in pulled.items())
 
 
 def main(lessons, begun_from, out, steps, at_once, taught, turns, seed, reads, *starts):
@@ -491,7 +494,7 @@ def main(lessons, begun_from, out, steps, at_once, taught, turns, seed, reads, *
         clock.spent.clear()
         parts = teacher.turn(torch.randperm(IN_PLAY * at_once, device="cuda")[:at_once])
         weighed = {name: PULLS[name] * lesson for name, lesson in parts.items()}
-        if step in (1, 100, 1000, steps // 2, steps):
+        if step in (1, 10, 50, 100, 1000, steps // 2, steps):
             print(f"PULL step {step} by lesson {shares(player, weighed)}", flush=True)
         with clock("learning"):
             fast.zero_grad()
