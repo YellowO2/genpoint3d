@@ -88,22 +88,23 @@ def standing_spots(deep, rays):
 # box: Engine draws the build from where the player stands: along every line of sight, which shape is met first, how far off, and which way it faces
 @torch.no_grad()
 def drawn(build, eyes, ways):
-    knobs, turns, middles = build.shapes()
-    eye = torch.einsum("bski,bkij->bskj", eyes[:, :, None] - middles[:, None], turns)
-    way = torch.einsum("bsri,bkij->bskrj", ways, turns)
+    of, slot = build.there.nonzero(as_tuple=True)
+    knobs, turns, middles = (x[of, slot] for x in build.shapes())
+    eye = torch.einsum("nsi,nij->nsj", eyes[of] - middles[:, None], turns)
+    way = torch.einsum("nsri,nij->nsrj", ways[of], turns)
     wide, high, inner = knobs[..., :2], knobs[..., 2:3], knobs[..., :2].amin(-1, keepdim=True) / 2
     half = torch.cat([wide / 2 + inner * (knobs[..., 5:6] - 1).clamp_min(0), high / 2], -1) + knobs[..., 4:5]
-    half = torch.where(knobs[..., 6:7] == 0, half, half.norm(dim=-1, keepdim=True))[:, None, :, None]
-    one, other = ((side * half - eye[:, :, :, None]) / way for side in (-1, 1))
+    half = torch.where(knobs[..., 6:7] == 0, half, half.norm(dim=-1, keepdim=True))[:, None, None]
+    one, other = ((side * half - eye[:, :, None]) / way for side in (-1, 1))
     enters, leaves = torch.minimum(one, other).amax(-1).clamp_min(0), torch.maximum(one, other).amin(-1).clamp_max(FARTHEST)
     outside = superfrustum(eye, knobs[:, None]) > 0
-    b, s, k, r = pairs = ((enters < leaves) & (build.there[:, None] & outside)[..., None]).nonzero(as_tuple=True)
-    line = (b * eyes.shape[1] + s) * ways.shape[2] + r
-    start, along, knob, far, end = eye[b, s, k], way[pairs], knobs[b, k], enters[pairs], leaves[pairs]
-    going, met = torch.arange(len(b), device=eyes.device), torch.full_like(far, torch.inf)
-    a, w, n, f, e = start, along, knob, far, end
+    n, s, r = pairs = ((enters < leaves) & outside[..., None]).nonzero(as_tuple=True)
+    line = (of[n] * eyes.shape[1] + s) * ways.shape[2] + r
+    start, along, knob, far, end = eye[n, s], way[pairs], knobs[n], enters[pairs], leaves[pairs]
+    going, met = torch.arange(len(n), device=eyes.device), torch.full_like(far, torch.inf)
+    a, w, knobbed, f, e = start, along, knob, far, end
     for step in range(MARCH):
-        away = superfrustum(a + f[:, None] * w, n)
+        away = superfrustum(a + f[:, None] * w, knobbed)
         hit = away < TOUCHES * (f + .1)
         f = torch.where(hit, f, f + .8 * away)
         if step % SIEVE == SIEVE - 1:
@@ -111,29 +112,25 @@ def drawn(build, eyes, ways):
             on = (~hit & (f < e)).nonzero()[:, 0]
             if not len(on):
                 break
-            going, a, w, n, f, e = (x[on] for x in (going, a, w, n, f, e))
+            going, a, w, knobbed, f, e = (x[on] for x in (going, a, w, knobbed, f, e))
     nearest = torch.full((ways[..., 0].numel(),), torch.inf, device=eyes.device).scatter_reduce(0, line, met, "amin")
     wins = (met.isfinite() & (met == nearest[line])).nonzero()[:, 0]
-    first = torch.full_like(nearest, -1, dtype=torch.long).index_put_((line[wins],), k[wins])
+    first = torch.full_like(nearest, -1, dtype=torch.long).index_put_((line[wins],), slot[n[wins]])
     at = start[wins] + met[wins, None] * along[wins]
     steps = NUDGE * (met[wins, None, None] + .1) * torch.eye(3, device=at.device)
     rise = superfrustum(at[:, None] + steps, knob[wins, None]) - superfrustum(at[:, None] - steps, knob[wins, None])
-    faces = torch.zeros(len(nearest), 3, device=at.device).index_put_((line[wins],), torch.einsum("ni,nji->nj", F.normalize(rise, dim=-1), turns[b[wins], k[wins]]))
+    faces = torch.zeros(len(nearest), 3, device=at.device).index_put_((line[wins],), torch.einsum("ni,nji->nj", F.normalize(rise, dim=-1), turns[n[wins]]))
     return first.view(ways.shape[:3]), nearest.view(ways.shape[:3]), faces.view(ways.shape)
 
 
-def picture_rays(wide, looks):
-    along = (torch.arange(DRAWN_SIDE, device=wide.device) + .5) / DRAWN_SIDE - .5
-    flat = torch.stack(torch.meshgrid(along, along, indexing="ij")[::-1], -1).view(1, -1, 2)
-    return torch.einsum("bij,brj->bri", looks, ways_of(flat * wide[:, None, None]))
+def picture_rays():
+    along = (torch.arange(DRAWN_SIDE) + .5) / DRAWN_SIDE - .5
+    return torch.stack(torch.meshgrid(along, along, indexing="ij")[::-1], -1).view(-1, 2)
 
 
 # box: The same drawing as a picture, each shape in its own colour under one light, for the eyes that also look at the photo
-@torch.no_grad()
-def painted(build, eyes, ways):
-    first, _, faces = (x[:, 0] for x in drawn(build, eyes[:, None], ways[:, None]))
-    light, (dark, lit) = F.normalize(torch.tensor(LIGHT, device=eyes.device), dim=0), LIT
-    colours = COLOURS.to(eyes.device)[first % len(COLOURS)] * (dark + lit * (faces @ light).clamp_min(0))[..., None]
-    picture = torch.where(first[..., None] >= 0, colours, BACKGROUND).unflatten(1, (DRAWN_SIDE, DRAWN_SIDE))
-    grow = PICTURE_SIDE // DRAWN_SIDE
-    return (255 * picture).byte().repeat_interleave(grow, 1).repeat_interleave(grow, 2)
+def painted(first, faces):
+    light, (dark, lit) = F.normalize(torch.tensor(LIGHT, device=first.device), dim=0), LIT
+    colours = COLOURS.to(first.device)[first % len(COLOURS)] * (dark + lit * (faces @ light).clamp_min(0))[..., None]
+    picture = torch.where(first[..., None] >= 0, colours, BACKGROUND).unflatten(-2, (DRAWN_SIDE, DRAWN_SIDE))
+    return (255 * picture).byte()
