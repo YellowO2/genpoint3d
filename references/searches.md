@@ -1624,3 +1624,7 @@ How: grep over references first (aha3d, resplat, waft, cowtracker, coop, genflow
 Read: README section "Showing the player what is off". WAFT and AHa-3D ablations from TeX.
 Not found: photo cast on the build and seen from another spot, tested as a help; a split by place, turn and depth; one test of all three ways.
 Search extracts only: DiffSpot 2605.29615, VLM-SubtleBench 2603.07888, SA4Depth 2605.28477, Virtual Rephotography 1601.06950.
+
+## 30 Dec 2026: how a question reads several photos
+
+How: references first, 3 web searches, PDFs of Sparse4D and PETRv2, pages of PARQ, VGGT-Det, RayDN, NCGR through a page reader. Found: README last section. Not checked: Sparse4D v2 and v3 tables, CAPE, 3DPPE, FvOR and Divide et Impera (pose noise, snippets only).

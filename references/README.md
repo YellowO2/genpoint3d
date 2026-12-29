@@ -2023,3 +2023,18 @@ Question: how a refiner is shown the difference between its build and the pictur
 | matched by place | coop/, genflow/, gotrack/ | same start: MegaPose, answer straight 54.7, GenFlow 56.8, Co-op 58.3; other parts differ too |
 
 WAFT and CoWTracker move by 2D flow, not by a 3D build. Not found: the photo cast onto the build and looked at from another spot, tested as a help; a split by place, turn and depth; one test of all three ways.
+
+## How a question reads several photos of one scene (30 Dec 2026)
+
+Quick look, no full reading. PARQ, VGGT-Det, RayDN and NCGR numbers come from a page reader, not from our own reading of the tables; Sparse4D and PETRv2 tables read by us.
+
+| Paper | How it reads | Numbers |
+|---|---|---|
+| PARQ 2310.01401 (ICCV 2023), indoor boxes, posed photos | each question's 3D middle projected into every photo, sampled, averaged, then attention to all patches with ray codes; the same layers looped | ScanNet F1 at IoU .5: 30.0, without the projected sample 27.1, without the loop 27.6, without the point's position code 10.4; nearly flat after 2 rounds. Trained on 3 photos, read with 9: PARQ 31.1, PETR 21.0 |
+| Sparse4D 2211.10581 | 13 spots per box (middle, 6 faces, 6 learned) in every photo, weighed, added up; again after each of 6 refinements | tab. 1: learned spots +.4 NDS, depth check +.4; tab. 2: 3 past frames with camera motion, place miss .747 to .678; tab. 4, one time step: DETR3D (one spot) .349, Sparse4D .382 mAP, other parts differ |
+| PETRv2 2206.01256 | search everything with position codes | tab. 6: cameras turned up to 2 degrees at test cost about 1 mAP of 38 to 40, up to 6 degrees 3.4 to 5.1 |
+| VGGT-Det 2603.00912 (CVPR 2026) | search everything, no cameras given; questions start on points of all photos | ScanNet mAP .25: 46.9, best rival on VGGT's cameras 42.5 (MVSDet, voxel or sweep, not questions) |
+| NCGR 2608.03895 | grid seen from above | cameras 3 to 15 degrees off only |
+| RayDN 2402.03634 | search everything | doubles along one ray are the main mistake: removing them with the truth +5.4 mAP |
+
+Not found: projecting against searching everything with cameras slightly wrong, in one test.
