@@ -1,4 +1,4 @@
-# One photo in, read by Pi4 on its own, and all its simple shapes out, floor and walls included, the 64 most seen at most: python -m genpoint3d.model.whole_picture <lessons.pt, or several with commas, each read beside the others> <out folder> <a save to go on from, or new> <steps> <photos a step, from each lessons.pt> <photos taught, of each> <the pull of the guess's knobs, turn and place in its box, as 1,1,1> <steps read at, or more>
+# One photo in, read by Pi4 on its own, and all its simple shapes out, floor and walls included, the 64 most seen at most: python -m genpoint3d.model.whole_picture <lessons.pt, or several with commas, each read beside the others> <out folder> <a save to go on from, or new> <steps> <photos a step, from each lessons.pt> <photos taught, of each> <steps read at, or more>
 import math
 import sys
 import time
@@ -205,15 +205,15 @@ def on_the_backdrop(data, marks, pictures, which):
 
 
 # box: The lessons: the true kind and that kind's guess against the true shape written exactly, in the way nearest to the guess, the place, and whether a shape is there
-def pulls(data, said, rows, which, pictures, weights):
+def pulls(data, said, rows, which, pictures):
     raws, sures, place, exists, marks, *_ = (x.flatten(0, 1) for x in said)
     kind = data.form[rows]
     raw = raws[which, kind]
     want = torch.cat([nearest_way(data.ways[rows], kind, raw), data.at[rows]], -1)
     shape = shape_of(raw)
-    wrong = dict(knobs=raw[..., :8] - want[..., :8], turn=shape[1] - turn_from_6d(want[..., 8:14]), at=shape[2] - want[..., 14:])
+    wrong = (raw[..., :8] - want[..., :8]).abs().mean(-1) + (shape[1] - turn_from_6d(want[..., 8:14])).abs().mean((-1, -2)) + (shape[2] - want[..., 14:]).abs().mean(-1)
     there, graded = torch.zeros_like(exists).index_fill_(0, which, 1.), ~on_the_backdrop(data, marks, pictures, which)
-    return dict({k: weight * v.abs().mean() for weight, (k, v) in zip(weights, wrong.items())}, sure=SURE * nn.functional.cross_entropy(sures[which], kind), place=PLACED * bearing(misses(data, place[which], rows)).mean(),
+    return dict(answer=wrong.mean(), sure=SURE * nn.functional.cross_entropy(sures[which], kind), place=PLACED * bearing(misses(data, place[which], rows)).mean(),
                 exists=EXISTS * nn.functional.binary_cross_entropy_with_logits(exists, there, weight=graded.float()), marks=MARKED * mismarked(marks[which], data.patches_of(rows)[:, None]).mean())
 
 
@@ -322,12 +322,11 @@ def read_ahead(data, some):
                 yield pictures.cuda(), read.result()
 
 
-def main(lessons, out, begun_from, steps, at_once, taught, weights, *reads):
+def main(lessons, out, begun_from, steps, at_once, taught, *reads):
     began, out = time.time(), Path(out)
     out.mkdir(parents=True, exist_ok=True)
     paths, by_set, taught = lessons.split(","), [int(x) for x in at_once.split(",")], [int(x) for x in taught.split(",")]
-    weights = [float(x) for x in weights.split(",")]
-    assert len(paths) == len(by_set) == len(taught) and len(weights) == 3
+    assert len(paths) == len(by_set) == len(taught)
     steps, reads, at_once, data = int(steps), {int(x) for x in reads}, sum(by_set), Lessons(paths, taught)
     data.flat_middles = flat_rays().mean(1)
     span = lambda first, end: torch.arange(first, end, device="cuda")
@@ -357,7 +356,7 @@ def main(lessons, out, begun_from, steps, at_once, taught, weights, *reads):
         said, (rows, batch) = head(*data.photo(pictures, notes)), data.rows_of(pictures)
         said, lens_missed = in_the_picture(said, data.true_lens[pictures])
         which = matched(data, said, rows, batch)
-        parts = pulls(data, said, rows, which, pictures, weights) | dict(lens=lens_missed)
+        parts = pulls(data, said, rows, which, pictures) | dict(lens=lens_missed)
         loss = sum(parts.values())
         if step in (1, 100, 1000, steps // 2, steps):
             print(f"PULL step {step} {shares(head, data, parts, said, rows, which)}", flush=True)
