@@ -96,7 +96,7 @@ class Lessons:
         return torch.cat(rows), torch.arange(len(rows), device="cuda").repeat_interleave(torch.tensor([len(one) for one in rows], device="cuda"))
 
 
-# box: One to one: every true shape of the photo is given the question whose shape, where it stands, is least wrong about inside and outside at the shape's spots
+# box: One to one: every true shape of the photo is given the question whose shape, where it stands, is least wrong about inside and outside at the shape's spots, and whose place is nearest, weighed as in the lesson
 @torch.no_grad()
 def matched(data, said, rows, batch):
     raws, sures, place, exists = said
@@ -104,7 +104,7 @@ def matched(data, said, rows, batch):
     spots = data.spots[rows][:, torch.randint(SPOTS, (ASKED_AT,), device="cuda")].float()
     share = farther(spots[..., :3], data.eye(rows))
     off = (stands_off([knobs, turns, at], place[batch], data, rows, spots[:, None, :, :3]) / share[:, None]).clamp(-1, 1) - (spots[..., 3] / share).clamp(-1, 1)[:, None]
-    cost = (FAR * off.abs().mean(-1) - exists.sigmoid()[batch]).cpu()
+    cost = (FAR * off.abs().mean(-1) + bearing(misses(data, place[batch], rows[:, None])) - exists.sigmoid()[batch]).cpu()
     return torch.cat([k * QUESTIONS + torch.from_numpy(linear_sum_assignment(cost[batch.cpu() == k].numpy())[1]) for k in range(len(exists))]).cuda()
 
 
@@ -118,7 +118,11 @@ def stands_off(shape, place, data, rows, spots):
 
 def misses(data, place, rows):
     want = data.place[rows]
-    return torch.stack([(place[:, :2] - want[:, :2]).norm(dim=-1) / want[:, 2].exp(), (place[:, 2] - want[:, 2]).abs(), (place[:, 3] - want[:, 3]).abs()], -1)
+    return torch.stack([(place[..., :2] - want[..., :2]).norm(dim=-1) / want[..., 2].exp(), (place[..., 2] - want[..., 2]).abs(), (place[..., 3] - want[..., 3]).abs()], -1)
+
+
+def bearing(missed):
+    return (missed.log1p() * missed.new_tensor(BEARING)).sum(-1)
 
 
 # box: The lessons: each of the ten guesses against its own start slid on, which guess is best, the place, and whether a shape is there
@@ -132,7 +136,7 @@ def pulls(data, said, rows, which):
         pick = (off + 1e3 * ~right).argmin(-1)
     wrong = (raw[..., :8] - want[..., :8]).abs().mean(-1) + (shape[1] - turn_from_6d(want[..., 8:14])).abs().mean((-1, -2)) + (shape[2] - want[..., 14:]).abs().mean(-1)
     there = torch.zeros_like(exists).index_fill_(0, which, 1.)
-    return dict(answer=(wrong * (.1 + .9 * right)).sum(-1).mean(), sure=nn.functional.cross_entropy(sure, pick), place=(misses(data, place[which], rows).log1p().mean(0) * place.new_tensor(BEARING)).sum(),
+    return dict(answer=(wrong * (.1 + .9 * right)).sum(-1).mean(), sure=nn.functional.cross_entropy(sure, pick), place=bearing(misses(data, place[which], rows)).mean(),
                 exists=EXISTS * nn.functional.binary_cross_entropy_with_logits(exists, there))
 
 
