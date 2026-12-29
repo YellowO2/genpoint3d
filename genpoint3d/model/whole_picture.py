@@ -69,7 +69,7 @@ class Whole(nn.Module):
                     x = block(x)
                     said.append(x)
             told_by = range(LAYERS) if every else [LAYERS - 1]
-            return *self.answers(torch.cat([said[i][:, :QUESTIONS] for i in told_by]), wide.repeat(len(told_by), 1, 1)), torch.cat([torch.cat(marks[i:i + 2], 2) for i in told_by]).float()
+            return *self.answers(torch.cat([said[i][:, :QUESTIONS] for i in told_by]), wide.repeat(len(told_by), 1, 1)), torch.cat([torch.cat(marks[i:i + 2] if every else marks, 2) for i in told_by]).float()
 
     def marked(self, x, of_patches):
         return (self.marks[0](x) @ of_patches)[:, :, None]
