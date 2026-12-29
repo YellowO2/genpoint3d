@@ -1,8 +1,11 @@
-# What Pi4 and DINOv3 say of each photo when shown that photo alone, and the photo's true simple shapes, floor and huge walls included, each in its own box with the spots it is taught on: python -m genpoint3d.inputs.picture_lessons <folder> <out>
+# What Pi4 and DINOv3 say of each photo when shown that photo alone, and the photo's true simple shapes, floor and huge walls included, each in its own box with the spots it is taught on: python -m genpoint3d.inputs.picture_lessons shapes <workers> <folder> <out> [<folder> <out> ...], on the processor alone, then the same with notes and no workers, on the card
 import importlib
 import math
 import sys
 import time
+from concurrent.futures import ProcessPoolExecutor
+from itertools import batched
+from multiprocessing import get_context
 from pathlib import Path
 
 import numpy as np
@@ -17,36 +20,37 @@ from genpoint3d.model.pi4_layers import Pi4Reader, published
 from genpoint3d.model.shape_slots import PI4_METRES
 from genpoint3d.model.simple_shapes import FORMS, SIDE, SPOTS, farther, flat_rays, form_of, knobs_away, scene_drawn, ways_of
 
-LEAST_HALF, AGREES = 1 / 24, .95
+LEAST_HALF, AGREES, TOGETHER = 1 / 24, .95, 8
 
 
 def some_of(spots, many):
-    return spots[torch.randint(len(spots), (many,), device="cuda")]
+    return spots[torch.randint(len(spots), (many,))]
 
 
 # box: Pi4, frozen, shown the one photo: its notes, its own points and its own lens
-def read_alone(folder, names):
+def read_alone(photos):
     reader, head = Pi4Reader().cuda().eval(), importlib.import_module("pi4_parts.heads.point").PointHead()
     head.load_state_dict({k.removeprefix("point_head."): v for k, v in published().items() if k.startswith("point_head.")})
     head.cuda().eval()
     across, read = torch.arange(384, device="cuda") - 191.5, []
-    for name in names:
-        said = pi4_tokens(reader, pi4_input(pictures_of(folder, name)[:1], 384), ("pi4motion", "pi4point"))
+    for photo in photos:
+        said = pi4_tokens(reader, pi4_input(pictures_of(*photo)[:1], 384), ("pi4motion", "pi4point"))
         rays, depth, _, _ = head(said["pi4point"], 384, 384)
         depth = depth.exp()[..., None] * PI4_METRES
         points = torch.cat([rays * depth, depth], -1)[0, 2::4, 2::4].unfold(0, 4, 4).unfold(1, 4, 4).permute(0, 1, 3, 4, 2).reshape(SIDE ** 2, 16, 3)
         notes = torch.cat([said[kind].reshape(SIDE ** 2, 1024) for kind in ("pi4motion", "pi4point")], -1)
-        read.append(dict(notes=notes.cpu(), points=points.cpu(), lens=(across.square().sum() / (across * rays[0, ..., 0].mean(0)).sum()).item() / 384, depths=depth[0, 8::16, 8::16, 0]))
+        read.append(dict(notes=notes.cpu(), points=points.cpu(), lens=(across.square().sum() / (across * rays[0, ..., 0].mean(0)).sum()).item() / 384, depths=depth[0, 8::16, 8::16, 0].flatten().cpu()))
     return read
 
 
 # box: DINOv3, frozen, shown the one photo: its notes at layer 18
-def seen_by_dinov3(folder, names):
+def seen_by_dinov3(pieces):
     model, said = DINOv3ViTModel.from_pretrained(WEIGHTS, local_files_only=True).cuda().eval(), []
-    for some in np.array_split(names, math.ceil(len(names) / 8)):
-        with torch.autocast("cuda", torch.bfloat16):
-            notes = dinov3_notes(model, torch.from_numpy(np.stack([pictures_of(folder, name)[0] for name in some])).cuda())
-        said.append(notes["dinov3at18_"].flatten(1, 2).half().cpu())
+    for folder, names, _ in pieces:
+        for some in np.array_split(names, math.ceil(len(names) / TOGETHER)):
+            with torch.autocast("cuda", torch.bfloat16):
+                notes = dinov3_notes(model, torch.from_numpy(np.stack([pictures_of(folder, name)[0] for name in some])).cuda())
+            said.append(notes["dinov3at18_"].flatten(1, 2).half().cpu())
     return torch.cat(said)
 
 
@@ -58,25 +62,26 @@ def pairs_of(scene, bodies):
     return torch.cat([torch.searchsorted(bodies, pairs[:, :2].contiguous()), pairs[:, 2:]], 1)
 
 
-# box: The true shapes, the floor as a disc as wide as what is seen of it
-def lessons_of(folder, name, pi4_depths):
+# box: The true shapes of one photo, drawn on the processor, the floor as a disc as wide as what is seen of it
+@torch.no_grad()
+def lessons_of(folder, name, seed):
+    torch.manual_seed(seed)
     scene = np.load(folder / f"{name}.scene.npz")
-    labels = torch.from_numpy(scene["labels"]).cuda().flatten().long()
-    scale = (pi4_depths.flatten() / torch.from_numpy(scene["depths"]).cuda().flatten())[labels > 0].median()
+    labels = torch.from_numpy(scene["labels"]).flatten().long()
     bodies = labels[labels > 0].unique()
-    knobs, turns, shifts = (torch.from_numpy(scene[k]).cuda().float()[bodies - 1] for k in ("knobs", "turns", "shifts"))
+    knobs, turns, shifts = (torch.from_numpy(scene[k]).float()[bodies - 1] for k in ("knobs", "turns", "shifts"))
     turns, shifts = turns.view(len(bodies), -1, 3, 3)[:, 0], shifts.view(len(bodies), -1, 3)[:, 0]
-    knobs[:, [0, 1, 2, 4]] *= scale
-    shifts = shifts * scale
-    huge = torch.from_numpy(scene["group"]).cuda()[bodies - 1] == 0
-    true_lens = scene["intrinsics"][0, 0, 0] / scene["hw"][1]
-    flat = flat_rays()
+    huge = torch.from_numpy(scene["group"])[bodies - 1] == 0
+    true_lens = float(scene["intrinsics"][0, 0, 0] / scene["hw"][1])
+    flat = flat_rays("cpu")
     rays = torch.cat([flat.flatten(0, 1), flat.mean(1)]) / true_lens
     ways = ways_of(rays)
-    hit, far, passed, first = scene_drawn([knobs, turns, shifts], ways)
+    hit, far, passed, _ = scene_drawn([knobs, turns, shifts], ways)
+    first = torch.where(hit, far, torch.inf).min(0)
+    first = torch.where(first.values.isfinite(), first.indices, -1)
     looked_at = torch.where(labels > 0, torch.searchsorted(bodies, labels.clamp_min(1)), -1)
     agrees = (first[-SIDE ** 2:] == looked_at).float().mean().item()
-    depths = torch.from_numpy(scene["depths"]).cuda().flatten() * scale
+    depths = torch.from_numpy(scene["depths"]).float().flatten()
     centres = nn.functional.pad(rays[-SIDE ** 2:], (0, 1), value=1.) * depths[:, None]
     fine, ways, hit, far, passed = first[:-SIDE ** 2], ways[:-SIDE ** 2], hit[:, :-SIDE ** 2], far[:, :-SIDE ** 2], passed[:, :-SIDE ** 2]
     made = []
@@ -97,37 +102,60 @@ def lessons_of(folder, name, pi4_depths):
         past = ((passed[k, :, None] * ways)[beside] - middle) / half
         near = some_of(met, SPOTS // 2)
         near = near + .05 * torch.randn_like(near) * farther(near[None], eye[None])[0, :, None]
-        before = eye + (some_of(met, SPOTS // 8) - eye) * torch.rand(SPOTS // 8, 1, device="cuda")
-        room = torch.rand(SPOTS // 4, 3, device="cuda") * 2 - 1
+        before = eye + (some_of(met, SPOTS // 8) - eye) * torch.rand(SPOTS // 8, 1)
+        room = torch.rand(SPOTS // 4, 3) * 2 - 1
         spots = torch.cat([near, before, room, some_of(past if len(past) else near, SPOTS // 8)])
         made.append(dict(knobs=own, turns=turns[k], at=shape[2][0], middle=middle, half=half, huge=huge[k], seen=(looked_at == k).sum(), spots=torch.cat([spots, knobs_away(shape, spots[None])[0, :, None]], -1)))
-    return {k: torch.stack([one[k] for one in made]) for k in made[0]}, dict(true_lens=float(true_lens), agrees=agrees, looks=looked_at, pairs=pairs_of(scene, bodies.cpu()))
+    return {k: torch.stack([one[k] for one in made]).numpy() for k in made[0]}, dict(true_lens=true_lens, agrees=agrees, looks=looked_at.numpy(), depths=depths.numpy(), pairs=pairs_of(scene, bodies).numpy())
+
+
+# box: The true shapes brought to the size Pi4 reads the photo at
+def written_down(names, read, beside, shapes, pictures, out):
+    kept = {k: torch.from_numpy(np.concatenate([one[k] for one in shapes])) for k in shapes[0]}
+    looks, depths = (torch.from_numpy(np.stack([one[k] for one in pictures])) for k in ("looks", "depths"))
+    scales = torch.stack([(one["depths"] / depth)[look >= 0].median() for one, depth, look in zip(read, depths, looks)])
+    kept["picture"] = torch.arange(len(names)).repeat_interleave(torch.tensor([len(one["seen"]) for one in shapes]))
+    kept["middle"], kept["half"], kept["spots"] = kept["middle"] * scales[kept["picture"], None], kept["half"] * scales[kept["picture"]], kept["spots"].half()
+    agrees = torch.tensor([one["agrees"] for one in pictures])
+    kept |= {"lens": torch.tensor([one["lens"] for one in read]), "true_lens": torch.tensor([one["true_lens"] for one in pictures])}
+    firsts = torch.searchsorted(kept["picture"], torch.arange(len(names)))
+    kept["pairs"] = torch.cat([torch.from_numpy(one["pairs"]) + torch.tensor([first, first, 0]) for one, first in zip(pictures, firsts.tolist())])
+    kept |= dict(names=names, looks=looks, points=torch.stack([one["points"] for one in read]), notes=torch.stack([one["notes"] for one in read]), dinov3=beside)
+    torch.save(kept, out)
+    off = (kept["lens"] / kept["true_lens"]).log()
+    print(f"{out}: Pi4's lens for the one photo over the true one: middle {off.median().exp():.2f}, spread {(off - off.median()).abs().median().exp():.2f} times, worst {off.abs().max().exp():.2f} times")
+    print(f"{kept['huge'].sum()} floors and huge walls, {(~kept['huge']).sum()} other shapes | the drawn true scene meets the same shape as the photo's labels: middle {agrees.median():.3f}, worst {agrees.min():.3f}, pictures under {AGREES}: {(agrees < AGREES).sum()} | most shapes in a picture {kept['picture'].bincount().max()} | {out.stat().st_size / 2**30:.1f} GB", flush=True)
+
+
+def pieces_of(places):
+    return [(folder, sorted(f.name.removesuffix(".scene.npz") for f in folder.glob("*.scene.npz")), out) for folder, out in batched(map(Path, places), 2)]
+
+
+# box: The true shapes of every photo, on the processor alone, kept beside where the notes will go
+def shapes(many, *places):
+    began, pieces = time.time(), pieces_of(places)
+    torch.set_num_threads(1)
+    with ProcessPoolExecutor(int(many), get_context("fork")) as workers:
+        for folder, names, out in pieces:
+            torch.save(list(workers.map(lessons_of, [folder] * len(names), names, [int(name[1:]) for name in names], chunksize=4)), out.with_suffix(".shapes"))
+            print(f"{out}: shapes boxed {time.time() - began:.0f}s", flush=True)
 
 
 @torch.no_grad()
-def main(folder, out, *few):
-    began, names = time.time(), sorted(f.name.removesuffix(".scene.npz") for f in folder.glob("*.scene.npz"))
-    names = names[:int(few[0])] if few else names
-    torch.manual_seed(0)
-    read = read_alone(folder, names)
-    print(f"{len(names)} photos, each read alone by Pi4 {time.time() - began:.0f}s", flush=True)
-    beside = seen_by_dinov3(folder, names)
+def notes(*places):
+    began, pieces, start = time.time(), pieces_of(places), 0
+    lessons = [torch.load(out.with_suffix(".shapes"), weights_only=False) for _, _, out in pieces]
+    photos = [(folder, name) for folder, names, _ in pieces for name in names]
+    read = read_alone(photos)
+    print(f"{len(photos)} photos, each read alone by Pi4 {time.time() - began:.0f}s", flush=True)
+    beside = seen_by_dinov3(pieces)
     print(f"and by DINOv3 {time.time() - began:.0f}s", flush=True)
-    shapes, pictures = zip(*(lessons_of(folder, name, one["depths"]) for name, one in zip(names, read)))
-    print(f"their shapes boxed {time.time() - began:.0f}s", flush=True)
-    data = {k: torch.cat([one[k] for one in shapes]) for k in shapes[0]}
-    data["picture"] = torch.arange(len(names), device="cuda").repeat_interleave(torch.tensor([len(one["seen"]) for one in shapes], device="cuda"))
-    agrees = torch.tensor([one["agrees"] for one in pictures])
-    data["spots"] = data["spots"].half()
-    kept = {k: v.cpu() for k, v in data.items()} | {"lens": torch.tensor([one["lens"] for one in read]), "true_lens": torch.tensor([one["true_lens"] for one in pictures])}
-    firsts = torch.searchsorted(kept["picture"], torch.arange(len(names)))
-    kept["pairs"] = torch.cat([one["pairs"] + torch.tensor([first, first, 0]) for one, first in zip(pictures, firsts.tolist())])
-    kept |= dict(names=names, looks=torch.stack([one["looks"] for one in pictures]).cpu(), points=torch.stack([one["points"] for one in read]), notes=torch.stack([one["notes"] for one in read]), dinov3=beside)
-    torch.save(kept, out)
-    off = (kept["lens"] / kept["true_lens"]).log()
-    print(f"Pi4's lens for the one photo over the true one: middle {off.median().exp():.2f}, spread {(off - off.median()).abs().median().exp():.2f} times, worst {off.abs().max().exp():.2f} times")
-    print(f"{data['huge'].sum()} floors and huge walls, {(~data['huge']).sum()} other shapes | the drawn true scene meets the same shape as the photo's labels: middle {agrees.median():.3f}, worst {agrees.min():.3f}, pictures under {AGREES}: {(agrees < AGREES).sum()} | most shapes in a picture {data['picture'].bincount().max()} | {time.time() - began:.0f}s, {out.stat().st_size / 2**30:.1f} GB")
+    for (_, names, out), said in zip(pieces, lessons):
+        mine = slice(start, start + len(names))
+        written_down(names, read[mine], beside[mine].clone(), *zip(*said, strict=True), out)
+        start += len(names)
+    print(f"written {time.time() - began:.0f}s", flush=True)
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), Path(sys.argv[2]), *sys.argv[3:])
+    dict(shapes=shapes, notes=notes)[sys.argv[1]](*sys.argv[2:])
