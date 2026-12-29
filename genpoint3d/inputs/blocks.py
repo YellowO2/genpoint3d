@@ -29,7 +29,7 @@ from genpoint3d.inputs.Unstable import Unstable
 from genpoint3d.model.shape_slots import FPS, FRAMES, LABELS, PATCHES, Shapes, bent, half_width
 
 KINDS = ("box", "rod", "ball", "cone")
-EASY = "EASY" in os.environ
+EASY, EXACTLY = "EASY" in os.environ, int(os.environ.get("EXACTLY", 0))
 CACHE = Path.home() / "scratch/cache"
 OUT, LOOKS = CACHE / os.environ.get("BLOCKS", "blocks_easy" if EASY else "blocks384"), CACHE / "blocks384/looks.npz"
 TRAIN, HELD_OUT = range(1000), range(900_000, 900_050)
@@ -218,8 +218,7 @@ def one_group(rng):
     return shapes
 
 
-def easy_shape(rng):
-    form = rng.choice(FORMS, p=FORM_SHARES)
+def easy_shape(rng, form):
     heading, up = Rotation.from_euler("z", rng.uniform(0, 360), degrees=True), Rotation.identity()
     round_, dilate, taper, bend, hollow = float(form != "box"), 0.0, 1.0, 0.0, 0.0
     wide = rng.uniform(0.4, 1.0)
@@ -244,14 +243,15 @@ def easy_shape(rng):
     elif form == "tube":
         round_, hollow = float(rng.random() < 0.7), rng.uniform(0.6, 0.85)
     kind = {"box": "box", "ball": "ball", "cone": "cone"}.get(form, "rod" if round_ else "box")
-    return form, KINDS.index(kind), np.array([*size, round_, dilate, taper, bend, hollow]), (heading * up).as_matrix()
+    return KINDS.index(kind), np.array([*size, round_, dilate, taper, bend, hollow]), (heading * up).as_matrix()
 
 
-def easy_pile(rng):
+def easy_pile(rng, seed):
     shapes = ground_and_walls(rng)
     walls, free, placed_at = len(shapes), [], []
-    for _ in range(rng.integers(*EASY_SHAPES)):
-        form, kind, knobs, turn = easy_shape(rng)
+    forms = [FORMS[seed // 5 ** i % 5] for i in range(EXACTLY)] or rng.choice(FORMS, rng.integers(*EASY_SHAPES), p=FORM_SHARES)
+    for form in forms:
+        kind, knobs, turn = easy_shape(rng, form)
         reach = np.linalg.norm((mesh_of(knobs)[0] @ turn.T)[:, :2], axis=1).max()
         if free and rng.random() < ON_ANOTHER:
             at, base, half = free.pop(rng.integers(len(free)))
@@ -663,7 +663,7 @@ def planned(seed, looks):
     moves = seed in MOVING or seed in MOVING_HELD_OUT
     found, size = None, log_uniform(rng, *SIZES) if moves else 1
     while found is None:
-        shapes, group, points = easy_pile(rng) if EASY else pile(rng, 0 if moves else SINK)
+        shapes, group, points = easy_pile(rng, seed) if EASY else pile(rng, 0 if moves else SINK)
         _, _, own, middles, _ = zip(*shapes)
         own, middles, walls = np.array(own), np.array(middles), (group == 0).sum()
         of_shape = np.einsum("nji,npj->npi", own[walls:], points.reshape(-1, TOUCH, 3) - middles[walls:, None])
