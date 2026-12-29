@@ -1673,3 +1673,23 @@ Yes, one: TripoSR's. Nothing newer fits better. No paper tests any of these with
 SDFer's own test of the borrowed part (8K things): all of TripoSR frozen .264, tuned .563. So it must be tuned, not only plugged in.
 
 Where only a denoiser is strong: a sharp, sure-looking hidden back when the picture says little (TRELLIS.2, TripoSG, SAM 3D). One-pass parts give the average back there.
+
+## Why a network with one list per shape falls to the average on new shapes (29 Dec 2026)
+
+Question: ours learns its taught shapes (.70 to .89) but stays at the average on new ones (.29), even on the seen side with the true points given (.32). Is it known, and what makes the seen side followed?
+
+Known. HPN (hpn/) is nearly our test: true seen depth in, one code for the shape, new kinds. Its seen side gets F 28.6; the same kind of network reading 64-pixel patches gets 67.3. The hidden side barely moves, 22.7 to 27.3.
+
+| work | what it shows | what goes in | fits ours |
+|---|---|---|---|
+| HPN 2104.00476 (hpn/) | reading patches fixes the seen side; 1% of the data is enough for it, one code with all the data stays below | true depth | the lesson only |
+| Tatarchenko 1905.03678 (tatarchenko/) | networks score as look-up does, .38 to .47 against .46 and .57 | picture | a test, not a network |
+| Yang 2208.02676 (local_features/) | local picture notes: new kinds F 50.1, one pooled list 35.5 | picture, points in between | the local reading |
+| GIN (local_features/) | without local 3D features new kinds .40 to .28 | picture, through depth | the lesson only |
+| DISN 1905.10711 (local_features/) | a spot reads the notes where it falls in the picture; hardly helps on taught kinds | picture | yes, as a way of reading |
+| ConvONet 2003.04618 (conv_onet/) | codes on planes or a grid, .88 against .76 | points | codes with a place, yes |
+| LIG 2003.08981, CoFie 2406.03417, LDIF 1912.06126 (local_features/) | small local codes carry to new kinds when fitted to the surface; not when guessed from one summary | a given surface | the warning |
+| SDFer 2612.07916 (sdfer/) | three planes asked of all the picture notes, signed distance, 8K shapes F .563 on new ones | picture | yes; smooths thin parts, starts from TripoSR's teaching |
+| NOVA3R 2603.04179 (nova3r/) | codes not tied to pixels; seen side below MoGe | picture | no, a denoiser and points |
+
+No paper read shows the seen side followed exactly on new shapes in one pass, without depth and without a denoiser, nor how the score grows with the number of taught shapes there.

@@ -1552,3 +1552,12 @@ Found: README section of the same name.
 Not found: a one-pass part of 2025 or 2026 with weights that beats SDFer on one picture; any test of such a part fed with another network's notes; SDFer's code or weights; ZeroShape-W's code or weights.
 Seen by abstract, not fitting: Surflo 2606.13644 (VGGT notes to a short list, but points by a denoiser), Point-MF 2604.24586 (one-step points, ShapeNet kinds), Code Any Shape 2612.11712 (a language model writes the shape as a program), EscherNet++ 2507.07410 (makes new views by a denoiser), LSRM 2604.05182 (12 to 18 views, snippet).
 Not checked: OpenLRM's weights licence, MeshLRM, NU-MCC; the size of Fus3D's lifting part alone.
+
+## Why a network with one list per shape falls to the average on new shapes (29 Dec 2026)
+
+Question: is it known that one code per shape recognises and does not rebuild, what makes the seen side followed on new shapes, and how many taught shapes it takes.
+How: references first; web searches; TeX tables of 15 papers.
+Found: README section of the same name; HPN 2104.00476 is the closest test.
+Not found: a one-pass, depth-free network of 2025 or 2026 that reports the seen side apart on new shapes, or a curve against the number of taught shapes.
+Seen by snippet only: CUPID 2510.20776 (local picture notes put into voxels, a denoiser).
+Not checked: PIFu, pixelNeRF and their followers beyond what these papers say; how many shapes HPN's 1% is.
