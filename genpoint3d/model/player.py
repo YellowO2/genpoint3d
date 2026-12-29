@@ -187,7 +187,7 @@ class Around:
 def nothing_yet(many):
     raw = torch.zeros(many, QUESTIONS, 14, device="cuda")
     raw[..., 8], raw[..., 12] = 1, 1
-    return Build(raw, torch.zeros(many, QUESTIONS, 4, device="cuda"), torch.zeros(many, QUESTIONS, dtype=torch.bool, device="cuda"))
+    return Build(raw, torch.zeros(many, QUESTIONS, 4, device="cuda"), torch.zeros(many, QUESTIONS, dtype=torch.bool, device="cuda"), torch.zeros(many, QUESTIONS, dtype=torch.long, device="cuda"))
 
 
 # box: Add: a shape of one kind from the menu, put where it is said to stand
@@ -198,15 +198,16 @@ def added(said, kind):
 
 # box: What the tools make of the build when every shape is of these kinds: those that stand are swapped to it and moved, the rest are added
 def tools_used(build, said, amounts, kind):
-    held = moved(Build(swapped(build.raw, kind), build.place, build.there), amounts)
+    held = moved(Build(swapped(build.raw, build.kind, kind), build.place, build.there, kind), amounts)
     return [torch.where(build.there[..., None], old, new) for old, new in zip(held, added(said, kind))]
 
 
 # box: One turn's end: shapes not believed in are dropped, and new ones that are stand; done leaves the build as it stands
 def after_turn(build, said, amounts, done):
-    raw, place = tools_used(build, said, amounts, said[1].argmax(-1))
+    kind = said[1].argmax(-1)
+    raw, place = tools_used(build, said, amounts, kind)
     ends = done[:, None]
-    return Build(torch.where(ends[..., None], build.raw, raw), torch.where(ends[..., None], build.place, place), torch.where(ends, build.there, said[3] > 0))
+    return Build(torch.where(ends[..., None], build.raw, raw), torch.where(ends[..., None], build.place, place), torch.where(ends, build.there, said[3] > 0), torch.where(ends, build.kind, kind))
 
 
 # box: The whole game on photos: look, use the tools and go, turn after turn, until done, with the build kept after every turn
@@ -248,7 +249,7 @@ class Truth:
         return form_off(raw, want) + bearing(torch.stack([apart[..., :2].norm(dim=-1) / stands[..., 2].exp(), apart[..., 2].abs(), apart[..., 3].abs()], -1))
 
     def build(self, rows):
-        return Build(self.raw[rows, 0], self.place[rows], torch.ones_like(rows, dtype=torch.bool))
+        return Build(self.raw[rows, 0], self.place[rows], torch.ones_like(rows, dtype=torch.bool), self.form[rows])
 
 
 # box: Photos the player is in the middle of: how each is built so far, where it stands, turns left, and the build drawn from every spot
@@ -258,6 +259,7 @@ class Games:
     raw: torch.Tensor
     place: torch.Tensor
     there: torch.Tensor
+    kind: torch.Tensor
     stand: torch.Tensor
     left: torch.Tensor
     first: torch.Tensor
@@ -273,7 +275,7 @@ class Games:
             getattr(self, f.name)[some] = getattr(new, f.name)
 
     def build(self):
-        return Build(self.raw, self.place, self.there)
+        return Build(self.raw, self.place, self.there, self.kind)
 
 
 class Teacher:
@@ -316,7 +318,7 @@ class Teacher:
         rows, batch = rows.repeat_interleave(times), batch.repeat_interleave(times)
         far = 2 * torch.rand(len(pictures), 1, device="cuda")[batch] * torch.where(self.data.huge[rows, None], STEADY, 1.)
         true = self.truth.build(rows)
-        return self.scene(Build(*moved(true, torch.randn(len(rows), len(NUDGES), device="cuda") * torch.tensor(NUDGES, device="cuda") * far), true.there), batch, len(pictures))
+        return self.scene(Build(*moved(true, torch.randn(len(rows), len(NUDGES), device="cuda") * torch.tensor(NUDGES, device="cuda") * far), true.there, true.kind), batch, len(pictures))
 
     def begun(self, pictures):
         empty, nudged = nothing_yet(len(pictures)), self.nudged(pictures)
@@ -354,7 +356,7 @@ class Teacher:
         with clock("lessons"):
             r, q = torch.arange(len(rows), device="cuda"), which % QUESTIONS
             held, raw, place, stood = old[batch, q], raw[r, q], place[r, q], build.raw[batch, q]
-            want = self.truth.nearest(torch.where(held[:, None], swapped(stood, kind[:, 0]), raw), rows)
+            want = self.truth.nearest(torch.where(held[:, None], swapped(stood, build.kind[batch, q], kind[:, 0]), raw), rows)
             missed, was = self.truth.off(raw, place, want, rows), self.truth.off(stood, build.place[batch, q], want, rows)
             right = torch.zeros_like(old).view(-1).index_fill_(0, which, True).view_as(old)
             gains = torch.zeros(len(some), device="cuda").index_add_(0, batch, (~held | (missed < (1 - NO_GAIN) * was)).float())
@@ -398,7 +400,8 @@ def shared(build, true):
 def scored(teacher, build, pictures, ended, title, step):
     data, rows, batch = teacher.data, *teacher.data.rows_of(pictures)
     which = teacher.paired(build.there.float(), build.there, build.raw[batch], build.place[batch], rows, batch)
-    mine, pictured, true = Build(*(x.flatten(0, 1)[which] for x in vars(build).values())), teacher.truth.build(rows), Build(teacher.truth.raw[rows, 0], teacher.truth.world[rows], torch.ones_like(rows, dtype=torch.bool))
+    mine, pictured = Build(*(x.flatten(0, 1)[which] for x in vars(build).values())), teacher.truth.build(rows)
+    true = Build(teacher.truth.raw[rows, 0], teacher.truth.world[rows], pictured.there, pictured.kind)
     there, off = mine.there, (mine.place - true.place).abs()
     (stands, form), (own, _), loose = *([torch.where(there, x, 0.) for x in shared(mine, one)] for one in (true, pictured)), data.kind[rows] > 0
     names, told = form_stood(mine.raw), lambda x: f"{100 * x[there].median():.0f}%"

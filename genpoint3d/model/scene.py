@@ -30,19 +30,20 @@ def stands_at(place):
     return torch.cat([place[..., :2] * deep, deep], -1), place[..., 2:3].exp() * deep
 
 
-# box: The scene so far as the player holds it: every shape's knobs and turn as the network writes them, and where it stands in the photo, how large and how deep
+# box: The scene so far as the player holds it: every shape's knobs and turn as the network writes them, where it stands in the photo, how large and how deep, and which kind from the menu it was made as
 @dataclass
 class Build:
     raw: torch.Tensor
     place: torch.Tensor
     there: torch.Tensor
+    kind: torch.Tensor
 
     def shapes(self):
         (middles, size), knobs = stands_at(self.place), knobs_from(self.raw[..., :8])
         return torch.cat([knobs[..., :3] * size, knobs[..., 3:4], knobs[..., 4:5] * size, knobs[..., 5:]], -1), turn_from_6d(self.raw[..., 8:14]), middles
 
     def __getitem__(self, some):
-        return Build(self.raw[some], self.place[some], self.there[some])
+        return Build(self.raw[some], self.place[some], self.there[some], self.kind[some])
 
 
 def written(raw, place):
@@ -72,9 +73,10 @@ def form_stood(raw):
 
 
 # box: Swap: a shape becomes another kind from the menu, where it stands, as large and turned as it was; a rod and a disc differ only in their sides, which stretching does
-def swapped(raw, kind):
-    begin, sideless = kind_starts.to(raw.device)[kind][..., :8], lambda x: form_stood(torch.cat([x[..., :3] * 0, x[..., 3:8]], -1))
-    return torch.where((sideless(raw) == sideless(begin))[..., None], raw, torch.cat([raw[..., :3], begin[..., 3:], raw[..., 8:]], -1))
+def swapped(raw, was, kind):
+    pressed = kind_starts.to(raw.device)[:, 3:8]
+    same = (pressed[was] == pressed[kind]).all(-1, keepdim=True)
+    return torch.where(same, raw, torch.cat([raw[..., :3], pressed[kind], raw[..., 8:]], -1))
 
 
 # box: Where the player can stand: at the photo, or around the middle of what Pi4 saw, to the sides and above
@@ -92,7 +94,7 @@ def drawn(build, eyes, ways):
     of, slot = build.there.nonzero(as_tuple=True)
     if len(of) > DRAWN_TOGETHER and len(eyes) > 1:
         halves = [slice(0, len(eyes) // 2), slice(len(eyes) // 2, None)]
-        return tuple(map(torch.cat, zip(*(drawn(Build(build.raw[some], build.place[some], build.there[some]), eyes[some], ways[some]) for some in halves))))
+        return tuple(map(torch.cat, zip(*(drawn(build[some], eyes[some], ways[some]) for some in halves))))
     knobs, turns, middles = (x[of, slot] for x in build.shapes())
     eye = torch.einsum("nsi,nij->nsj", eyes[of] - middles[:, None], turns)
     way = torch.einsum("nsri,nij->nsrj", ways[of], turns)
