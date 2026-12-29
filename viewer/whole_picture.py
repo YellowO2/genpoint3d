@@ -1,5 +1,6 @@
-# what the block-out built from photos and the true shapes, one folder a photo for view.py and sheet.py; a built shape has the colour of the true shape it was matched to, an extra one is grey, a wall that would hide the side view is marked: python viewer/whole_picture.py <lessons.pt> <step.pt> <TAUGHT or UNSEEN> <photos> <their folder in the cache>
+# what the block-out built from photos and the true shapes, one folder a photo for view.py and sheet.py, and the question paired to each true shape whether it says it is there or not, picked with the truth's help; a built shape has the colour of the true shape it was matched to, an extra one is grey, a wall that would hide the side view is marked: python viewer/whole_picture.py <lessons.pt> <step.pt> <TAUGHT or UNSEEN> <photos> <their folder in the cache>
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -46,7 +47,9 @@ def main(lessons, step, part, photos, cache):
         height, width = scene["hw"]
         photo = cv2.imread(str(folder / f"{name}.png"))[:height, :, ::-1]
         out, seen_by = Path.home() / "outputs/show" / name, (np.eye(4)[None], scene["intrinsics"][0], photo[None])
-        saved_scene(out / f"built_{Path(step).parent.name}_{Path(step).stem}.npz", scene_of(*(said[k_].view(-1, QUESTIONS, *said[k_].shape[1:])[k] for k_ in ("raws", "sures", "place", "exists"))), of_question, blocks, *seen_by)
+        built = scene_of(*(said[k_].view(-1, QUESTIONS, *said[k_].shape[1:])[k] for k_ in ("raws", "sures", "place", "exists")))
+        saved_scene(out / f"built_{Path(step).parent.name}_{Path(step).stem}.npz", built, of_question, blocks, *seen_by)
+        saved_scene(out / "picked_with_the_truths_help.npz", replace(built, there=torch.isin(torch.arange(QUESTIONS), asked)), of_question, blocks, *seen_by)
         always = torch.ones(len(rows))
         saved_scene(out / "true.npz", Scene(knobs[rows], true["turns"][rows], (true["middle"] + half * true["at"])[rows], None, always, always > 0), colours, walls, *seen_by)
         print("saved", out, flush=True)

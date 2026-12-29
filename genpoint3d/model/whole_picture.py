@@ -1,4 +1,4 @@
-# One photo in, read by Pi4 on its own, and all its simple shapes out, floor and walls included, the 64 most seen at most: python -m genpoint3d.model.whole_picture <lessons.pt> <now or kind, then _dinov3, _own_look and _marks as wanted> <out folder> <a save to go on from, or new> <steps> <photos a step> <photos taught> <steps read at, or more>
+# One photo in, read by Pi4 on its own, and all its simple shapes out, floor and walls included, the 64 most seen at most: python -m genpoint3d.model.whole_picture <lessons.pt> <now or kind, then _dinov3, _own_look, _marks and _every (every block graded, not the last alone) as wanted> <out folder> <a save to go on from, or new> <steps> <photos a step> <photos taught> <steps read at, or more>
 import math
 import sys
 import time
@@ -50,23 +50,26 @@ class Whole(nn.Module):
         place = torch.cat([put[..., :2] * wide, put[..., 2:3] + wide.log(), self.deep_middle + self.deep_spread * put[..., 3:]], -1)
         return self.starts + guesses[..., :17], guesses[..., 17], place, said[..., -1]
 
-    def forward(self, notes, points, lens):
+    def forward(self, notes, points, lens, every=False):
         with torch.autocast("cuda", torch.bfloat16):
             wide, told = self.patches(notes, points, lens)
             x = self.questions.expand(len(lens), -1, -1)
-            marks = [x.new_zeros(len(x), QUESTIONS, 0, SIDE ** 2)]
+            marks, said = [x.new_zeros(len(x), QUESTIONS, 0, SIDE ** 2)] * (LAYERS + 1), []
             if self.marks:
                 of_patches = self.marks[1](told).transpose(1, 2) / WIDTH ** .5
                 marks = [self.marked(x, of_patches)]
-            for block in self.blocks if self.own_look else ():
-                x = block(x, told, marks[-1][:, :, 0] if self.marks else None)
+            for i, block in enumerate(self.blocks if self.own_look else ()):
+                x = block(x, told, marks[i][:, :, 0] if self.marks else None)
                 if self.marks:
                     marks.append(self.marked(x, of_patches))
+                said.append(x)
             if not self.own_look:
                 x = torch.cat([x, told], 1)
                 for block in self.blocks:
                     x = block(x)
-            return *self.answers(x, wide), torch.cat(marks, 2).float()
+                    said.append(x)
+            told_by = range(LAYERS) if every else [LAYERS - 1]
+            return *self.answers(torch.cat([said[i][:, :QUESTIONS] for i in told_by]), wide.repeat(len(told_by), 1, 1)), torch.cat([torch.cat(marks[i:i + 2], 2) for i in told_by]).float()
 
     def marked(self, x, of_patches):
         return (self.marks[0](x) @ of_patches)[:, :, None]
@@ -124,8 +127,9 @@ class Lessons:
 
 # box: One to one: every true shape of the photo is given the question whose shape, where it stands, is least wrong about inside and outside at the shape's spots, and whose place is nearest, weighed as in the lesson, and with marks whose patches fit best
 @torch.no_grad()
-def paired(cost):
-    return torch.from_numpy(linear_sum_assignment(cost.cpu().numpy())[1]).cuda()
+def paired(cost, batch):
+    by_photo = cost.cpu().split(torch.bincount(batch).tolist())
+    return torch.cat([k * QUESTIONS + torch.from_numpy(linear_sum_assignment(one.numpy())[1]) for k, one in enumerate(by_photo)]).cuda()
 
 
 def matched(data, said, rows, batch):
@@ -137,7 +141,7 @@ def matched(data, said, rows, batch):
     cost = FAR * off.abs().mean(-1) + bearing(misses(data, place[batch], rows[:, None])) - SAYS_SO * exists.sigmoid()[batch]
     if marks.shape[2]:
         cost = cost + MARKED * mismarked(marks[batch, :, -1], data.patches_of(rows)[:, None])
-    return torch.cat([k * QUESTIONS + paired(cost[batch == k]) for k in range(len(exists))])
+    return paired(cost, batch)
 
 
 # box: The patches a question marks as its shape's against the true ones, patch by patch and as a whole; a shape on no patch's middle teaches nothing
@@ -186,7 +190,7 @@ def pulls(data, said, rows, which):
 def read(head, data, pictures, title, step):
     said = [torch.cat(x) for x in zip(*(head(*data.photo(some)) for some in pictures.split(8)))]
     rows, batch = data.rows_of(pictures)
-    which = torch.cat([matched(data, [x[k:k + 1] for x in said], rows[batch == k], batch[batch == k] * 0) + k * QUESTIONS for k in range(len(pictures))])
+    which = matched(data, said, rows, batch)
     raws, sures, place, exists, marks = (x.flatten(0, 1) for x in said)
     best = best_of(raws[which], sures[which])
     true, own = filled_by([data.knobs[rows], data.turns[rows], data.at[rows]]), filled_by(best)
@@ -204,14 +208,15 @@ def read(head, data, pictures, title, step):
         shown.append((right[asked] == data.looks[i]).float().mean())
     print(f"READ step {step} {title}: right shape shown on {100 * torch.stack(shown).mean():.1f}% of the photo, extra a photo {((exists > 0).sum() - found.sum()).item() / len(pictures):.1f}"
           + "".join(f" | {name} ({m.sum()}): found {100 * found[m].float().mean():.0f}%, sideways {100 * off[m, 0].median():.0f}% size {100 * off[m, 1].median():.0f}% distance {100 * off[m, 2].median():.0f}%, form {form[m].mean():.3f}, where it stands {stood[m].mean():.3f}" for j, name in enumerate(KINDS) if (m := data.kind[rows] == j).any()), flush=True)
-    loose = data.kind[rows] > 0
+    loose, extra = data.kind[rows] > 0, (exists > 0).index_fill(0, which, False).sum().item() / len(pictures)
+    built = lambda m: f"{(stood * says)[m].mean():.3f}"
+    print(f"BUILT step {step} {title}: overlap where it stands, 0 when it does not say yes, off the floor {built(loose)} (" + ", ".join(f"{name} {built(data.kind[rows] == j)}" for j, name in enumerate(KINDS) if (data.kind[rows] == j).any()) + f"), said there but no shape's {extra:.2f} a photo", flush=True)
     print(f"FORMS step {step} {title}: {told_forms(data.form[rows][loose], form_of(best[0])[loose], found[loose])}", flush=True)
     if data.by_kind:
         print(f"KIND SAID step {step} {title}: {told_forms(data.form[rows][loose], sures[which].argmax(-1)[loose], found[loose] | True)}", flush=True)
     print(f"APART step {step} {title}: off the floor, said to be there {says[loose].float().mean():.2f}, near enough {near[loose].float().mean():.2f}, sideways of those said to be there {100 * off[loose & says, 0].median():.0f}%", flush=True)
     if marks.shape[1]:
-        by_marks = mismarked(marks.unflatten(0, (-1, QUESTIONS))[batch, :, -1], data.patches_of(rows)[:, None])
-        by_marks = torch.cat([k * QUESTIONS + paired(by_marks[batch == k]) for k in range(len(pictures))])
+        by_marks = paired(mismarked(marks.unflatten(0, (-1, QUESTIONS))[batch, :, -1], data.patches_of(rows)[:, None]), batch)
         print(f"KIND BY MARKS step {step} {title}: {told_forms(data.form[rows][loose], sures[by_marks].argmax(-1)[loose], found[loose] | True)}", flush=True)
         own, mine = data.patches_of(rows) > 0, marks[which, -1] > 0
         print(f"MARKS step {step} {title}: off the floor, the patches marked and true over those marked or true {((mine & own).sum(-1) / (mine | own).sum(-1).clamp_min(1))[loose & own.any(-1)].mean():.2f}", flush=True)
@@ -260,7 +265,9 @@ def main(lessons, arm, out, begun_from, steps, at_once, taught, *reads):
         while len(order) < at_once:
             order = torch.cat([order, torch.randperm(taught, device="cuda")])
         pictures, order = order[:at_once], order[at_once:]
-        said, (rows, batch) = head(*data.photo(pictures)), data.rows_of(pictures)
+        said, (rows, batch) = head(*data.photo(pictures), "every" in arm), data.rows_of(pictures)
+        times = len(said[0]) // at_once
+        rows, batch = rows.repeat(times), torch.cat([batch + at_once * i for i in range(times)])
         which = matched(data, said, rows, batch)
         parts = pulls(data, said, rows, which)
         loss = sum(parts.values())
