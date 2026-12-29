@@ -53,13 +53,14 @@ THROWN, FROM, TOWARDS, HIGH = (1, 4), 2.0, 1.0, (0.0, 0.5)
 SIZES, SINK, MOVED, LEAST_MOVING, JOINED = (1.0, 4.5), 0.1, 0.1, 0.02, 0.002
 CHECKED = (0, FRAMES // 2, FRAMES - 1)
 BRIGHTNESS, SMOOTHING, FINER, SUNS = (80, 135), 4, 2, 4
-REACH, BULBS, SHINE, WALLED = (0.7, 3.5), 4, 0.8, 0.6
+REACH, HEIGHT, BULBS, SHINE, WALLED, DRAWN = (0.7, 3.5), (0.4, 2.2), 4, 0.8, 0.6, FRAMES
 FORMS, FORM_SHARES = ("box", "rod", "cone", "ball", "disc", "arch", "tube"), (0.25, 0.17, 0.15, 0.13, 0.12, 0.09, 0.09)
-EASY_SHAPES, ON_ANOTHER, HOLDS, SPREAD, APART = (3, 11), 0.25, 0.22, 1.2, 0.05
+EASY_SHAPES, ON_ANOTHER, HOLDS, SPREAD, APART = (3, 10), 0, 0.22, 1.2, 0.05
 if EASY:
     WILD, SHARED, ALIKE, BLOCK_SHARES = 0, 0, 0, (0.12, 0.08, 0, 0.2, 0.6)
-    LEAST_IN_VIEW, CLEAR_PIXELS, LEAST_COVERED, CELLS_COVERED = 3, 600, 0.12, 0.06
-    REACH, BULBS, SHINE, WALLED = (1.8, 4.0), 1, 0.3, 0.35
+    LEAST_IN_VIEW, CLEAR_PIXELS, LEAST_COVERED, CELLS_COVERED = 3, 600, 0.06, 0.06
+    REACH, HEIGHT, BULBS, SHINE, WALLED, DRAWN = (3.0, 9.0), (1.2, 3.5), 1, 0.3, 0, 1
+    FORM_SHARES = (0.25, 0.2, 0.2, 0.2, 0.15, 0, 0)
 
 
 def log_uniform(rng, low, high, size=None):
@@ -412,7 +413,7 @@ def played(rng, shapes, group, size):
 
 
 def path_of(rng, target, share, nearer):
-    height, length = rng.uniform(0.4, 2.2), rng.uniform(0.4, 2.6)
+    height, length = rng.uniform(*HEIGHT), rng.uniform(0.4, 2.6)
     target = np.array([*target[:2], min(target[2], height - 0.1)])
     angle, reach = rng.uniform(0, 2 * np.pi), rng.uniform(*REACH) * nearer
     if rng.random() < 0.6:
@@ -430,6 +431,8 @@ def full(points, eye, look, fov):
     ahead = z > NEAREST
     cells = np.stack([x[ahead], y[ahead]]) / (z[ahead] * np.tan(np.radians(fov) / 2)) * CELLS / 2 + CELLS / 2
     inside = ((cells >= 0) & (cells < CELLS)).all(0)
+    if EASY and inside.sum() < len(points):
+        return False
     across, down = cells[:, inside].astype(int)
     return np.bincount(across * CELLS + down, minlength=CELLS ** 2).astype(bool).mean() > CELLS_COVERED
 
@@ -597,15 +600,18 @@ def labelled(renderer):
 def worth_seeing(renderer, model, data, turns, shifts, walls, targets):
     for i in CHECKED:
         seen_at(renderer, model, data, turns, shifts, i)
-        pixels = np.bincount(labelled(renderer).ravel(), minlength=len(shifts[i]) + 1)[walls + 1:]
-        if (pixels > CLEAR_PIXELS).sum() < LEAST_IN_VIEW or pixels.sum() < LEAST_COVERED * LABELS ** 2 or pixels[targets - walls].sum() < LEAST_MOVING * LABELS ** 2 or pixels.max() > MOST_OF_VIEW * LABELS ** 2:
+        labels = labelled(renderer)
+        if EASY and max(labels[[0, -1]].max(), labels[:, [0, -1]].max()) > walls:
+            return False
+        pixels = np.bincount(labels.ravel(), minlength=len(shifts[i]) + 1)[walls + 1:]
+        if (pixels > CLEAR_PIXELS).sum() < (len(pixels) if EASY else LEAST_IN_VIEW) or pixels.sum() < LEAST_COVERED * LABELS ** 2 or pixels[targets - walls].sum() < LEAST_MOVING * LABELS ** 2 or pixels.max() > MOST_OF_VIEW * LABELS ** 2:
             return False
     return True
 
 
 def drawn(rng, renderer, smooth, model, data, turns, shifts):
     pictures, depths, labels = [], [], []
-    for i in range(FRAMES):
+    for i in range(DRAWN):
         seen_at(renderer, model, data, turns, shifts, i)
         smooth.update_scene(data, camera=i)
         pictures.append(cv2.resize(smooth.render(), (LABELS, LABELS), interpolation=cv2.INTER_AREA))
