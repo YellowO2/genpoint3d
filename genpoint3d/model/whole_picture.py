@@ -199,7 +199,7 @@ def pulls(data, said, rows, which, stands):
         pick = (off + 1e3 * ~right).argmin(-1)
     wrong = (raw[..., :8] - want[..., :8]).abs().mean(-1) + (shape[1] - turn_from_6d(want[..., 8:14])).abs().mean((-1, -2)) + (shape[2] - want[..., 14:]).abs().mean(-1)
     there = torch.zeros_like(exists).index_fill_(0, which, 1.)
-    return (dict(stands=FAR * misplaced(data, [x[torch.arange(len(rows)), pick] for x in shape], place[which], rows, spots)) if stands else {}) | dict(answer=(wrong * (right if data.by_kind else .1 + .9 * right)).sum(-1).mean(), sure=SURE * nn.functional.cross_entropy(sure, pick), place=PLACED * bearing(misses(data, place[which], rows)).mean(),
+    return (dict(stands=PLACED * FAR * misplaced(data, [x[torch.arange(len(rows)), pick] for x in shape], place[which], rows, spots)) if stands else {}) | dict(answer=(wrong * (right if data.by_kind else .1 + .9 * right)).sum(-1).mean(), sure=SURE * nn.functional.cross_entropy(sure, pick), place=PLACED * bearing(misses(data, place[which], rows)).mean(),
                 exists=EXISTS * nn.functional.binary_cross_entropy_with_logits(exists, there),
                 **(dict(marks=MARKED * mismarked(marks[which], data.patches_of(rows)[:, None]).mean()) if marks.shape[1] else {}))
 
