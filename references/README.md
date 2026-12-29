@@ -1693,3 +1693,32 @@ Known. HPN (hpn/) is nearly our test: true seen depth in, one code for the shape
 | NOVA3R 2603.04179 (nova3r/) | codes not tied to pixels; seen side below MoGe | picture | no, a denoiser and points |
 
 No paper read shows the seen side followed exactly on new shapes in one pass, without depth and without a denoiser, nor how the score grows with the number of taught shapes there.
+
+## How a learnt look and fix is taught (29 Dec 2026)
+
+Question: a small network writes one shape's numbers from frozen notes, sees where the shape lands, and writes a change, about three rounds. How is such a loop normally taught?
+
+| work | starts in training | gradient between rounds | weight of rounds | network | what is fed | rounds and score |
+|---|---|---|---|---|---|---|
+| SPARC 2210.01044 (sparc/), nearest to ours | far random, then its own next two | cut, weights step after each | same | one | the shape's projected points, their depth and facing, beside the picture's | 1, 3, 5: 26.4, 31.8, 31.3 |
+| DeepIM (deepim/) | truth with noise, then its own | cut | same | one | render and picture | taught 2: 76.3, 86.2; taught 1: 57.4, 58.8, then 54.6 |
+| MegaPose (megapose/) | truth with noise, then its own; code adds a round every 100 epochs up to 3 | cut | summed, same | one | render and picture | not given by round |
+| FoundationPose (foundationpose/) | truth with noise | one round only | - | one | render and picture with depth | 5 at test |
+| RAFT (raft/) | zero, then its own | cut | .8^(N-i) | one; separate ones worse | notes looked up where the guess lands, the guess itself | 1, 3, 8, 32: 4.04, 2.14, 1.61, 1.43 error |
+| PyMAF 2103.16507 (pymaf/) | its own | cut (code) | each graded | three; a single one also works | picture notes read where the shape lands | 80.3, 76.6, 75.1 mm |
+| ReSplat (resplat/) | its own, first network frozen | cut (code) | .9 | one; separate ones worse | difference of notes and pixels | 28.17, 28.73, 28.96, 29.07 dB |
+| InfiniSplat v2 (infinisplat_v2/) | its own | cut, but memory passes | .9 | one | gradient of the picture error | 16.96 to 17.61 in three |
+| LoopT3 (loopt3/) | its own | passes, but not through the fed error | .8 | one, told the round | picture error | first +.20 to .36 dB, second at most .05 |
+| CADReasoner (cadreasoner/) | its own, made on shapes it was not taught on | cut | same | one | render, target, last program | 1 to 5: 77.3 to 83.1 |
+| IEF 1507.06550 (ief/) | fixed start, a set path to the truth | cut | one round added at a time | one | the guess drawn on the picture | 81.0, one-shot 74.8 |
+
+Loops that did not beat one shot:
+- PyMAF: re-reading the same whole-picture notes 84.3 mm against 84.1; reading where the shape lands 79.6.
+- LoopMap 2612.10865: looping only the heads 59.4 against 59.5.
+- DeepIM taught for one round: worse at round 4 than at round 1.
+- IEF: saying the whole answer again each round 73.4, one shot 74.8; small bounded changes 81.0. All rounds taught at once lost almost 10.
+- MoGe-3: a refiner on the flat picture 46.6 to 47.0.
+
+Same-size tests: ReSplat, one step four times deeper 28.40, four shared rounds 29.07. LoopMap, four loops 67.6 against at most 62.1. Against the shared network: Cascade R-CNN, same head again 34.9 to 35.4, separate heads 38.9; WAPR uses a wide-start network, then a small-correction one.
+
+Not found: a loop that writes a simple shape's own numbers from one photo with only frozen notes, no depth. SPARC without its predicted depth falls from 31.8 to 18.8.

@@ -1569,3 +1569,11 @@ How: references first (README section "Shapes as corners and faces, or curved pa
 Found: the old family that writes a solid as surfaces cutting each other: CvxNet 1909.05736 and BSP-Net 1911.06971 (flat, have a one-picture test), CAPRI-Net 2104.05652 and D2CSG 2301.11497 (curved ones too, from points or voxels, tuned again per shape), Patch-Grid 2308.13934 and MPU implicits (2003) (local surfaces joined sharply, a fit). DualPrim 2603.16133 (superquadrics added and taken away, fitted from many pictures).
 Not found: a 2025 or 2026 network where each patch of a picture writes its own surface and the ones that cut it.
 Not checked: what cites CAPRI-Net and D2CSG.
+
+## How a learnt look and fix is taught (29 Dec 2026)
+
+Question: starts, gradient, weights, one or many networks, what is fed, gain by round, failures against one shot.
+How: references first; 2 web searches; TeX passages of 10 papers; code of RAFT, PyMAF, MegaPose, SPARC, ReSplat for the gradient cut.
+Found: README section of the same name.
+Not found: a 2025 or 2026 learnt loop that writes primitive or CAD numbers from one photo without depth.
+Not checked: GSteeR 2612.07225, how SAM 3D Body's layers pass guesses on, CosyPose's gradient (MegaPose says its loss is the same).
