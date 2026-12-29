@@ -1,4 +1,4 @@
-# What Pi4 and DINOv3 say of each photo when shown that photo alone, and the photo's true simple shapes, floor and huge walls included, each in its own box with the spots it is taught on: python -m genpoint3d.inputs.picture_lessons shapes <workers> <folder> <out> [<folder> <out> ...], on the processor alone, then the same with notes and no workers, on the card; for a walk, later <workers> <folder> <out> gives the shapes frame 1 does not see, and together <folder> <out> <scene> ... the notes of its frames read together
+# What Pi4 and DINOv3 say of each photo when shown that photo alone, and the photo's true simple shapes, floor and huge walls included, each in its own box with the spots it is taught on: python -m genpoint3d.inputs.picture_lessons shapes <workers> <folder> <out> [<folder> <out> ...], on the processor alone, then the same with notes and no workers, on the card; for walks, together <workers> <folder> <file of names> <out> does both for the named ones, their frames read together, everything told from frame 1
 import importlib
 import sys
 import time
@@ -39,6 +39,7 @@ def read_by_pi4(photos, shown=slice(1)):
         points = torch.cat([rays * depth, depth], -1)[:, 2::4, 2::4].unfold(1, 4, 4).unfold(2, 4, 4).permute(0, 1, 2, 4, 5, 3).reshape(-1, SIDE ** 2, 16, 3)
         notes = torch.cat([said[kind].reshape(-1, SIDE ** 2, 1024) for kind in ("pi4motion", "pi4point")], -1)
         lens = across.square().sum() / (across * rays[..., 0].mean(1)).sum(-1) / 384
+        said["pi4camera"][:, :3, 3] *= PI4_METRES
         read.append(dict(notes=notes.cpu(), points=points.cpu(), lens=lens.cpu(), depths=depth[:, 8::16, 8::16, 0].flatten(1).cpu(), cameras=said["pi4camera"].cpu()))
     return read
 
@@ -112,25 +113,30 @@ def lessons_of(folder, name, seed, frame=0, known=()):
         before = eye + (some_of(met, SPOTS // 8) - eye) * torch.rand(SPOTS // 8, 1)
         room = torch.rand(SPOTS // 4, 3) * 2 - 1
         spots = torch.cat([near, before, room, some_of(past if len(past) else near, SPOTS // 8)])
-        made.append(dict(knobs=own, turns=turns[k], at=shape[2][0], middle=middle, half=half, huge=huge[k], seen=(looked_at == k).sum(), spots=torch.cat([spots, knobs_away(shape, spots[None])[0, :, None]], -1)))
+        made.append(dict(body=bodies[k], knobs=own, turns=turns[k], at=shape[2][0], middle=middle, half=half, huge=huge[k], seen=(looked_at == k).sum(), spots=torch.cat([spots, knobs_away(shape, spots[None])[0, :, None]], -1)))
     return {k: torch.stack([one[k] for one in made]).numpy() for k in made[0]}, dict(true_lens=true_lens, agrees=agrees, looks=looked_at.numpy(), depths=depths.numpy(), pairs=pairs_of(scene, bodies).numpy())
 
 
-# box: The true shapes of a walk that frame 1 does not see, each from the frame that sees it best, in frame 1's own directions, and every pair that touches
+# box: The true shapes of a walk, told from frame 1, those it does not see from the shown frame that sees them best
 @torch.no_grad()
-def later_of(folder, name, seed):
+def walk_of(folder, name, seed):
     scene = np.load(folder / f"{name}.scene.npz")
-    seen = np.stack([np.bincount(labels.ravel(), minlength=len(scene["knobs"]) + 1)[1:] for labels in scene["labels"]])
-    bodies, later, made = np.flatnonzero(seen.any(0)) + 1, np.flatnonzero(seen.any(0) & (seen[0] == 0)) + 1, []
-    best = seen.argmax(0)[later - 1]
-    for frame in np.unique(best):
-        found = later[best == frame]
-        lessons, _ = lessons_of(folder, name, seed, frame, [body for body in np.unique(scene["labels"][frame]) if body not in found])
+    labels = scene["labels"][SHOWN].reshape(TOGETHER, -1)
+    seen = np.stack([np.bincount(one, minlength=len(scene["knobs"]) + 1) for one in labels])
+    bodies = np.flatnonzero(seen[:, 1:].any(0)) + 1
+    first, told = lessons_of(folder, name, seed)
+    best, made = np.where(seen[0] > 0, 0, seen.argmax(0))[bodies], [first]
+    for k in np.unique(best[best > 0]):
+        frame = range(16)[SHOWN][k]
+        later, _ = lessons_of(folder, name, seed, frame, np.setdiff1d(labels[k], bodies[best == k]))
         turn, shift = scene["extrinsics"][frame, :3, :3].astype(np.float32), scene["extrinsics"][frame, :3, 3].astype(np.float32)
-        lessons["spots"][..., :3] = lessons["spots"][..., :3] @ turn
-        lessons |= dict(turns=turn.T @ lessons["turns"], at=lessons["at"] @ turn, middle=(lessons["middle"] - shift) @ turn, body=found, frame=np.full(len(found), frame))
-        made.append(lessons)
-    return dict(name=name, bodies=bodies, pairs=pairs_of(scene, torch.from_numpy(bodies)).numpy(), later={k: np.concatenate([one[k] for one in made]) for k in made[0]} if made else None)
+        later["spots"][..., :3] = later["spots"][..., :3] @ turn
+        made.append(later | dict(turns=turn.T @ later["turns"], at=later["at"] @ turn, middle=(later["middle"] - shift) @ turn))
+    made = {k: np.concatenate([one[k] for one in made]) for k in first}
+    order = made["body"].argsort()
+    assert (made["body"][order] == bodies).all()
+    looks = np.where(labels > 0, np.searchsorted(bodies, labels), -1)
+    return {k: v[order] for k, v in made.items()} | dict(seen=seen.sum(0)[bodies]), told | dict(looks=looks, depths=scene["depths"][SHOWN].reshape(TOGETHER, -1).astype(np.float32), pairs=pairs_of(scene, torch.from_numpy(bodies)).numpy())
 
 
 # box: The true shapes brought to the size Pi4 reads the photo at
@@ -144,10 +150,10 @@ def written_down(names, read, beside, shapes, pictures, out):
     kept |= {"lens": torch.stack([one["lens"] for one in read]), "true_lens": torch.tensor([one["true_lens"] for one in pictures])}
     firsts = torch.searchsorted(kept["picture"], torch.arange(len(names)))
     kept["pairs"] = torch.cat([torch.from_numpy(one["pairs"]) + torch.tensor([first, first, 0]) for one, first in zip(pictures, firsts.tolist())])
-    kept |= dict(names=names, looks=looks, points=torch.stack([one["points"] for one in read]), notes=torch.stack([one["notes"] for one in read]), dinov3=beside)
+    kept |= dict(names=names, looks=looks, dinov3=beside) | {k: torch.stack([one[k] for one in read]) for k in ("points", "notes", "cameras")}
     torch.save(kept, out)
-    off = (kept["lens"] / kept["true_lens"]).log()
-    print(f"{out}: Pi4's lens for the one photo over the true one: middle {off.median().exp():.2f}, spread {(off - off.median()).abs().median().exp():.2f} times, worst {off.abs().max().exp():.2f} times")
+    off = (kept["lens"].T / kept["true_lens"]).log()
+    print(f"{out}: Pi4's lens over the true one: middle {off.median().exp():.2f}, spread {(off - off.median()).abs().median().exp():.2f} times, worst {off.abs().max().exp():.2f} times")
     print(f"{kept['huge'].sum()} floors and huge walls, {(~kept['huge']).sum()} other shapes | the drawn true scene meets the same shape as the photo's labels: middle {agrees.median():.3f}, worst {agrees.min():.3f}, pictures under {AGREES}: {(agrees < AGREES).sum()} | most shapes in a picture {kept['picture'].bincount().max()} | {out.stat().st_size / 2**30:.1f} GB", flush=True)
 
 
@@ -165,31 +171,19 @@ def shapes(many, *places):
             print(f"{out}: shapes boxed {time.time() - began:.0f}s", flush=True)
 
 
-def later(many, folder, out):
-    began, folder = time.time(), Path(folder)
-    names = sorted(f.name.removesuffix(".scene.npz") for f in folder.glob("*.scene.npz"))
+# box: The true shapes of each walk, and the notes of its frames, read together by Pi4 and each alone by DINOv3
+@torch.no_grad()
+def together(many, folder, names, out):
+    began, folder, names = time.time(), Path(folder), Path(names).read_text().split()
     torch.set_num_threads(1)
     with ProcessPoolExecutor(int(many), get_context("fork")) as workers:
-        made = list(workers.map(later_of, [folder] * len(names), names, [int(name[1:]) for name in names], chunksize=4))
-    torch.save(made, out)
-    hidden = [len(one["later"]["body"]) for one in made if one["later"]]
-    print(f"{out}: {len(made)} walks, {len(hidden)} with shapes frame 1 does not see, {sum(hidden)} such shapes {time.time() - began:.0f}s", flush=True)
-
-
-# box: The notes of a walk's frames, read together by Pi4, and each alone by DINOv3
-@torch.no_grad()
-def together(folder, out, *names):
-    began, photos = time.time(), [(Path(folder), name) for name in names]
+        said = list(workers.map(walk_of, [folder] * len(names), names, [int(name[1:]) for name in names], chunksize=4))
+    print(f"shapes boxed {time.time() - began:.0f}s", flush=True)
+    photos = [(folder, name) for name in names]
     read = read_by_pi4(photos, SHOWN)
-    kept = {k: torch.stack([one[k] for one in read]) for k in read[0]}
-    kept["dinov3"] = seen_by_dinov3(picture for photo in photos for picture in pictures_of(*photo)[SHOWN]).unflatten(0, (len(names), -1))
-    scenes = [np.load(folder / f"{name}.scene.npz") for folder, name in photos]
-    depths, labels, kept["true_cameras"] = (torch.from_numpy(np.stack([scene[k][SHOWN] for scene in scenes])).float() for k in ("depths", "labels", "extrinsics"))
-    kept["scale"] = torch.stack([(own / true)[seen].median() for own, true, seen in zip(kept["depths"], depths.flatten(2), labels.flatten(2) > 0)])
-    torch.save(kept | dict(names=names, frames=range(16)[SHOWN]), out)
-    places, true_places = kept["cameras"][:, :, :3, 3] * PI4_METRES / kept["scale"][:, None, None], -torch.einsum("snji,snj->sni", kept["true_cameras"][:, :, :3, :3], kept["true_cameras"][:, :, :3, 3])
-    walked = true_places.norm(dim=-1).amax(1)
-    print(f"{out}: {tuple(kept['notes'].shape)} in {time.time() - began:.0f}s | Pi4's scale over the true one {kept['scale'].median():.2f} | its cameras off by {((places - true_places).norm(dim=-1).amax(1) / walked).median():.3f} of the way walked | {Path(out).stat().st_size / 2**30:.2f} GB", flush=True)
+    beside = seen_by_dinov3(picture for photo in photos for picture in pictures_of(*photo)[SHOWN]).unflatten(0, (len(names), TOGETHER))
+    written_down(names, read, beside, *zip(*said, strict=True), Path(out))
+    print(f"written {time.time() - began:.0f}s", flush=True)
 
 
 @torch.no_grad()
@@ -209,4 +203,4 @@ def notes(*places):
 
 
 if __name__ == "__main__":
-    dict(shapes=shapes, notes=notes, later=later, together=together)[sys.argv[1]](*sys.argv[2:])
+    dict(shapes=shapes, notes=notes, together=together)[sys.argv[1]](*sys.argv[2:])
