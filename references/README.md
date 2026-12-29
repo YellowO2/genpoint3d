@@ -844,6 +844,14 @@ Static scene for physics, what the papers say (20 Dec 2026): engines get either 
 
 | name | date | what it is | trust | verdict | link |
 | --- | --- | --- | --- | --- | --- |
+| CodingDINO | 2026-11 | writes Blender programs, looks, writes again; likeness .450 to .887 only after reward; chamfer no better | arXiv; main text; code Apache-2.0 | how to teach the loop | 2611.40817, codingdino/ |
+| BlenderFORGE | 2026-11 | small model moves things in Blender to match a picture; 1.5 to 36.0 at .5 | NeurIPS 2026; main text; code MIT | lessons by disturbing finished scenes | 2611.10768, blenderforge/ |
+| Procedural facades | 2026-11 | facade photo to split and repeat rules, with 2 look-and-fix rounds | arXiv; main text; no code | nearest learnt loop on buildings | 2611.03143, facade_procedural/ |
+| L2D2-GS | 2026-06 | learns where to add Gaussians from the drop in picture error | arXiv; main text; no code | how to teach adding without true shapes | 2606.29374, l2d2_gs/ |
+| SEIG | 2026-06 | untrained agent, blockout then detail, a checker per stage | arXiv; main text; no code | the stages | 2606.02580, seig/ |
+| BoxSplitGen | 2026-02 | splits one box step by step; no picture in | arXiv; main text; no code | how to teach splitting | 2602.20666, boxsplitgen/ |
+| Editing visual programs | 2024-06 | one local edit at a time, worked out on its own drafts | NeurIPS 2024; main text; code | how to teach add and drop | 2406.02383, edit_programs/ |
+| Prim-Agent | 2020-03 | drags and deletes boxes, then edge loops | ECCV 2020; main text | the first of this kind, low scores | 2003.12397, prim_agent/ |
 | SuperArt | 2026-12 | shapes shared over an object's states, with screw motion for its joints; points in | arXiv; TeX in part; no code | idea only | 2612.10413 |
 | Compact CSG (DASH) | 2026-12 | adds and cuts shapes; IoU 0.9111 on V-HACD; a fit, not learned | arXiv; TeX in part | single clean meshes | 2612.10607 |
 | SuperStream | 2026-12 | each object as up to 16 bendable superquadrics, updated per frame; ADT IoU 0.420 with true depth and cameras; trained to copy the shapes a teacher gives on the whole object | arXiv; TeX read; base code out | maybe | 2612.34795, superstream/ |
@@ -1774,6 +1782,85 @@ Known. HPN (hpn/) is nearly our test: true seen depth in, one code for the shape
 | NOVA3R 2603.04179 (nova3r/) | codes not tied to pixels; seen side below MoGe | picture | no, a denoiser and points |
 
 No paper read shows the seen side followed exactly on new shapes in one pass, without depth and without a denoiser, nor how the score grows with the number of taught shapes there.
+
+## A network that builds a scene the way a modeller does (29 Dec 2026)
+
+The question: a network that puts down simple shapes for the whole street first, then pulls, presses and splits them, lays the picture on and looks from another side, and keeps going. Found: nobody has the whole loop learnt for a scene. Each piece exists alone.
+
+### 1. Simple shapes first, then refined, learnt
+
+| who | what works | score | code | what broke |
+| --- | --- | --- | --- | --- |
+| facade_procedural/ 2611.03143 | facade photo to split and repeat rules, looks at its drawing, writes again | windows right .61, .77, .80 over 2 rounds | none found | front only, building's bulk is a default box |
+| FLM-Occ 2606.21373 | room picture to 32 shapes, moved by small steps in 4 layers | IoU 65.3 | see its row | never looks at its own render, fixed count |
+| prim_agent/ 2003.12397 | 27 boxes, drag and delete, then edge loops | IoU .31 plane, .51 guitar | not checked | one class per network, low overlap |
+| edit_programs/ 2406.02383 | draft, then one local edit at a time | 3D IoU 83.3 to 85.3 | yes | single shapes, voxels in |
+| MAVE, SceneAnything, seig/ | whole scenes, by an untrained agent | SEIG PSNR 13.58 | MAVE only | slow, not learnt; a part missed in the blockout never comes back |
+
+### 2. Add one more, split, or stop
+
+| way | who | what broke |
+| --- | --- | --- |
+| end token | PrimitiveAnything, SceneScript, ArcPro 2503.02745 | said one after another; no going back |
+| an "exists" score per question | SuperStream, PrITTI, Entity3R | the most is fixed |
+| fixed count | I2CD (empty ones dropped, 11.94 of 12 stay), FLM-Occ | no choice made |
+| reward or schedule for fewer | prim_agent/ (6.62 boxes to 2.06, IoU .373 to .333), Fine-to-Coarse (128 to 7) | some overlap lost |
+| say which one to split | boxsplitgen/ 2602.20666 | the user sets how many; no picture in |
+| say one edit: add, remove, change | edit_programs/ | stop comes from a search over the score |
+| add where it lowers the picture error most | l2d2_gs/ 2606.29374 (24.19 dB against 23.78 for the same count at the start) | fixed budget, needs LiDAR |
+| stop when plan and photo agree, or rounds run out | facade_procedural/ (2), seig/ (5) | judged by a language model |
+
+### 3. How the loop is taught
+
+| way | what it gives |
+| --- | --- |
+| recorded steps alone | weak: codingdino/ .450 to .449; blenderforge/ 1.5 to 24.0 |
+| the right fix worked out on its own wrong drafts | best with true shapes: edit_programs/, CADReasoner 77.3 to 83.1, prim_agent/ (.082 to .131 plane) |
+| reward alone from nothing | fails: prim_agent/ .082 |
+| reward after one of the above | best end: codingdino/ .887, blenderforge/ 36.0, prim_agent/ .179 |
+
+Two to three rounds give nearly all; small changes beat saying it all again (see "How a learnt look and fix is taught").
+
+### 4. The picture laid on the shapes, seen from another frame
+
+No one-pass network for simple shapes that is taught or checked this way was found. The nearest:
+
+| who | what | what broke |
+| --- | --- | --- |
+| Façade (Debevec 1996) | blocks fitted to photos, picture projected on them, seen from another photo | by hand and per scene |
+| FTSplat 2603.05932 | triangles in one pass, taught through a renderer | needed points from DA3 or VGGT as teacher, weak where hidden |
+| Reliev3R 2604.00548 | taught with matches between frames, no 3D truth | output is depth; plain pixel error fails for points behind the camera, plain distance shrinks all to the camera, so it uses the angle between rays |
+| codingdino/ 2611.40817 | reward from likeness of the render | looks get better, chamfer does not (.021 to .024) |
+
+### How modellers say they do it
+
+From written guides. The Ian Hubert video was not watched (no transcript found).
+
+| # | move | check after it | stop | user said it? |
+| --- | --- | --- | --- | --- |
+| 1 | match the camera to the photo first (fSpy: lines that are truly parallel, one known length), then lock it | a drawn box sits along the photo's lines | the lines agree | no |
+| 2 | set the real size from something known (a door, a 180 cm person) | the figure looks right beside it | | no |
+| 3 | big flat shapes and boxes for the whole street | outline and proportions only, through the locked camera | big shapes read right | yes, but not that proportions are the check |
+| 4 | cut lines across a face, push windows in, pull ledges out | edges line up with the photo; if they all miss, mend the camera, not the shape | | pull and press yes; mending the camera no |
+| 5 | big, then medium, then small; never big to small | step back and look at the whole | "afraid to break the blockout" means too much detail too early | partly |
+| 6 | make one window or section well and repeat it | preview the whole facade | | no |
+| 7 | a new shape only for what is built separately in real life; else cut or pull the one there | | | no |
+| 8 | project the photo on through the locked camera | look with a second camera from the side; stretched picture shows a wrong shape | | yes |
+| 9 | tiny things stay in the picture, not the shape | | right from the distances and sides that will be seen | no |
+
+Usual mistakes: skipping to detail too fast, proportions not measured in the blockout, vanishing lines that are not parallel, lens bend, picture not lining up across two faces. No guide gives a stop rule for all cases. Rough and finished pieces live side by side, and undoing is normal.
+
+Sources: 80.lv (cozy wooden house, modular buildings, ruined tower), Tuts+ photo modelling in 3ds Max, Blender Artists 1394133, 1652654, 431924, Polycount 79673, 122740, dbbd.sg p=3279 read; CG Cookie, World of Level Design, 80.lv Ankara and Favela as search snippets only.
+
+### The recipe to copy, and what nobody has
+
+1. One pass says the big flat shapes and boxes, each with an "exists" score (FLM-Occ's small steps, SuperFlex's or I2CD's inside/outside loss on all shapes together).
+2. Draw them; look at the notes where each shape lands, and the difference (SPARC, PyMAF, ReSplat).
+3. One small change per shape: move, press or pull a face, split, add, drop (edit_programs/).
+4. Teach on its own drafts, the right change worked out from the true shapes; splits from true shapes merged backwards (boxsplitgen/); some drafts from truth plus noise; gradient cut, 2 to 3 rounds; a small price per shape.
+5. Last, a reward from the picture laid on and seen from another frame, always with a shape cue beside it.
+
+This joins parts of different papers; nobody has run them together. Unsolved: a learnt add, split and stop for a whole scene from video, and step 5 as a teacher of solid shapes.
 
 ## How a learnt look and fix is taught (29 Dec 2026)
 

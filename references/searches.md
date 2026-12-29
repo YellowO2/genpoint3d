@@ -1586,3 +1586,13 @@ Found: README section of the same name.
 Not found: a one-pass model of 2025 or 2026 that beats TripoSR with weights under a free licence; code or weights of SDFer and FILIGREE3D.
 Seen, not fitting: Grog3D 2612.16782 (whole scenes, TRELLIS.2 fed VGGT-Omega's points, noncommercial), IDOL of speridlabs (Gaussians only, no paper).
 Not checked: PRISM 2606.25430, TRELLIS.2-Turbo 2610.18472, 2603.27797; ReLi3D's training code; the number of notes in FLiTo's list.
+
+## A network that builds a scene the way a modeller does (29 Dec 2026)
+
+Question: who learns to block a scene out with simple shapes and refine it; how it adds, splits, stops; how the loop is taught; who checks by laying the picture on the shapes and looking from another frame. Also how working artists do it.
+How: references first (extends the 26 Dec modeller search); web searches and arXiv API queries for 2025 and 2026; TeX of 17 papers, the main text of the ones with a summary; artists' guides on 80.lv, Tuts+, Blender Artists, Polycount.
+Found: README section of the same name.
+Not found: the whole loop learnt for a scene; a one-pass shape network taught or checked by picture reprojection between frames; a transcript of the Ian Hubert video.
+Abstract only: VIGA 2601.11109, IR4RL 2609.34587, RLRF 2505.20793, MetaSpatial 2503.18470, F4Splat 2603.21304, EcoSplat 2512.18692, AstraLOD3 2609.28061, CADre 2612.41858, Selfi 2512.08930, VGGRPO 2603.26599, VLRC 2607.02707, LGTM 2603.25745, Lucida 2608.30821, CRISP 2512.14696, NeuralPlane.
+Read but without a summary: ArcPro 2503.02745 and 2501.17044 (points to building programs), Reliev3R 2604.00548, FTSplat 2603.05932.
+Not checked: weights of BlenderFORGE and CodingDINO, code of Prim-Agent, appendix of 2611.03143.
