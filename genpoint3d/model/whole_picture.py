@@ -194,7 +194,7 @@ def read(head, data, pictures, title, step):
     raws, sures, place, exists, marks = (x.flatten(0, 1) for x in said)
     best = best_of(raws[which], sures[which])
     true, own = filled_by([data.knobs[rows], data.turns[rows], data.at[rows]]), filled_by(best)
-    stands = torch.cat([stands_off([x[one] for x in best], place[which][one], data, rows[one], cells()) < 0 for one in torch.arange(len(rows), device="cuda").split(64)])
+    stands = standing(best, place[which], data, rows)
     form, stood, off = overlap(own, true), overlap(stands, true), misses(data, place[which], rows)
     near, says = (off[:, 0] < .5) & (off[:, 1] < math.log(1.5)), exists[which] > 0
     found = near & says
@@ -221,6 +221,23 @@ def read(head, data, pictures, title, step):
         own, mine = data.patches_of(rows) > 0, marks[which, -1] > 0
         print(f"MARKS step {step} {title}: off the floor, the patches marked and true over those marked or true {((mine & own).sum(-1) / (mine | own).sum(-1).clamp_min(1))[loose & own.any(-1)].mean():.2f}", flush=True)
     return dict(raws=raws, sures=sures, place=place, exists=exists, which=which, rows=rows, pictures=pictures, form=form, stands=stood, off=off, found=found, shown=torch.stack(shown))
+
+
+def standing(shape, place, data, rows):
+    return torch.cat([stands_off([x[one] for x in shape], place[one], data, rows[one], cells()) < 0 for one in torch.arange(len(rows), device="cuda").split(64)])
+
+
+@torch.no_grad()
+def block_by_block(head, data, pictures):
+    said = [torch.cat(x, 1) for x in zip(*([x.unflatten(0, (LAYERS, -1)) for x in head(*data.photo(some), True)] for some in pictures.split(8)))]
+    rows, batch = data.rows_of(pictures)
+    true, loose, told = filled_by([data.knobs[rows], data.turns[rows], data.at[rows]]), data.kind[rows] > 0, []
+    for by_block in zip(*said):
+        which = matched(data, by_block, rows, batch)
+        raws, sures, place, exists = (x.flatten(0, 1) for x in by_block[:4])
+        stood = overlap(standing(best_of(raws[which], sures[which]), place[which], data, rows), true)
+        told.append(f"{(stood * (exists[which] > 0))[loose].mean():.3f} (extra {(exists > 0).index_fill(0, which, False).sum().item() / len(pictures):.2f}, asked {stood[loose].mean():.3f})")
+    return " | ".join(told)
 
 
 def told_forms(true, said, found):
@@ -281,6 +298,9 @@ def main(lessons, arm, out, begun_from, steps, at_once, taught, *reads):
             print(f"step {step}, {step * at_once / taught:.1f} asks a shape, " + " ".join(f"{k} {v.item():.3f}" for k, v in parts.items()) + f", {(time.time() - begun) / step:.3f}s a step, card {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
         if step in reads or step % READ_EVERY == 0 or step == steps:
             read_now = {title: read(head, data, some, title, step) for title, some in (("TAUGHT", seen), ("UNSEEN", unseen)) if len(some)}
+            if "every" in arm:
+                for title, some in (("TAUGHT", seen), ("UNSEEN", unseen)):
+                    print(f"BLOCKS step {step} {title}: overlap where it stands, 0 when it does not say yes, off the floor, after each block {block_by_block(head, data, some)}", flush=True)
             for title in last:
                 loose = data.kind[last[title]["rows"]] > 0
                 print(f"CHANGED step {step} {title}: off the floor, shapes whose question is another than at the last read {(last[title]['which'] != read_now[title]['which'])[loose].float().mean():.2f}", flush=True)
