@@ -219,7 +219,7 @@ def main(folder, alone, save, out, steps, at_once, taught, unseen, *reads):
                 now = read_all(step, looks(lambda shown: shown))
                 from_1 = read_all(step, looks(lambda shown: only_first(shown, slice(None))), ", LOOKING AGAIN AT PHOTO 1 ONLY")
             for title in groups:
-                print(f"GAINED step {step} {title}: {gained(data, before[title], now[title])} | looking again at photo 1 only {gained(data, before[title], from_1[title])}", flush=True)
+                print(f"GAINED step {step} {title}: {gained(data, before[title], now[title])} | looking again at photo 1 only {gained(data, before[title], from_1[title])} | all photos less photo 1 only {gained(data, from_1[title], now[title])}", flush=True)
             torch.save(dict(second=second.state_dict(), first=str(save), step=step, names=data.names, **now), out / f"{step}.pt")
     print(f"ENDED {time.time() - began:.0f}s", flush=True)
 
