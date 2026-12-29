@@ -20,7 +20,7 @@ from genpoint3d.model.whole_picture import LAYERS, LENS, QUESTIONS, RATE, SAYS_S
 STANDS, READ_AT, FINE, WAVES, FARTHEST_MOVE = len(SPOTS_TO_STAND), (0, 2), 2 * SIDE, 1 + 2 * BANDS, 2.
 RATE_FOR = 16
 IN_PLAY, BLIND, NOTES_BLIND, OFF, FACING, NO_GAIN, HELD, MARKED = 4, 1 / 8, 1 / 4, .1, .8, .02, 2., 2.
-ONCE_MORE, MISSING, STEADY, NUDGES = .11, .17, .1, (.085, .085, .1, .12) + (.1,) * 11
+ONCE_MORE, MISSING, LEFT_ALONE, STEADY, NUDGES = .11, .17, 1 / 3, .1, (.048, .048, .1, .035) + (.11,) * 3 + (.08,) * 3 + (.015,) * 3 + (0., 0.)
 DINOV3, LOOKED_AT, READ_ON, READS, READ_TOGETHER, GLANCE, BY_HEART = "dinov3at18_", 18, 200, 8, 16, 100, .9
 READ_RAYS = torch.arange(DRAWN_SIDE ** 2).view(SIDE, DRAWN_SIDE // SIDE, SIDE, -1)[:, READ_AT][..., READ_AT].permute(0, 2, 1, 3).flatten()
 PULLS = dict(add=.25, mend=.25, kind=4., keep=2.5, new=5., done=1., wrong=1., marks=1., go=1., lens=LENS)
@@ -340,13 +340,13 @@ class Teacher:
     def looks_wrong(self, games):
         return wrong(games.far, games.faces, self.true_far[games.pictures].float(), self.true_faces[games.pictures].float())
 
-    # box: A true scene with the mistakes the photo network makes on unseen photos, from none to twice as large: shapes missing or built twice, and each a little off its place, its size and its form, the floor a tenth as much
+    # box: A true scene with the mistakes the photo network makes on unseen photos, from none to twice as large: shapes missing or built twice, a third left as they are, and the others a little off their place, their size, their turn and their sides, the floor a tenth as much
     def nudged(self, pictures):
         rows, batch = self.data.rows_of(pictures)
         luck = torch.where(self.data.huge[rows], .5, torch.rand(len(rows), device="cuda"))
         times = 1 + (luck > 1 - ONCE_MORE).long() - (luck < MISSING).long()
         rows, batch = rows.repeat_interleave(times), batch.repeat_interleave(times)
-        far = 2 * torch.rand(len(pictures), 1, device="cuda")[batch] * torch.where(self.data.huge[rows, None], STEADY, 1.)
+        far = 2 * torch.rand(len(pictures), 1, device="cuda")[batch] * (torch.rand(len(rows), 1, device="cuda") > LEFT_ALONE) * torch.where(self.data.huge[rows, None], STEADY, 1.)
         true = self.truth.build(rows)
         return self.scene(Build(*moved(true, torch.randn(len(rows), len(NUDGES), device="cuda") * torch.tensor(NUDGES, device="cuda") * far), true.there, true.kind), rows, batch, len(pictures))
 

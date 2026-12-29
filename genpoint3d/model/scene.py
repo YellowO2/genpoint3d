@@ -1,10 +1,11 @@
 import itertools
+import math
 from dataclasses import dataclass
 
 import torch
 import torch.nn.functional as F
 
-from genpoint3d.model.shape_slots import SIZE, SIZE_RANGE, knobs_from, superfrustum, turn_from_6d
+from genpoint3d.model.shape_slots import SIZE, SIZE_RANGE, knobs_from, squashed, superfrustum, turn_from_6d
 from genpoint3d.model.simple_shapes import FARTHEST, FORMS, TOUCHES, form_of, kind_starts, ways_of
 
 MOVES = {"slide": 2, "push": 1, "grow": 1, "turn": 3, "stretch": 3, "press": 5}
@@ -46,11 +47,19 @@ class Build:
         return Build(self.raw[some], self.place[some], self.there[some], self.kind[some])
 
 
+# box: One way of writing size: the longest side is one, and how large the shape is stands in its place alone
+def whole_in_place(raw, place):
+    sides = SIZE_RANGE * squashed(raw[..., :3] / SIZE_RANGE)
+    whole = sides.amax(-1, keepdim=True) + math.log(SIZE)
+    inner = ((sides - whole) / SIZE_RANGE).clamp(-.999, .999)
+    return torch.cat([SIZE_RANGE * inner / (1 - inner ** 2).sqrt(), raw[..., 3:]], -1), torch.cat([place[..., :2], place[..., 2:3] + whole, place[..., 3:]], -1)
+
+
 def written(raw, place):
     middle, size = stands_at(place)
     middle, size = middle + size * raw[..., 14:17], size[..., 0]
     deep = middle[..., 2].clamp_min(.05)
-    return raw[..., :14], torch.stack([middle[..., 0] / deep, middle[..., 1] / deep, (size / deep).log(), deep.log()], -1)
+    return whole_in_place(raw[..., :14], torch.stack([middle[..., 0] / deep, middle[..., 1] / deep, (size / deep).log(), deep.log()], -1))
 
 
 def turned_by(vector):
@@ -65,7 +74,7 @@ def moved(build, amounts):
     large = build.place[..., 2:3].exp()
     place = build.place + torch.cat([slide * large, grow, push * large], -1)
     turned = turn_from_6d(build.raw[..., 8:14]) @ turned_by(turn)
-    return torch.cat([build.raw[..., :8] + torch.cat([stretch, press], -1), turned[..., 0], turned[..., 1]], -1), place
+    return whole_in_place(torch.cat([build.raw[..., :8] + torch.cat([stretch, press], -1), turned[..., 0], turned[..., 1]], -1), place)
 
 
 def form_stood(raw):
