@@ -11,7 +11,7 @@ MOVES = {"slide": 2, "push": 1, "grow": 1, "turn": 3, "stretch": 3, "press": 5}
 SPOTS_TO_STAND = {"the photo": (0, 0)}
 MARCH, SIEVE, NUDGE, DRAWN_SIDE, PICTURE_SIDE, DRAWN_TOGETHER, FORM_COUNTS = 64, 8, 1e-3, 96, 384, 512, (1., .25, 2.)
 BACKGROUND, LIT, LIGHT = .45, (.35, .65), (.4, -.8, -.45)
-COLOURS = torch.tensor([(.9, .55, .3), (.35, .6, .9), (.45, .8, .4), (.85, .4, .6), (.9, .85, .35), (.55, .45, .85), (.4, .8, .8), (.8, .8, .8)])
+NEXT_HUE, STRONG = .618034, (.45, 1., .7)
 
 
 # box: The scene so far: a list of simple shapes, in the first camera's frame and Pi4's unit of that photo
@@ -135,9 +135,13 @@ def picture_rays():
 
 
 # box: The same drawing as a picture, each shape in its own colour under one light, for the eyes that also look at the photo
-def painted(first, faces):
+def painted(first, faces, there):
     light, (dark, lit) = F.normalize(torch.tensor(LIGHT, device=first.device), dim=0), LIT
-    colours = COLOURS.to(first.device)[first % len(COLOURS)] * (dark + lit * (faces @ light).clamp_min(0))[..., None]
+    nth = (there.cumsum(-1) - 1).clamp_min(0)
+    strong = torch.tensor(STRONG, device=first.device)[nth % len(STRONG)][..., None]
+    pure = ((6 * NEXT_HUE * nth[..., None] + torch.tensor([0., 4., 2.], device=first.device)) % 6 - 3).abs().sub(1).clamp(0, 1)
+    own = (1 - strong + strong * pure)[torch.arange(len(first), device=first.device).view(-1, *[1] * (first.dim() - 1)), first]
+    colours = own * (dark + lit * (faces @ light).clamp_min(0))[..., None]
     picture = torch.where(first[..., None] >= 0, colours, BACKGROUND).unflatten(-2, (DRAWN_SIDE, DRAWN_SIDE))
     return (255 * picture).byte()
 

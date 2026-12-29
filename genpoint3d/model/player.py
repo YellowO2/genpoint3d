@@ -188,7 +188,7 @@ class Around:
     # box: The build drawn once from every spot: what each patch reads of it, and the picture for the eyes
     def drawing(self, build):
         first, far, faces = drawn(build, self.eyes, self.ways)
-        return first[..., READ_RAYS], far[..., READ_RAYS], faces[..., READ_RAYS, :], painted(first, faces)
+        return first[..., READ_RAYS], far[..., READ_RAYS], faces[..., READ_RAYS, :], painted(first, faces, build.there)
 
     def view(self, see, stand, drawing, shown, noted):
         b = torch.arange(len(stand), device=stand.device)
