@@ -126,18 +126,22 @@ class Block(nn.Module):
         return x + self.think(x)
 
 
-# box: The asks look at what is seen alone, mostly where each has marked its shape when marks are given, then among themselves
+# box: The asks look at what is seen alone, mostly where each has marked its shape when marks are given and near its own place when places are given, then among themselves
 class Asker(nn.Module):
-    def __init__(self):
+    def __init__(self, place_wide=0):
         super().__init__()
         self.calm, self.calm_seen, self.ask, self.told, self.join = nn.LayerNorm(WIDTH), nn.LayerNorm(WIDTH), nn.Linear(WIDTH, WIDTH), nn.Linear(WIDTH, 2 * WIDTH), nn.Linear(WIDTH, WIDTH)
         self.even_asks, self.even_keys, self.among = nn.LayerNorm(WIDTH // 8), nn.LayerNorm(WIDTH // 8), Block()
+        self.near = nn.Sequential(nn.Linear(place_wide, WIDTH), nn.Unflatten(-1, (8, -1)), nn.LayerNorm(WIDTH // 8)) if place_wide else None
 
-    def forward(self, asks, seen, marks=None):
+    def forward(self, asks, seen, marks=None, places=None):
         wants = self.even_asks(self.ask(self.calm(asks)).unflatten(-1, (8, -1)).transpose(1, 2))
         keys, values = self.told(self.calm_seen(seen)).unflatten(-1, (2, 8, -1)).permute(2, 0, 3, 1, 4)
-        mostly = None if marks is None else nn.functional.logsigmoid(marks.detach().float()).clamp_min(LEAST_LOOK)[:, None].to(values.dtype)
-        looked = nn.functional.scaled_dot_product_attention(wants.to(values.dtype), self.even_keys(keys).to(values.dtype), values, attn_mask=mostly)
+        mostly = None if marks is None else nn.functional.logsigmoid(marks.detach().float()).clamp_min(LEAST_LOOK)[:, None]
+        if self.near:
+            of_asks, of_seen = (self.near(x).float().transpose(1, 2) for x in places)
+            mostly = of_asks @ of_seen.mT / of_asks.shape[-1] ** .5 + (0. if mostly is None else mostly)
+        looked = nn.functional.scaled_dot_product_attention(wants.to(values.dtype), self.even_keys(keys).to(values.dtype), values, attn_mask=None if mostly is None else mostly.to(values.dtype))
         return self.among(asks + self.join(looked.transpose(1, 2).flatten(2)))
 
 

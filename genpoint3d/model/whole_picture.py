@@ -1,4 +1,4 @@
-# One photo in, read by Pi4 on its own, and all its simple shapes out, floor and walls included, the 64 most seen at most: python -m genpoint3d.model.whole_picture <lessons.pt> <now or kind, then _dinov3, _own_look and _marks as wanted> <out folder> <steps> <photos a step> <photos taught> <steps read at, or more>
+# One photo in, read by Pi4 on its own, and all its simple shapes out, floor and walls included, the 64 most seen at most: python -m genpoint3d.model.whole_picture <lessons.pt> <now or kind, then _dinov3, _own_look, _marks and _told_place as wanted> <out folder> <steps> <photos a step> <photos taught> <steps read at, or more>
 import math
 import sys
 import time
@@ -20,7 +20,7 @@ KINDS = ("floor and huge walls", "big", "middle", "small")
 
 # box: 64 learned questions read the whole photo together, each from its own starting place, and each says a simple shape (a guess from each start, which start, where it stands) or nothing
 class Whole(nn.Module):
-    def __init__(self, deep_middle, deep_spread, lens_off, starts=starts, beside=0, own_look=False, marks=False):
+    def __init__(self, deep_middle, deep_spread, lens_off, starts=starts, beside=0, own_look=False, marks=False, told_place=False):
         super().__init__()
         self.note, self.where, self.reference = nn.Linear(NOTE + beside, WIDTH), two(2 * (1 + 2 * BANDS) + 3), two(INSIDE ** 2 * 3 * (1 + 2 * BANDS))
         for name, kept in np.load(NOTES_SPREAD).items():
@@ -30,9 +30,10 @@ class Whole(nn.Module):
         along = (torch.arange(8) + .5) / 8 - .5
         spread_out = torch.cat([torch.cartesian_prod(along, along), torch.tensor([math.log(1 / 8), 0.]).expand(QUESTIONS, 2)], -1)
         self.questions, self.begin = nn.Parameter(torch.randn(QUESTIONS, WIDTH) * .02), nn.Parameter(spread_out)
-        self.blocks, self.say = nn.ModuleList(Asker() if own_look else Block() for _ in range(LAYERS)), ending(len(starts) * 18 + 5)
+        self.blocks, self.say = nn.ModuleList(Asker(2 * (1 + 2 * BANDS) * told_place) if own_look else Block() for _ in range(LAYERS)), ending(len(starts) * 18 + 5)
         self.own_look, self.marks = own_look, nn.ModuleList(nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, WIDTH)) for _ in range(2)) if marks else None
-        assert own_look or not marks
+        self.told_place, self.move = (two(4 * (1 + 2 * BANDS)), ending(4)) if told_place else (None, None)
+        assert own_look or not (marks or told_place)
 
     def patches(self, notes, points, lens):
         wide = (self.lens_off / lens)[:, None, None]
@@ -44,9 +45,9 @@ class Whole(nn.Module):
         deep = points[..., 2:].clamp_min(.05)
         return torch.cat([points[..., :2] / deep, (deep.log() - self.deep_middle) / self.deep_spread], -1).clamp(-4, 4)
 
-    def answers(self, x, wide):
+    def answers(self, x, wide, begin):
         said = self.say(x[:, :QUESTIONS]).float()
-        guesses, put = said[..., :-5].unflatten(-1, (len(self.starts), 18)), self.begin + said[..., -5:-1]
+        guesses, put = said[..., :-5].unflatten(-1, (len(self.starts), 18)), begin + said[..., -5:-1]
         place = torch.cat([put[..., :2] * wide, put[..., 2:3] + wide.log(), self.deep_middle + self.deep_spread * put[..., 3:]], -1)
         return self.starts + guesses[..., :17], guesses[..., 17], place, said[..., -1]
 
@@ -58,15 +59,20 @@ class Whole(nn.Module):
             if self.marks:
                 of_patches = self.marks[1](told).transpose(1, 2) / WIDTH ** .5
                 marks = [self.marked(x, of_patches)]
-            for block in self.blocks if self.own_look else ():
-                x = block(x, told, marks[-1][:, :, 0] if self.marks else None)
+            begin, of_middles = self.begin.expand(len(lens), -1, -1), waves(self.flat.mean(1)).expand(len(lens), -1, -1)
+            for k, block in enumerate(self.blocks if self.own_look else ()):
+                places = None
+                if self.told_place:
+                    begin = begin + self.move(x).float() if k else begin
+                    x, places = x + self.told_place(waves(begin.detach())), (waves(begin.detach()[..., :2].clamp(-.5, .5)), of_middles)
+                x = block(x, told, marks[-1][:, :, 0] if self.marks else None, places)
                 if self.marks:
                     marks.append(self.marked(x, of_patches))
             if not self.own_look:
                 x = torch.cat([x, told], 1)
                 for block in self.blocks:
                     x = block(x)
-            return *self.answers(x, wide), torch.cat(marks, 2).float()
+            return *self.answers(x, wide, begin), torch.cat(marks, 2).float()
 
     def marked(self, x, of_patches):
         return (self.marks[0](x) @ of_patches)[:, :, None]
@@ -236,7 +242,7 @@ def main(lessons, arm, out, steps, at_once, taught, *reads):
     print(f"{taught} photos taught with {learnt.sum()} shapes, {len(data.names) - taught} not | no network, the best start slid on: " + ", ".join(f"{name} {ceiling[data.kind == j].mean():.3f}" for j, name in enumerate(KINDS)), flush=True)
     print(f"FORMS no network: {told_forms(data.form[loose], form_of(slid[0])[loose], loose[loose])}", flush=True)
     torch.manual_seed(0)
-    head = Whole(deep.mean(), deep.std(), (data.lens / data.true_lens)[:taught].median(), *((kind_starts, 0 if data.beside is None else data.beside.shape[-1]) if data.by_kind else ()), own_look="own_look" in arm, marks="marks" in arm).cuda()
+    head = Whole(deep.mean(), deep.std(), (data.lens / data.true_lens)[:taught].median(), *((kind_starts, 0 if data.beside is None else data.beside.shape[-1]) if data.by_kind else ()), own_look="own_look" in arm, marks="marks" in arm, told_place="told_place" in arm).cuda()
     fast = torch.optim.AdamW(head.parameters(), lr=RATE, weight_decay=.05)
     rate = torch.optim.lr_scheduler.OneCycleLR(fast, RATE, steps, pct_start=.05)
     seen, unseen = torch.linspace(0, taught - 1, min(READ_ON, taught)).round().long().cuda(), torch.arange(taught, len(data.names), device="cuda")[-READ_ON:]

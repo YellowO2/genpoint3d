@@ -115,7 +115,7 @@ class Player(Whole):
                 both = meet(both)
                 x = look(x, both)
             go = self.go(x[:, -1]).float()
-            return self.answers(x, wide), FARTHEST_MOVE * squashed(self.fix(x[:, :QUESTIONS]).float() / FARTHEST_MOVE), go[:, :-1], go[:, -1], self.mark(both)[..., 0].float()
+            return self.answers(x, wide, self.begin), FARTHEST_MOVE * squashed(self.fix(x[:, :QUESTIONS]).float() / FARTHEST_MOVE), go[:, :-1], go[:, -1], self.mark(both)[..., 0].float()
 
     def rays(self, flat, lens):
         return flat * (self.lens_off / lens)[:, None, None]
