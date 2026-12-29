@@ -110,10 +110,10 @@ class Asker(nn.Module):
         self.calm, self.calm_seen, self.ask, self.told, self.join = nn.LayerNorm(WIDTH), nn.LayerNorm(WIDTH), nn.Linear(WIDTH, WIDTH), nn.Linear(WIDTH, 2 * WIDTH), nn.Linear(WIDTH, WIDTH)
         self.even_asks, self.even_keys, self.among = nn.LayerNorm(WIDTH // 8), nn.LayerNorm(WIDTH // 8), Block()
 
-    def forward(self, asks, seen, marks=None, heard=None, least=LEAST_LOOK):
+    def forward(self, asks, seen, marks=None, heard=None):
         wants = self.even_asks(self.ask(self.calm(asks)).unflatten(-1, (8, -1)).transpose(1, 2))
         keys, values = self.told(self.calm_seen(seen)).unflatten(-1, (2, 8, -1)).permute(2, 0, 3, 1, 4)
-        mostly = None if marks is None else nn.functional.logsigmoid(marks.detach().float()).clamp_min(least)[:, None]
+        mostly = None if marks is None else nn.functional.logsigmoid(marks.detach().float()).clamp_min(LEAST_LOOK)[:, None]
         looked = nn.functional.scaled_dot_product_attention(wants.to(values.dtype), self.even_keys(keys).to(values.dtype), values, attn_mask=None if mostly is None else mostly.to(values.dtype))
         return self.among(asks + self.join(looked.transpose(1, 2).flatten(2)), heard)
 
