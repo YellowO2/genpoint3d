@@ -1,4 +1,4 @@
-# one still picture of saved scenes, drawn by MuJoCo with a sun, as the photos are: a row a photo, with the photo, each result from its camera, then each from the side: on omen, MUJOCO_GL=egl python viewer/sheet.py out.jpg built_first_810_2000,true local/show/b000190 local/show/b000191
+# one still picture of saved scenes, drawn by MuJoCo with a sun, as the photos are: a header saying what each column is, then a row a photo, with the photo, each result from its camera, then each from the side: on omen, MUJOCO_GL=egl python viewer/sheet.py out.jpg "built_16000=what it built,true=true answer" ~/outputs/show/<clip> ...000,true local/show/b000190 local/show/b000191
 import sys
 from pathlib import Path
 
@@ -6,7 +6,7 @@ import cv2
 import mujoco as mj
 import numpy as np
 
-TURN, TILT, AWAY, WIDE, FINER, GAP = np.radians(55), np.radians(25), 1.6, 480, 2, 8
+TURN, TILT, AWAY, WIDE, FINER, GAP, HEADER = np.radians(55), np.radians(25), 1.6, 480, 2, 8, 56
 SUNS, SPREAD, SUN, SHADE, SKY = 12, .02, .6, .5, [.93, .94, .96]
 
 
@@ -69,8 +69,18 @@ def row_of(folder, names):
     return np.hstack(tiles)
 
 
-def main(out, names, *folders):
-    cv2.imwrite(out, np.vstack([row_of(Path(folder), names.split(",")) for folder in folders]), [cv2.IMWRITE_JPEG_QUALITY, 90])
+def header_of(titles):
+    tiles = []
+    for title in ["photo", *titles, *[f"{title}, from the side" for title in titles]]:
+        tile = np.full((HEADER, WIDE + GAP, 3), 255, np.uint8)
+        cv2.putText(tile, title, (12, HEADER - 18), cv2.FONT_HERSHEY_SIMPLEX, .9, [30] * 3, 2, cv2.LINE_AA)
+        tiles.append(tile)
+    return np.hstack(tiles)
+
+
+def main(out, columns, *folders):
+    names, titles = zip(*(column.split("=") for column in columns.split(",")))
+    cv2.imwrite(out, np.vstack([header_of(titles), *[row_of(Path(folder), names) for folder in folders]]), [cv2.IMWRITE_JPEG_QUALITY, 90])
 
 
 if __name__ == "__main__":
