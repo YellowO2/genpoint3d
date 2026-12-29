@@ -13,7 +13,7 @@ from genpoint3d.model.shape_slots import BANDS, NOTE, NOTES_SPREAD, waves
 from genpoint3d.model.scene import Scene, nearest_way, stands_at, ways_to_write
 from genpoint3d.model.simple_shapes import FORMS, INSIDE, SIDE, SPOTS, WIDTH, Asker, Block, best_of, cells, ending, farther, filled_by, flat_rays, form_of, kind_starts, knobs_away, overlap, scene_drawn, shape_of, turn_from_6d, two, ways_of
 
-QUESTIONS, LAYERS, ASKED_AT, RATE, READ_ON, READ_EVERY = 64, 6, 64, 5e-4, 50, 1000
+QUESTIONS, LAYERS, ASKED_AT, RATE, READ_ON, READ_EVERY = 64, 6, 64, 5e-4, 200, 1000
 FAR, SAYS_SO, SURE, PLACED, EXISTS, MARKED, LENS, BEARING = 10., 5., 1., .5, 5., 5., 1., (2., 2., 6.)
 KINDS = ("floor and huge walls", "big", "middle", "small")
 
@@ -225,14 +225,15 @@ def pulls(data, said, rows, which):
                 **(dict(marks=MARKED * mismarked(marks[which], data.patches_of(rows)[:, None]).mean()) if marks.shape[1] else {}))
 
 
-def told_together(data, rows, found):
+def told_together(data, rows, found, built):
     asked = torch.full_like(data.picture, -1).index_put_((rows,), torch.arange(len(rows), device="cuda"))
-    pairs = asked[data.pairs[data.pairs[:, 2] > 0, :2]]
-    both = found[pairs[(pairs >= 0).all(1)]].sum(1)
+    pairs, stuck = asked[data.pairs[:, :2]], data.pairs[:, 2]
+    pairs, stuck = pairs[(pairs >= 0).all(1)], stuck[(pairs >= 0).all(1)]
+    both = lambda m: f"both found {100 * found[pairs[m]].all(1).float().mean():.1f}% of {m.sum()}, one {(found[pairs[m]].sum(1) == 1).sum()}, none {(~found[pairs[m]].any(1)).sum()}"
     how = data.how[rows]
     sorts = dict(single=how == 0, touching=how == 1, stuck=how > 1) | {"in one look": how == 3, "each in its own look": how == 2}
-    told = [f"{name} {100 * found[m].float().mean():.1f}% of {m.sum()}" for name, one in sorts.items() if (m := one & (data.kind[rows] > 0)).any()]
-    return ", ".join(told) + f" | of {len(both)} stuck pairs both found {(both == 2).sum()}, one {(both == 1).sum()}, none {(both == 0).sum()}"
+    told = [f"{name} {100 * found[m].float().mean():.1f}% of {m.sum()} overlap {built[m].mean():.3f}" for name, one in sorts.items() if (m := one & (data.kind[rows] > 0)).any()]
+    return ", ".join(told) + "".join(f" | pairs {name}: {both(m)}" for name, m in (("in one look", stuck == 2), ("each in its own look", stuck == 1)) if m.any())
 
 
 # box: The score: shapes found, extra ones, place, then form, by size, and the share of the photo where the built scene shows the right shape
@@ -248,20 +249,19 @@ def read(head, data, pictures, title, step):
     form, stood, off = overlap(own, true), overlap(stands, true), misses(data, place[which], rows)
     near, says = (off[:, 0] < .5) & (off[:, 1] < math.log(1.5)), exists[which] > 0
     found = near & says
-    shown = []
-    for k, i in enumerate(pictures.tolist()):
-        scene, right = scene_of(*(x[k] for x in said[:4])), torch.full((QUESTIONS + 1,), -2, device="cuda")
-        right[which[batch == k] - k * QUESTIONS], right[-1] = data.within[rows[batch == k]], -1
-        there = scene.there.nonzero()[:, 0]
-        first = scene_drawn([x[there] for x in (scene.knobs, scene.turns, scene.middles)], ways_of(data.flat_middles / data.true_lens[i]))[3] if len(there) else data.looks[i] * 0 - 1
-        asked = nn.functional.pad(there, (0, 1), value=QUESTIONS)[first]
-        shown.append((right[asked] == data.looks[i]).float().mean())
-    print(f"READ step {step} {title}: right shape shown on {100 * torch.stack(shown).mean():.1f}% of the photo, extra a photo {((exists > 0).sum() - found.sum()).item() / len(pictures):.1f}"
+    scene, ways = scene_of(raws, sures, place, exists), ways_of(data.flat_middles / data.true_lens[pictures, None, None])
+    there = scene.there.nonzero()[:, 0]
+    hit, far, *_ = scene_drawn([x[there] for x in (scene.knobs, scene.turns, scene.middles)], ways[there // QUESTIONS])
+    first = torch.full((len(exists), far.shape[-1]), torch.inf, device="cuda").index_put_((there,), torch.where(hit, far, torch.inf)).unflatten(0, (-1, QUESTIONS)).min(1)
+    right = torch.full((len(pictures), QUESTIONS + 1), -2, device="cuda").index_put_((batch, which % QUESTIONS), data.within[rows])
+    right[:, -1] = -1
+    shown = (right.gather(1, torch.where(first.values.isfinite(), first.indices, QUESTIONS)) == data.looks[pictures]).float().mean(1)
+    print(f"READ step {step} {title}: right shape shown on {100 * shown.mean():.1f}% of the photo, extra a photo {((exists > 0).sum() - found.sum()).item() / len(pictures):.1f}"
           + "".join(f" | {name} ({m.sum()}): found {100 * found[m].float().mean():.0f}%, sideways {100 * off[m, 0].median():.0f}% size {100 * off[m, 1].median():.0f}% distance {100 * off[m, 2].median():.0f}%, form {form[m].mean():.3f}, where it stands {stood[m].mean():.3f}" for j, name in enumerate(KINDS) if (m := data.kind[rows] == j).any()), flush=True)
     loose, extra = data.kind[rows] > 0, (exists > 0).index_fill(0, which, False).sum().item() / len(pictures)
     built = lambda m: f"{(stood * says)[m].mean():.3f}"
     print(f"FOUND step {step} {title}: {100 * found[loose].float().mean():.1f}% of the {loose.sum()} off the floor, extra {extra:.2f} a photo", flush=True)
-    print(f"TOGETHER step {step} {title}: {told_together(data, rows, found)}", flush=True)
+    print(f"TOGETHER step {step} {title}: {told_together(data, rows, found, stood * says)}", flush=True)
     print(f"BUILT step {step} {title}: overlap where it stands, 0 when it does not say yes, off the floor {built(loose)} (" + ", ".join(f"{name} {built(data.kind[rows] == j)}" for j, name in enumerate(KINDS) if (data.kind[rows] == j).any()) + f"), said there but no shape's {extra:.2f} a photo", flush=True)
     print(f"FORMS step {step} {title}: {told_forms(data.form[rows][loose], form_of(best[0])[loose], found[loose])}", flush=True)
     print(f"KIND SAID step {step} {title}: {told_forms(data.form[rows][loose], sures[which].argmax(-1)[loose], found[loose] | True)}", flush=True)
@@ -278,7 +278,7 @@ def read(head, data, pictures, title, step):
         by_middle = torch.where(weight.any(-1, keepdim=True), torch.cat([middle, place[which, 2:]], -1), place[which])
         print(f"YARDSTICK step {step} {title}: off the floor, overlap where it stands, yes or not, {stood[loose].mean():.3f}; with sideways from the middle of its own marks through the lens it says {overlap(standing(best, by_middle, data, rows), true)[loose].mean():.3f}", flush=True)
         print(f"MARKS step {step} {title}: off the floor, the patches marked and true over those marked or true {((mine & own).sum(-1) / (mine | own).sum(-1).clamp_min(1))[loose & own.any(-1)].mean():.2f}", flush=True)
-    return dict(raws=raws, sures=sures, place=place, exists=exists, which=which, rows=rows, pictures=pictures, marks=marks[:, -1:].half(), wide=said[5], form=form, stands=stood, off=off, found=found, shown=torch.stack(shown))
+    return dict(raws=raws, sures=sures, place=place, exists=exists, which=which, rows=rows, pictures=pictures, marks=marks[:, -1:].half(), wide=said[5], form=form, stands=stood, off=off, found=found, shown=shown)
 
 
 def standing(shape, place, data, rows):
@@ -336,7 +336,7 @@ def main(lessons, arm, out, begun_from, steps, at_once, taught, *reads):
         print(f"started from {begun_from}, new: {new}", flush=True)
     highest = RATE if begun_from == "new" else RATE / 2
     fast = torch.optim.AdamW(head.parameters(), lr=highest, weight_decay=.05)
-    rate = torch.optim.lr_scheduler.OneCycleLR(fast, highest, steps, pct_start=.05)
+    rate = torch.optim.lr_scheduler.OneCycleLR(fast, highest, steps, pct_start=.05 if begun_from == "new" else .01)
     groups = {}
     for j, (path, many) in enumerate(zip(paths, taught)):
         first, which_set = data.set_photo[j], f" {Path(path).parent.name}" if len(paths) > 1 else ""

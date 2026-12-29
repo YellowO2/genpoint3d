@@ -1,4 +1,4 @@
-# what the block-out built from photos and the true shapes, one folder a photo for view.py and sheet.py, and the question paired to each true shape whether it says it is there or not, picked with the truth's help; a built shape has the colour of the true shape it was matched to, an extra one is grey, a wall that would hide the side view is marked: python viewer/whole_picture.py <lessons.pt> <step.pt> <TAUGHT or UNSEEN> <photos> <their folder in the cache>
+# what the block-out built from photos and the true shapes, one folder a photo for view.py and sheet.py, and the question paired to each true shape whether it says it is there or not, picked with the truth's help; a built shape has the colour of the true shape it was matched to, an extra one is grey, a wall that would hide the side view is marked: python viewer/whole_picture.py <lessons.pt, or the folder of its pieces> <step.pt> <TAUGHT or UNSEEN, with the lessons' name if there are more> <how many photos, or their names> <their folder in the cache>
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -30,16 +30,24 @@ def saved_scene(path, scene, colours, blocks_side, *picture):
     save_meshes(path, meshes, [np.tile(colours[i], (len(mesh.vertices), 1)) for i, mesh in zip(shown, meshes)], posed(scene.turns[shown, None].numpy(), scene.middles[shown, None].numpy()), *picture, blocks_side=blocks_side[shown].numpy())
 
 
+def told(lessons):
+    pieces = sorted(Path(lessons).glob("*.pt")) if Path(lessons).is_dir() else [lessons]
+    files = [torch.load(piece, weights_only=False, mmap=True) for piece in pieces]
+    first = np.cumsum([0] + [len(kept["names"]) for kept in files]).tolist()
+    return {k: torch.cat([kept[k] for kept in files]) for k in ("knobs", "turns", "at", "middle", "half", "huge", "seen")} | dict(picture=torch.cat([kept["picture"] + i for kept, i in zip(files, first)]), names=[name for kept in files for name in kept["names"]])
+
+
 def main(lessons, step, part, photos, cache):
-    kept, said = torch.load(lessons, weights_only=False, mmap=True), torch.load(step, map_location="cpu", weights_only=False)[part]
+    kept, said = told(lessons), torch.load(step, map_location="cpu", weights_only=False)[part]
     few = seen_most(kept)
     true = {k: kept[k][few].float() for k in ("knobs", "turns", "at", "middle", "half")}
     huge, half = kept["huge"][few], true["half"][:, None]
     grown = torch.tensor([1, 1, 1, 0, 1, 0, 0, 0], dtype=bool)
     knobs = torch.where(grown, true["knobs"] * half, true["knobs"])
-    spread = torch.linspace(0, len(said["pictures"]) - 1, int(photos)).round().long().tolist()
+    pictures = said["pictures"].tolist()
+    spread = torch.linspace(0, len(pictures) - 1, int(photos)).round().long().tolist() if photos.isdigit() else [pictures.index(kept["names"].index(name)) for name in photos.split(",")]
     for k in spread:
-        picture = int(said["pictures"][k])
+        picture = pictures[k]
         name, mine = kept["names"][picture], said["which"].div(QUESTIONS, rounding_mode="floor") == k
         folder = Path.home() / "scratch/cache" / cache
         scene = np.load(folder / f"{name}.scene.npz")
