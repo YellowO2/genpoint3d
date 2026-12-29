@@ -122,7 +122,8 @@ class Lessons:
         for k in ("knobs", "turns", "at", "middle", "half", "huge", "seen", "spots"):
             setattr(self, k, torch.cat([kept[k][one].cuda() for kept, one in zip(files, few)]))
         frames = lambda k, *each: torch.cat([kept[k].view(-1, *each) for kept in files]).cuda()
-        self.true_lens, self.looks, self.lens, self.points = frames("true_lens"), frames("looks", SIDE ** 2), frames("lens"), frames("points", SIDE ** 2, INSIDE ** 2, 3)
+        self.true_lens, self.looks, self.lens = frames("true_lens"), frames("looks", SIDE ** 2), frames("lens")
+        self.points = torch.cat([kept["points"].view(-1, SIDE ** 2, INSIDE ** 2, 3) for kept in files])
         self.cameras = torch.cat([kept["cameras"].view(-1, 4, 4) if "cameras" in kept else torch.eye(4).expand(kept["lens"].numel(), 4, 4) for kept in files]).float().cuda()
         self.many_frames = torch.cat([torch.full((len(kept["names"]),), kept["lens"][0].numel()) for kept in files]).cuda()
         self.first_frame = self.many_frames.cumsum(0) - self.many_frames
@@ -161,8 +162,8 @@ class Lessons:
         told, frames = torch.cat([torch.cat([x.cuda() for x in beside], -1) for beside in notes])[order.cuda()], self.frames_of(pictures)
         told = told.unflatten(0, (len(told), -1)) if told.dim() == 3 else told[:, frames[0] - self.first_frame[pictures[0]]]
         if frames.shape[1] > 1:
-            return told, self.points[frames], self.lens[frames], self.cameras[frames]
-        return told[:, 0], self.points[frames[:, 0]], self.lens[frames[:, 0]]
+            return told, self.points[frames.cpu()].cuda(), self.lens[frames], self.cameras[frames]
+        return told[:, 0], self.points[frames[:, 0].cpu()].cuda(), self.lens[frames[:, 0]]
 
     def frames_of(self, pictures):
         many = self.many_frames[pictures]
@@ -207,7 +208,7 @@ def matched(data, said, rows, batch):
     share = farther(spots[..., :3], data.eye(rows))
     off = (stands_off([knobs, turns, at], place[batch], data, rows, spots[:, None, :, :3]) / share[:, None]).clamp(-1, 1) - (spots[..., 3] / share).clamp(-1, 1)[:, None]
     cost = FAR * off.abs().mean(-1) + bearing(misses(data, place[batch], rows[:, None])) - SAYS_SO * exists.sigmoid()[batch]
-    return paired(cost + MARKED * mismarked(marks[batch, :, -1], data.patches_of(rows)[:, None]), batch)
+    return paired(cost + MARKED * mismarked_by_each(marks[:, :, -1], data, rows, batch), batch)
 
 
 # box: The patches a question marks as its shape's against the true ones, patch by patch and as a whole, all the photos as one long picture; a shape on no patch's middle teaches nothing
@@ -216,6 +217,10 @@ def mismarked(marks, true):
     by_patch = nn.functional.binary_cross_entropy_with_logits(marks, true, reduction="none").mean(-1)
     whole = 1 - (2 * (marks.sigmoid() * true).sum(-1) + 1) / (marks.sigmoid().sum(-1) + true.sum(-1) + 1)
     return (by_patch + whole) * (true.sum(-1) > 0)
+
+
+def mismarked_by_each(marks, data, rows, batch):
+    return torch.cat([mismarked(marks[of], data.patches_of(some)[:, None]) for some, of in zip(rows.split(64), batch.split(64))])
 
 
 # box: Place and size graded in the picture: what was said is put in the world through the true lens, and the said lens has its own lesson
@@ -286,7 +291,7 @@ def told_together(data, rows, found, built):
 @torch.no_grad()
 def read(head, data, pictures, title, step, seen_as=lambda *photo: photo):
     photos = (seen_as(*data.photo(some)) for some in pictures.split(8))
-    *said, lens_told = [torch.cat(x) for x in zip(*((*head(*photo), head.lens_told(photo[2])) for photo in photos))]
+    *said, lens_told = [torch.cat(x) for x in zip(*((*first, marks[:, :, -1:].clone(), wide, head.lens_told(photo[2])) for photo in photos for *first, marks, wide in [head(*photo)]))]
     rows, batch = data.rows_of(pictures)
     which = matched(data, said, rows, batch)
     raws, sures, place, exists, marks, *_ = (x.flatten(0, 1) for x in said)
@@ -318,7 +323,7 @@ def read(head, data, pictures, title, step, seen_as=lambda *photo: photo):
     print(f"APART step {step} {title}: off the floor, said to be there {says[loose].float().mean():.2f}, near enough {near[loose].float().mean():.2f}, sideways of those said to be there {100 * off[loose & says, 0].median():.0f}%", flush=True)
     pictured, (lens_off, told_off) = misses(data, in_picture, rows), [(wide * data.true_lens[pictures]).log().abs() for wide in (said[5][:, 0], lens_told)]
     print(f"IN THE PICTURE step {step} {title}: off the floor, sideways {100 * pictured[loose, 0].median():.0f}% size {100 * pictured[loose, 1].median():.0f}%, in the world {100 * off[loose, 0].median():.0f}% and {100 * off[loose, 1].median():.0f}%; the lens off by {100 * lens_off.median():.1f}%, 9 in 10 under {100 * lens_off.quantile(.9):.1f}%, as told {100 * told_off.median():.1f}% and {100 * told_off.quantile(.9):.1f}%", flush=True)
-    by_marks = paired(mismarked(marks.unflatten(0, (-1, QUESTIONS))[batch, :, -1], data.patches_of(rows)[:, None]), batch)
+    by_marks = paired(mismarked_by_each(said[4][:, :, -1], data, rows, batch), batch)
     print(f"KIND BY MARKS step {step} {title}: {told_forms(data.form[rows][loose], sures[by_marks].argmax(-1)[loose], found[loose] | True)}", flush=True)
     own, mine = data.patches_of(rows) > 0, marks[which, -1] > 0
     weight = mine[:, :SIDE ** 2].float()

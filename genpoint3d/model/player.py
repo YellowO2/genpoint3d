@@ -305,7 +305,7 @@ class Teacher:
         self.games = Games(*(torch.cat(x) for x in zip(*(vars(self.dealt(some)).values() for some in torch.randint(data.taught[0], (pool,), device="cuda").split(16)))))
 
     def around(self, pictures):
-        return Around.of(self.data.points[pictures], self.data.lens[pictures], self.own[pictures])
+        return Around.of(self.data.points[pictures.cpu()].cuda(), self.data.lens[pictures], self.own[pictures])
 
     # box: Which question first saw each true shape: the one the photo network, before any lesson as a player, answers it with
     @torch.no_grad()
