@@ -123,7 +123,7 @@ class Look(nn.Module):
 class Player(Whole):
     def __init__(self, begun_from, beside):
         head = torch.load(begun_from, weights_only=False, mmap=True, map_location="cpu")["head"]
-        super().__init__(*torch.tensor([0., 1., 1.]), kind_starts, beside, own_look=True, marks=True, picture=any(name.startswith("lens.") for name in head), sight="by_sight" in head)
+        super().__init__(*torch.tensor([0., 1., 1.]), kind_starts, beside)
         self.load_state_dict(head)
         assert STANDS == 1
         self.now, self.hear, self.look, self.pair, self.whose, self.me = nn.Sequential(two(17 + 4 * WAVES), nn.LayerNorm(WIDTH)), quiet(nn.Linear(WIDTH, WIDTH)), Look(beside), quiet_two(2 * WIDTH), nn.Linear(WIDTH, WIDTH), nn.Parameter(torch.randn(1, WIDTH) * .02)
@@ -399,9 +399,8 @@ class Teacher:
             went, needed = [torch.cat([apart[:, :2] / self.truth.place[rows][:, 2:3].exp(), apart[:, 2:]], -1)[held] for apart in (place - build.place[batch, q], self.truth.place[rows] - build.place[batch, q])]
             self.told = f"miss a shape said anew {anew.mean():.2f}" + (f", {held.sum()} of {old.sum()} moved {missed[held].mean():.2f}, {was[held].mean():.2f} before the move, moves {went.norm(dim=-1).median():.3f} long, {needed.norm(dim=-1).median():.3f} needed, {100 * nn.functional.cosine_similarity(went, needed).median():.0f}% the right way" if held.any() else "") + f", standing {old.sum(-1).float().mean():.1f} a game, at most {old.sum(-1).max()}"
             parts |= dict(kind=nn.functional.cross_entropy(said[1].flatten(0, 1)[which], kind[:, 0]), done=bce(done, finished.float()),
-                          wrong=bce(looks_wrong, before[b, games.stand].unflatten(-1, (SIDE ** 2, -1)).mean(-1)), marks=mismarked(marks.flatten(0, 1)[which], data.patches_of(rows)[:, None]).mean())
-            if player.lens:
-                parts["lens"] = (lens[:, 0, 0] * data.true_lens[games.pictures]).log().abs().log1p().mean()
+                          wrong=bce(looks_wrong, before[b, games.stand].unflatten(-1, (SIDE ** 2, -1)).mean(-1)), marks=mismarked(marks.flatten(0, 1)[which], data.patches_of(rows)[:, None]).mean(),
+                          lens=(lens[:, 0, 0] * data.true_lens[games.pictures]).log().abs().log1p().mean())
         with clock("new games"), torch.no_grad():
             ends = (done > 0) & old.any(-1)
             over, after, fresh = ends | (games.left <= 1), after_turn(build, said, amounts, ends), torch.randint(data.taught[0], (len(some),), device="cuda")
@@ -486,7 +485,7 @@ def shares(player, parts):
 def main(lessons, begun_from, out, steps, at_once, taught, turns, seed, reads, *starts):
     assert reads in ("reads", "by_heart", "speed") and starts and set(starts) <= {"empty", "nudged"}
     began, out, (steps, at_once, taught, turns, seed) = time.time(), Path(out), map(int, (steps, at_once, taught, turns, seed))
-    data = Lessons([lessons], [taught], "kind_dinov3")
+    data = Lessons([lessons], [taught])
     torch.manual_seed(seed)
     player = Player(begun_from, data.notes[0][1].shape[-1]).cuda()
     teacher = Teacher(data, player, Eyes(), turns, IN_PLAY * at_once, starts)
