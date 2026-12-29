@@ -20,10 +20,10 @@ def refusal(call):
     text = given.get("command") or given.get("file_path") or ""
     if GIVES.search(text) and call.get("agent_type") != "speed":
         return "Only the speed agent can allow a run. Send it the run's name, the command, and what we do if it works and if it does not."
-    starts = STARTS.search(text) or (given.get("run_in_background") and PYTHON.search(text))
+    name = NAME.search(text)
+    starts = name or STARTS.search(text) or (given.get("run_in_background") and PYTHON.search(text))
     if call["tool_name"] != "Bash" or not MACHINE.search(text) or not starts:
         return None
-    name = NAME.search(text)
     if not name:
         return "This starts a run. Ask the speed agent first, then start it with RUN=<name> in front of the command. If it says no, do not start it: the user decides."
     ticket = ALLOWED / name[1]
