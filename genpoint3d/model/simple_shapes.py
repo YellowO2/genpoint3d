@@ -79,7 +79,7 @@ def ways_of(rays):
 # box: The whole scene drawn: along every line of sight, which shape is met first and how far off
 @torch.no_grad()
 def scene_drawn(shape, ways):
-    far, hit = torch.zeros(len(shape[0]), len(ways), device="cuda"), torch.zeros(len(shape[0]), len(ways), dtype=torch.bool, device="cuda")
+    far, hit = torch.zeros(len(shape[0]), ways.shape[-2], device="cuda"), torch.zeros(len(shape[0]), ways.shape[-2], dtype=torch.bool, device="cuda")
     closest, passed = torch.full_like(far, torch.inf), torch.zeros_like(far)
     for _ in range(MARCH):
         away = knobs_away(shape, far[..., None] * ways)
