@@ -1701,6 +1701,60 @@ Denoisers:
 | Direct3D-V3 2611.26511 (Nov 2026) | no TripoSR row. Uni3D .4198, Hunyuan3D 2.1 .4187, TRELLIS.2 .4172 | small cubes of raw signed distance | weights MIT, training code not yet; needs a rough mesh first |
 | FLiTo 2612.29504 (Dec 2026) | no TripoSR row. One step, about 0.2 s; Uni3D .381, SAM 3D one step .360, SAM 3D full .392 | a list, read into Gaussians and a mesh | all out with training recipes, weights for research only |
 
+### What borrowing TripoSR's picture-to-shape part would take (29 Dec 2026)
+
+Read: TripoSR's paper, config and code (tsr/system.py, utils.py, run.py), SDFer's TeX. Nothing was run. Lines marked (worked out) are ours, not theirs.
+
+What goes in:
+
+- One RGB picture, 512 x 512. Its own picture network, DINO ViT-B/16 (the first DINO), gives 1,025 notes of 768 numbers (count worked out). The lifting part takes any list of 768-number notes, but it was only taught on these; Pi4's would need a translating layer, and we have read nobody who tried.
+- One thing, cut out by a mask, on flat grey (.5), centred by its box, its longer side filling .85 of the picture (the default of run.py).
+- No camera is given: it guesses the lens and the view.
+- The shape sits in a cube from -.87 to .87. SDFer sets the longest side to 1 and the centroid at the middle, so size and place in the world are not said.
+- Turn: the planes are turned with the input camera (SDFer turns its questions and its true facings by the camera's rotation, and TripoSR's own mesh by the same one). So the true shape is needed in the camera's frame, and which way is up need not be given.
+
+What SDFer changed (sec. Method, Training Recipe):
+
+| part | setting |
+|---|---|
+| picture network | frozen, notes worked out once and kept |
+| 16-layer lifting part | LoRA of rank 16 on every linear layer; about 7.7M taught numbers (worked out) |
+| enlarger to 64 x 64 x 40 planes | taught in full |
+| reader | density reader thrown away; new one, 6 layers of 128, 103K numbers, reads the planes and the spot's own place (waves), gives one signed distance |
+| loss | (said - true cut to +-.1)^2 + .001 slope-one + .001 facing (spots within .05). Slopes by finite difference, step .01 down to .002, since PyTorch cannot differentiate the plane reading twice |
+| spots | 32,768 a view, 75% anywhere, 25% near the surface |
+| rates | AdamW; reader up to 1e-3 (OneCycle), lifting part 1.5e-4 constant |
+| data | 100,000 Objaverse things, 10 grey views each at 256 px, 640,000 taught views |
+| cards | 4 RTX A6000 (48 GB), 8 views a card, 32 a step |
+| steps | small study: 8,000 things, 64,000 views, 50 rounds, so about 100,000 steps (worked out). The main run's steps are not given |
+
+Not given: hours, and memory used. Only bound: 8 views with all their spots fit in 48 GB. TripoSR's README says about 6 GB just to run one picture, so tuning on the 8 GB laptop is doubtful; NSCC is the place. No SDFer code or weights found, so the loss, reader and LoRA would be written by us; TripoSR's code and weights (1.68 GB) are MIT.
+
+What in our scenes breaks it:
+
+| ours | theirs | what happens |
+|---|---|---|
+| covered shapes: of the 309 new big and middle ones, only 94 have under .15 of the facing side covered or cut, 107 have .15 to .5, 108 have .5 or more | whole things only | the cut-out has a bite in it, which it may take for the shape; and centre and size come from the seen part, not the whole |
+| several shapes in the crop | one thing, one answer | nothing says which one is meant except the mask. So a mask has to come first, which is the pipeline our rules exclude; true masks make it a diagnosis only |
+| a shape at the side of a wide view | thing in the middle of the picture | seen at a slant; the camera has to be turned to look at the crop's middle, for picture and truth alike |
+| thin rods and plates, sides .02 to .1 of the longest | a plane cell is .027 of the longest side | thinner than one cell; SDFer names thin parts as its weak spot |
+| textured, lit, shadowed, in 384 px pictures | SDFer: untextured grey renders at 256 px, no real photos tried. TripoSR: textured renders | SDFer's score says nothing on texture; small shapes are only blown-up pixels |
+| floor and huge walls | not things | out of reach |
+
+Which way is up does not break it by itself; a strongly tilted camera is untested in SDFer (scored at one view, 30 degrees above).
+
+We already tried TripoSR as released: results.tsv 2026-11-19, triposr_shape_prior, 400 Kubric things, laid on the truth by the best turn, size and shift. Far side off by .41 cells against .54 for imagining nothing; .44 against .51 with under half the facing side seen. A little help on big, well-seen ones. The front was not reported in that row. Running it untuned again would not settle this question: SDFer with the lifting part frozen gets .264, tuned .563.
+
+Smallest test that would tell us, one arm:
+
+1. Cut each taught shape of the 810 pictures by its true mask, on grey, .85 fill, 512. Truth in the camera's frame turned to the crop's middle, centred and sized by the seen hits, as seen_box_notes does, so covering does not hand over the true box in the input.
+2. First lay about 20 of the released model's shapes over the truth by eye. This only checks turn, framing and size; a wrong turn would look like a failed idea.
+3. Tune as in SDFer's table, saves at 3,659 and 7,849 steps, same shapes left out as pieces_notes. Time the first 50 steps before asking for the card; no paper gives the time.
+4. Score on the same 309 (308) new big and middle shapes against pieces_notes: front .508, outline / eye 15 .696 / .281, far half overlap .336. Both had truth about which pixels are the shape (true mask, true mates), so the comparison is fair on that.
+5. Set beforehand: worth it if front is up .06 or more, or eye 15 up .03 or more, past the paired spread. Report the 94 / 107 / 108 covered groups apart.
+
+How to read it: no gain even on the 94 nearly whole ones, drop it. Gain there but not on the covered ones: the taught form carries over, the cut-out does not. Gain on all: worth asking how it could be had without a mask. Limits: a loss is not proof against it, since SDFer's smallest study had 8,000 things and about 100,000 steps; a gain does not say whether the taught lifting part, the finer crop or the planes gave it, and the same network from scratch would be the next run, only after a gain.
+
 ## Why a network with one list per shape falls to the average on new shapes (29 Dec 2026)
 
 Question: ours learns its taught shapes (.70 to .89) but stays at the average on new ones (.29), even on the seen side with the true points given (.32). Is it known, and what makes the seen side followed?
