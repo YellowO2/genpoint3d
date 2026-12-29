@@ -31,7 +31,7 @@ def saved_scene(path, scene, colours, blocks_side, *picture):
 
 
 def main(lessons, step, part, photos, cache):
-    kept, said = torch.load(lessons, weights_only=False), torch.load(step, map_location="cpu", weights_only=False)[part]
+    kept, said = torch.load(lessons, weights_only=False, mmap=True), torch.load(step, map_location="cpu", weights_only=False)[part]
     few = seen_most(kept)
     true = {k: kept[k][few].float() for k in ("knobs", "turns", "at", "middle", "half")}
     huge, half = kept["huge"][few], true["half"][:, None]
