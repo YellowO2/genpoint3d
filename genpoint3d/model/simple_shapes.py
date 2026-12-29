@@ -4,7 +4,7 @@ import torch.nn as nn
 from genpoint3d.model.patch_shapes import knobs_from
 from genpoint3d.model.shape_slots import superfrustum, turn_from_6d
 
-WIDTH, SPOTS, FITTED_AT, FIT_STEPS, FIT_RATE, AS_GOOD = 512, 2048, 256, 500, 3e-2, .01
+WIDTH, SPOTS = 512, 2048
 SIDE, INSIDE, CELLS, MARCH, FARTHEST, TOUCHES, LEAST_LOOK = 24, 4, 24, 160, 400., 5e-4, -6.
 
 
@@ -12,10 +12,7 @@ def flat(wide, deep, high, roundness, taper, bend=0, dilate=-.95):
     return [wide, deep, high, roundness, dilate, taper, bend, -.89]
 
 
-sheet, rod, disc, pointed, block = flat(.9, .9, -1.2, -.9, 0), flat(-.5, -.5, 1.1, .9, 0), flat(.9, .9, -1.2, .9, 0), flat(.9, .9, .7, .9, -.9), flat(.7, .7, .7, -.9, 0)
-bent_rod, bent_bar = flat(-.5, -.5, 1.1, .9, 0, .5), flat(-.3, -1.2, .9, -.9, 0, .5)
-MENU = [(sheet, (0, 0, 1)), (rod, (0, 0, 1)), (disc, (0, 1, 0)), (pointed, (-1, -1, -1)), (block, (0, 1, 0)), (pointed, (1, 1, -1)), (pointed, (0, -1, 0)), (block, (1, 0, 0)), (bent_rod, (0, 1, 0)), (bent_bar, (0, 1, 0))]
-GUESSES = len(MENU)
+rod, disc, pointed, block = flat(-.5, -.5, 1.1, .9, 0), flat(.9, .9, -1.2, .9, 0), flat(.9, .9, .7, .9, -.9), flat(.7, .7, .7, -.9, 0)
 FORMS = ("box", "rod", "ball", "cone", "disc")
 
 
@@ -25,8 +22,6 @@ def standing(knobs, up):
     return torch.cat([torch.tensor(knobs), x, torch.linalg.cross(up, x), torch.zeros(3)])
 
 
-# box: The menu of ten starts: sheet, rods, disc, pointed ones, blocks and two bent ones
-starts = torch.stack([standing(knobs, up) for knobs, up in MENU])
 # box: One start for each kind of shape, in the order box, rod, ball, cone, disc
 kind_starts = torch.stack([standing(knobs, (0, -1, 0)) for knobs in (block, rod, flat(.7, .7, .7, .9, 0, 0, .9), pointed, disc)])
 
@@ -95,23 +90,6 @@ def scene_drawn(shape, ways):
         far = torch.where(hit, far, (far + .8 * away).clamp_max(FARTHEST))
     first = torch.where(hit, far, torch.inf).min(0)
     return hit, far, passed, torch.where(first.values.isfinite(), first.indices, -1)
-
-
-# box: The answers: each of the starts slid onto the true shape, no network, and which of them end as good as the best
-def slid_on(spots, eyes, built, begin):
-    free = begin.cuda()[None].repeat(len(spots), 1, 1).requires_grad_()
-    fast = torch.optim.Adam([free], FIT_RATE)
-    rate = torch.optim.lr_scheduler.OneCycleLR(fast, FIT_RATE, FIT_STEPS, pct_start=.1)
-    share = farther(spots[..., :3], eyes)
-    for _ in range(FIT_STEPS):
-        pick = torch.randint(spots.shape[1], (len(spots), FITTED_AT), device="cuda")
-        some = spots.gather(1, pick[..., None].expand(-1, -1, 4))
-        off = ((knobs_away(shape_of(free), some[:, None, :, :3]) - some[:, None, :, 3]).abs() / share.gather(1, pick)[:, None]).mean(-1)
-        fast.zero_grad(), off.sum().backward(), fast.step(), rate.step()
-    with torch.no_grad():
-        inside = filled_by(built)
-        fits = torch.stack([overlap(filled_by(shape_of(free[:, g])), inside) for g in range(len(begin))], -1)
-    return free.detach(), fits
 
 
 class Block(nn.Module):
