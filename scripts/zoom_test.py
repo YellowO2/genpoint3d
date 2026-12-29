@@ -131,7 +131,7 @@ def report(step, turns=1):
 
 print(f"{len(data.names)} photos, {len(data.form)} shapes, ready after {time.time() - started:.0f} s", flush=True)
 report(0)
-began, reading = time.time(), 0.
+began, reading, took = time.time(), 0., dict.fromkeys(arms, 0.)
 for step in range(1, steps + 1):
     pictures = torch.randint(LEARNT, (AT_ONCE,), device="cuda")
     with torch.no_grad():
@@ -140,13 +140,14 @@ for step in range(1, steps + 1):
         want = truth.nearest(build.raw[batch, slot], rows)
     lost = {}
     for name, arm in arms.items():
+        torch.cuda.synchronize(); since = time.time()
         miss = truth.off(*mended(arm, pictures, build, rows, batch, slot, close[name]), want, rows).mean()
         learns[name].zero_grad(); miss.backward()
         torch.nn.utils.clip_grad_norm_(arm.parameters(), 1., error_if_nonfinite=True)
         learns[name].step(), rates[name].step()
-        lost[name] = miss.item()
+        lost[name] = miss.item(); took[name] += time.time() - since
     if step in (1, 5, 50) or step % 100 == 0:
-        print(f"step {step} miss " + ", ".join(f"{k} {v:.2f}" for k, v in lost.items()) + f", {AT_ONCE * step / (time.time() - began - reading):.0f} games a second for all, card {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
+        print(f"step {step} miss " + ", ".join(f"{k} {v:.2f}" for k, v in lost.items()) + f", {AT_ONCE * step / (time.time() - began - reading):.0f} games a second for all, " + ", ".join(f"{k} {1000 * v / step:.0f} ms" for k, v in took.items()) + f" a step, card {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
     if step in (100, 200, 400, steps):
         paused = time.time(); turned, better = report(step, 4 if step == steps else 1); reading += time.time() - paused
         torch.save({name: arm.state_dict() for name, arm in arms.items()}, out / "zoom.pt")
