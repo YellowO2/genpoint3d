@@ -18,7 +18,8 @@ from genpoint3d.model.simple_shapes import FORMS, SIDE, WIDTH, Block, cells, end
 from genpoint3d.model.whole_picture import LAYERS, LENS, QUESTIONS, RATE, SAYS_SO, Lessons, Whole, bearing, mismarked, paired, told_forms
 
 STANDS, READ_AT, FINE, WAVES, FARTHEST_MOVE = len(SPOTS_TO_STAND), (0, 2), 2 * SIDE, 1 + 2 * BANDS, 2.
-POOL, BLIND, NOTES_BLIND, OFF, FACING, NO_GAIN, HELD, MARKED = 64, 8, 16, .1, .8, .02, 2., 2.
+RATE_FOR = 16
+IN_PLAY, BLIND, NOTES_BLIND, OFF, FACING, NO_GAIN, HELD, MARKED = 4, 1 / 8, 1 / 4, .1, .8, .02, 2., 2.
 ONCE_MORE, MISSING, STEADY, NUDGES = .11, .17, .1, (.085, .085, .1, .12) + (.1,) * 11
 DINOV3, LOOKED_AT, READ_ON, READS, READ_TOGETHER = "dinov3at18_", 18, 200, 8, 16
 READ_RAYS = torch.arange(DRAWN_SIDE ** 2).view(SIDE, DRAWN_SIDE // SIDE, SIDE, -1)[:, READ_AT][..., READ_AT].permute(0, 2, 1, 3).flatten()
@@ -276,13 +277,13 @@ class Games:
 
 
 class Teacher:
-    def __init__(self, data, player, see, turns, starts):
+    def __init__(self, data, player, see, turns, pool, starts):
         assert min(map(len, data.of_picture)) > 0
         self.data, self.player, self.see, self.turns, self.starts = data, player, see, turns, starts
         self.own = torch.cat([player.own_lens(*data.photo(some)) for some in torch.arange(len(data.names), device="cuda").split(16)])
         self.truth = Truth(data, self.own)
         self.true_far, self.true_faces = map(torch.cat, zip(*(self.truth_of(some) for some in torch.arange(data.taught, device="cuda").split(16))))
-        self.games = Games(*(torch.cat(x) for x in zip(*(vars(self.dealt(some)).values() for some in torch.randint(data.taught, (POOL,), device="cuda").split(16)))))
+        self.games = Games(*(torch.cat(x) for x in zip(*(vars(self.dealt(some)).values() for some in torch.randint(data.taught, (pool,), device="cuda").split(16)))))
 
     def around(self, pictures):
         return Around.of(self.data.points[pictures], self.data.lens[pictures], self.own[pictures])
@@ -343,7 +344,7 @@ class Teacher:
         build, before, old = games.build(), self.looks_wrong(games), games.there
         with clock("sketch"):
             around = self.around(games.pictures)
-        view = around.view(self.see, games.stand, (games.first, games.far, games.faces, games.picture), *(games.there.any(-1) & (some >= many) for many in (BLIND, NOTES_BLIND)))
+        view = around.view(self.see, games.stand, (games.first, games.far, games.faces, games.picture), *(games.there.any(-1) & (some >= share * len(self.games.pictures)) for share in (BLIND, NOTES_BLIND)))
         with clock("network"):
             said, amounts, go, done, looks_wrong, marks, lens = player.turn(*photo, self.own[games.pictures], build, view)
         with clock("pairing"):
@@ -442,9 +443,10 @@ def main(lessons, begun_from, out, steps, at_once, taught, turns, seed, *starts)
     data = Lessons(lessons, taught, "kind_dinov3")
     torch.manual_seed(seed)
     player = Player(begun_from, data.notes[1].shape[-1]).cuda()
-    teacher = Teacher(data, player, Eyes(), turns, starts)
-    fast = torch.optim.AdamW(player.parameters(), lr=RATE / 2, weight_decay=.05)
-    rate = torch.optim.lr_scheduler.OneCycleLR(fast, RATE / 2, steps, pct_start=.05)
+    teacher = Teacher(data, player, Eyes(), turns, IN_PLAY * at_once, starts)
+    highest = RATE / 2 * (at_once / RATE_FOR) ** .5
+    fast = torch.optim.AdamW(player.parameters(), lr=highest, weight_decay=.05)
+    rate = torch.optim.lr_scheduler.OneCycleLR(fast, highest, steps, pct_start=.05)
     seen, unseen = torch.linspace(0, taught - 1, min(READ_ON, taught)).round().long().cuda(), torch.arange(taught, len(data.names), device="cuda")[-READ_ON:]
     titles = [(title, some) for title, some in (("TAUGHT", seen), ("UNSEEN", unseen)) if len(some)]
     for title, some in titles:
@@ -455,7 +457,7 @@ def main(lessons, begun_from, out, steps, at_once, taught, turns, seed, *starts)
     for step in range(1, steps + 1):
         clock.on = told = step in (1, 10, 50, 100) or step % 250 == 0
         clock.spent.clear()
-        parts = teacher.turn(torch.randperm(POOL, device="cuda")[:at_once])
+        parts = teacher.turn(torch.randperm(IN_PLAY * at_once, device="cuda")[:at_once])
         weighed = {name: PULLS[name] * lesson for name, lesson in parts.items()}
         if step in (1, 100, 1000, steps // 2, steps):
             print(f"PULL step {step} by lesson {shares(player, weighed)}", flush=True)
