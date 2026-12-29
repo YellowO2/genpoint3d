@@ -409,9 +409,12 @@ def scored(teacher, build, pictures, ended, title, step):
     true = Build(teacher.truth.raw[rows, 0], teacher.truth.world[rows], pictured.there, pictured.kind)
     there, off = mine.there, (mine.place - true.place).abs()
     (stands, form), (own, _), loose = *([torch.where(there, x, 0.) for x in shared(mine, one)] for one in (true, pictured)), data.kind[rows] > 0
+    lean = turn_from_6d(mine.raw[:, 8:14]).transpose(-1, -2) @ turn_from_6d(teacher.truth.nearest(mine.raw, rows)[:, 8:14])
+    turned = ((lean.diagonal(dim1=-2, dim2=-1).sum(-1) - 1) / 2).clamp(-1, 1).acos().rad2deg()
     names, told = form_stood(mine.raw), lambda x: f"{100 * x[there].median():.0f}%"
     print(f"SCORE step {step} {title}: off the floor, overlap where it stands through its own lens {own[loose].mean():.3f}, in the world {stands[loose].mean():.3f}, there with middles put together {form[loose].mean():.3f}; the floor {own[~loose].mean():.3f}, {stands[~loose].mean():.3f} | built {100 * there.float().mean():.0f}%, extra a photo {(build.there.sum() - there.sum()) / len(pictures):.2f}, done {100 * ended.float().mean():.0f}%"
-          + (f" | sideways {told(off[:, :2].norm(dim=-1) / true.place[:, 2].exp())} size {told(off[:, 2])} distance {told(off[:, 3])}" if there.any() else "") + f" | kind {told_forms(data.form[rows], names, there)} | overlap by kind through its own lens " + " ".join(f"{name} {own[of].mean():.2f}" for j, name in enumerate(FORMS) if (of := data.form[rows] == j).any()), flush=True)
+          + (f" | sideways {told(off[:, :2].norm(dim=-1) / true.place[:, 2].exp())} size {told(off[:, 2])} distance {told(off[:, 3])}" if there.any() else "") + f" | kind {told_forms(data.form[rows], names, there)} | overlap by kind through its own lens " + " ".join(f"{name} {own[of].mean():.2f}" for j, name in enumerate(FORMS) if (of := data.form[rows] == j).any())
+          + " | turned wrong by, in degrees, median " + " ".join(f"{name} {turned[of].median():.0f}" for j, name in enumerate(FORMS) if name != "ball" and (of := (data.form[rows] == j) & there).any()), flush=True)
     raws = torch.nn.functional.pad(build.raw, (0, 3))[:, :, None]
     return {k: v.flatten(0, 1).cpu() for k, v in dict(raws=raws, sures=raws[..., 0], place=build.place, exists=2. * build.there - 1).items()} | dict(which=which.cpu(), rows=rows.cpu(), pictures=pictures.cpu(), stands=stands.cpu(), own=own.cpu(), ended=ended.cpu())
 
