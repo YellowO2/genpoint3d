@@ -31,6 +31,7 @@ from genpoint3d.model.shape_slots import FPS, FRAMES, HAIRLINE, LABELS, PATCHES,
 
 KINDS = ("box", "rod", "ball", "cone")
 EASY, EXACTLY, VARIED = "EASY" in os.environ, int(os.environ.get("EXACTLY", 0)), "VARIED" in os.environ
+COMPOUND = "COMPOUND" in os.environ
 CACHE = Path.home() / "scratch/cache"
 OUT, LOOKS = CACHE / os.environ.get("BLOCKS", "blocks_easy" if EASY else "blocks384"), CACHE / "blocks384/looks.npz"
 TRAIN, HELD_OUT = range(1000), range(900_000, 900_050)
@@ -63,6 +64,7 @@ if EASY:
     REACH, HEIGHT, BULBS, SHINE, WALLED, DRAWN = (3.0, 9.0), (1.2, 3.5), 1, 0.3, 0, 1
     FORM_SHARES = (0.25, 0.2, 0.2, 0.2, 0.15, 0, 0)
 IN_PICTURE, LIFTS, LYING, SCALED = (0.02, 0.3) if EXACTLY else (0.1, 0.7), (8, 65), 1 / 3, (0.5, 1.6)
+SKIN, FREE_OF, THINGS_SHARES, STUCK, FLUSH, SUNK, CUT, CUT_BY, SHOWN = 3000, 0.03, (0.6, 0.4), 0.6, (0.02, 0.04), (0.12, 0.35), 0.2, (0.1, 0.5), 0.4
 if VARIED:
     TOUCH, PATHS, CHECKED, LEAST_COVERED, CELLS_COVERED = 256, 100, (0,), 0.015, 0
 
@@ -285,8 +287,127 @@ def easy_pile(rng, seed):
         if form in ("box", "rod", "disc") and min(knobs[:2]) / 2 > HOLDS:
             free.append((at, base + np.ptp(heights), min(knobs[:2]) / 2))
         shapes.append((kind, knobs, turn, shift, mesh))
-    points = np.concatenate([placed(p[rng.integers(len(p), size=TOUCH)], turn, shift) for _, _, turn, shift, (p, *_) in shapes[walls:]])
-    return shapes, np.r_[np.zeros(walls, int), 1:len(shapes) - walls + 1], points
+    return shapes, np.r_[np.zeros(walls, int), 1:len(shapes) - walls + 1], touched(rng, shapes[walls:])
+
+
+def touched(rng, shapes):
+    return np.concatenate([placed(p[rng.integers(len(p), size=TOUCH)], turn, shift) for _, _, turn, shift, (p, *_) in shapes])
+
+
+def skin(shape):
+    _, _, turn, shift, (points, _, _, faces) = shape
+    return placed(np.r_[points, trimesh.sample.sample_surface(trimesh.Trimesh(points, faces, process=False), SKIN, seed=0)[0]], turn, shift)
+
+
+def space(one, other):
+    return min(gap(skin(a), b[1][None], b[2][None], b[3][None]) for a, b in ((one, other), (other, one)))
+
+
+def moved(shape, by):
+    kind, knobs, turn, shift, mesh = shape
+    return kind, knobs, turn, shift + by, mesh
+
+
+def on_the_floor(kind, knobs, turn):
+    mesh = mesh_of(knobs)
+    return kind, knobs, turn, np.array([0, 0, -(mesh[0] @ turn[2]).min()]), mesh
+
+
+def slid(shape, onto, way):
+    shape = moved(shape, 4 * way)
+    for _ in range(10 * DROPS):
+        between = space(shape, onto)
+        if between < JOINED / 2:
+            return shape
+        shape = moved(shape, -between * way)
+    return None
+
+
+# one shape stuck to another: on its top, or to its side off the floor, a little or partly in it
+def stuck_to(rng, onto):
+    _, onto_knobs, turn, middle, _ = onto
+    form = rng.choice(FORMS, p=FORM_SHARES)
+    kind, knobs, own = easy_shape(rng, form, False)
+    knobs[[0, 1, 2, 4]] *= log_uniform(rng, 0.5, 1)
+    round_top = onto_knobs[4] > onto_knobs[2] or onto_knobs[5] == 0
+    on_top = rng.random() < 0.5
+    if on_top:
+        way, aside = turn[:, 2], turn[:, :2] @ rng.uniform(-0.2, 0.2, 2) * onto_knobs[:2].min()
+        own = turn if round_top else Rotation.random(random_state=rng).as_matrix()
+    else:
+        around = rng.integers(4) * 90 if onto_knobs[3] == 0 else rng.uniform(0, 360)
+        out = turn @ Rotation.from_euler("z", around, degrees=True).as_matrix()
+        way, aside = out[:, 0], turn[:, 2] * rng.uniform(-0.3, 0.45) * onto_knobs[2]
+        own = out @ Rotation.from_euler("y", 90 * rng.integers(2), degrees=True).as_matrix()
+    new = slid((kind, knobs, own, middle + aside, mesh_of(knobs)), onto, way)
+    if new is None or not on_top and abs(skin(new)[:, 2].min() - skin(onto)[:, 2].min()) < 0.1:
+        return None
+    flat = not on_top and "ball" not in (KINDS[kind], KINDS[onto[0]])
+    deep = rng.uniform(*FLUSH) if flat and rng.random() < 0.5 else rng.uniform(*SUNK) * min(np.ptp(skin(one) @ way) for one in (new, onto))
+    return moved(new, -deep * way)
+
+
+# one shape only standing on another's flat top, or beside it on the floor, touching it
+def left_by(rng, onto):
+    kind, onto_knobs, turn, middle, _ = onto
+    form = rng.choice(FORMS, p=FORM_SHARES)
+    half, top = min(onto_knobs[:2]) / 2, skin(onto)[:, 2].max()
+    if KINDS[kind] in ("box", "rod") and turn[2, 2] > 0.99 and half > HOLDS and rng.random() < 0.6:
+        kind, knobs, own = easy_shape(rng, form, False)
+        reach = np.linalg.norm(mesh_of(knobs)[0][:, :2], axis=1).max()
+        knobs[[0, 1, 2, 4]] *= min(1, rng.uniform(0.7, 1) * half / reach)
+        return moved(on_the_floor(kind, knobs, own), [*middle[:2], top])
+    if skin(onto)[:, 2].min() > JOINED:
+        return None
+    angle = rng.uniform(0, 2 * np.pi)
+    shape = on_the_floor(*easy_shape(rng, form, form != "box" and rng.random() < LYING))
+    return slid(moved(shape, [*middle[:2], 0]), onto, np.array([np.cos(angle), np.sin(angle), 0]))
+
+
+def thing(rng, stuck):
+    form, count = rng.choice(FORMS, p=FORM_SHARES), rng.integers(2, 4)
+    shapes = [on_the_floor(*easy_shape(rng, form, not stuck and form != "box" and rng.random() < LYING))]
+    while len(shapes) < count:
+        near = rng.integers(len(shapes))
+        new = (stuck_to if stuck else left_by)(rng, shapes[near])
+        if new and all(space(new, other) > FREE_OF for i, other in enumerate(shapes) if i != near):
+            shapes.append(new)
+    return stood(shapes) if stuck else shapes
+
+
+def stood(shapes):
+    poses, _ = trimesh.convex.convex_hull(np.concatenate([placed(mesh[0], turn, shift) for _, _, turn, shift, mesh in shapes])).compute_stable_poses()
+    up = poses[poses[:, 2, 2].argmax(), :3, :3]
+    shapes = [(kind, knobs, up @ turn, up @ shift, mesh) for kind, knobs, turn, shift, mesh in shapes]
+    low = min(skin(shape)[:, 2].min() for shape in shapes)
+    return [moved(shape, [0, 0, -low]) for shape in shapes]
+
+
+def compound_pile(rng):
+    stuck = rng.random(1 + rng.choice(2, p=THINGS_SHARES)) < STUCK
+    things = [thing(rng, one) for one in stuck]
+    for form in rng.choice(FORMS, sum(map(len, things)) + rng.integers(-1, 2), p=FORM_SHARES):
+        kind, knobs, turn = easy_shape(rng, form, form != "box" and rng.random() < LYING)
+        knobs[[0, 1, 2, 4]] *= log_uniform(rng, *SCALED)
+        things.append([on_the_floor(kind, knobs, turn)])
+        stuck = np.append(stuck, True)
+    shapes, group, placed_at = ground_and_walls(rng), [0], []
+    for i in rng.permutation(len(things)):
+        flat = np.concatenate([skin(shape)[:, :2] for shape in things[i]])
+        middle = (flat.min(0) + flat.max(0)) / 2
+        reach, spread, at = np.linalg.norm(flat - middle, axis=1).max(), SPREAD, rng.normal(0, SPREAD, 2)
+        while any(np.linalg.norm(at - other) < reach + wide + APART for other, wide in placed_at):
+            spread *= 1.02
+            at = rng.normal(0, spread, 2)
+        placed_at.append((at, reach))
+        shapes += [moved(shape, [*(at - middle), 0]) for shape in things[i]]
+        group += [max(group) + 1] * len(things[i]) if stuck[i] else range(max(group) + 1, max(group) + 1 + len(things[i]))
+    return shapes, np.array(group), touched(rng, shapes[1:])
+
+
+def touching(shapes, group):
+    pairs = np.array([pair for pair in itertools.combinations(range(len(shapes)), 2) if space(*(shapes[i] for i in pair)) < JOINED])
+    return dict(pairs=pairs, stuck=group[pairs[:, 0]] == group[pairs[:, 1]])
 
 
 def ground_and_walls(rng):
@@ -447,7 +568,7 @@ def full(points, eye, look, fov):
     ahead = z > NEAREST
     cells = np.stack([x[ahead], y[ahead]]) / (z[ahead] * np.tan(np.radians(fov) / 2)) * CELLS / 2 + CELLS / 2
     inside = ((cells >= 0) & (cells < CELLS)).all(0)
-    if EASY and inside.sum() < len(points):
+    if EASY and (ahead if COMPOUND else inside).sum() < len(points):
         return False
     across, down = cells[:, inside].astype(int)
     return np.bincount(across * CELLS + down, minlength=CELLS ** 2).astype(bool).mean() > CELLS_COVERED
@@ -465,7 +586,11 @@ def brought(rng, eye, aim, points, fov, share):
         far *= (ConvexHull(flat).volume / 4 / share) ** 0.5
     if not EXACTLY:
         room = np.sort([-1 - flat.min(0), 1 - flat.max(0)], 0)
-        goal = middle - np.linalg.norm(middle - start) * wide * rng.uniform(*room) @ looking(start, middle)[:2]
+        place = rng.uniform(*room)
+        if COMPOUND and rng.random() < CUT:
+            side, axis = rng.integers(2, size=2)
+            place[axis] = room[side, axis] + (2 * side - 1) * rng.uniform(*CUT_BY)
+        goal = middle - np.linalg.norm(middle - start) * wide * place @ looking(start, middle)[:2]
     return eye - eye[0] + start, aim - aim[0] + goal
 
 
@@ -631,14 +756,20 @@ def labelled(renderer):
     return labels
 
 
-def worth_seeing(renderer, model, data, turns, shifts, walls, targets):
+def outlines(points, eye, look, fov):
+    x, y, z = (look @ (points - eye).T).reshape(3, -1, TOUCH)
+    flat = np.stack([x, y], -1) / z[..., None] / np.tan(np.radians(fov) / 2) * LABELS / 2
+    return np.array([ConvexHull(one).volume for one in flat])
+
+
+def worth_seeing(renderer, model, data, turns, shifts, walls, targets, clear):
     for i in CHECKED:
         seen_at(renderer, model, data, turns, shifts, i)
         labels = labelled(renderer)
-        if EASY and max(labels[[0, -1]].max(), labels[:, [0, -1]].max()) > walls:
+        if EASY and not COMPOUND and max(labels[[0, -1]].max(), labels[:, [0, -1]].max()) > walls:
             return False
         pixels = np.bincount(labels.ravel(), minlength=len(shifts[i]) + 1)[walls + 1:]
-        if (pixels > CLEAR_PIXELS).sum() < (len(pixels) if EASY else LEAST_IN_VIEW) or pixels.sum() < LEAST_COVERED * LABELS ** 2 or pixels[targets - walls].sum() < LEAST_MOVING * LABELS ** 2 or pixels.max() > MOST_OF_VIEW * LABELS ** 2:
+        if (pixels > clear).sum() < (len(pixels) if EASY else LEAST_IN_VIEW) or pixels.sum() < LEAST_COVERED * LABELS ** 2 or pixels[targets - walls].sum() < LEAST_MOVING * LABELS ** 2 or pixels.max() > MOST_OF_VIEW * LABELS ** 2:
             return False
     return True
 
@@ -670,7 +801,8 @@ def filmed(rng, shapes, group, turns, shifts, points, looks, share_seen):
             data = mj.MjData(model)
             renderer = label_renderer(model)
         aimed(model, data, *path, fov)
-        if worth_seeing(renderer, model, data, turns, shifts, walls, targets):
+        clear = np.maximum(CLEAR_PIXELS, SHOWN * outlines(points[0], path[0][0], path[1][0], fov)) if COMPOUND else CLEAR_PIXELS
+        if worth_seeing(renderer, model, data, turns, shifts, walls, targets, clear):
             renderer.close()
             return *path, fov, paint
     if renderer:
@@ -699,7 +831,7 @@ def planned(seed, looks):
     share_seen = rng.uniform(*IN_PICTURE) if VARIED else None
     while found is None:
         share_seen = rng.uniform(*IN_PICTURE) if VARIED and not EXACTLY else share_seen
-        shapes, group, points = easy_pile(rng, seed) if EASY else pile(rng, 0 if moves else SINK)
+        shapes, group, points = compound_pile(rng) if COMPOUND else easy_pile(rng, seed) if EASY else pile(rng, 0 if moves else SINK)
         _, _, own, middles, _ = zip(*shapes)
         own, middles, walls = np.array(own), np.array(middles), (group == 0).sum()
         of_shape = np.einsum("nji,npj->npi", own[walls:], points.reshape(-1, TOUCH, 3) - middles[walls:, None])
@@ -731,7 +863,7 @@ def pictured(plan, looks):
     camera[:, :3, :3] = turns @ turns[0].T
     camera[:, :3, 3] = np.einsum("nij,nj->ni", turns, eye[0] - eye) * size
     seen = np.stack([np.bincount(l.ravel(), minlength=len(shapes) + 1)[1:] for l in labels])
-    truth = dict(kinds=np.array(kinds), knobs=np.array(knobs) * [size, size, size, 1, size, 1, 1, 1], turns=(turns[0] @ own).swapaxes(0, 1), shifts=((middles - eye[0]) @ turns[0].T * size).swapaxes(0, 1), group=group, seen=seen)
+    truth = dict(kinds=np.array(kinds), knobs=np.array(knobs) * [size, size, size, 1, size, 1, 1, 1], turns=(turns[0] @ own).swapaxes(0, 1), shifts=((middles - eye[0]) @ turns[0].T * size).swapaxes(0, 1), group=group, seen=seen, **(touching(shapes, group) if COMPOUND else {}))
     lenses = np.tile(np.array([[lens, 0, LABELS / 2], [0, lens, LABELS / 2], [0, 0, 1]]), (FRAMES, 1, 1))
     return dict(pictures=pictures, depths=depths * np.float32(size), labels=labels, truth=truth, camera=dict(intrinsics=lenses, extrinsics=camera, hw=np.array([LABELS, LABELS])))
 
