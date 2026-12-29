@@ -1,4 +1,4 @@
-# Does the close look mend the photo network's own answers: python scripts/zoom_test.py <folder of lessons> <photos taught, the rest unseen> <the photo network's save> <photo folder> <out folder> <steps> <drawn, or blank: the drawing of the build blanked> <photos learnt by heart and read again, or 0: all taught, the unseen read>
+# Does the close look mend the photo network's own answers: python scripts/zoom_test.py <folder of lessons> <photos taught, the rest unseen> <the photo network's save> <photo folder> <out folder> <steps> <drawn, blank: the drawing of the build blanked, or true: the true scene drawn by the engine in place of the photo> <photos learnt by heart and read again, or 0: all taught, the unseen read>
 import sys, time
 from pathlib import Path
 
@@ -6,15 +6,16 @@ import cv2
 import torch
 
 from genpoint3d.model.player import QUESTIONS, Build, Lessons, Truth, Whole, added, moved, nothing_yet, paired
-from genpoint3d.model.scene import MOVES
+from genpoint3d.model.scene import MOVES, stands_at
 from genpoint3d.model.shape_slots import turn_from_6d
-from genpoint3d.model.simple_shapes import FORMS, kind_starts
-from genpoint3d.model.zoom import PHOTO, Close, Zoom
+from genpoint3d.model.simple_shapes import FORMS, kind_starts, ways_of
+from genpoint3d.model.whole_picture import looking_at
+from genpoint3d.model.zoom import AROUND, DOTS, PHOTO, Close, Zoom, grid, layer
 
 started = time.time()
 lessons, save, folder, out = (Path(sys.argv[i]).expanduser() for i in (1, 3, 4, 5)); TAUGHT, steps, arm, by_heart = int(sys.argv[2]), int(sys.argv[6]), sys.argv[7], int(sys.argv[8])
-assert arm in ("drawn", "blank")
-AT_ONCE, HIGHEST, USES, POOL, TURN_PULL, REAL, READ_AT = 16, 3e-4, 5, 20, 12., .5, (500, 1000, 2000, 3000, 4000)
+assert arm in ("drawn", "blank", "true")
+AT_ONCE, HIGHEST, USES, POOL, TURN_PULL, REAL, READ_AT = 16, 3e-4, 5, 20, 12., 0. if by_heart else .5, (500, 1000, 2000, 3000, 4000)
 out.mkdir(parents=True, exist_ok=True)
 data = Lessons([lessons], [TAUGHT])
 MANY = len(data.names)
@@ -96,11 +97,24 @@ def begun(pictures, share_answers):
 
 
 def look(build, batch, slot, pictures):
-    return Close.of(build, batch, slot, own[pictures], photos[pictures])
+    close = Close.of(build, batch, slot, own[pictures], photos[pictures])
+    if arm == "true":
+        close.dots[:, :PHOTO] = true_drawn(close.place, batch, pictures)
+    return close
+
+
+@torch.no_grad()
+def true_drawn(place, batch, pictures):
+    rows, of = data.rows_of(pictures)
+    whole, slot, true = nothing_yet(len(pictures)), torch.arange(len(rows), device="cuda") - torch.searchsorted(of, of), truth.build(rows)
+    for name, one in vars(whole).items():
+        one[of, slot] = getattr(true, name)
+    ways = ways_of(place[:, None, None, :2] + AROUND / 2 * place[:, None, None, 2:3].exp() * grid(DOTS)).flatten(1, 2)[:, None]
+    return layer(Build(*(one[batch] for one in vars(whole).values())), ways, looking_at(place), *stands_at(place))[:, -PHOTO:]
 
 
 def mended(close):
-    dots = close.dots if arm == "drawn" else torch.cat([close.dots[:, :PHOTO], torch.zeros_like(close.dots[:, PHOTO:])], 1)
+    dots = close.dots if arm != "blank" else torch.cat([close.dots[:, :PHOTO], torch.zeros_like(close.dots[:, PHOTO:])], 1)
     return moved(Build(close.raw, close.place, None, None), zoom(Close(close.raw, close.place, dots, close.told)))
 
 
