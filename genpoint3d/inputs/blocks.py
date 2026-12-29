@@ -27,7 +27,7 @@ from genpoint3d.inputs.mujoco_clips import draw as drawn_from
 from genpoint3d.inputs.pi4_tokens import Pi4Reader, saved_tokens, written
 from genpoint3d.inputs.Simulator import Simulator
 from genpoint3d.inputs.Unstable import Unstable
-from genpoint3d.model.shape_slots import FPS, FRAMES, LABELS, PATCHES, Shapes, bent, half_width
+from genpoint3d.model.shape_slots import FPS, FRAMES, HAIRLINE, LABELS, PATCHES, Shapes, bent, half_width
 
 KINDS = ("box", "rod", "ball", "cone")
 EASY, EXACTLY, VARIED = "EASY" in os.environ, int(os.environ.get("EXACTLY", 0)), "VARIED" in os.environ
@@ -107,7 +107,7 @@ def outline(knobs, corner, along):
     wide, deep, high, roundness, dilate, taper, bend, hollow = knobs
     inner, half = min(wide, deep) / 2, high / 2
     top = (taper - 1) * inner
-    open_ = hollow > 0 and hollow * max(taper, 1) * inner > dilate
+    open_ = hollow >= HAIRLINE and hollow * max(taper, 1) * inner > dilate
     hole = (-inner + (top + inner) * hollow, -inner * (1 - hollow)) if open_ else (-inner, -inner)
     corners = np.array([(hole[1], -half), (0, -half), (top, half), (hole[0], half)])
     sides = np.roll(corners, -1, 0) - corners
