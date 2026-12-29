@@ -186,7 +186,7 @@ def main(lessons, out, steps, at_once, taught, *reads):
     seen, unseen = torch.linspace(0, taught - 1, min(READ_ON, taught)).round().long().cuda(), torch.arange(taught, len(data.names), device="cuda")[-READ_ON:]
     order, begun = torch.empty(0, dtype=torch.long, device="cuda"), time.time()
     for step in range(1, steps + 1):
-        if len(order) < at_once:
+        while len(order) < at_once:
             order = torch.cat([order, torch.randperm(taught, device="cuda")])
         pictures, order = order[:at_once], order[at_once:]
         said, (rows, batch) = head(*data.photo(pictures)), data.rows_of(pictures)
