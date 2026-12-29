@@ -29,8 +29,9 @@ from genpoint3d.inputs.Unstable import Unstable
 from genpoint3d.model.shape_slots import FPS, FRAMES, LABELS, PATCHES, Shapes, bent, half_width
 
 KINDS = ("box", "rod", "ball", "cone")
+EASY = "EASY" in os.environ
 CACHE = Path.home() / "scratch/cache"
-OUT, LOOKS = CACHE / os.environ.get("BLOCKS", "blocks384"), CACHE / "blocks384/looks.npz"
+OUT, LOOKS = CACHE / os.environ.get("BLOCKS", "blocks_easy" if EASY else "blocks384"), CACHE / "blocks384/looks.npz"
 TRAIN, HELD_OUT = range(1000), range(900_000, 900_050)
 MOVING, MOVING_HELD_OUT = range(100_000, 900_000), range(950_000, 950_100)
 STILL, NOTES = ("b0", "b900"), ("pi4motion", "pi4point", "pi4camera")
@@ -52,6 +53,13 @@ THROWN, FROM, TOWARDS, HIGH = (1, 4), 2.0, 1.0, (0.0, 0.5)
 SIZES, SINK, MOVED, LEAST_MOVING, JOINED = (1.0, 4.5), 0.1, 0.1, 0.02, 0.002
 CHECKED = (0, FRAMES // 2, FRAMES - 1)
 BRIGHTNESS, SMOOTHING, FINER, SUNS = (80, 135), 4, 2, 4
+REACH, BULBS, SHINE, WALLED = (0.7, 3.5), 4, 0.8, 0.6
+FORMS, FORM_SHARES = ("box", "rod", "cone", "ball", "disc", "arch", "tube"), (0.25, 0.17, 0.15, 0.13, 0.12, 0.09, 0.09)
+EASY_SHAPES, ON_ANOTHER, HOLDS, SPREAD, APART = (3, 11), 0.25, 0.22, 1.2, 0.05
+if EASY:
+    WILD, SHARED, ALIKE, BLOCK_SHARES = 0, 0, 0, (0.12, 0.08, 0, 0.2, 0.6)
+    LEAST_IN_VIEW, CLEAR_PIXELS, LEAST_COVERED, CELLS_COVERED = 3, 600, 0.12, 0.06
+    REACH, BULBS, SHINE, WALLED = (1.8, 4.0), 1, 0.3, 0.35
 
 
 def log_uniform(rng, low, high, size=None):
@@ -209,12 +217,67 @@ def one_group(rng):
     return shapes
 
 
+def easy_shape(rng):
+    form = rng.choice(FORMS, p=FORM_SHARES)
+    heading, up = Rotation.from_euler("z", rng.uniform(0, 360), degrees=True), Rotation.identity()
+    round_, dilate, taper, bend, hollow = float(form != "box"), 0.0, 1.0, 0.0, 0.0
+    wide = rng.uniform(0.4, 1.0)
+    size = np.array([wide, wide, rng.uniform(0.4, 1.2)])
+    if form == "ball":
+        size, dilate = np.full(3, CORE), wide / 2
+    elif form == "box":
+        size[1] = rng.uniform(0.4, 1.0)
+        if rng.random() < 0.3:
+            dilate = rng.uniform(0.04, 0.12) * size.min()
+            size = size - 2 * dilate
+    elif form == "rod":
+        size[:2], size[2] = rng.uniform(0.2, 0.45), rng.uniform(0.7, 1.5)
+    elif form == "cone":
+        taper = rng.choice([0.0, rng.uniform(0.2, 0.6)])
+    elif form == "disc":
+        size[:2], size[2] = rng.uniform(0.7, 1.3), rng.uniform(0.1, 0.25)
+    elif form == "arch":
+        round_ = float(rng.random() < 0.5)
+        size[:2], size[2] = rng.uniform(0.15, 0.3), rng.uniform(1.2, 1.9)
+        bend, up = rng.uniform(0.5, 0.9) * np.arctan2(size[2], size[0]) / (np.pi / 2), Rotation.from_euler("y", 90, degrees=True)
+    elif form == "tube":
+        round_, hollow = float(rng.random() < 0.7), rng.uniform(0.6, 0.85)
+    kind = {"box": "box", "ball": "ball", "cone": "cone"}.get(form, "rod" if round_ else "box")
+    return form, KINDS.index(kind), np.array([*size, round_, dilate, taper, bend, hollow]), (heading * up).as_matrix()
+
+
+def easy_pile(rng):
+    shapes = ground_and_walls(rng)
+    walls, free, placed_at = len(shapes), [], []
+    for _ in range(rng.integers(*EASY_SHAPES)):
+        form, kind, knobs, turn = easy_shape(rng)
+        reach = np.linalg.norm((mesh_of(knobs)[0] @ turn.T)[:, :2], axis=1).max()
+        if free and rng.random() < ON_ANOTHER:
+            at, base, half = free.pop(rng.integers(len(free)))
+            smaller = min(1, rng.uniform(0.7, 1) * half / reach)
+            knobs[[0, 1, 2, 4]] *= smaller
+        else:
+            base, spread, at = 0, SPREAD, rng.normal(0, SPREAD, 2)
+            while any(np.linalg.norm(at - other) < reach + wide + APART for other, wide in placed_at):
+                spread *= 1.02
+                at = rng.normal(0, spread, 2)
+            placed_at.append((at, reach))
+        mesh = mesh_of(knobs)
+        heights = mesh[0] @ turn[2]
+        shift = np.array([*at, base - heights.min()])
+        if form in ("box", "rod", "disc") and min(knobs[:2]) / 2 > HOLDS:
+            free.append((at, base + np.ptp(heights), min(knobs[:2]) / 2))
+        shapes.append((kind, knobs, turn, shift, mesh))
+    points = np.concatenate([placed(p[rng.integers(len(p), size=TOUCH)], turn, shift) for _, _, turn, shift, (p, *_) in shapes[walls:]])
+    return shapes, np.r_[np.zeros(walls, int), 1:len(shapes) - walls + 1], points
+
+
 def ground_and_walls(rng):
     radius, still = log_uniform(rng, 10, 30), np.eye(3)
     knobs = np.array([2 * radius, 2 * radius, 1, 1, 0, 1, 0, 0])
     shapes = [(KINDS.index("rod"), knobs, still, np.array([0, 0, -0.5]), mesh_of(knobs))]
     turn, high = rng.uniform(0, 90), rng.uniform(2.2, 5)
-    for side in rng.permutation(4)[:rng.integers(1, 5) if rng.random() < 0.6 else 0]:
+    for side in rng.permutation(4)[:rng.integers(1, 5) if rng.random() < WALLED else 0]:
         away, thick = rng.uniform(4, 7), rng.uniform(0.08, 0.3)
         knobs = np.array([thick, 15, high, 0, 0, 1, 0, 0])
         turned_ = Rotation.from_euler("z", turn + side * 90, degrees=True).as_matrix()
@@ -351,7 +414,7 @@ def played(rng, shapes, group, size):
 def path_of(rng, target, share, nearer):
     height, length = rng.uniform(0.4, 2.2), rng.uniform(0.4, 2.6)
     target = np.array([*target[:2], min(target[2], height - 0.1)])
-    angle, reach = rng.uniform(0, 2 * np.pi), rng.uniform(0.7, 3.5) * nearer
+    angle, reach = rng.uniform(0, 2 * np.pi), rng.uniform(*REACH) * nearer
     if rng.random() < 0.6:
         angles = angle + rng.choice([-1, 1]) * length / reach * share
         eye = np.stack([target[0] + reach * np.cos(angles), target[1] + reach * np.sin(angles), np.full(FRAMES, height)], 1)
@@ -465,7 +528,7 @@ def texture(spec, name, image, kind):
 
 def lights(rng, spec):
     warmth = lambda: 1 + rng.uniform(-0.1, 0.1) * np.array([1, 0, -1])
-    ambient, bulbs = rng.uniform(0.4, 0.65), rng.integers(0, 4)
+    ambient, bulbs = rng.uniform(0.4, 0.65), rng.integers(BULBS)
     spec.visual.headlight.ambient, spec.visual.headlight.diffuse, spec.visual.headlight.specular = [ambient] * 3, [0] * 3, [0] * 3
     around, up = rng.uniform(0, 2 * np.pi), np.radians(rng.uniform(30, 80))
     way = np.array([np.cos(around) * np.cos(up), np.sin(around) * np.cos(up), np.sin(up)])
@@ -497,7 +560,7 @@ def built(rng, shapes, group, looks):
         if paint == name:
             kind = "floor" if i == 0 else rng.choice(WALLS) if i < walls else rng.choice(BLOCKS, p=BLOCK_SHARES)
             texture(spec, name, wild_paint(rng, looks) if wild else calm_paint(rng, looks, kind), mj.mjtTexture.mjTEXTURE_2D)
-            material = spec.add_material(name=name, specular=rng.uniform(0, 0.8) ** 2, shininess=rng.uniform(0, 1))
+            material = spec.add_material(name=name, specular=rng.uniform(0, SHINE) ** 2, shininess=rng.uniform(0, 1))
             material.textures[mj.mjtTextureRole.mjTEXROLE_RGB] = name
         tile = np.clip(np.sort(knobs[:3])[1] + 2 * knobs[4], 0.05, 3) * log_uniform(rng, 0.5, 3) if wild else log_uniform(rng, 1.5, 3) if i < walls else log_uniform(rng, 0.4, 1.2)
         spec.add_mesh(name=name, uservert=points.ravel(), userface=faces.ravel(), usertexcoord=(uvs / tile).ravel(), userfacetexcoord=faces.ravel(),
@@ -594,7 +657,7 @@ def planned(seed, looks):
     moves = seed in MOVING or seed in MOVING_HELD_OUT
     found, size = None, log_uniform(rng, *SIZES) if moves else 1
     while found is None:
-        shapes, group, points = pile(rng, 0 if moves else SINK)
+        shapes, group, points = easy_pile(rng) if EASY else pile(rng, 0 if moves else SINK)
         _, _, own, middles, _ = zip(*shapes)
         own, middles, walls = np.array(own), np.array(middles), (group == 0).sum()
         of_shape = np.einsum("nji,npj->npi", own[walls:], points.reshape(-1, TOUCH, 3) - middles[walls:, None])
