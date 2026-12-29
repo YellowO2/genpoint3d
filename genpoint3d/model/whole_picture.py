@@ -14,7 +14,7 @@ from genpoint3d.model.scene import Scene, stands_at
 from genpoint3d.model.simple_shapes import FORMS, INSIDE, SIDE, SPOTS, WIDTH, Asker, Block, best_of, cells, ending, farther, filled_by, flat_rays, form_of, kind_starts, knobs_away, overlap, scene_drawn, shape_of, starts, turn_from_6d, two, ways_of
 
 QUESTIONS, LAYERS, ASKED_AT, GRADED_AT, RATE, READ_ON, READ_EVERY = 64, 6, 64, 128, 5e-4, 50, 2000
-FAR, EXISTS, MARKED, BEARING = 10., 5., 2., (2., 2., 6.)
+FAR, SURE, PLACED, EXISTS, MARKED, BEARING = 10., 4., .25, 2.5, 2., (2., 2., 6.)
 KINDS = ("floor and huge walls", "big", "middle", "small")
 
 
@@ -90,9 +90,9 @@ def seen_most(kept):
 class Lessons:
     def __init__(self, path, taught, arm="now"):
         kept = torch.load(path, weights_only=False, mmap=True)
-        self.by_kind, self.beside = arm != "now", kept["dinov3"].pin_memory() if "dinov3" in arm else None
+        self.by_kind, self.beside = arm != "now", kept["dinov3"].cuda() if "dinov3" in arm else None
         self.names, self.taught = kept["names"], taught
-        self.notes = kept.pop("notes").pin_memory()
+        self.notes = kept["notes"].cuda()
         within, few = torch.arange(len(kept["picture"])) - torch.searchsorted(kept["picture"], kept["picture"]), seen_most(kept)
         for k in ("knobs", "turns", "at", "middle", "half", "huge", "seen", "spots", "picture", "fitted", "right"):
             setattr(self, k, kept[k][few].cuda())
@@ -108,7 +108,7 @@ class Lessons:
         self.of_picture = [(self.picture == i).nonzero()[:, 0] for i in range(len(self.names))]
 
     def photo(self, pictures):
-        notes = [x[pictures.cpu()].cuda(non_blocking=True) for x in (self.notes, self.beside) if x is not None]
+        notes = [x[pictures] for x in (self.notes, self.beside) if x is not None]
         return torch.cat(notes, -1), self.points[pictures], self.lens[pictures]
 
     def patches_of(self, rows):
@@ -171,7 +171,7 @@ def pulls(data, said, rows, which):
         pick = (off + 1e3 * ~right).argmin(-1)
     wrong = (raw[..., :8] - want[..., :8]).abs().mean(-1) + (shape[1] - turn_from_6d(want[..., 8:14])).abs().mean((-1, -2)) + (shape[2] - want[..., 14:]).abs().mean(-1)
     there = torch.zeros_like(exists).index_fill_(0, which, 1.)
-    return dict(answer=(wrong * (right if data.by_kind else .1 + .9 * right)).sum(-1).mean(), sure=nn.functional.cross_entropy(sure, pick), place=bearing(misses(data, place[which], rows)).mean(),
+    return dict(answer=(wrong * (right if data.by_kind else .1 + .9 * right)).sum(-1).mean(), sure=SURE * nn.functional.cross_entropy(sure, pick), place=PLACED * bearing(misses(data, place[which], rows)).mean(),
                 exists=EXISTS * nn.functional.binary_cross_entropy_with_logits(exists, there),
                 **(dict(marks=MARKED * mismarked(marks[which], data.patches_of(rows)[:, None]).mean()) if marks.shape[1] else {}))
 
