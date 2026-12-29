@@ -71,9 +71,11 @@ class Whole(nn.Module):
                     said.append(x)
             told_by = range(LAYERS) if every else [LAYERS - 1]
             x, wide = torch.cat([said[i][:, :QUESTIONS] for i in told_by]), wide.repeat(len(told_by), 1, 1)
-            if self.lens:
-                wide = wide * self.lens(x.mean(1, keepdim=True)).float().exp()
+            wide = self.lens_said(x, wide)
             return *self.answers(x, wide), torch.cat([torch.cat(marks[i:i + 2] if every else marks, 2) for i in told_by]).float(), wide[..., 0].expand(-1, QUESTIONS)
+
+    def lens_said(self, x, wide):
+        return wide * self.lens(x[:, :QUESTIONS].mean(1, keepdim=True)).float().exp() if self.lens else wide
 
     def marked(self, x, of_patches):
         return (self.marks[0](x) @ of_patches)[:, :, None]
