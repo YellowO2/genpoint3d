@@ -39,8 +39,9 @@ def read_by_pi4(photos, shown=slice(1)):
         points = torch.cat([rays * depth, depth], -1)[:, 2::4, 2::4].unfold(1, 4, 4).unfold(2, 4, 4).permute(0, 1, 2, 4, 5, 3).reshape(-1, SIDE ** 2, 16, 3)
         notes = torch.cat([said[kind].reshape(-1, SIDE ** 2, 1024) for kind in ("pi4motion", "pi4point")], -1)
         lens = across.square().sum() / (across * rays[..., 0].mean(1)).sum(-1) / 384
-        said["pi4camera"][:, :3, 3] *= PI4_METRES
-        read.append(dict(notes=notes.cpu(), points=points.cpu(), lens=lens.cpu(), depths=depth[:, 8::16, 8::16, 0].flatten(1).cpu(), cameras=said["pi4camera"].cpu()))
+        cameras = said["pi4camera"].cpu().clone()
+        cameras[:, :3, 3] *= PI4_METRES
+        read.append(dict(notes=notes.cpu(), points=points.cpu(), lens=lens.cpu(), depths=depth[:, 8::16, 8::16, 0].flatten(1).cpu(), cameras=cameras))
     return read
 
 
