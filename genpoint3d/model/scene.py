@@ -8,7 +8,7 @@ import torch.nn.functional as F
 from genpoint3d.model.shape_slots import SIZE, SIZE_RANGE, knobs_from, squashed, superfrustum, turn_from_6d
 from genpoint3d.model.simple_shapes import FARTHEST, FORMS, TOUCHES, form_of, kind_starts, ways_of
 
-MOVES = {"slide": 2, "push": 1, "grow": 1, "turn": 3, "stretch": 3, "press": 5}
+MOVES = {"slide": 2, "push": 1, "turn": 3, "stretch": 3, "press": 5}
 SPOTS_TO_STAND = {"the photo": (0, 0)}
 MARCH, SIEVE, NUDGE, DRAWN_SIDE, PICTURE_SIDE, DRAWN_TOGETHER, FORM_COUNTS = 64, 8, 1e-3, 96, 384, 512, (1., .25, 2.)
 BACKGROUND, LIT, LIGHT = .45, (.35, .65), (.4, -.8, -.45)
@@ -68,11 +68,11 @@ def turned_by(vector):
     return torch.linalg.matrix_exp(torch.stack([zero, -z, y, z, zero, -x, -y, x, zero], -1).unflatten(-1, (3, 3)))
 
 
-# box: Engine does it: every shape slid, pushed along the line of sight, grown, turned, stretched and pressed at once, each by its own amounts, slid and pushed by its own size
+# box: Engine does it: every shape slid, pushed along the line of sight, turned, stretched and pressed at once, each by its own amounts, slid and pushed by its own size; stretching all its sides alike is how it grows
 def moved(build, amounts):
-    slide, push, grow, turn, stretch, press = amounts.split(list(MOVES.values()), -1)
+    slide, push, turn, stretch, press = amounts.split(list(MOVES.values()), -1)
     large = build.place[..., 2:3].exp()
-    place = build.place + torch.cat([slide * large, grow, push * large], -1)
+    place = build.place + torch.cat([slide * large, torch.zeros_like(push), push * large], -1)
     turned = turn_from_6d(build.raw[..., 8:14]) @ turned_by(turn)
     return whole_in_place(torch.cat([build.raw[..., :8] + torch.cat([stretch, press], -1), turned[..., 0], turned[..., 1]], -1), place)
 

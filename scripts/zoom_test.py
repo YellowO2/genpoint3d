@@ -1,56 +1,37 @@
-# Does the close look mend a shape better than no window, and are finer dots needed: python scripts/zoom_test.py <lessons.pt> <save> <photo folders, comma between> <out folder> <steps> <own_mistakes, or by_heart: 16 photos, turn and stretch only>
-import subprocess, sys, time
+# Does the close look mend the photo network's own answers: python scripts/zoom_test.py <folder of lessons> <photos taught, the rest unseen> <the photo network's save> <photo folder> <out folder> <steps> <drawn, or blank: the drawing of the build blanked> <photos learnt by heart and read again, or 0: all taught, the unseen read>
+import sys, time
 from pathlib import Path
 
 import cv2
 import torch
 
-import genpoint3d.model.player as P
+from genpoint3d.model.player import QUESTIONS, Build, Lessons, Truth, Whole, added, moved, nothing_yet, paired
+from genpoint3d.model.scene import MOVES
+from genpoint3d.model.shape_slots import turn_from_6d
+from genpoint3d.model.simple_shapes import FORMS, kind_starts
+from genpoint3d.model.zoom import PHOTO, Close, Zoom
 
 started = time.time()
-from genpoint3d.model.shape_slots import turn_from_6d
-from genpoint3d.model.zoom import Close, Zoom
-from genpoint3d.model.scene import FORM_COUNTS
-from genpoint3d.model.whole_picture import bearing
-
-lessons, save, folders, out, steps, test = sys.argv[1], sys.argv[2], sys.argv[3].split(","), Path(sys.argv[4]), int(sys.argv[5]), sys.argv[6]
-assert test in ("own_mistakes", "by_heart")
-TAUGHT, UNSEEN, AT_ONCE, HIGHEST, Q, LEARNT = 1000, 64, 16, 1e-3, P.QUESTIONS, dict(own_mistakes=1000, by_heart=16)[test]
+lessons, save, folder, out = (Path(sys.argv[i]).expanduser() for i in (1, 3, 4, 5)); TAUGHT, steps, arm, by_heart = int(sys.argv[2]), int(sys.argv[6]), sys.argv[7], int(sys.argv[8])
+assert arm in ("drawn", "blank")
+AT_ONCE, HIGHEST, USES, POOL, TURN_PULL, READ_AT, JUDGED_FROM, FLAT = 16, 3e-4, 5, 20, 12., (500, 1000, 2000, 3000, 4000), 3000, .02
 out.mkdir(parents=True, exist_ok=True)
-some = out / "some.pt"
-if not some.exists():
-    kept = torch.load(lessons, weights_only=False, mmap=True)
-    many, shapes = len(kept["names"]), len(kept["picture"])
-    pick = torch.cat([torch.randperm(5000, generator=torch.Generator().manual_seed(0))[:TAUGHT].sort().values, torch.arange(many - UNSEEN, many)])
-    new = torch.full((many,), -1); new[pick] = torch.arange(len(pick)); mine = new[kept["picture"]] >= 0
-    less = {k: ([v[i] for i in pick] if isinstance(v, list) else v[mine] if len(v) == shapes else v[pick]) for k, v in kept.items() if k == "names" or torch.is_tensor(v) and v.dim() and len(v) in (many, shapes)}
-    torch.save(less | dict(picture=new[kept["picture"]][mine]), some); del kept, less
-data = P.Lessons([some], [TAUGHT], "kind_dinov3")
-photos = torch.stack([torch.from_numpy(cv2.imread(str(next(f for folder in folders if (f := Path(folder).expanduser() / f"{name}.png").exists())))[..., ::-1].copy()) for name in data.names]).cuda()
-P.ONCE_MORE, P.MISSING = 0, 0
-if test == "by_heart":
-    P.NUDGES, P.LEFT_ALONE = (0.,) * 4 + P.NUDGES[4:10] + (0.,) * 5, 0
-torch.manual_seed(0)
-player, heard = P.Player(save, data.notes[0][1].shape[-1]).cuda().requires_grad_(False), []
-hook = player.fix.register_forward_pre_hook(lambda _, told: heard.append(told[0][:, :Q].float()))
-see = P.Eyes()
-plain_turn, answers = player.turn, []
+data = Lessons([lessons], [TAUGHT])
+MANY = len(data.names)
+photos = torch.stack([torch.from_numpy(cv2.imread(str(folder / f"{name}.png"))[..., ::-1].copy()) for name in data.names]).cuda()
+LEARNT = by_heart or TAUGHT
+read_on, loose = torch.arange(LEARNT, device="cuda") if by_heart else torch.arange(TAUGHT, MANY, device="cuda"), ~data.huge
 
 
-def heard_turn(notes, points, lens, own, build, view):
-    told = plain_turn(notes, points, lens, own, build, view)
-    answers.append(P.after_turn(build, told[0], told[1], torch.zeros(len(own), dtype=torch.bool, device="cuda")))
-    return told
-
-
-player.turn = heard_turn
-teacher = P.Teacher(data, player, see, 1, 16, ("nudged",))
-player.turn = plain_turn
-own_answers = P.Build(*(torch.cat(x)[:len(data.names)] for x in zip(*(vars(one).values() for one in answers))))
-hook.remove(); knows = torch.cat(heard)[:len(data.names)]
-truth, taught, unseen = teacher.truth, torch.arange(min(UNSEEN, LEARNT), device="cuda"), torch.arange(TAUGHT, TAUGHT + UNSEEN, device="cuda")
-SORTS = ("sideways %", "distance %", "size %", "turn deg", "stretch %", "rounded", "taper", "bend")
-PARTS = ("sideways", "size", "distance", "sides", "presses", "turn")
+@torch.no_grad()
+def answered():
+    kept = torch.load(save, weights_only=False, mmap=True, map_location="cpu")["head"]
+    head = Whole(*torch.tensor([0., 1., 1.]), kind_starts, data.notes[0][1].shape[-1]).cuda()
+    head.load_state_dict(kept)
+    told = [head(*data.photo(some)) for some in torch.arange(MANY, device="cuda").split(AT_ONCE)]
+    raws, sures, place, exists, _, wide = (torch.cat([one[i].float() for one in told]) for i in range(6))
+    kind = sures.argmax(-1)
+    return held(Build(*added((raws, sures, place, exists), kind), exists > 0, kind)), wide[:, :1, None]
 
 
 def held(build):
@@ -58,101 +39,143 @@ def held(build):
     return build
 
 
-def looked(pictures, build):
+@torch.no_grad()
+def stands_for(pictures):
     rows, batch = data.rows_of(pictures)
-    slot = teacher.whose[rows]
-    place, own, notes = build.place[batch, slot], teacher.own[pictures][batch, 0], data.photo(pictures)[0]
-    closes = {name: Close.of(place, own, notes, photos[pictures], batch, dots) for name, dots in (("32 dots", 32), ("64 dots", 64))}
-    return rows, batch, slot, {"no window": Close(*(0 * x for x in vars(closes["32 dots"]).values()))} | closes
+    every, there = rows[:, None].expand(-1, QUESTIONS), answers.there[pictures][batch]
+    raw, place = answers.raw[pictures][batch], answers.place[pictures][batch]
+    slot = paired(truth.off(raw, place, truth.nearest(raw, every), every) + 1000. * ~there, batch) % QUESTIONS
+    r = torch.arange(len(rows), device="cuda")
+    off = place[r, slot] - truth.place[rows]
+    found = there[r, slot] & (off[:, :2].norm(dim=-1) < 1.5 * truth.place[rows, 2].exp()) & (off[:, 2].abs() < torch.tensor(3.).log())
+    return rows, torch.where(found, slot, -1)
 
 
-def mended(arm, pictures, build, rows, batch, slot, close):
-    raw, place = build.raw[batch, slot], build.place[batch, slot]
-    amounts = arm(knows[pictures[batch], slot], raw, place, teacher.own[pictures][batch, 0], close)
-    return P.moved(P.Build(raw, place, None, None), amounts)
+def lean(raw, want):
+    between = turn_from_6d(raw[:, 8:14]).mT @ turn_from_6d(want[:, 8:14])
+    angle = ((between.diagonal(dim1=-2, dim2=-1).sum(-1) - 1) / 2).clamp(-1, 1).acos()
+    axis = torch.stack([between[:, 2, 1] - between[:, 1, 2], between[:, 0, 2] - between[:, 2, 0], between[:, 1, 0] - between[:, 0, 1]], -1)
+    return axis / axis.norm(dim=-1, keepdim=True).clamp_min(1e-6) * angle[:, None]
 
 
-def sorts(raw, place, rows):
-    want = truth.nearest(raw, rows)
-    off, sides = place - truth.place[rows], raw[:, :3] - want[:, :3]
-    lean = (turn_from_6d(raw[:, 8:14]).mT @ turn_from_6d(want[:, 8:14])).diagonal(dim1=-2, dim2=-1).sum(-1)
-    each = torch.stack([100 * off[:, :2].norm(dim=-1) / truth.place[rows, 2].exp(), 100 * off[:, 3].abs(), 100 * (off[:, 2] + sides.mean(-1)).abs(), ((lean - 1) / 2).clamp(-1, 1).acos().rad2deg(),
-                        100 * (sides - sides.mean(-1, keepdim=True)).abs().mean(-1), (raw[:, 3:5] - want[:, 3:5]).abs().mean(-1), (raw[:, 5] - want[:, 5]).abs(), (raw[:, 6] - want[:, 6]).abs()], -1)
-    one = torch.stack([off[:, :2].norm(dim=-1) / truth.place[rows, 2].exp(), off[:, 2].abs(), off[:, 3].abs()], -1)
-    parts = [bearing(one * torch.eye(3, device="cuda")[i]) for i in range(3)] + [FORM_COUNTS[0] * sides.abs().sum(-1), FORM_COUNTS[1] * (raw[:, 3:8] - want[:, 3:8]).abs().sum(-1), FORM_COUNTS[2] * (turn_from_6d(raw[:, 8:14]) - turn_from_6d(want[:, 8:14])).abs().mean((-1, -2))]
-    return torch.cat([truth.off(raw, place, want, rows)[:, None], each, torch.stack(parts, -1)], -1)
+def right_moves(raw, place, rows):
+    want, off = truth.nearest(raw, rows), truth.place[rows] - place
+    return torch.cat([off[:, [0, 1, 3]] / place[:, 2:3].exp(), lean(raw, want), want[:, :3] - raw[:, :3] + off[:, 2:3], want[:, 3:8] - raw[:, 3:8]], -1)
+
+
+answers, own = answered()
+truth, answer_of = Truth(data, own), torch.full((len(data.form),), -1, device="cuda")
+for some in torch.arange(MANY, device="cuda").split(AT_ONCE):
+    rows, slot = stands_for(some)
+    answer_of[rows] = slot
+missing = (answer_of < 0) & loose
+of = ((answer_of >= 0) & loose & (data.picture < TAUGHT)).nonzero()[:, 0]
+real_misses, real_form = right_moves(answers.raw[data.picture[of], answer_of[of]], answers.place[data.picture[of], answer_of[of]], of), data.form[of]
+
+
+def nudged(rows, batch, slot, many):
+    alike = (real_form == data.form[rows][:, None]).float().multinomial(1)[:, 0]
+    signs = (2. * torch.randint(2, (len(rows), len(MOVES)), device="cuda") - 1).repeat_interleave(torch.tensor(list(MOVES.values()), device="cuda"), 1)
+    build = nothing_yet(many)
+    true = truth.build(rows)
+    build.raw[batch, slot], build.place[batch, slot] = moved(true, real_misses[alike] * signs * 2 * torch.rand(len(rows), 1, device="cuda") * loose[rows, None])
+    build.there[batch, slot], build.kind[batch, slot] = true.there, true.kind
+    return held(build)
 
 
 @torch.no_grad()
-def read(name, pictures, turns=1, own=False):
-    kept = []
+def begun(pictures, share_answers):
+    rows, batch = data.rows_of(pictures)
+    slot, real = torch.arange(len(rows), device="cuda") - torch.searchsorted(batch, batch), torch.rand(len(pictures), device="cuda") < share_answers
+    build = nudged(rows, batch, slot, len(pictures))
+    build = Build(*(torch.where(real.view(-1, *(1,) * (one.dim() - 1)), theirs[pictures], one) for one, theirs in zip(vars(build).values(), vars(answers).values())))
+    slot = torch.where(real[batch], answer_of[rows], slot)
+    mine = loose[rows] & (slot >= 0)
+    return build, rows[mine], batch[mine], slot[mine]
+
+
+def look(build, batch, slot, pictures):
+    return Close.of(build, batch, slot, own[pictures], photos[pictures])
+
+
+def mended(close):
+    dots = close.dots if arm == "drawn" else torch.cat([close.dots[:, :PHOTO], torch.zeros_like(close.dots[:, PHOTO:])], 1)
+    return moved(Build(close.raw, close.place, None, None), zoom(Close(close.raw, close.place, dots, close.told)))
+
+
+SORTS = ("the miss without the push", "sideways %", "size %", "turn deg", "stretch %", "rounded", "taper", "push %")
+
+
+def sorts(raw, place, rows):
+    want, off = truth.nearest(raw, rows), place - truth.place[rows]
+    sides, press = raw[:, :3] - want[:, :3], (raw[:, 3:8] - want[:, 3:8]).abs()
+    no_push = torch.cat([place[:, :3], truth.place[rows, 3:]], -1)
+    return torch.stack([truth.off(raw, no_push, want, rows), 100 * off[:, :2].norm(dim=-1) / truth.place[rows, 2].exp(), 100 * (off[:, 2] + sides.mean(-1)).abs(), lean(raw, want).norm(dim=-1).rad2deg(),
+                        100 * (sides - sides.mean(-1, keepdim=True)).abs().mean(-1), press[:, :2].mean(-1), press[:, 2], 100 * off[:, 3].abs()], -1)
+
+
+@torch.no_grad()
+def read(share_answers, turns):
+    kept, forms = [], []
     with torch.random.fork_rng(devices=["cuda"]):
         torch.manual_seed(7)
-        for part in pictures.split(AT_ONCE):
-            build = held(own_answers[part] if own else teacher.nudged(part))
-            rows, batch = data.rows_of(part); slot = teacher.whose[rows]
-            counted = (data.kind[rows] > 0) & build.there[batch, slot]
+        for part in read_on.split(AT_ONCE):
+            build, rows, batch, slot = begun(part, share_answers)
             told = [sorts(build.raw[batch, slot], build.place[batch, slot], rows)]
             for _ in range(turns):
-                rows, batch, slot, close = looked(part, build)
-                build.raw[batch, slot], build.place[batch, slot] = mended(arms[name], part, build, rows, batch, slot, close[name])
+                build.raw[batch, slot], build.place[batch, slot] = mended(look(build, batch, slot, part))
+                held(build)
                 told.append(sorts(build.raw[batch, slot], build.place[batch, slot], rows))
-            kept.append(torch.stack(told)[:, counted])
-    return torch.cat(kept, 1)
+            kept.append(torch.stack(told)), forms.append(data.form[rows])
+    return torch.cat(kept, 1), torch.cat(forms)
 
 
-def said(title, told):
-    print(f"  {title}: miss " + " to ".join(f"{x:.2f}" for x in told[..., 0].mean(1).tolist()) + " | " + ", ".join(f"{name} {told[0, :, i].mean():.2f} to {told[-1, :, i].mean():.2f} ({100 * told[-1, :, i].mean() / told[0, :, i].mean():.0f}%)" for i, name in enumerate(SORTS, 1))
-          + " | the miss is " + "; ".join(", ".join(f"{part} {x:.2f}" for part, x in zip(PARTS, one.tolist())) for one in (told[0, :, 9:].mean(0), told[-1, :, 9:].mean(0))), flush=True)
+TURN, STRETCH = SORTS.index("turn deg"), SORTS.index("stretch %")
 
 
-noted = sum(x.shape[-1] for x in data.notes[0])
+def report(step, turns):
+    kept = {}
+    for title, share_answers in (("the network's own answers", 1), ("copied misses", 0)):
+        one, form = kept[title] = read(share_answers, turns)
+        for which, these in (("all", form >= 0), ("boxes", form == FORMS.index("box")), ("the rest", form != FORMS.index("box"))):
+            miss, better = one[:, these, 0], one[-1, these, 0] - one[0, these, 0]
+            print(f"READ {step} {'BY HEART' if by_heart else 'UNSEEN'} {arm}, {title}, {which} ({these.sum()}): miss " + " to ".join(f"{x:.3f}" for x in miss.mean(1).tolist()) + f", against no move {100 * better.mean() / miss[0].mean():+.1f}% give or take {200 * better.std() / len(better) ** .5 / miss[0].mean():.1f}%, better in {100 * (better < 0).float().mean():.0f}% | "
+                  + ", ".join(f"{sort} {one[0, these, i].mean():.2f} to {one[-1, these, i].mean():.2f}, middle {one[0, these, i].median():.2f} to {one[-1, these, i].median():.2f}" for i, sort in enumerate(SORTS) if i), flush=True)
+    return kept
+
+
 torch.manual_seed(0)
-arms = {"no window": Zoom(noted).cuda(), "32 dots": Zoom(noted).cuda(), "64 dots": Zoom(noted, 64).cuda()}
-arms["32 dots"].load_state_dict(arms["no window"].state_dict())
-learns = {name: torch.optim.AdamW(arm.parameters(), lr=HIGHEST, weight_decay=.05) for name, arm in arms.items()}
-rates = {name: torch.optim.lr_scheduler.OneCycleLR(one, HIGHEST, steps, pct_start=.05) for name, one in learns.items()}
-
-
-def report(step, turns=1):
-    for title, pictures in (("TAUGHT", taught), ("UNSEEN", unseen), ("UNSEEN, from the network's own answers", unseen)):
-        own = title.endswith("answers")
-        print(f"READ {step} {title}")
-        told = {name: read(name, pictures, turns, own) for name in arms}
-        best = told["no window"][1, :, 0]
-        for name, one in told.items():
-            said(name, one)
-            apart = one[1, :, 0] - best
-            print(f"      after one turn {100 * apart.mean() / best.mean():+.0f}% against no window, give or take {200 * apart.std() / len(apart) ** .5 / best.mean():.0f}%")
-        if title == "UNSEEN":
-            turned = min((one[1, :, 4].mean() / one[0, :, 4].mean()).item() for name, one in told.items() if name != "no window")
-    return turned, min(told[name][1, :, 0].mean() for name in ("32 dots", "64 dots")) < best.mean()
-
-
-print(f"{len(data.names)} photos, {len(data.form)} shapes, ready after {time.time() - started:.0f} s", flush=True)
-report(0)
-began, reading, took = time.time(), 0., dict.fromkeys(arms, 0.)
+zoom = Zoom().cuda()
+learn = torch.optim.AdamW(zoom.parameters(), lr=HIGHEST, weight_decay=.05)
+rate = torch.optim.lr_scheduler.OneCycleLR(learn, HIGHEST, steps, pct_start=.05)
+print(f"{LEARNT} photos learnt, {len(read_on)} read, {loose.sum()} shapes off the floor in all {MANY}, {missing.sum()} of them missing and left out, {len(real_form)} real misses to copy, {sum(p.numel() for p in zoom.parameters()) / 1e6:.1f} M numbers, ready after {time.time() - started:.0f} s", flush=True)
+pool, began, reading, lost, turned, last = [], time.time(), 0., 0., 0, None
 for step in range(1, steps + 1):
-    pictures = torch.randint(LEARNT, (AT_ONCE,), device="cuda")
-    with torch.no_grad():
-        build = held(teacher.nudged(pictures))
-        rows, batch, slot, close = looked(pictures, build)
-        want = truth.nearest(build.raw[batch, slot], rows)
-    lost = {}
-    for name, arm in arms.items():
-        torch.cuda.synchronize(); since = time.time()
-        miss = truth.off(*mended(arm, pictures, build, rows, batch, slot, close[name]), want, rows).mean()
-        learns[name].zero_grad(); miss.backward()
-        torch.nn.utils.clip_grad_norm_(arm.parameters(), 1., error_if_nonfinite=True)
-        learns[name].step(), rates[name].step()
-        lost[name] = miss.item(); took[name] += time.time() - since
-    if step in (1, 5, 50) or step % 100 == 0:
-        print(f"step {step} miss " + ", ".join(f"{k} {v:.2f}" for k, v in lost.items()) + f", {AT_ONCE * step / (time.time() - began - reading):.0f} games a second for all, " + ", ".join(f"{k} {1000 * v / step:.0f} ms" for k, v in took.items()) + f" a step, card {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
-    if step in (100, 200, 400, steps):
-        paused = time.time(); turned, better = report(step, 4 if step == steps else 1); reading += time.time() - paused
-        torch.save({name: arm.state_dict() for name, arm in arms.items()}, out / "zoom.pt")
-        if step == 400 and not better:
-            print("STOPPED: at 400 no window is no worse than either window"); break
-if turned > .9:
-    (out / "turn_stays_put").touch()
-print(subprocess.run(["nvidia-smi", "--query-gpu=pstate,clocks.sm,power.draw", "--format=csv,noheader"], capture_output=True, text=True, check=True).stdout.strip(), "ENDED", flush=True)
+    if step % USES == 1:
+        pictures = torch.randint(LEARNT, (AT_ONCE,), device="cuda")
+        build, rows, batch, slot = begun(pictures, 0)
+        close = look(build, batch, slot, pictures)
+        pool = pool[-POOL + 1:] + [(close, rows, truth.nearest(close.raw, rows))]
+    close, rows, want = pool[torch.randint(len(pool), ())]
+    raw, place = mended(close)
+    apart = turn_from_6d(raw[:, 8:14]) - turn_from_6d(want[:, 8:14])
+    miss = truth.off(torch.cat([raw[:, :8], want[:, 8:]], -1), place, want, rows).mean() + TURN_PULL * apart.square().mean()
+    learn.zero_grad(); miss.backward()
+    torch.nn.utils.clip_grad_norm_(zoom.parameters(), 1., error_if_nonfinite=True)
+    learn.step(), rate.step()
+    lost, turned = lost + miss.detach(), turned + len(rows)
+    if step % 100 == 0:
+        spent = time.time() - began - reading
+        print(f"step {step} lesson {lost.item() / 100:.3f}, rate {rate.get_last_lr()[0]:.1e}, {1000 * spent / step:.0f} ms a step, {turned / spent:.0f} turns a second, card {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True); lost = 0.
+    if step in READ_AT or step == steps:
+        paused = time.time(); kept = report(step, 4 if step >= JUDGED_FROM or step == steps else 1); reading += time.time() - paused
+        torch.save(dict(zoom=zoom.state_dict(), read=kept), out / "zoom.pt")
+        now = torch.stack([kept[title][0][1, :, [TURN, STRETCH]].mean(0) for title in kept])
+        if not by_heart and step >= JUDGED_FROM and (now > (1 - FLAT) * last).all():
+            print(f"STOPPED at {step}: turn and stretch after one move are flat on unseen photos, {last.tolist()} to {now.tolist()}", flush=True); break
+        last = now
+if by_heart:
+    one, form = kept["copied misses"]
+    left = {which: (one[1, these][:, [TURN, STRETCH]].mean(0) / one[0, these][:, [TURN, STRETCH]].mean(0)).tolist() for which, these in (("all", form >= 0), ("boxes", form == FORMS.index("box")))}
+    print(f"BAR {'PASSED' if max(map(max, left.values())) <= .5 else 'NOT PASSED'}: share of the turn and stretch misses left after one move, half at most asked, {left}", flush=True)
+print(f"ENDED after {(time.time() - started) / 60:.0f} minutes, {reading:.0f} s of it reading", flush=True)

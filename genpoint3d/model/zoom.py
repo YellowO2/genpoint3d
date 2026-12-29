@@ -1,17 +1,17 @@
-# The close look: one window around every shape that stands, the photo cut to it, and the moves that shape needs said from where it stands and what lies there
+# The close look: a square around one shape that stands, the photo and the engine's drawing of the build side by side in it, and the moves that shape needs
 from dataclasses import dataclass
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from genpoint3d.model.player import FARTHEST_MOVE, WAVES, Fix
-from genpoint3d.model.scene import DRAWN_SIDE, MOVES
-from genpoint3d.model.shape_slots import squashed, turn_from_6d, waves
-from genpoint3d.model.simple_shapes import SIDE, WIDTH, two
+from genpoint3d.model.player import FARTHEST_MOVE, quiet
+from genpoint3d.model.scene import MOVES, Build, drawn, stands_at
+from genpoint3d.model.shape_slots import squashed, turn_from_6d
+from genpoint3d.model.simple_shapes import ways_of
 from genpoint3d.model.whole_picture import looking_at
 
-AROUND, DOTS, FINER, CUT, NOTE = 1.5, 32, 3, 8, 128
+AROUND, DOTS, FINER, PHOTO, LAYER, TOLD, WIDE, KEPT, FARTHEST_OFF = 3., 128, 2, 3, 5, 18, 192, 16, 3.
 
 
 def grid(side):
@@ -19,62 +19,58 @@ def grid(side):
     return torch.stack(torch.meshgrid(along, along, indexing="ij")[::-1], -1)
 
 
-# box: The window: a square around where the shape stands now, one and a half times its size, never past the photo
-@dataclass
-class Window:
-    middle: torch.Tensor
-    half: torch.Tensor
-
-    @classmethod
-    def around(cls, place, own):
-        return cls((place[:, :2] / own).clamp(-.5, .5), (AROUND / 2 * place[:, 2:3].exp() / own).clamp(1 / DRAWN_SIDE, .5))
-
-    def spots(self, side):
-        return self.middle[:, None, None] + self.half[:, None, None] * grid(side)
-
-    def beside(self, place, own):
-        return torch.cat([(place[:, :2] / own - self.middle) / self.half, (self.half * own).log() - place[:, 2:3]], -1).clamp(-4, 4)
-
-
-def cut(pictures, batch, spots):
-    return torch.cat([F.grid_sample(one[None], 2 * spots[batch == i].flatten(0, 1)[None], align_corners=False)[0].unflatten(1, (-1, spots.shape[2])).transpose(0, 1) for i, one in enumerate(pictures)])
-
-
-# box: What lies in the windows: the photo's notes and the photo's own dots
+# box: What lies in the square, three times the shape's size with the shape in its middle: the photo's own dots, the shape alone as the engine draws it, and the rest of the build; and how the shape stands now
 @dataclass
 class Close:
-    beside: torch.Tensor
-    notes: torch.Tensor
+    raw: torch.Tensor
+    place: torch.Tensor
     dots: torch.Tensor
+    told: torch.Tensor
 
     @classmethod
-    def of(cls, place, own, photo_notes, photos, batch, dots=DOTS):
-        window = Window.around(place, own)
-        notes = cut(photo_notes.float().transpose(1, 2).unflatten(2, (SIDE, SIDE)), batch, window.spots(CUT))
-        return cls(window.beside(place, own), notes, F.avg_pool2d(cut(photos.permute(0, 3, 1, 2).float() / 255 - .5, batch, window.spots(dots * FINER)), FINER))
+    @torch.no_grad()
+    def of(cls, build, batch, slot, own, photos):
+        raw, place, own = build.raw[batch, slot], build.place[batch, slot], own[batch, 0]
+        sight, half = looking_at(place), AROUND / 2 * place[:, 2:3].exp()
+        spots = lambda side: place[:, None, None, :2] + half[:, None, None] * grid(side)
+        photo = F.avg_pool2d(F.grid_sample(photos.permute(0, 3, 1, 2)[batch].float() / 255 - .5, 2 * spots(DOTS * FINER) / own[:, None, None], align_corners=False), FINER)
+        ways, me = ways_of(spots(DOTS)).flatten(1, 2)[:, None], F.one_hot(slot, build.there.shape[1]).bool()
+        layers = [layer(Build(build.raw[batch], build.place[batch], build.there[batch] & these, build.kind[batch]), ways, sight, *stands_at(place)) for these in (me, ~me)]
+        told = torch.cat([raw[:, :8], (sight.mT @ turn_from_6d(raw[:, 8:14])).flatten(1), half / own], -1)
+        return cls(raw, place, torch.cat([photo, *layers], 1), told)
+
+
+# box: One layer of the drawing, dot by dot: is a shape met, how much nearer or farther than the shape's middle in its own size, and which way it faces against the line of sight
+def layer(build, ways, sight, middle, size):
+    first, far, faces = (x[:, 0] for x in drawn(build, torch.zeros_like(middle)[:, None], ways))
+    off = torch.where(first >= 0, (far - middle.norm(dim=-1, keepdim=True)) / size, 0.).clamp(-FARTHEST_OFF, FARTHEST_OFF)
+    return torch.cat([(first >= 0).float()[..., None], off[..., None], faces @ sight], -1).mT.unflatten(-1, (DOTS, DOTS))
+
+
+class Again(nn.Module):
+    def __init__(self, wide):
+        super().__init__()
+        self.think = nn.Sequential(nn.Conv2d(wide, wide, 3, 1, 1), nn.GroupNorm(8, wide), nn.GELU(), nn.Conv2d(wide, wide, 3, 1, 1), nn.GroupNorm(8, wide))
+
+    def forward(self, x):
+        return F.gelu(x + self.think(x))
 
 
 def halved(wide, says):
-    return nn.Sequential(nn.Conv2d(wide, says, 3, 2, 1), nn.GroupNorm(8, says), nn.GELU())
+    return nn.Sequential(nn.Conv2d(wide, says, 3, 2, 1), nn.GroupNorm(8, says), nn.GELU(), Again(says))
 
 
-# box: New small eyes on the dots, met by the cut notes, squeezed to one note a shape; the moves box says from that note, the shape's own and how it stands, the turn against the line of sight
+# box: New small eyes on the photo and the drawing together, every spot told how the shape stands, squeezed to one note, and the moves said from it, the turn against the line of sight
 class Zoom(nn.Module):
-    def __init__(self, noted, dots=DOTS):
+    def __init__(self):
         super().__init__()
-        halvings = (dots // CUT).bit_length() - 1
-        wide = [3] + [NOTE >> k for k in reversed(range(halvings))]
-        self.photo, self.eyes = nn.Conv2d(noted, NOTE, 1), nn.Sequential(*map(halved, wide, wide[1:]))
-        self.meet, self.squeeze = halved(2 * NOTE, 2 * NOTE), nn.Sequential(two(2 * NOTE * (CUT // 2) ** 2 + 3), nn.LayerNorm(WIDTH))
-        self.now, self.fix = nn.Sequential(two(17 + 4 * WAVES), nn.LayerNorm(WIDTH)), Fix(2)
+        self.eyes, self.told = nn.Sequential(halved(PHOTO + 2 * LAYER, WIDE // 4), halved(WIDE // 4, WIDE // 2), halved(WIDE // 2, WIDE)), nn.Linear(TOLD, WIDE)
+        self.think = nn.Sequential(Again(WIDE), Again(WIDE), Again(WIDE))
+        self.squeeze = nn.Sequential(nn.Conv2d(WIDE, KEPT, 1), nn.GELU(), nn.Flatten(), nn.Linear(KEPT * (DOTS // 8) ** 2, 256), nn.GELU())
+        self.say = quiet(nn.Linear(256, sum(MOVES.values())))
 
-    def forward(self, x, raw, place, own, close):
-        sight = looking_at(place)
-        turn = turn_from_6d(raw[:, 8:14])
-        put = torch.cat([place[:, :2] / own, place[:, 2:3] - own.log(), place[:, 3:]], -1).clamp(-4, 4)
+    def forward(self, close):
         with torch.autocast("cuda", torch.bfloat16):
-            now = self.now(torch.cat([raw[:, :8], (sight.mT @ turn).flatten(1), waves(put)], -1))
-            met = self.meet(torch.cat([self.photo(close.notes), self.eyes(close.dots)], 1))
-            said = self.fix(x, now, self.squeeze(torch.cat([met.flatten(1), close.beside], -1))).float()
-        slides, turned, presses = (FARTHEST_MOVE * squashed(said / FARTHEST_MOVE)).split([4, MOVES["turn"], 8], -1)
-        return torch.cat([slides, ((turn.mT @ sight) * turned[:, None]).sum(-1), presses], -1)
+            said = self.say(self.squeeze(self.think(self.eyes(close.dots) + self.told(close.told)[..., None, None]))).float()
+        slides, turned, forms = (FARTHEST_MOVE * squashed(said / FARTHEST_MOVE)).split([MOVES["slide"] + MOVES["push"], MOVES["turn"], MOVES["stretch"] + MOVES["press"]], -1)
+        return torch.cat([slides, ((turn_from_6d(close.raw[:, 8:14]).mT @ looking_at(close.place)) * turned[:, None]).sum(-1), forms], -1)
