@@ -8,14 +8,15 @@ WIDTH, SPOTS, FITTED_AT, FIT_STEPS, FIT_RATE, AS_GOOD = 512, 2048, 256, 500, 3e-
 SIDE, INSIDE, CELLS, MARCH, FARTHEST, TOUCHES = 24, 4, 24, 160, 400., 5e-4
 
 
-def flat(wide, deep, high, roundness, taper, bend=0):
-    return [wide, deep, high, roundness, -.95, taper, bend, -.89]
+def flat(wide, deep, high, roundness, taper, bend=0, dilate=-.95):
+    return [wide, deep, high, roundness, dilate, taper, bend, -.89]
 
 
 sheet, rod, disc, pointed, block = flat(.9, .9, -1.2, -.9, 0), flat(-.5, -.5, 1.1, .9, 0), flat(.9, .9, -1.2, .9, 0), flat(.9, .9, .7, .9, -.9), flat(.7, .7, .7, -.9, 0)
 bent_rod, bent_bar = flat(-.5, -.5, 1.1, .9, 0, .5), flat(-.3, -1.2, .9, -.9, 0, .5)
 MENU = [(sheet, (0, 0, 1)), (rod, (0, 0, 1)), (disc, (0, 1, 0)), (pointed, (-1, -1, -1)), (block, (0, 1, 0)), (pointed, (1, 1, -1)), (pointed, (0, -1, 0)), (block, (1, 0, 0)), (bent_rod, (0, 1, 0)), (bent_bar, (0, 1, 0))]
 GUESSES = len(MENU)
+FORMS = ("box", "rod", "ball", "cone", "disc")
 
 
 def standing(knobs, up):
@@ -26,6 +27,18 @@ def standing(knobs, up):
 
 # box: The menu of ten starts: sheet, rods, disc, pointed ones, blocks and two bent ones
 starts = torch.stack([standing(knobs, up) for knobs, up in MENU])
+# box: One start for each kind of shape, in the order box, rod, ball, cone, disc
+kind_starts = torch.stack([standing(knobs, (0, -1, 0)) for knobs in (block, rod, flat(.7, .7, .7, .9, 0, 0, .9), pointed, disc)])
+
+
+# box: Which kind a shape is, by its true knobs: box, rod, ball, cone or disc
+def form_of(knobs):
+    box, rod, ball, cone, disc = range(len(FORMS))
+    whole = knobs[:, :3] + 2 * knobs[:, 4:5]
+    long = torch.where(whole[:, 2] > whole[:, :2].amax(-1), rod, disc)
+    round_ = torch.where(knobs[:, 5] < .8, cone, long)
+    as_ball = (2 * knobs[:, 4] > .7 * whole.amin(-1)) & (whole.amax(-1) < 1.3 * whole.amin(-1))
+    return torch.where(as_ball, ball, torch.where(knobs[:, 3] > .5, round_, box))
 
 
 def shape_of(raw):
@@ -84,9 +97,9 @@ def scene_drawn(shape, ways):
     return hit, far, passed, torch.where(first.values.isfinite(), first.indices, -1)
 
 
-# box: The answers: each of the ten starts slid onto the true shape, no network, and which of them end as good as the best
-def slid_on(spots, eyes, built):
-    free = starts.cuda()[None].repeat(len(spots), 1, 1).requires_grad_()
+# box: The answers: each of the starts slid onto the true shape, no network, and which of them end as good as the best
+def slid_on(spots, eyes, built, begin):
+    free = begin.cuda()[None].repeat(len(spots), 1, 1).requires_grad_()
     fast = torch.optim.Adam([free], FIT_RATE)
     rate = torch.optim.lr_scheduler.OneCycleLR(fast, FIT_RATE, FIT_STEPS, pct_start=.1)
     share = farther(spots[..., :3], eyes)
@@ -97,7 +110,7 @@ def slid_on(spots, eyes, built):
         fast.zero_grad(), off.sum().backward(), fast.step(), rate.step()
     with torch.no_grad():
         inside = filled_by(built)
-        fits = torch.stack([overlap(filled_by(shape_of(free[:, g])), inside) for g in range(GUESSES)], -1)
+        fits = torch.stack([overlap(filled_by(shape_of(free[:, g])), inside) for g in range(len(begin))], -1)
     return free.detach(), fits
 
 

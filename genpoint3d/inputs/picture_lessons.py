@@ -1,5 +1,6 @@
-# What Pi4 says of each photo when it is shown that photo alone, and the photo's true simple shapes, floor and huge walls included, each in its own box with the spots and the answers it is taught on: python -m genpoint3d.inputs.picture_lessons <folder> <out>
+# What Pi4 and DINOv3 say of each photo when shown that photo alone, and the photo's true simple shapes, floor and huge walls included, each in its own box with the spots and the answers it is taught on: python -m genpoint3d.inputs.picture_lessons <folder> <out>
 import importlib
+import math
 import sys
 import time
 from pathlib import Path
@@ -8,10 +9,13 @@ import numpy as np
 import torch
 import torch.nn as nn
 
+from transformers import DINOv3ViTModel
+
+from genpoint3d.inputs.dinov3_notes import WEIGHTS, dinov3_notes
 from genpoint3d.inputs.pi4_tokens import pi4_input, pi4_tokens, pictures_of
 from genpoint3d.model.pi4_layers import Pi4Reader, published
 from genpoint3d.model.shape_slots import PI4_METRES
-from genpoint3d.model.simple_shapes import AS_GOOD, SIDE, SPOTS, farther, flat_rays, knobs_away, scene_drawn, shape_of, slid_on, ways_of
+from genpoint3d.model.simple_shapes import AS_GOOD, FORMS, SIDE, SPOTS, farther, flat_rays, form_of, kind_starts, knobs_away, scene_drawn, slid_on, starts, ways_of
 
 HUGE, LEAST_HALF, TOGETHER, AGREES = 1.4, 1 / 24, 1024, .95
 
@@ -36,12 +40,23 @@ def read_alone(folder, names):
     return read
 
 
+# box: DINOv3, frozen, shown the one photo: its notes at layer 18
+def seen_by_dinov3(folder, names):
+    model, said = DINOv3ViTModel.from_pretrained(WEIGHTS, local_files_only=True).cuda().eval(), []
+    for some in np.array_split(names, math.ceil(len(names) / 8)):
+        with torch.autocast("cuda", torch.bfloat16):
+            notes = dinov3_notes(model, torch.from_numpy(np.stack([pictures_of(folder, name)[0] for name in some])).cuda())
+        said.append(notes["dinov3at18_"].flatten(1, 2).half().cpu())
+    return torch.cat(said)
+
+
 def lessons_of(folder, name, pi4_depths):
     scene = np.load(folder / f"{name}.scene.npz")
     labels = torch.from_numpy(scene["labels"]).cuda().flatten().long()
     scale = (pi4_depths.flatten() / torch.from_numpy(scene["depths"]).cuda().flatten())[labels > 0].median()
     bodies = labels[labels > 0].unique()
     knobs, turns, shifts = (torch.from_numpy(scene[k]).cuda().float()[bodies - 1] for k in ("knobs", "turns", "shifts"))
+    turns, shifts = turns.view(len(bodies), -1, 3, 3)[:, 0], shifts.view(len(bodies), -1, 3)[:, 0]
     knobs[:, [0, 1, 2, 4]] *= scale
     shifts = shifts * scale
     huge = (knobs[:, :3] + 2 * knobs[:, 4:5]).norm(dim=-1) > HUGE * shifts.norm(dim=-1)
@@ -87,6 +102,8 @@ def main(folder, out, *few):
     torch.manual_seed(0)
     read = read_alone(folder, names)
     print(f"{len(names)} photos, each read alone by Pi4 {time.time() - began:.0f}s", flush=True)
+    beside = seen_by_dinov3(folder, names)
+    print(f"and by DINOv3 {time.time() - began:.0f}s", flush=True)
     shapes, pictures = zip(*(lessons_of(folder, name, one["depths"]) for name, one in zip(names, read)))
     print(f"their shapes boxed {time.time() - began:.0f}s", flush=True)
     data = {k: torch.cat([one[k] for one in shapes]) for k in shapes[0]}
@@ -94,11 +111,12 @@ def main(folder, out, *few):
     agrees = torch.tensor([one["agrees"] for one in pictures])
     built, eyes = [data[k] for k in ("knobs", "turns", "at")], -data["middle"] / data["half"][:, None]
     with torch.enable_grad():
-        slid, fits = map(torch.cat, zip(*(slid_on(data["spots"][some], eyes[some], [x[some] for x in built]) for some in torch.arange(len(eyes), device="cuda").split(TOGETHER))))
-    best = fits.amax(-1)
-    data |= dict(fitted=slid, right=fits > best[:, None] - AS_GOOD, spots=data["spots"].half())
+        (slid, fits), (by_kind, kind_fits) = [map(torch.cat, zip(*(slid_on(data["spots"][some], eyes[some], [x[some] for x in built], begin) for some in torch.arange(len(eyes), device="cuda").split(TOGETHER)))) for begin in (starts, kind_starts)]
+    best, form = fits.amax(-1), form_of(data["knobs"])
+    print(f"the starts slid on {time.time() - began:.0f}s | each kind's own start slid on, middle and worst hundredth: " + ", ".join(f"{name} {own.median():.3f} {own.quantile(.01):.3f}" for j, name in enumerate(FORMS) if len(own := kind_fits[form == j, j])), flush=True)
+    data |= dict(fitted_by_kind=by_kind, fitted=slid, right=fits > best[:, None] - AS_GOOD, spots=data["spots"].half())
     kept = {k: v.cpu() for k, v in data.items()} | {"lens": torch.tensor([one["lens"] for one in read]), "true_lens": torch.tensor([one["true_lens"] for one in pictures])}
-    kept |= dict(names=names, looks=torch.stack([one["looks"] for one in pictures]).cpu(), fits=best.cpu(), points=torch.stack([one["points"] for one in read]), notes=torch.stack([one["notes"] for one in read]))
+    kept |= dict(names=names, looks=torch.stack([one["looks"] for one in pictures]).cpu(), fits=best.cpu(), points=torch.stack([one["points"] for one in read]), notes=torch.stack([one["notes"] for one in read]), dinov3=beside)
     torch.save(kept, out)
     off = (kept["lens"] / kept["true_lens"]).log()
     print(f"Pi4's lens for the one photo over the true one: middle {off.median().exp():.2f}, spread {(off - off.median()).abs().median().exp():.2f} times, worst {off.abs().max().exp():.2f} times")

@@ -1,4 +1,4 @@
-# what the block-out built from photos and the true shapes, one folder a photo for view.py and sheet.py; a built shape has the colour of the true shape it was matched to, an extra one is grey, a wall that would hide the side view is marked: python viewer/whole_picture.py <lessons.pt> <step.pt> <TAUGHT or UNSEEN> <photos>
+# what the block-out built from photos and the true shapes, one folder a photo for view.py and sheet.py; a built shape has the colour of the true shape it was matched to, an extra one is grey, a wall that would hide the side view is marked: python viewer/whole_picture.py <lessons.pt> <step.pt> <TAUGHT or UNSEEN> <photos> <their folder in the cache>
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,7 +22,7 @@ def saved_scene(path, scene, colours, blocks_side, *picture):
     save_meshes(path, meshes, [np.tile(colours[i], (len(mesh.vertices), 1)) for i, mesh in zip(shown, meshes)], posed(scene.turns[shown, None].numpy(), scene.middles[shown, None].numpy()), *picture, blocks_side=blocks_side[shown].numpy())
 
 
-def main(lessons, step, part, photos):
+def main(lessons, step, part, photos, cache):
     kept, said = torch.load(lessons, weights_only=False), torch.load(step, map_location="cpu", weights_only=False)[part]
     few = seen_most(kept)
     true = {k: kept[k][few].float() for k in ("knobs", "turns", "at", "middle", "half")}
@@ -33,7 +33,7 @@ def main(lessons, step, part, photos):
     for k in spread:
         picture = int(said["pictures"][k])
         name, mine = kept["names"][picture], said["which"].div(QUESTIONS, rounding_mode="floor") == k
-        folder = Path.home() / "scratch/cache/blocks384_first_picture_850"
+        folder = Path.home() / "scratch/cache" / cache
         scene = np.load(folder / f"{name}.scene.npz")
         first = (kept["picture"] == picture).nonzero()[0]
         floor = few.cumsum(0)[first] - 1 if few[first] and (scene["labels"] == 1).any() else -1
