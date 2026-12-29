@@ -1,4 +1,4 @@
-# What Pi4 and DINOv3 say of each photo when shown that photo alone, and the photo's true simple shapes, floor and huge walls included, each in its own box with the spots it is taught on: python -m genpoint3d.inputs.picture_lessons shapes <workers> <folder> <out> [<folder> <out> ...], on the processor alone, then the same with notes and no workers, on the card; for walks, together <workers> <folder> <file of names> <out> does both for the named ones, their frames read together, everything told from frame 1; alone <folder> <file of names> <out> writes only the notes of the same frames, each read by itself
+# What Pi4 and DINOv3 say of each photo when shown that photo alone, and the photo's true simple shapes, floor and huge walls included, each in its own box with the spots it is taught on: python -m genpoint3d.inputs.picture_lessons shapes <workers> <folder> <out> [<folder> <out> ...], on the processor alone, then the same with notes and no workers, on the card; for walks, together <workers> <folder> <file of names> <out> does both for the named ones, their frames read together, everything told from frame 1; alone <folder> <file of names> <out> writes only the notes, depths and lens of the same frames, each read by itself
 import importlib
 import sys
 import time
@@ -187,12 +187,12 @@ def together(many, folder, names, out):
     print(f"written {time.time() - began:.0f}s", flush=True)
 
 
-# box: Only Pi4's notes of the same frames, each read by itself
+# box: Only Pi4's notes, depths and lens of the same frames, each read by itself
 @torch.no_grad()
 def alone(folder, names, out):
     began, folder, names = time.time(), Path(folder), Path(names).read_text().split()
     read = read_by_pi4(picture[None] for name in names for picture in pictures_of(folder, name)[SHOWN])
-    torch.save(dict(names=names, notes=torch.cat([one["notes"] for one in read]).unflatten(0, (len(names), TOGETHER))), out)
+    torch.save(dict(names=names) | {k: torch.cat([one[k] for one in read]).unflatten(0, (len(names), TOGETHER)) for k in ("notes", "depths", "lens")}, out)
     print(f"{out}: {len(read)} frames, each read by itself {time.time() - began:.0f}s", flush=True)
 
 
