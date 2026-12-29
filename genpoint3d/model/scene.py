@@ -59,10 +59,11 @@ def turned_by(vector):
     return torch.linalg.matrix_exp(torch.stack([zero, -z, y, z, zero, -x, -y, x, zero], -1).unflatten(-1, (3, 3)))
 
 
-# box: Engine does it: every shape slid, pushed along the line of sight, grown, turned, stretched and pressed at once, each by its own amounts
+# box: Engine does it: every shape slid, pushed along the line of sight, grown, turned, stretched and pressed at once, each by its own amounts, slid and pushed by its own size
 def moved(build, amounts):
     slide, push, grow, turn, stretch, press = amounts.split(list(MOVES.values()), -1)
-    place = build.place + torch.cat([slide * build.place[..., 2:3].exp(), grow, push], -1)
+    large = build.place[..., 2:3].exp()
+    place = build.place + torch.cat([slide * large, grow, push * large], -1)
     turned = turn_from_6d(build.raw[..., 8:14]) @ turned_by(turn)
     return torch.cat([build.raw[..., :8] + torch.cat([stretch, press], -1), turned[..., 0], turned[..., 1]], -1), place
 
