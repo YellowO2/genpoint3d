@@ -1,4 +1,4 @@
-# What Pi4 and DINOv3 say of each photo when shown that photo alone, and the photo's true simple shapes, floor and huge walls included, each in its own box with the spots it is taught on: python -m genpoint3d.inputs.picture_lessons shapes <workers> <folder> <out> [<folder> <out> ...], on the processor alone, then the same with notes and no workers, on the card; for walks, together <workers> <folder> <file of names> <out> does both for the named ones, their frames read together, everything told from frame 1
+# What Pi4 and DINOv3 say of each photo when shown that photo alone, and the photo's true simple shapes, floor and huge walls included, each in its own box with the spots it is taught on: python -m genpoint3d.inputs.picture_lessons shapes <workers> <folder> <out> [<folder> <out> ...], on the processor alone, then the same with notes and no workers, on the card; for walks, together <workers> <folder> <file of names> <out> does both for the named ones, their frames read together, everything told from frame 1; alone <folder> <file of names> <out> writes only the notes of the same frames, each read by itself
 import importlib
 import sys
 import time
@@ -27,13 +27,13 @@ def some_of(spots, many):
 
 
 # box: Pi4, frozen, shown the one photo, or all shown frames of a walk together: its notes, its own points, its own lens and its own cameras
-def read_by_pi4(photos, shown=slice(1)):
+def read_by_pi4(sights):
     reader, head = Pi4Reader().cuda().eval(), importlib.import_module("pi4_parts.heads.point").PointHead()
     head.load_state_dict({k.removeprefix("point_head."): v for k, v in published().items() if k.startswith("point_head.")})
     head.cuda().eval()
     across, read = torch.arange(384, device="cuda") - 191.5, []
-    for photo in photos:
-        said = pi4_tokens(reader, pi4_input(pictures_of(*photo)[shown], 384), ("pi4motion", "pi4point"))
+    for sight in sights:
+        said = pi4_tokens(reader, pi4_input(sight, 384), ("pi4motion", "pi4point"))
         rays, depth, _, _ = head(said["pi4point"], 384, 384)
         depth = depth.exp()[..., None] * PI4_METRES
         points = torch.cat([rays * depth, depth], -1)[:, 2::4, 2::4].unfold(1, 4, 4).unfold(2, 4, 4).permute(0, 1, 2, 4, 5, 3).reshape(-1, SIDE ** 2, 16, 3)
@@ -46,7 +46,7 @@ def read_by_pi4(photos, shown=slice(1)):
 
 
 def read_alone(photos):
-    return [{k: v[0] for k, v in one.items()} for one in read_by_pi4(photos)]
+    return [{k: v[0] for k, v in one.items()} for one in read_by_pi4(pictures_of(*photo)[:1] for photo in photos)]
 
 
 # box: DINOv3, frozen, shown the one photo: its notes at layer 18
@@ -181,10 +181,19 @@ def together(many, folder, names, out):
         said = list(workers.map(walk_of, [folder] * len(names), names, [int(name[1:]) for name in names], chunksize=4))
     print(f"shapes boxed {time.time() - began:.0f}s", flush=True)
     photos = [(folder, name) for name in names]
-    read = read_by_pi4(photos, SHOWN)
+    read = read_by_pi4(pictures_of(*photo)[SHOWN] for photo in photos)
     beside = seen_by_dinov3(picture for photo in photos for picture in pictures_of(*photo)[SHOWN]).unflatten(0, (len(names), TOGETHER))
     written_down(names, read, beside, *zip(*said, strict=True), Path(out))
     print(f"written {time.time() - began:.0f}s", flush=True)
+
+
+# box: Only Pi4's notes of the same frames, each read by itself
+@torch.no_grad()
+def alone(folder, names, out):
+    began, folder, names = time.time(), Path(folder), Path(names).read_text().split()
+    read = read_by_pi4(picture[None] for name in names for picture in pictures_of(folder, name)[SHOWN])
+    torch.save(dict(names=names, notes=torch.cat([one["notes"] for one in read]).unflatten(0, (len(names), TOGETHER))), out)
+    print(f"{out}: {len(read)} frames, each read by itself {time.time() - began:.0f}s", flush=True)
 
 
 @torch.no_grad()
@@ -204,4 +213,4 @@ def notes(*places):
 
 
 if __name__ == "__main__":
-    dict(shapes=shapes, notes=notes, together=together)[sys.argv[1]](*sys.argv[2:])
+    dict(shapes=shapes, notes=notes, together=together, alone=alone)[sys.argv[1]](*sys.argv[2:])
