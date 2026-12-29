@@ -21,7 +21,7 @@ STANDS, READ_AT, FINE, WAVES, FARTHEST_MOVE = len(SPOTS_TO_STAND), (0, 2), 2 * S
 RATE_FOR = 16
 IN_PLAY, BLIND, NOTES_BLIND, OFF, FACING, NO_GAIN, HELD, MARKED = 4, 1 / 8, 1 / 4, .1, .8, .02, 2., 2.
 ONCE_MORE, MISSING, STEADY, NUDGES = .11, .17, .1, (.085, .085, .1, .12) + (.1,) * 11
-DINOV3, LOOKED_AT, READ_ON, READS, READ_TOGETHER = "dinov3at18_", 18, 200, 8, 16
+DINOV3, LOOKED_AT, READ_ON, READS, READ_TOGETHER, GLANCE, BY_HEART = "dinov3at18_", 18, 200, 8, 16, 100, .9
 READ_RAYS = torch.arange(DRAWN_SIDE ** 2).view(SIDE, DRAWN_SIDE // SIDE, SIDE, -1)[:, READ_AT][..., READ_AT].permute(0, 2, 1, 3).flatten()
 PULLS = dict(add=.25, mend=.25, kind=4., keep=2.5, new=5., done=1., wrong=1., marks=1., go=1., lens=LENS)
 
@@ -54,6 +54,11 @@ def quiet(layers, *ends):
 def quiet_two(wide):
     layers = two(wide)
     return quiet(layers, layers[-1])
+
+
+def quiet_ending(wide):
+    end = ending(wide)
+    return quiet(end, end[-1])
 
 
 def quiet_block():
@@ -112,7 +117,7 @@ class Player(Whole):
         self.load_state_dict(head)
         assert STANDS == 1
         self.now, self.look, self.pair, self.whose, self.me = quiet_two(17 + 4 * WAVES), Look(beside), quiet_two(2 * WIDTH), nn.Linear(WIDTH, WIDTH), nn.Parameter(torch.randn(1, WIDTH) * .02)
-        self.meet, self.fix, self.go, self.looks_wrong = nn.ModuleList(quiet_block() for _ in range(LAYERS)), ending(sum(MOVES.values())), ending(STANDS + 1), ending(1)
+        self.meet, self.fix, self.go, self.looks_wrong = nn.ModuleList(quiet_block() for _ in range(LAYERS)), quiet_ending(sum(MOVES.values())), quiet_ending(STANDS + 1), quiet_ending(1)
         heard = torch.ones(QUESTIONS + 1, QUESTIONS + 1, dtype=torch.bool)
         heard[:-1, -1] = False
         self.register_buffer("heard", heard)
@@ -434,14 +439,21 @@ def read_and_save(teacher, out, titles, step):
     torch.save(dict(player=teacher.player.state_dict(), step=step, names=teacher.data.names), out / f"{step}.pt")
 
 
+# box: A quick look at a run learning a few photos by heart: the whole game from an empty scene on them, scored after every turn
+def glanced(teacher, pictures, step):
+    kept = played(teacher.player, teacher.see, True, True, teacher.turns, nothing_yet(len(pictures)), teacher.own[pictures], *teacher.data.photo(pictures))
+    own = [scored(teacher, build, pictures, ended, f"GLANCE after turn {turn}", step)["own"] for turn, (build, ended) in enumerate(kept, 1)]
+    return own[-1][(teacher.data.kind[teacher.data.rows_of(pictures)[0]] > 0).cpu()].mean().item()
+
+
 def shares(player, parts):
     last = [*player.meet[-1].parameters(), *player.blocks[-1].parameters()]
     pulled = {k: torch.stack([x.norm() for x in torch.autograd.grad(v, last, retain_graph=True, allow_unused=True, materialize_grads=True)]).norm().item() for k, v in parts.items()}
     return ", ".join(f"{k} {100 * v / sum(pulled.values()):.0f}%" for k, v in pulled.items())
 
 
-def main(lessons, begun_from, out, steps, at_once, taught, turns, seed, *starts):
-    assert starts and set(starts) <= {"empty", "nudged"}
+def main(lessons, begun_from, out, steps, at_once, taught, turns, seed, reads, *starts):
+    assert reads in ("reads", "by_heart", "speed") and starts and set(starts) <= {"empty", "nudged"}
     began, out, (steps, at_once, taught, turns, seed) = time.time(), Path(out), map(int, (steps, at_once, taught, turns, seed))
     data = Lessons(lessons, taught, "kind_dinov3")
     torch.manual_seed(seed)
@@ -455,8 +467,11 @@ def main(lessons, begun_from, out, steps, at_once, taught, turns, seed, *starts)
     for title, some in titles:
         scored(teacher, teacher.true_scene(some), some, some < 0, f"{title}, the truth itself", 0)
     print(f"{taught} photos taught, {len(data.names) - taught} not, ready in {time.time() - began:.0f}s", flush=True)
-    read_and_save(teacher, out, titles, 0)
-    begun = time.time()
+    if reads == "reads":
+        read_and_save(teacher, out, titles, 0)
+    if reads == "by_heart":
+        glanced(teacher, seen, 0)
+    begun, warm = time.time(), 0
     for step in range(1, steps + 1):
         clock.on = told = step in (1, 10, 50, 100) or step % 250 == 0
         clock.spent.clear()
@@ -470,9 +485,14 @@ def main(lessons, begun_from, out, steps, at_once, taught, turns, seed, *starts)
             nn.utils.clip_grad_norm_(player.parameters(), 1., error_if_nonfinite=True)
             fast.step(), rate.step()
         if told:
-            print(f"step {step} " + " ".join(f"{k} {v.item():.3f}" for k, v in parts.items()) + f" | {at_once * step / (time.time() - begun):.0f} turns a second, this step in ms: " + ", ".join(f"{k} {1000 * v:.0f}" for k, v in clock.spent.items()) + f" | {teacher.told}, card {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
-        if step % math.ceil(steps / READS) == 0 or step == steps:
+            print(f"step {step} " + " ".join(f"{k} {v.item():.3f}" for k, v in parts.items()) + f" | {at_once * (step - warm) / (time.time() - begun):.0f} turns a second, this step in ms: " + ", ".join(f"{k} {1000 * v:.0f}" for k, v in clock.spent.items()) + f" | {teacher.told}, card {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
+        if step == 2:
+            begun, warm = time.time(), 2
+        known = reads == "by_heart" and step % GLANCE == 0 and glanced(teacher, seen, step) >= BY_HEART
+        if known or reads != "speed" and step == steps or reads == "reads" and step % math.ceil(steps / READS) == 0:
             read_and_save(teacher, out, titles, step)
+        if known:
+            break
     print(f"ENDED {time.time() - began:.0f}s", flush=True)
 
 
