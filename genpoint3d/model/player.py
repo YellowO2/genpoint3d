@@ -123,7 +123,7 @@ class Look(nn.Module):
 class Player(Whole):
     def __init__(self, begun_from, beside):
         head = torch.load(begun_from, weights_only=False, mmap=True, map_location="cpu")["head"]
-        super().__init__(*torch.tensor([0., 1., 1.]), kind_starts, beside, own_look=True, marks=True, picture=any(name.startswith("lens.") for name in head))
+        super().__init__(*torch.tensor([0., 1., 1.]), kind_starts, beside, own_look=True, marks=True, picture=any(name.startswith("lens.") for name in head), sight="by_sight" in head)
         self.load_state_dict(head)
         assert STANDS == 1
         self.now, self.hear, self.look, self.pair, self.whose, self.me = nn.Sequential(two(17 + 4 * WAVES), nn.LayerNorm(WIDTH)), quiet(nn.Linear(WIDTH, WIDTH)), Look(beside), quiet_two(2 * WIDTH), nn.Linear(WIDTH, WIDTH), nn.Parameter(torch.randn(1, WIDTH) * .02)
