@@ -62,7 +62,7 @@ if EASY:
     LEAST_IN_VIEW, CLEAR_PIXELS, LEAST_COVERED, CELLS_COVERED = 3, 600, 0.06, 0.06
     REACH, HEIGHT, BULBS, SHINE, WALLED, DRAWN = (3.0, 9.0), (1.2, 3.5), 1, 0.3, 0, 1
     FORM_SHARES = (0.25, 0.2, 0.2, 0.2, 0.15, 0, 0)
-IN_PICTURE, LIFTS = (0.02, 0.3), (8, 65)
+IN_PICTURE, LIFTS, LYING, SCALED = (0.02, 0.3) if EXACTLY else (0.1, 0.7), (8, 65), 1 / 3, (0.5, 1.6)
 if VARIED:
     TOUCH, PATHS, CHECKED, LEAST_COVERED, CELLS_COVERED = 256, 100, (0,), 0.015, 0
 
@@ -264,7 +264,10 @@ def easy_pile(rng, seed):
     walls, free, placed_at = len(shapes), [], []
     forms = [FORMS[seed // 5 ** i % 5] for i in range(EXACTLY)] or rng.choice(FORMS, rng.integers(*EASY_SHAPES), p=FORM_SHARES)
     for form in forms:
-        kind, knobs, turn = easy_shape(rng, form, VARIED and seed // 5 % 3 == 0)
+        lying = VARIED and (seed // 5 % 3 == 0 if EXACTLY else form != "box" and rng.random() < LYING)
+        kind, knobs, turn = easy_shape(rng, form, lying)
+        if VARIED and not EXACTLY:
+            knobs[[0, 1, 2, 4]] *= log_uniform(rng, *SCALED)
         reach = np.linalg.norm((mesh_of(knobs)[0] @ turn.T)[:, :2], axis=1).max()
         if free and rng.random() < ON_ANOTHER:
             at, base, half = free.pop(rng.integers(len(free)))
@@ -452,13 +455,17 @@ def full(points, eye, look, fov):
 
 def brought(rng, eye, aim, points, fov, share):
     middle, wide, far = (points.min(0) + points.max(0)) / 2, np.tan(np.radians(fov) / 2), 4.0
-    around, lift, place = rng.uniform(0, 2 * np.pi), np.radians(rng.uniform(*LIFTS)), rng.uniform(-1, 1, 2)
+    around, lift, place = rng.uniform(0, 2 * np.pi), np.radians(rng.uniform(*LIFTS)), rng.uniform(-1, 1, 2) if EXACTLY else np.zeros(2)
     away = np.array([np.cos(lift) * np.cos(around), np.cos(lift) * np.sin(around), np.sin(lift)])
     for _ in range(6):
         start = middle + far * away
         goal = middle - far * wide * place @ looking(start, middle)[:2]
         x, y, z = looking(start, goal) @ (points - start).T
-        far *= (ConvexHull(np.stack([x, y], 1) / np.maximum(z, NEAREST)[:, None] / wide).volume / 4 / share) ** 0.5
+        flat = np.stack([x, y], 1) / np.maximum(z, NEAREST)[:, None] / wide
+        far *= (ConvexHull(flat).volume / 4 / share) ** 0.5
+    if not EXACTLY:
+        room = np.sort([-1 - flat.min(0), 1 - flat.max(0)], 0)
+        goal = middle - np.linalg.norm(middle - start) * wide * rng.uniform(*room) @ looking(start, middle)[:2]
     return eye - eye[0] + start, aim - aim[0] + goal
 
 
@@ -691,6 +698,7 @@ def planned(seed, looks):
     found, size = None, log_uniform(rng, *SIZES) if moves else 1
     share_seen = rng.uniform(*IN_PICTURE) if VARIED else None
     while found is None:
+        share_seen = rng.uniform(*IN_PICTURE) if VARIED and not EXACTLY else share_seen
         shapes, group, points = easy_pile(rng, seed) if EASY else pile(rng, 0 if moves else SINK)
         _, _, own, middles, _ = zip(*shapes)
         own, middles, walls = np.array(own), np.array(middles), (group == 0).sum()
