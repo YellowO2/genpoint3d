@@ -132,7 +132,7 @@ class Lessons:
         self.within = torch.cat([(torch.arange(len(one)) - torch.searchsorted(kept["picture"], kept["picture"]))[one] for kept, one in zip(files, few)]).cuda()
         self.pairs = torch.cat([torch.empty(0, 3, dtype=torch.long)] + [pairs_among(kept["pairs"], one, first) for kept, one, first in zip(files, few, self.first_row) if "pairs" in kept]).cuda()
         self.pairs = self.pairs[~self.huge[self.pairs[:, :2]].any(1)]
-        self.how = torch.zeros_like(self.picture).index_fill_(0, self.pairs[:, :2].flatten(), 1).index_fill_(0, self.pairs[self.pairs[:, 2] > 0, :2].flatten(), 2)
+        self.how = torch.zeros_like(self.picture).index_fill_(0, self.pairs[:, :2].flatten(), 1).index_fill_(0, self.pairs[self.pairs[:, 2] > 0, :2].flatten(), 2).index_fill_(0, self.pairs[self.pairs[:, 2] > 1, :2].flatten(), 3)
         self.form = form_of(self.knobs)
         self.ways = ways_to_write(self.knobs, self.turns)
         print(f"{sum((~one).sum().item() for one in few)} of {sum(map(len, few))} shapes left out: past the {QUESTIONS} most seen of their photo", flush=True)
@@ -229,7 +229,9 @@ def told_together(data, rows, found):
     asked = torch.full_like(data.picture, -1).index_put_((rows,), torch.arange(len(rows), device="cuda"))
     pairs = asked[data.pairs[data.pairs[:, 2] > 0, :2]]
     both = found[pairs[(pairs >= 0).all(1)]].sum(1)
-    told = [f"{name} {100 * found[m].float().mean():.1f}% of {m.sum()}" for j, name in enumerate(("single", "touching", "stuck")) if (m := (data.how[rows] == j) & (data.kind[rows] > 0)).any()]
+    how = data.how[rows]
+    sorts = dict(single=how == 0, touching=how == 1, stuck=how > 1) | {"in one look": how == 3, "each in its own look": how == 2}
+    told = [f"{name} {100 * found[m].float().mean():.1f}% of {m.sum()}" for name, one in sorts.items() if (m := one & (data.kind[rows] > 0)).any()]
     return ", ".join(told) + f" | of {len(both)} stuck pairs both found {(both == 2).sum()}, one {(both == 1).sum()}, none {(both == 0).sum()}"
 
 

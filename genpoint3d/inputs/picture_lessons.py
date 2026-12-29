@@ -52,7 +52,8 @@ def seen_by_dinov3(folder, names):
 
 # box: Which shapes of the photo touch, and which of those are stuck together
 def pairs_of(scene, bodies):
-    pairs = torch.from_numpy(np.column_stack([scene["pairs"] + 1, scene["stuck"]])).long()
+    one_look = np.equal(*scene["look"][scene["pairs"]].T)
+    pairs = torch.from_numpy(np.column_stack([scene["pairs"] + 1, np.where(scene["stuck"], 1 + one_look, 0)])).long()
     pairs = pairs[torch.isin(pairs[:, :2], bodies).all(1)]
     return torch.cat([torch.searchsorted(bodies, pairs[:, :2].contiguous()), pairs[:, 2:]], 1)
 
