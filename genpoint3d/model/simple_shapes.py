@@ -66,9 +66,9 @@ def overlap(one, other):
     return (one & other).sum(-1) / (one | other).sum(-1).clamp_min(1)
 
 
-def flat_rays():
+def flat_rays(device="cuda"):
     fine, step = SIDE * INSIDE, 1 / (SIDE * INSIDE)
-    along = (torch.arange(fine, device="cuda") + .5) * step - .5 + 1 / 768
+    along = (torch.arange(fine, device=device) + .5) * step - .5 + 1 / 768
     return torch.stack(torch.meshgrid(along, along, indexing="ij")[::-1], -1).unfold(0, INSIDE, INSIDE).unfold(1, INSIDE, INSIDE).permute(0, 1, 3, 4, 2).reshape(SIDE ** 2, INSIDE ** 2, 2)
 
 
@@ -79,7 +79,7 @@ def ways_of(rays):
 # box: The whole scene drawn: along every line of sight, which shape is met first and how far off
 @torch.no_grad()
 def scene_drawn(shape, ways):
-    far, hit = torch.zeros(len(shape[0]), ways.shape[-2], device="cuda"), torch.zeros(len(shape[0]), ways.shape[-2], dtype=torch.bool, device="cuda")
+    far, hit = torch.zeros(len(shape[0]), ways.shape[-2], device=ways.device), torch.zeros(len(shape[0]), ways.shape[-2], dtype=torch.bool, device=ways.device)
     closest, passed = torch.full_like(far, torch.inf), torch.zeros_like(far)
     for _ in range(MARCH):
         away = knobs_away(shape, far[..., None] * ways)
