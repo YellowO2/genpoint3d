@@ -33,7 +33,7 @@ from genpoint3d.model.shape_slots import FPS, FRAMES, HAIRLINE, LABELS, PATCHES,
 
 KINDS = ("box", "rod", "ball", "cone")
 EASY, EXACTLY, VARIED = "EASY" in os.environ, int(os.environ.get("EXACTLY", 0)), "VARIED" in os.environ
-COMPOUND = "COMPOUND" in os.environ
+COMPOUND, FAR = "COMPOUND" in os.environ, "FAR" in os.environ
 WALK = int(os.environ.get("WALK", 0))
 CACHE = Path.home() / "scratch/cache"
 OUT, LOOKS = CACHE / os.environ.get("BLOCKS", "blocks_easy" if EASY else "blocks384"), CACHE / "blocks384/looks.npz"
@@ -41,7 +41,7 @@ TRAIN, HELD_OUT = range(1000), range(900_000, 900_050)
 MOVING, MOVING_HELD_OUT = range(100_000, 900_000), range(950_000, 950_100)
 STILL, NOTES = ("b0", "b900"), ("pi4motion", "pi4point", "pi4camera")
 DATA = Path.home() / "data"
-SKIES, MATERIALS = DATA / "skies", DATA / "materials"
+SKIES, MATERIALS = DATA / "open_skies" if FAR else DATA / "skies", DATA / "materials"
 CROP, CROPS_EACH, FLATTEST, SKY, NOISES = 256, 1, 14.0, 1024, 32
 WILD, SHARED, ALIKE, FEW_LOOKS = 0.1, 0.5, 0.3, (1, 4)
 BLOCKS, BLOCK_SHARES, WALLS = ("wood", "stone", "cloth", "painted", "plain"), (0.3, 0.17, 0.13, 0.2, 0.2), ("stone", "painted", "plain", "wood")
@@ -80,6 +80,13 @@ AROUND, OF_THE_WALKS_AROUND, WALKED, PASSED_BY, NEARER, STRIDE, LONGEST = (60, 1
 WALKS, GOOD_WALKS, MOST_NEAR, IN_COMMON, GLANCES = 200, 10, 0.35, 0.5, 15
 if WALK:
     DRAWN = WALK
+STREET, ROAD, FACADES, BUILDING, BETWEEN = (40, 120), (150, 250), (6, 20), ((3, 28), (6, 14), (4.5, 25)), 8
+LOW_WALL, WALL_SHARE, POLES, POLES_APART, POLE_BEFORE = ((8, 40), (0.2, 0.4), (1, 3)), 0.15, ((0.1, 0.3), (3.2, 9)), (12, 40), (0.6, 2.5)
+FAR_LOOKS, FAR_SHARES, BIG = ("facade", "windows", "stone", "painted", "plain"), (0.2, 0.4, 0.15, 0.15, 0.1), 3.1
+FAR_TILES, FACADE_TILES, WINDOW_TILES, PANE = (3, 6), (16, 28), (5, 8), ((0.35, 0.7), (0.4, 0.65))
+SIGHT, SUN_AWAY, FEWEST_BIG, BIG_COVERED = 40, 150, 2, 0.05
+if FAR:
+    LIFTS = (3, 25)
 
 
 def log_uniform(rng, low, high, size=None):
@@ -484,8 +491,50 @@ def compound_pile(rng):
     return shapes, np.array(group), touched(rng, shapes[1:])
 
 
+# a street along the pile: buildings and low walls in a row on both sides, poles before them, each its own shape
+def street(rng, near):
+    heading = Rotation.from_euler("z", rng.uniform(0, 360), degrees=True).as_matrix()
+    aside = np.abs(np.concatenate([skin(shape) for shape in near]) @ heading[:, 1]).max()
+    shapes = []
+
+    def stand(kind, knobs, along, across):
+        kind, knobs, turn, shift, mesh = on_the_floor(KINDS.index(kind), np.array([*knobs, float(kind == "rod"), 0, rng.uniform(0.5, 1) if kind == "rod" else 1, 0, 0]), heading)
+        shapes.append((kind, knobs, turn, shift + heading @ [along, across, 0], mesh))
+
+    for side in (-1, 1):
+        front, (start, end) = max(log_uniform(rng, *FACADES), aside + POLE_BEFORE[1] + 1), rng.uniform(*STREET, 2) * (-1, 1)
+        along = start
+        while along < end:
+            long, deep, high = (log_uniform(rng, *limits) for limits in (LOW_WALL if rng.random() < WALL_SHARE else BUILDING))
+            stand("box", (long, deep, high), along + long / 2, side * (front + rng.uniform(0, 1) + deep / 2))
+            along += long + max(rng.uniform(-BETWEEN, BETWEEN), 0)
+        along = start + rng.uniform(*POLES_APART)
+        thick, high, before = log_uniform(rng, *POLES[0]), log_uniform(rng, *POLES[1]), rng.uniform(*POLE_BEFORE)
+        while along < end:
+            stand("rod", (thick, thick, high), along, side * (front - before))
+            along += rng.uniform(*POLES_APART)
+    return shapes
+
+
+def road(rng):
+    radius = rng.uniform(*ROAD)
+    return on_the_floor(KINDS.index("rod"), np.array([2 * radius, 2 * radius, 1, 1, 0, 1, 0, 0]), np.eye(3))
+
+
+def with_a_street(rng, shapes, group, points):
+    far = street(rng, shapes[1:])
+    return [moved(road(rng), [0, 0, -1]), *shapes[1:], *far], np.r_[group, group.max() + 1 + np.arange(len(far))], points
+
+
+def boxes_apart(shapes):
+    corners = [skin(shape) for shape in shapes]
+    low, high = np.array([c.min(0) for c in corners]), np.array([c.max(0) for c in corners])
+    return (np.maximum(low[:, None] - high, low - high[:, None])).max(-1)
+
+
 def touching(shapes, group):
-    pairs = np.array([pair for pair in itertools.combinations(range(len(shapes)), 2) if space(*(shapes[i] for i in pair)) < JOINED])
+    apart = boxes_apart(shapes)
+    pairs = np.array([(i, j) for i, j in itertools.combinations(range(len(shapes)), 2) if apart[i, j] < APART and space(shapes[i], shapes[j]) < JOINED])
     return dict(pairs=pairs, stuck=group[pairs[:, 0]] == group[pairs[:, 1]])
 
 
@@ -754,6 +803,20 @@ def goes_through(shapes):
     return False
 
 
+def is_far(knobs):
+    return FAR and knobs[:3].max() > BIG
+
+
+def windows(rng, looks):
+    image = np.ascontiguousarray(cv2.resize(calm_paint(rng, looks, rng.choice(FAR_LOOKS[2:])), (CROP, CROP)))
+    side, glass, frame = CROP // 2, plain(rng.uniform(25, 90) * (1 + rng.uniform(-0.2, 0.2) * np.array([-1, 0, 1])))[0, 0].tolist(), natural(rng).tolist()
+    wide, high = (int(rng.uniform(*limits) * side / 2) for limits in PANE)
+    for x, y in itertools.product((side // 2, side // 2 + side), repeat=2):
+        cv2.rectangle(image, (x - wide - 4, y - high - 4), (x + wide + 4, y + high + 4), frame, -1)
+        cv2.rectangle(image, (x - wide, y - high), (x + wide, y + high), glass, -1)
+    return image
+
+
 # which shape's look each one wears: touching ones sometimes all the same, stuck or not; and which single ones have a band
 def worn(rng, shapes, group):
     pairs = touching(shapes, group)["pairs"]
@@ -763,8 +826,8 @@ def worn(rng, shapes, group):
     for one in range(1, of_thing.max() + 1):
         parts = np.flatnonzero(of_thing == one)
         if len(parts) == 1:
-            with_band[parts] = rng.random() < BANDED
-        elif rng.random() < (STUCK_ALIKE if np.ptp(group[parts]) == 0 else LOOSE_ALIKE) and not goes_through([shapes[i] for i in parts]):
+            with_band[parts] = rng.random() < BANDED and not is_far(shapes[parts[0]][1])
+        elif not is_far(shapes[parts[0]][1]) and rng.random() < (STUCK_ALIKE if np.ptp(group[parts]) == 0 else LOOSE_ALIKE) and not goes_through([shapes[i] for i in parts]):
             looks_of[parts] = parts[0]
     return looks_of, with_band
 
@@ -809,7 +872,7 @@ def lights(rng, spec):
     sun, spread = rng.uniform(0.35, 0.75) * warmth(), rng.uniform(0.005, 0.03)
     for _ in range(SUNS):
         near = way + rng.normal(0, spread, 3)
-        spec.worldbody.add_light(type=mj.mjtLightType.mjLIGHT_DIRECTIONAL, pos=20 * near, dir=-near, diffuse=sun / SUNS, specular=[0.3 / SUNS] * 3, castshadow=True)
+        spec.worldbody.add_light(type=mj.mjtLightType.mjLIGHT_DIRECTIONAL, pos=(SUN_AWAY if FAR else 20) * near, dir=-near, diffuse=sun / SUNS, specular=[0.3 / SUNS] * 3, castshadow=True)
     for _ in range(bulbs):
         at = np.array([*rng.uniform(-4, 4, 2), rng.uniform(2.5, 5)])
         spec.worldbody.add_light(type=mj.mjtLightType.mjLIGHT_SPOT, pos=at, dir=[0, 0, -1], cutoff=80, exponent=1, attenuation=[1, 0, 0.05],
@@ -821,7 +884,7 @@ def built(rng, shapes, group, looks):
     spec.visual.global_.offwidth = spec.visual.global_.offheight = FINER * LABELS
     spec.visual.quality.shadowsize, spec.visual.quality.offsamples = 4096, 0
     spec.visual.map.znear, spec.visual.map.zfar, spec.visual.map.shadowclip = 0.005, 10, 1
-    spec.stat.extent, spec.stat.center = 8, [0, 0, 0]
+    spec.stat.extent, spec.stat.center = SIGHT if FAR else 8, [0, 0, 0]
     texture(spec, "sky", sky_box(rng, picked(rng, looks["skies"])), mj.mjtTexture.mjTEXTURE_SKYBOX)
     lights(rng, spec)
     wild, walls = rng.random() < WILD, (group == 0).sum()
@@ -833,11 +896,15 @@ def built(rng, shapes, group, looks):
     for i, (_, knobs, turn, shift, (points, normals, uvs, faces)) in enumerate(shapes):
         name, paint = f"shape{i}", f"shape{looks_of[i]}"
         if paint == name:
-            kind = "floor" if i == 0 else rng.choice(WALLS) if i < walls else rng.choice(BLOCKS, p=BLOCK_SHARES)
-            texture(spec, name, banded(rng) if with_band[i] else wild_paint(rng, looks) if wild else calm_paint(rng, looks, kind), mj.mjtTexture.mjTEXTURE_2D)
+            building = is_far(knobs) and knobs[2] > LOW_WALL[2][1] and knobs[3] == 0
+            kind = "floor" if i == 0 else rng.choice(WALLS) if i < walls else rng.choice(FAR_LOOKS, p=FAR_SHARES) if building else rng.choice(BLOCKS, p=BLOCK_SHARES)
+            texture(spec, name, banded(rng) if with_band[i] else windows(rng, looks) if kind == "windows" else wild_paint(rng, looks) if wild else calm_paint(rng, looks, kind), mj.mjtTexture.mjTEXTURE_2D)
             material = spec.add_material(name=name, specular=rng.uniform(0, SHINE) ** 2, shininess=rng.uniform(0, 1))
             material.textures[mj.mjtTextureRole.mjTEXROLE_RGB] = name
         tile = np.clip(np.sort(knobs[:3])[1] + 2 * knobs[4], 0.05, 3) * log_uniform(rng, 0.5, 3) if wild else log_uniform(rng, 1.5, 3) if i < walls else log_uniform(rng, 0.4, 1.2)
+        if is_far(knobs) and paint == name and i > 0:
+            tile = log_uniform(rng, *(FACADE_TILES if kind == "facade" else WINDOW_TILES if kind == "windows" else FAR_TILES if building else (0.4, 1.2)))
+            tile = 2 * knobs[2] / np.ceil(2 * knobs[2] / tile) if kind == "windows" else tile
         tile = tiles.setdefault(paint, tile) if COMPOUND else tile
         if with_band[i]:
             along = points[:, rng.integers(3)]
@@ -936,6 +1003,10 @@ def worth_seeing(renderer, model, data, turns, shifts, walls, targets, clear):
         if EASY and not COMPOUND and max(labels[[0, -1]].max(), labels[:, [0, -1]].max()) > walls:
             return False
         pixels = np.bincount(labels.ravel(), minlength=len(shifts[i]) + 1)[walls + 1:]
+        if FAR:
+            pixels, big = np.split(pixels, [len(clear)])
+            if (big > CLEAR_PIXELS).sum() < FEWEST_BIG or big.sum() < BIG_COVERED * LABELS ** 2:
+                return False
         if (pixels > clear).sum() < (len(pixels) if EASY else LEAST_IN_VIEW) or pixels.sum() < LEAST_COVERED * LABELS ** 2 or pixels[targets - walls].sum() < LEAST_MOVING * LABELS ** 2 or pixels.max() > MOST_OF_VIEW * LABELS ** 2:
             return False
     return True
@@ -967,6 +1038,7 @@ def filmed(rng, shapes, group, turns, shifts, points, looks, share_seen):
     fov, walls, renderer = rng.uniform(*FOV), (group == 0).sum(), None
     moving = np.linalg.norm(shifts[-1] - shifts[0], axis=1) > MOVED
     targets = np.flatnonzero(moving if moving.any() else group > 0)
+    targets = targets[targets < walls + points.shape[1] // TOUCH]
     for path in itertools.islice(views(rng, np.array([s[1] for s in shapes]), turns, shifts, targets, points, fov, share_seen), VIEWS):
         if renderer is None:
             paint = copy.deepcopy(rng)
@@ -1014,17 +1086,18 @@ def planned(seed, looks):
     share_seen = rng.uniform(*IN_PICTURE) if VARIED else None
     while found is None:
         share_seen = rng.uniform(*IN_PICTURE) if VARIED and not EXACTLY else share_seen
-        shapes, group, points = compound_pile(rng) if COMPOUND else easy_pile(rng, seed) if EASY else pile(rng, 0 if moves else SINK)
+        shapes, group, points = with_a_street(rng, *compound_pile(rng)) if FAR else compound_pile(rng) if COMPOUND else easy_pile(rng, seed) if EASY else pile(rng, 0 if moves else SINK)
         _, _, own, middles, _ = zip(*shapes)
         own, middles, walls = np.array(own), np.array(middles), (group == 0).sum()
-        of_shape = np.einsum("nji,npj->npi", own[walls:], points.reshape(-1, TOUCH, 3) - middles[walls:, None])
+        near = slice(walls, walls + len(points) // TOUCH)
+        of_shape = np.einsum("nji,npj->npi", own[near], points.reshape(-1, TOUCH, 3) - middles[near, None])
         group = touching_groups(shapes, group) if moves else group
         try:
             own, middles = played(rng, shapes, group, size) if moves else (np.repeat(x[None], FRAMES, 0) for x in (own, middles))
         except Unstable as broken:
             print(name_of(seed), broken, "piled again", flush=True)
             continue
-        points = np.einsum("fnij,npj->fnpi", own[:, walls:], of_shape) + middles[:, walls:, None]
+        points = np.einsum("fnij,npj->fnpi", own[:, near], of_shape) + middles[:, near, None]
         for _ in range(FILMINGS if moves else 1):
             found = found or filmed(rng, shapes, group, own, middles, points.reshape(FRAMES, -1, 3), looks, share_seen)
     return dict(shapes=shapes, group=group, own=own, middles=middles, size=size, film=found, rng=rng)
@@ -1092,10 +1165,14 @@ def crops_of(job):
     return crops
 
 
+def pictures_in(folder):
+    return [cv2.resize(cv2.imread(str(p), cv2.IMREAD_COLOR), (2 * CROP, 2 * CROP), interpolation=cv2.INTER_AREA)[..., ::-1] for p in sorted(folder.iterdir())]
+
+
 def save_looks():
     looks = dict(skies=[equirectangular(p) for p in sorted(SKIES.glob("*.hdr"))], noise=[noise_field(np.random.default_rng(i)) for i in range(NOISES)])
     for kind in sorted(MATERIALS.iterdir()):
-        looks[kind.name] = [cv2.resize(cv2.imread(str(p), cv2.IMREAD_COLOR), (2 * CROP, 2 * CROP), interpolation=cv2.INTER_AREA)[..., ::-1] for p in sorted(kind.iterdir())]
+        looks[kind.name] = pictures_in(kind)
     with ThreadPoolExecutor(12) as pool:
         looks["label"] = [c for found in pool.map(crops_of, enumerate(sorted(DATA.glob("gso/*/texture.png")))) for c in found]
     np.savez(LOOKS, **{k: np.stack(v) for k, v in looks.items()})
@@ -1144,7 +1221,10 @@ def main():
         torch.set_num_threads(1)
         cv2.setNumThreads(1)
         looks, work, made = dict(np.load(LOOKS)), *((plan, ("scene.npz", "plan.pkl")) if args.only == "plan" else (draw, ("scene.npz",)))
-        if COMPOUND:
+        if FAR:
+            looks["skies"] = np.stack([equirectangular(path) for path in sorted(SKIES.glob("*.hdr"))])
+            looks["facade"] = pictures_in(DATA / "facades")
+        elif COMPOUND:
             looks["skies"] = looks["skies"][[path.stem not in BROKEN_SKIES for path in sorted(SKIES.glob("*.hdr"))]]
         start, left = time.time(), [s for s in seeds if not any((OUT / f"{name_of(s)}.{end}").exists() for end in made)]
         with multiprocessing.get_context("fork").Pool(args.workers) as pool:
