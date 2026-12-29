@@ -300,15 +300,29 @@ class Teacher:
         self.data, self.player, self.see, self.turns, self.starts = data, player, see, turns, starts
         self.own = torch.cat([player.own_lens(*data.photo(some)) for some in torch.arange(len(data.names), device="cuda").split(16)])
         self.truth = Truth(data, self.own)
+        self.whose = torch.cat([self.first_seen(some) for some in torch.arange(len(data.names), device="cuda").split(16)])
         self.true_far, self.true_faces = map(torch.cat, zip(*(self.truth_of(some) for some in torch.arange(data.taught, device="cuda").split(16))))
         self.games = Games(*(torch.cat(x) for x in zip(*(vars(self.dealt(some)).values() for some in torch.randint(data.taught, (pool,), device="cuda").split(16)))))
 
     def around(self, pictures):
         return Around.of(self.data.points[pictures], self.data.lens[pictures], self.own[pictures])
 
-    def scene(self, shapes, batch, many):
-        within = torch.arange(len(batch), device="cuda") - torch.searchsorted(batch, batch)
-        slots = torch.rand(many, QUESTIONS, device="cuda").argsort(-1)[batch, within]
+    # box: Which question first saw each true shape: the one the photo network, before any lesson as a player, answers it with
+    @torch.no_grad()
+    def first_seen(self, pictures):
+        photo, (rows, batch), build = self.data.photo(pictures), self.data.rows_of(pictures), nothing_yet(len(pictures))
+        around, own = self.around(pictures), self.own[pictures]
+        view = around.view(self.see, build.kind[:, 0], around.drawing(build), build.there[:, 0], build.there[:, 0])
+        said, *_, marks, _ = self.player.turn(*photo, own, build, view)
+        raw, place = added([x[batch] for x in said], self.truth.form[rows][:, None].expand(-1, QUESTIONS))
+        return self.paired(said[3].sigmoid(), build.there, raw, place, rows, batch, marks) % QUESTIONS
+
+    # box: Every shape stands in the question that first saw it, as in play, and one built twice in a free question too
+    def scene(self, shapes, rows, batch, many):
+        again = torch.cat([rows[:1] < 0, rows[1:] == rows[:-1]])
+        slots, twice, free = self.whose[rows], batch[again], torch.rand(many, QUESTIONS, device="cuda")
+        free[batch, slots] = 2.
+        slots[again] = free.argsort(-1)[twice, torch.arange(len(twice), device="cuda") - torch.searchsorted(twice, twice)]
         build = nothing_yet(many)
         for held, one in zip(vars(build).values(), vars(shapes).values()):
             held[batch, slots] = one
@@ -316,7 +330,7 @@ class Teacher:
 
     def true_scene(self, pictures):
         rows, batch = self.data.rows_of(pictures)
-        return self.scene(self.truth.build(rows), batch, len(pictures))
+        return self.scene(self.truth.build(rows), rows, batch, len(pictures))
 
     # box: The truth, drawn once from every spot around its photo
     def truth_of(self, pictures):
@@ -334,7 +348,7 @@ class Teacher:
         rows, batch = rows.repeat_interleave(times), batch.repeat_interleave(times)
         far = 2 * torch.rand(len(pictures), 1, device="cuda")[batch] * torch.where(self.data.huge[rows, None], STEADY, 1.)
         true = self.truth.build(rows)
-        return self.scene(Build(*moved(true, torch.randn(len(rows), len(NUDGES), device="cuda") * torch.tensor(NUDGES, device="cuda") * far), true.there, true.kind), batch, len(pictures))
+        return self.scene(Build(*moved(true, torch.randn(len(rows), len(NUDGES), device="cuda") * torch.tensor(NUDGES, device="cuda") * far), true.there, true.kind), rows, batch, len(pictures))
 
     def begun(self, pictures):
         empty, nudged = nothing_yet(len(pictures)), self.nudged(pictures)
@@ -383,7 +397,7 @@ class Teacher:
             each = bce(said[3], right.float(), reduction="none")
             parts |= {name: each[these].mean() for name, these in (("keep", old), ("new", ~old)) if these.any()}
             went, needed = [torch.cat([apart[:, :2] / self.truth.place[rows][:, 2:3].exp(), apart[:, 2:]], -1)[held] for apart in (place - build.place[batch, q], self.truth.place[rows] - build.place[batch, q])]
-            self.told = f"miss a shape said anew {anew.mean():.2f}" + (f", {held.sum()} moved {missed[held].mean():.2f}, {was[held].mean():.2f} before the move, moves {went.norm(dim=-1).median():.3f} long, {needed.norm(dim=-1).median():.3f} needed, {100 * nn.functional.cosine_similarity(went, needed).median():.0f}% the right way" if held.any() else "") + f", standing {old.sum(-1).float().mean():.1f} a game, at most {old.sum(-1).max()}"
+            self.told = f"miss a shape said anew {anew.mean():.2f}" + (f", {held.sum()} of {old.sum()} moved {missed[held].mean():.2f}, {was[held].mean():.2f} before the move, moves {went.norm(dim=-1).median():.3f} long, {needed.norm(dim=-1).median():.3f} needed, {100 * nn.functional.cosine_similarity(went, needed).median():.0f}% the right way" if held.any() else "") + f", standing {old.sum(-1).float().mean():.1f} a game, at most {old.sum(-1).max()}"
             parts |= dict(kind=nn.functional.cross_entropy(said[1].flatten(0, 1)[which], kind[:, 0]), done=bce(done, finished.float()),
                           wrong=bce(looks_wrong, before[b, games.stand].unflatten(-1, (SIDE ** 2, -1)).mean(-1)), marks=mismarked(marks.flatten(0, 1)[which], data.patches_of(rows)[:, None]).mean())
             if player.lens:
