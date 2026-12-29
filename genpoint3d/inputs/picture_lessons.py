@@ -17,7 +17,7 @@ from genpoint3d.model.pi4_layers import Pi4Reader, published
 from genpoint3d.model.shape_slots import PI4_METRES
 from genpoint3d.model.simple_shapes import AS_GOOD, FORMS, SIDE, SPOTS, farther, flat_rays, form_of, kind_starts, knobs_away, scene_drawn, slid_on, starts, ways_of
 
-HUGE, LEAST_HALF, TOGETHER, AGREES = 1.4, 1 / 24, 1024, .95
+LEAST_HALF, TOGETHER, AGREES = 1 / 24, 1024, .95
 
 
 def some_of(spots, many):
@@ -59,7 +59,7 @@ def lessons_of(folder, name, pi4_depths):
     turns, shifts = turns.view(len(bodies), -1, 3, 3)[:, 0], shifts.view(len(bodies), -1, 3)[:, 0]
     knobs[:, [0, 1, 2, 4]] *= scale
     shifts = shifts * scale
-    huge = (knobs[:, :3] + 2 * knobs[:, 4:5]).norm(dim=-1) > HUGE * shifts.norm(dim=-1)
+    huge = torch.from_numpy(scene["group"]).cuda()[bodies - 1] == 0
     true_lens = scene["intrinsics"][0, 0, 0] / scene["hw"][1]
     flat = flat_rays()
     rays = torch.cat([flat.flatten(0, 1), flat.mean(1)]) / true_lens
