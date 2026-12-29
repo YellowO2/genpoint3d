@@ -182,10 +182,10 @@ class Lessons:
         rows = [self.of_picture[i] for i in pictures.tolist()]
         return torch.cat(rows), torch.arange(len(rows), device="cuda").repeat_interleave(torch.tensor([len(one) for one in rows], device="cuda"))
 
-    # box: In training a walk is shown by its first photo and any number of the others; a shape on none of the photos shown is not asked for
+    # box: In training a walk is shown by its first photo and 1 or more of the others; a shape on none of the photos shown is not asked for
     def show_some(self):
         many = len(self.all_frames)
-        self.showing = torch.cat([torch.zeros(1, dtype=torch.long), 1 + torch.randperm(many - 1)[:torch.randint(many, ())]]).cuda()
+        self.showing = torch.cat([torch.zeros(1, dtype=torch.long), 1 + torch.randperm(many - 1)[:1 + torch.randint(max(many - 1, 1), ())]]).cuda()
 
     def rows_shown(self, pictures):
         rows, batch = self.rows_of(pictures)
@@ -411,7 +411,7 @@ def main(lessons, out, begun_from, steps, at_once, taught, *reads):
         walks = {title: some for title, (_, some) in groups.items() if data.many_frames[some[0]] > 1}
         data.showing = data.all_frames[:1]
         for title, some in walks.items():
-            read(head, data, some, f"FRAME 1 ONLY {title}", step)
+            read(head, data, some, f"PHOTO 1'S NOTES ONLY {title}", step)
         data.showing = data.all_frames
         for title, some in walks.items() if step == steps else ():
             read(head, data, some, f"SHAKEN {title}", step, shaken)
