@@ -15,7 +15,7 @@ from genpoint3d.inputs.dinov3_notes import WEIGHTS, dinov3_notes
 from genpoint3d.inputs.pi4_tokens import pi4_input, pi4_tokens, pictures_of
 from genpoint3d.model.pi4_layers import Pi4Reader, published
 from genpoint3d.model.shape_slots import PI4_METRES
-from genpoint3d.model.simple_shapes import AS_GOOD, FORMS, SIDE, SPOTS, farther, flat_rays, form_of, kind_starts, knobs_away, scene_drawn, slid_on, starts, ways_of
+from genpoint3d.model.simple_shapes import FORMS, SIDE, SPOTS, farther, flat_rays, form_of, kind_starts, knobs_away, scene_drawn, slid_on, ways_of
 
 LEAST_HALF, TOGETHER, AGREES = 1 / 24, 1024, .95
 
@@ -111,17 +111,18 @@ def main(folder, out, *few):
     agrees = torch.tensor([one["agrees"] for one in pictures])
     built, eyes = [data[k] for k in ("knobs", "turns", "at")], -data["middle"] / data["half"][:, None]
     with torch.enable_grad():
-        (slid, fits), (by_kind, kind_fits) = [map(torch.cat, zip(*(slid_on(data["spots"][some], eyes[some], [x[some] for x in built], begin) for some in torch.arange(len(eyes), device="cuda").split(TOGETHER)))) for begin in (starts, kind_starts)]
-    best, form = fits.amax(-1), form_of(data["knobs"])
+        by_kind, kind_fits = map(torch.cat, zip(*(slid_on(data["spots"][some], eyes[some], [x[some] for x in built], kind_starts) for some in torch.arange(len(eyes), device="cuda").split(TOGETHER))))
+    form = form_of(data["knobs"])
+    best = kind_fits[torch.arange(len(form)), form]
     print(f"the starts slid on {time.time() - began:.0f}s | each kind's own start slid on, middle and worst hundredth: " + ", ".join(f"{name} {own.median():.3f} {own.quantile(.01):.3f}" for j, name in enumerate(FORMS) if len(own := kind_fits[form == j, j])), flush=True)
-    data |= dict(fitted_by_kind=by_kind, fitted=slid, right=fits > best[:, None] - AS_GOOD, spots=data["spots"].half())
+    data |= dict(fitted_by_kind=by_kind, spots=data["spots"].half())
     kept = {k: v.cpu() for k, v in data.items()} | {"lens": torch.tensor([one["lens"] for one in read]), "true_lens": torch.tensor([one["true_lens"] for one in pictures])}
     kept |= dict(names=names, looks=torch.stack([one["looks"] for one in pictures]).cpu(), fits=best.cpu(), points=torch.stack([one["points"] for one in read]), notes=torch.stack([one["notes"] for one in read]), dinov3=beside)
     torch.save(kept, out)
     off = (kept["lens"] / kept["true_lens"]).log()
     print(f"Pi4's lens for the one photo over the true one: middle {off.median().exp():.2f}, spread {(off - off.median()).abs().median().exp():.2f} times, worst {off.abs().max().exp():.2f} times")
     for title, some in (("floor and huge", data["huge"]), ("rest", ~data["huge"])):
-        print(f"{title}: {some.sum()} shapes, best of ten starts slid on {best[some].mean():.3f}, worst hundredth {best[some].quantile(.01):.3f}")
+        print(f"{title}: {some.sum()} shapes, its own kind's start slid on {best[some].mean():.3f}, worst hundredth {best[some].quantile(.01):.3f}")
     print(f"the drawn true scene meets the same shape as the photo's labels: middle {agrees.median():.3f}, worst {agrees.min():.3f}, pictures under {AGREES}: {(agrees < AGREES).sum()} | most shapes in a picture {data['picture'].bincount().max()} | {time.time() - began:.0f}s, {out.stat().st_size / 2**30:.1f} GB")
 
 
