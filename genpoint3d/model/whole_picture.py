@@ -1,4 +1,4 @@
-# One photo in, read by Pi4 on its own, and all its simple shapes out, floor and walls included, the 64 most seen at most: python -m genpoint3d.model.whole_picture <lessons.pt> <now or kind, then _dinov3, _own_look, _marks, _every (every block graded, not the last alone) and _picture (place and size graded in the picture, the lens an answer of its own) as wanted> <out folder> <a save to go on from, or new> <steps> <photos a step> <photos taught> <steps read at, or more>
+# One photo in, read by Pi4 on its own, and all its simple shapes out, floor and walls included, the 64 most seen at most: python -m genpoint3d.model.whole_picture <lessons.pt> <now or kind, then _dinov3, _own_look, _marks, _every (every block graded, not the last alone) and _picture (place and size graded in the picture, the lens an answer of its own) and _stands (each shape graded where it stands too) as wanted> <out folder> <a save to go on from, or new> <steps> <photos a step> <photos taught> <steps read at, or more>
 import math
 import sys
 import time
@@ -182,8 +182,14 @@ def bearing(missed):
     return (missed.log1p() * missed.new_tensor(BEARING)).sum(-1)
 
 
+# box: The shape and its place graded together: inside and outside at the true shape's spots, as the pairing weighs it
+def misplaced(data, shape, place, rows, spots):
+    share = farther(spots[..., :3], data.eye(rows))
+    return ((stands_off(shape, place, data, rows, spots[..., :3]) / share).clamp(-1, 1) - (spots[..., 3] / share).clamp(-1, 1)).abs().mean()
+
+
 # box: The lessons: each guess against its own start slid on, which start is best (or, taught by kind, the true kind and its start alone), the place, and whether a shape is there
-def pulls(data, said, rows, which):
+def pulls(data, said, rows, which, stands):
     raws, sures, place, exists, marks, *_ = (x.flatten(0, 1) for x in said)
     raw, sure, want, right = raws[which], sures[which], data.fitted[rows], data.right[rows]
     shape = shape_of(raw)
@@ -193,7 +199,7 @@ def pulls(data, said, rows, which):
         pick = (off + 1e3 * ~right).argmin(-1)
     wrong = (raw[..., :8] - want[..., :8]).abs().mean(-1) + (shape[1] - turn_from_6d(want[..., 8:14])).abs().mean((-1, -2)) + (shape[2] - want[..., 14:]).abs().mean(-1)
     there = torch.zeros_like(exists).index_fill_(0, which, 1.)
-    return dict(answer=(wrong * (right if data.by_kind else .1 + .9 * right)).sum(-1).mean(), sure=SURE * nn.functional.cross_entropy(sure, pick), place=PLACED * bearing(misses(data, place[which], rows)).mean(),
+    return (dict(stands=FAR * misplaced(data, [x[torch.arange(len(rows)), pick] for x in shape], place[which], rows, spots)) if stands else {}) | dict(answer=(wrong * (right if data.by_kind else .1 + .9 * right)).sum(-1).mean(), sure=SURE * nn.functional.cross_entropy(sure, pick), place=PLACED * bearing(misses(data, place[which], rows)).mean(),
                 exists=EXISTS * nn.functional.binary_cross_entropy_with_logits(exists, there),
                 **(dict(marks=MARKED * mismarked(marks[which], data.patches_of(rows)[:, None]).mean()) if marks.shape[1] else {}))
 
@@ -240,7 +246,7 @@ def read(head, data, pictures, title, step):
         by_middle = torch.where(weight.any(-1, keepdim=True), torch.cat([middle, place[which, 2:]], -1), place[which])
         print(f"YARDSTICK step {step} {title}: off the floor, overlap where it stands, yes or not, {stood[loose].mean():.3f}; with sideways from the middle of its own marks through the lens it says {overlap(standing(best, by_middle, data, rows), true)[loose].mean():.3f}", flush=True)
         print(f"MARKS step {step} {title}: off the floor, the patches marked and true over those marked or true {((mine & own).sum(-1) / (mine | own).sum(-1).clamp_min(1))[loose & own.any(-1)].mean():.2f}", flush=True)
-    return dict(raws=raws, sures=sures, place=place, exists=exists, which=which, rows=rows, pictures=pictures, form=form, stands=stood, off=off, found=found, shown=torch.stack(shown))
+    return dict(raws=raws, sures=sures, place=place, exists=exists, which=which, rows=rows, pictures=pictures, marks=marks[:, -1:].half(), wide=said[5], form=form, stands=stood, off=off, found=found, shown=torch.stack(shown))
 
 
 def standing(shape, place, data, rows):
@@ -309,7 +315,7 @@ def main(lessons, arm, out, begun_from, steps, at_once, taught, *reads):
         times = len(said[0]) // at_once
         rows, batch = rows.repeat(times), torch.cat([batch + at_once * i for i in range(times)])
         which = matched(data, said, rows, batch)
-        parts = pulls(data, said, rows, which) | (dict(lens=lens_missed) if head.lens else {})
+        parts = pulls(data, said, rows, which, "stands" in arm) | (dict(lens=lens_missed) if head.lens else {})
         loss = sum(parts.values())
         if step in (1, 100, 1000, steps // 2, steps):
             print(f"PULL step {step} {shares(head, data, parts, said, rows, which)}", flush=True)
