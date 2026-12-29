@@ -1,4 +1,4 @@
-# The shapes said from photo 1, corrected by looking at where each lands in every photo of the walk: python -m genpoint3d.model.more_photos <folder of the walks' lessons> <folder of the same photos each read by Pi4 alone> <the one-photo save> <out folder> <steps> <walks a step> <walks taught> <unseen walks, and those with hidden shapes> <steps read at>
+# The shapes said from photo 1, corrected by looking at where each lands in every photo of the walk: python -m genpoint3d.model.more_photos <folder of the walks' lessons> <folder of the same photos each read by Pi4 alone> <the one-photo save> <out folder> <steps> <walks a step> <walks taught> <unseen walks, and those with hidden shapes> <what the first look scores on the unseen> <steps read at>
 import math
 import sys
 import time
@@ -20,7 +20,7 @@ LOOKED_AT = 1 + len(SIDES) + len(CORNERS) + len(DISTANCES)
 
 
 def smoothly(picture, at):
-    return nn.functional.grid_sample(picture, 2 * (at - 1 / 768), align_corners=False)
+    return nn.functional.grid_sample(picture, 2 * (at - 1 / 768), padding_mode="border", align_corners=False)
 
 
 # box: The second look, the same layers in every round: look at the shape in every photo, move it, look again from the new place
@@ -33,7 +33,7 @@ class MorePhotos(nn.Module):
         self.near, self.which_spot, self.nothing = nn.Conv2d(WIDTH, WIDTH, 3, padding=1), nn.Parameter(torch.randn(LOOKED_AT, WIDTH) * .02), nn.Parameter(torch.randn(WIDTH) * .02)
         self.calm_spots, self.own_spots = nn.LayerNorm(WIDTH), nn.Linear(WIDTH, 3 * len(CORNERS))
         self.compare, self.even = nn.Linear(WIDTH, WIDTH), nn.LayerNorm(WIDTH // ALIKE)
-        self.told = two(2 * WIDTH + ALIKE + 2 * (1 + 2 * BANDS) + 10)
+        self.told = two(2 * WIDTH + ALIKE + 2 * (1 + 2 * BANDS) + 11)
         self.calm, self.calm_told, self.ask, self.keys, self.join, self.among = nn.LayerNorm(WIDTH), nn.LayerNorm(WIDTH), nn.Linear(WIDTH, WIDTH), nn.Linear(WIDTH, 2 * WIDTH), nn.Linear(WIDTH, WIDTH), Block()
         self.calm_end, self.say = nn.LayerNorm(WIDTH), two(WIDTH, len(FORMS) * 18 + 5)
         for quiet in (self.own_spots, self.say[-1]):
@@ -54,7 +54,7 @@ class MorePhotos(nn.Module):
         on_it = middle[..., None, :] + size[..., None] * (at[..., None, :] + on_it)
         return torch.cat([middle[..., None, :], on_it, middle[..., None, :] * middle.new_tensor(DISTANCES)[:, None]], 2)
 
-    # box: Each spot put into each photo through Pi4's cameras and read there smoothly between patches, beside photo 1's note of the same spot, how alike the two are, how far past the spot Pi4 sees in that photo and in photo 1 read alone, and where that photo's camera is
+    # box: Each spot put into each photo through Pi4's cameras and read there smoothly between patches, beside photo 1's note of the same spot, how alike the two are, whether photo 1 has the spot in it, how far past the spot Pi4 sees in that photo and in photo 1 read alone, and where that photo's camera is
     @torch.autocast("cuda", enabled=False)
     def look(self, seen, depths, alone, cameras, wide, shown, spots, place):
         (middle, size), many = stands_at(place), cameras.shape[1]
@@ -62,7 +62,7 @@ class MorePhotos(nn.Module):
         there = (spots[:, None] - stood) @ turned
         deep = there[..., 2:]
         at = there[..., :2] / deep.clamp_min(.05) / wide[:, None, None, None, None]
-        in_it = (deep[..., 0] > .05) & ((at - 1 / 768).abs().amax(-1) < .5) & shown[:, :, None, None]
+        inside = (deep[..., 0] > .05) & ((at - 1 / 768).abs().amax(-1) < .5)
         flat = at.flatten(0, 1).clamp(-2, 2)
         note = smoothly(seen.float(), flat).permute(0, 2, 3, 1).unflatten(0, (-1, many))
         first = note[:, :1].expand_as(note)
@@ -79,8 +79,8 @@ class MorePhotos(nn.Module):
         within = (at + .5) * SIDE % 1 - .5
         is_first = torch.zeros_like(deep).index_fill_(1, torch.zeros(1, dtype=torch.long, device=deep.device), 1.)
         alike = (compared[0] * compared[1]).mean(-1)
-        told = torch.cat([note, first, alike, waves(beyond / 2), where.clamp(-4, 4), camera, within.clamp(-1, 1), is_first], -1)
-        return told.transpose(1, 2), in_it.transpose(1, 2).flatten(2, 3)
+        told = torch.cat([note, first, alike, waves(beyond / 2), where.clamp(-4, 4), camera, within.clamp(-1, 1), is_first, inside[:, :1, ..., None].expand_as(deep)], -1)
+        return told.transpose(1, 2), (inside & shown[:, :, None, None]).transpose(1, 2).flatten(2, 3)
 
     # box: Each shape weighs its spots in every photo by itself, spots outside a photo left out, then the shapes hear each other
     def weighed(self, x, told, in_it):
@@ -157,6 +157,11 @@ class Walks(Lessons):
         return self.first_of(pictures), self.notes_told(pictures, ready), self.depths[pictures], self.alone[pictures], self.cameras[pictures]
 
 
+def notes_of_another_walk(data, some):
+    first, notes, *told = data.told_of(some)
+    return first, torch.cat([notes[:, :1], data.notes_told((some + 1) % len(data.names))[:, 1:]], 1), *told
+
+
 def only_first(shown, those):
     shown[those, 1:] = False
     return shown
@@ -172,7 +177,7 @@ def gained(data, before, now):
     return f"a walk {more.mean():+.3f} give or take {more.std() / len(more) ** .5:.3f}, better on {(more > 0).sum()} of {len(more)}"
 
 
-def main(folder, alone, save, out, steps, at_once, taught, unseen, *reads):
+def main(folder, alone, save, out, steps, at_once, taught, unseen, first_scores, *reads):
     began, out = time.time(), Path(out)
     out.mkdir(parents=True, exist_ok=True)
     steps, at_once, taught, unseen, reads = int(steps), int(at_once), int(taught), [int(x) for x in unseen.split(",")], {int(x) for x in reads}
@@ -191,23 +196,31 @@ def main(folder, alone, save, out, steps, at_once, taught, unseen, *reads):
             assert all(torch.equal(one, other) for one, other in zip(said, data.first_of(two_walks)[1:])), "the second look must add nothing before it is taught"
     print("on 2 walks the untaught second look gives exactly the first look with the lens put in", flush=True)
 
-    def read_all(step, say, named=""):
+    def read_all(step, say, named="", titles=groups):
         torch.manual_seed(0)
-        return {title: read(say, data, some, title + named, step) for title, some in groups.items()}
+        return {title: read(say, data, groups[title], title + named, step) for title in titles}
 
-    looks = lambda ends: lambda some: second(*data.told_of(some), ends(everything(len(some))))[-1]
+    looks = lambda some: second(*data.told_of(some), everything(len(some)))
+    others = {"PHOTO 1 ONLY, WITH PI4'S 8-PHOTO DEPTH": lambda some: second(*data.told_of(some), only_first(everything(len(some)), slice(None)))[-1],
+              "NOTES OF PHOTOS 2-8 FROM ANOTHER WALK": lambda some: second(*notes_of_another_walk(data, some), everything(len(some)))[-1]}
+    others |= {f"AFTER ROUND {k + 1} OF {ROUNDS}": lambda some, k=k: looks(some)[k] for k in range(ROUNDS - 1)}
     before = read_all(0, lambda some: data.first_of(some)[1:])
+    one = before["UNSEEN"]
+    began_at = (one["stands"] * (one["exists"][one["which"]] > 0))[data.loose[one["rows"]]].mean().item()
+    assert abs(began_at - float(first_scores)) < .005, f"the first look scores {began_at:.3f} on the unseen, not {first_scores}"
     fast = torch.optim.AdamW(second.parameters(), lr=RATE, weight_decay=.05)
     rate = torch.optim.lr_scheduler.OneCycleLR(fast, RATE, steps, pct_start=.05)
     begun, seen_from_1 = time.time(), data.kind < 4
     for step, (pictures, notes) in zip(range(1, steps + 1), read_ahead(data, drawn([0], [taught], [at_once]))):
         fast.zero_grad()
         rows, batch = data.rows_of(pictures)
-        rows, batch = rows[seen_from_1[rows]], batch[seen_from_1[rows]]
         first, *told = data.told_of(pictures, notes)
         which = matched(data, in_the_picture(first[1:], data.true_lens[pictures])[0], rows, batch)
+        seen, graded = seen_from_1[rows], torch.ones(at_once * QUESTIONS, device="cuda")
+        graded[which[~seen]] = 0
+        rows, which = rows[seen], which[seen]
         rounds = second(first, *told, only_first(everything(at_once), torch.rand(at_once, device="cuda") < PHOTO_1_ALONE))
-        parts = [pulls(data, in_the_picture(said, data.true_lens[pictures])[0], rows, which, pictures) for said in rounds]
+        parts = [pulls(data, in_the_picture(said, data.true_lens[pictures])[0], rows, which, pictures, graded) for said in rounds]
         parts = {k: sum(one[k] for one in parts) / ROUNDS for k in ("answer", "sure", "place", "exists")}
         sum(parts.values()).backward()
         nn.utils.clip_grad_norm_(second.parameters(), 1., error_if_nonfinite=True)
@@ -216,10 +229,12 @@ def main(folder, alone, save, out, steps, at_once, taught, unseen, *reads):
             print(f"PARTS step {step}: " + " ".join(f"{k} {v.item():.3f}" for k, v in parts.items()) + f" | {(time.time() - begun) / step:.3f}s a step, card {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
         if step in reads or step == steps:
             with torch.no_grad():
-                now = read_all(step, looks(lambda shown: shown))
-                from_1 = read_all(step, looks(lambda shown: only_first(shown, slice(None))), ", LOOKING AGAIN AT PHOTO 1 ONLY")
-            for title in groups:
-                print(f"GAINED step {step} {title}: {gained(data, before[title], now[title])} | looking again at photo 1 only {gained(data, before[title], from_1[title])} | all photos less photo 1 only {gained(data, from_1[title], now[title])}", flush=True)
+                now = read_all(step, lambda some: looks(some)[-1])
+                for title in groups:
+                    print(f"GAINED step {step} {title}: {gained(data, before[title], now[title])}", flush=True)
+                for named, say in others.items():
+                    for title, other in read_all(step, say, ", " + named, ("TAUGHT", "UNSEEN")).items():
+                        print(f"GAINED step {step} {title}, {named}: {gained(data, before[title], other)} | the full look less this {gained(data, other, now[title])}", flush=True)
             torch.save(dict(second=second.state_dict(), first=str(save), step=step, names=data.names, **now), out / f"{step}.pt")
     print(f"ENDED {time.time() - began:.0f}s", flush=True)
 

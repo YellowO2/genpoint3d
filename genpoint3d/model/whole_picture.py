@@ -233,16 +233,16 @@ def on_the_backdrop(data, marks, pictures, which):
 
 
 # box: The lessons: the true kind and that kind's guess against the true shape written exactly, in the way nearest to the guess, the place, and whether a shape is there
-def pulls(data, said, rows, which, pictures):
+def pulls(data, said, rows, which, pictures, graded=1.):
     raws, sures, place, exists, marks, *_ = (x.flatten(0, 1) for x in said)
     kind = data.form[rows]
     raw = raws[which, kind]
     want = torch.cat([nearest_way(data.ways[rows], kind, raw), data.at[rows]], -1)
     shape = shape_of(raw)
     wrong = (raw[..., :8] - want[..., :8]).abs().mean(-1) + (shape[1] - turn_from_6d(want[..., 8:14])).abs().mean((-1, -2)) + (shape[2] - want[..., 14:]).abs().mean(-1)
-    there, graded = torch.zeros_like(exists).index_fill_(0, which, 1.), ~on_the_backdrop(data, marks, pictures, which)
+    there, asked = torch.zeros_like(exists).index_fill_(0, which, 1.), ~on_the_backdrop(data, marks, pictures, which)
     return dict(answer=wrong.mean(), sure=SURE * nn.functional.cross_entropy(sures[which], kind), place=PLACED * bearing(misses(data, place[which], rows)).mean(),
-                exists=EXISTS * nn.functional.binary_cross_entropy_with_logits(exists, there, weight=graded.float()), marks=MARKED * mismarked(marks[which], data.patches_of(rows)[:, None]).mean())
+                exists=EXISTS * nn.functional.binary_cross_entropy_with_logits(exists, there, weight=asked.float() * graded), marks=MARKED * mismarked(marks[which], data.patches_of(rows)[:, None]).mean())
 
 
 def told_turns(data, raws, rows, which):
