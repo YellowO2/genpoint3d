@@ -1,4 +1,4 @@
-# How every shape said from photo 1 stands in the other photos of a clip where things move: python -m genpoint3d.model.movement <folder of the clips> <folder of their lessons> <folder of the same photos each read by Pi4 alone> <the one-photo save> <out folder> <steps> <clips a step> <clips taught> <the arms, separated by |, each: finds, and with commas copies, others; empty for the bars alone> <steps read at>
+# How every shape said from photo 1 stands in the other photos of a clip where things move: python -m genpoint3d.model.movement <folder of the clips> <folder of their lessons> <folder of the same photos each read by Pi4 alone> <the one-photo save> <out folder> <steps> <clips a step> <clips taught> <the arms, separated by |, each: finds, and with commas likeness, copies, others; empty for the bars alone> <steps read at>
 import copy
 import sys
 import time
@@ -17,7 +17,7 @@ from genpoint3d.model.whole_picture import MARKED, RATE, Whole, drawn, in_the_pi
 
 LOOKED, GRADED, MOVES, FORGIVEN, HIDDEN_PULLS, SMALLEST, STEPS_APART = 128, 32, .01, .03, .5, .5, 50
 ALIKE, SHARP = 10, 20
-TOLD_BY, ENOUGH, STILL_ENOUGH = 100, .5, .95
+TOO_SLOW, STILL_ENOUGH, MOVED, FOUND = .5, .95, .05, .95
 CUTS = .01, .02, .03, .05, .08, .12, .2, .3
 SCORED_AT = 256
 CAMERA_JUMPS = {f"b{n}" for n in (300136, 300158, 300168, 300199, 300243, 300302, 300322, 300332, 300337, 300361, 950060, 950086)}
@@ -41,7 +41,8 @@ class Clips(Walks):
         self.starts = torch.where(self.spins[:, None, None], starts, on_axis)
         self.turns_true = self.turned @ self.turned[:, :1].transpose(-1, -2)
         self.ends = carried(self.turns_true, self.stands - self.stands[:, :1], self.stands[:, 0], self.starts)
-        self.moving = ((self.ends - self.starts[:, None]).norm(dim=-1) / self.starts.norm(dim=-1)[:, None]).amax((1, 2)) > MOVES
+        self.gone = ((self.ends - self.starts[:, None]).norm(dim=-1) / self.starts.norm(dim=-1)[:, None]).amax(-1)
+        self.moving = self.gone.amax(-1) > MOVES
         cameras = self.cameras.unflatten(0, (-1, self.many))
         self.to_first = torch.linalg.inv(cameras[:, :1]) @ cameras
         points = self.points.float().mean(2).cuda().unflatten(0, (-1, self.many))
@@ -124,6 +125,23 @@ class Finds(nn.Module):
         return self.ask(first[0])[:, None] @ self.key(told).transpose(-1, -2) / WIDTH ** .5 + self.was_like(was)[:, None] @ self.is_like(looks).transpose(-1, -2)
 
 
+# box: Finding the shape again by likeness: the copied mark layer marks every photo, and each patch also takes the marks the network itself gives the patches of photo 1 that look most like it
+class FindsByLikeness(nn.Module):
+    def __init__(self, head, looks_like):
+        super().__init__()
+        self.ask, self.key = copy.deepcopy(head.marks).requires_grad_(True)
+        self.look = nn.Linear(looks_like, looks_like, bias=False)
+        nn.init.eye_(self.look.weight)
+        self.sharp, self.strength = nn.Parameter(torch.tensor(float(SHARP)).log()), nn.Parameter(torch.ones(()))
+
+    def forward(self, first, told, looks):
+        marks = self.ask(first[0])[:, None] @ self.key(told).transpose(-1, -2) / WIDTH ** .5
+        looks = nn.functional.normalize(self.look(looks), dim=-1)
+        alike = (looks @ looks[:, :1].transpose(-1, -2) * self.sharp.exp()).softmax(-1)
+        passed = marks[:, :1].sigmoid() @ alike.transpose(-1, -2)
+        return marks + self.strength * (1e-4 + (1 - 2e-4) * passed).logit()
+
+
 def adds_nothing(block):
     for last in (block.join, block.think[-1]):
         nn.init.zeros_(last.weight), nn.init.zeros_(last.bias)
@@ -144,7 +162,7 @@ class Movement(nn.Module):
             nn.init.zeros_(self.when[-1].weight), nn.init.zeros_(self.when[-1].bias)
         if "others" in adds:
             self.others = adds_nothing(Block())
-        self.finds = Finds(head, looks_like)
+        self.finds = (FindsByLikeness if "likeness" in adds else Finds)(head, looks_like)
 
     def forward(self, first, marks, met, seconds):
         x, _, _, place, _, _, _ = first
@@ -219,10 +237,10 @@ def read(data, clips, say, title, finds=None):
     turns, shifts, _, by_marks, marks = (torch.cat(one) for one in zip(*((*say(*told, data.frames / FPS), *carried_by_points(*told), told[1].transpose(1, 2)) for told in (data.told_of(some, finds) for some in clips.split(8)))))
     middles, exists = stands_at(first[2])[0].flatten(0, 1)[which], first[3].flatten()[which] > 0
     placed_off = middles - data.stands[rows, 0]
-    true_turns, true_shifts = data.turns_true[rows], truly_shifted(data, rows, middles)
+    true_turns = data.turns_true[rows]
     if say is stays_true:
         turns, shifts = turns.clone(), shifts.clone()
-        turns.flatten(0, 1)[which], shifts.flatten(0, 1)[which] = true_turns, true_shifts
+        turns.flatten(0, 1)[which], shifts.flatten(0, 1)[which] = true_turns, truly_shifted(data, rows, middles)
     alone = missed(data, rows, which, first, turns, shifts, data.starts[rows], middles)
     whole = missed(data, rows, which, first, turns, shifts, data.starts[rows] + placed_off[:, None], middles)
     ruler = torch.tensor(THRESHOLDS, device=alone.device) / SCORED_AT / data.true_lens[data.picture[rows]][:, None, None, None]
@@ -232,8 +250,10 @@ def read(data, clips, say, title, finds=None):
     marked_right = (weighed(marks.flatten(0, 1)[which]) * data.truly_marked(rows)).sum(-1)
     later = torch.arange(data.many, device=seen.device) > 0
     moving, line = data.moving[rows][:, None], [title]
-    groups = dict(moving_seen=moving & seen & later, moving_hidden=moving & ~seen & later, still_seen=~moving & seen & later, still_hidden=~moving & ~seen & later)
-    said_shift, said_turn, need_turn = shifts.flatten(0, 1)[which], turn_vector(turns.flatten(0, 1)[which]), turn_vector(true_turns)
+    groups = dict(moved_seen=moving & seen & later & (data.gone[rows] > MOVED), moving_seen=moving & seen & later, moving_hidden=moving & ~seen & later, still_seen=~moving & seen & later, still_hidden=~moving & ~seen & later)
+    at = data.stands[rows, 0]
+    said_shift, true_shifts = carried(turns.flatten(0, 1)[which], shifts.flatten(0, 1)[which], middles, at[:, None])[:, :, 0] - at[:, None], data.stands[rows] - at[:, None]
+    said_turn, need_turn = turn_vector(turns.flatten(0, 1)[which]), turn_vector(true_turns)
     for name, some in groups.items():
         if some.any():
             line.append(f"{name} ({some.sum()}): movement {alone_hits[some].mean():.3f}, by its marks alone {marks_hits[some].mean():.3f}, with its place {whole_hits[some].mean():.3f}, median miss {alone.mean(-1)[some].median() * 100:.1f}%" + (f", UNDER {STILL_ENOUGH}: STILL THINGS SHAKE" if name == "still_seen" and alone_hits[some].mean() < STILL_ENOUGH else ""))
@@ -241,12 +261,15 @@ def read(data, clips, say, title, finds=None):
         line.append(f"{name} marks right, photo by photo: " + " ".join(f"{marked_right[:, t][(some & seen)[:, t]].mean():.2f}" for t in range(data.many)))
     shares, far = {}, middles.norm(dim=-1)[:, None, None]
     for name, some in groups.items():
-        if name.startswith("moving"):
+        if name.startswith("mov"):
             for what, said, need, can in (("shift", said_shift / far, true_shifts / far, some), ("shift by its marks alone", by_marks.flatten(0, 1)[which] / far, true_shifts / far, some), ("turn", said_turn, need_turn, some & data.spins[rows][:, None])):
                 if can.any():
                     said, need = said[can], need[can]
                     goes, shares[name, what] = (said * need).sum() / (said.norm() * need.norm()).clamp_min(1e-9), ((said * need).sum() / need.square().sum()).item()
                     line.append(f"{name} {what}: goes with the need {goes:.2f}, {shares[name, what]:.2f} of it, miss left {(said - need).norm() / need.norm():.2f}")
+    found = groups["moved_seen"] & (marked_right > FOUND)
+    if found.any():
+        line.append(f"moved_seen with over {FOUND} of its marks right ({found.sum()}): middle {((said_shift - true_shifts) / far).norm(dim=-1)[found].median() * 100:.1f}% off, {(true_shifts / far).norm(dim=-1)[found].median() * 100:.1f}% needed")
     print("\n   ".join(line), flush=True)
     return dict(shares=shares, clip=data.picture[rows], marks_alone=marks_hits, marked_right=marked_right, rows=rows, which=which, turns=turns, shifts=shifts, movement=alone_hits, whole=whole_hits, miss=alone.mean(-1), groups=groups)
 
@@ -322,8 +345,9 @@ def main(clips, folder, alone, save, out, steps, at_once, taught, arms, *reads):
         fast = torch.optim.AdamW(net.parameters(), lr=RATE, weight_decay=.05)
         rate = torch.optim.lr_scheduler.OneCycleLR(fast, RATE, steps, pct_start=.05)
         print(f"{arm}: {len(learned)} clips taught, {len(unseen)} not, {len(jumped)} read apart as Pi4's camera jumps, {sum(x.numel() for x in net.parameters()) / 1e6:.1f} million numbers", flush=True)
-        begun = time.time()
+        spent = 0
         for step, some in zip(range(steps + 1), drawn([0], [len(learned)], [at_once])):
+            begun = time.time()
             if step:
                 fast.zero_grad()
                 pull, halves = 0, learned[some.cuda()].chunk(2)
@@ -333,8 +357,11 @@ def main(clips, folder, alone, save, out, steps, at_once, taught, arms, *reads):
                     pull += part.detach()
                 nn.utils.clip_grad_norm_(net.parameters(), 1., error_if_nonfinite=True)
                 fast.step(), rate.step()
+                pull = pull.item()
+                spent += time.time() - begun
             if step in (1, 10) or step and step % STEPS_APART == 0:
-                print(f"{arm} step {step}: miss {pull.item():.3f} | {(time.time() - begun) / step:.3f}s a step | {torch.cuda.max_memory_allocated() / 1e9:.1f} GB at most", flush=True)
+                print(f"{arm} step {step}: miss {pull:.3f} | {spent / step:.3f}s a step | {torch.cuda.max_memory_allocated() / 1e9:.1f} GB at most", flush=True)
+                assert step < STEPS_APART or spent / step < TOO_SLOW
             if step in reads | {0, steps}:
                 now = {title: read(data, mine, net, f"{arm} step {step} {title}", net.finds) for title, mine in (("TAUGHT", some_taught), ("UNSEEN", unseen))}
                 if len(jumped):
@@ -342,9 +369,6 @@ def main(clips, folder, alone, save, out, steps, at_once, taught, arms, *reads):
                 torch.save(dict(net=net.state_dict(), arm=arm, first=str(save), step=step, names=data.names, **now), out / f"{arm.replace(',', '_')}_{step}.pt")
                 for name, other in (kept | {"ITS MARKS ALONE": dict(movement=now["UNSEEN"]["marks_alone"])}).items():
                     against(now["UNSEEN"], other, f"UNSEEN over {name}")
-                enough = now["TAUGHT"]["shares"]["moving_seen", "shift"]
-                if step == TOLD_BY and enough < ENOUGH:
-                    return print(f"STOPPED: {arm} says {enough:.2f} of the needed shift on taught clips at step {step}, under {ENOUGH}")
         kept[arm] = now["UNSEEN"]
     print(f"ENDED {time.time() - began:.0f}s", flush=True)
 
