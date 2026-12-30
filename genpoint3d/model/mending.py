@@ -119,6 +119,7 @@ def game(player, one, build, turns, shown):
 
 @torch.no_grad()
 def read(step):
+    torch.cuda.empty_cache()
     ends = []
     for title, one, build, shown in (("taught photos", sets[0], sets[0].first, True), ("unseen photos", sets[1], sets[1].first, True), ("unseen photos, blanked", sets[1], sets[1].first, False)):
         for turn, now in enumerate(game(player, one, build, p.TURNS_READ, shown)):
