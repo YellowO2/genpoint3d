@@ -25,6 +25,7 @@ DATA, FITS = Path.home() / "data", Path.home() / "data/gso_as_shapes.pt"
 SHOWN, MOST, STARTS, STEPS, CUT, CLOSE, ENOUGH, FLOOR, GRID, PHOTO, HUGE = (0, 23), 4, 40, 1000, .15, .05, .85, (60., 60., 1.), 64, 256, 3
 HELD_OUT, PIECE, WAY_IN, ROOMY = 900_000, 100, .1, .05
 BOX, ROD, BALL, CONE, DISC = range(len(FORMS))
+CARD_OR_NOT = "cuda" if torch.cuda.is_available() else "cpu"
 
 
 # box: A thing's scan in its own box, its longest side one: its corners, walls and middle
@@ -277,7 +278,7 @@ def score(lessons, *saves):
     knobs = torch.where(torch.isin(torch.arange(8), torch.tensor([0, 1, 2, 4])), kept["knobs"] * half, kept["knobs"])
     builds = {"the lesson's own shapes, placed perfectly": (torch.arange(len(kept["names"])), kept["picture"], knobs, kept["turns"], kept["middle"] + half * kept["at"])}
     for save in saves:
-        saved = torch.load(save, weights_only=False, mmap=True)
+        saved = torch.load(save, weights_only=False, mmap=True, map_location="cpu")
         said = next(one for group, one in saved.items() if group.startswith(("TAUGHT", "UNSEEN")) and {one["names"][i] for i in one["pictures"].tolist()} & set(kept["names"]))
         scene = scene_said(*(said[k].cpu().float() for k in ("raws", "sures", "place", "exists")))
         row = torch.tensor([kept["names"].index(name) if name in kept["names"] else -1 for name in (said["names"][i] for i in said["pictures"].tolist())])
@@ -320,7 +321,7 @@ def measured(things, i, shapes, lens):
     table[:, [0, 1, 4, 5, 8]] = 0
     if not len(shapes[0]):
         return table, huge.sum().item(), np.nan
-    _, far, _, first = scene_drawn([x.cuda() for x in shapes], ways.cuda())
+    _, far, _, first = scene_drawn([x.to(CARD_OR_NOT) for x in shapes], ways.to(CARD_OR_NOT))
     first, true, seen = first.cpu(), things["far"][i].view(PHOTO, PHOTO)[::2, ::2].flatten(), things["shown"][i].view(PHOTO, PHOTO)[::2, ::2].flatten()
     grow = torch.ones(len(shapes[0]))
     for j in range(len(grow)):
@@ -342,8 +343,8 @@ def measured(things, i, shapes, lens):
             belongs = [np.bincount(nearest[of == one]).argmax() for one in np.unique(of)]
             table[:, 8] = np.bincount(belongs, minlength=len(own))
     corners = [things["stands"][j] + (torch.rand(8000, 3) - .5) * 2 * ROOM * things["sizes"][j] for j in own]
-    spots = torch.cat(corners).cuda()
-    many = sum((superfrustum((spots - at) @ turn, one[None]) < 0).long() for one, turn, at in zip(*(x.cuda() for x in shapes)))
+    spots = torch.cat(corners).to(CARD_OR_NOT)
+    many = sum((superfrustum((spots - at) @ turn, one[None]) < 0).long() for one, turn, at in zip(*(x.to(CARD_OR_NOT) for x in shapes)))
     return table, huge.sum().item(), ((many > 1).sum() / (many > 0).sum()).item()
 
 
