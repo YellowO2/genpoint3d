@@ -1,8 +1,7 @@
-# Photos of real scanned things (Kubric val), each thing written as one to four of the five kinds, fitted to its scan, for picture_lessons to read as it reads the made scenes: python -m genpoint3d.inputs.real_things photos <clips, with commas> <folder>, on the card, then picture_lessons, then python -m genpoint3d.inputs.real_things solids <folder> <lessons.pt>, which puts every thing's own solid beside its photo's lesson; taught fits the scans we may teach, floor <folder> <out> writes the floor photos' scenes in pieces with those fits; and python -m genpoint3d.inputs.real_things score <lessons.pt> <saves>, which reads a save on them
-import fcntl
+# Photos of real scanned things (Kubric val), each thing written as one to four of the five kinds, fitted to its scan, for picture_lessons to read as it reads the made scenes: python -m genpoint3d.inputs.real_things photos <clips, with commas> <folder>, on the card, then picture_lessons, then python -m genpoint3d.inputs.real_things solids <folder> <lessons.pt>, which puts every thing's own solid beside its photo's lesson; floor <folder> <out> writes the floor photos' scenes in pieces; and python -m genpoint3d.inputs.real_things score <lessons.pt> <saves>, which reads a save on them
 import sys
 import time
-from itertools import batched
+from functools import cache
 from pathlib import Path
 
 import numpy as np
@@ -10,19 +9,20 @@ import open3d
 import torch
 import trimesh
 from PIL import Image
+from scipy.ndimage import label
 from scipy.spatial import cKDTree
+from skimage.segmentation import watershed
 
 from genpoint3d.data import clips
 from genpoint3d.data.kubric_models import FINE, FLIP, first_camera, poses, shape
 from genpoint3d.inputs.blocks import mesh_of
-from genpoint3d.inputs.scanned_things import LIST
 from genpoint3d.model.shape_slots import superfrustum, turn_from_6d
 from genpoint3d.model.whole_picture import ROOM, scene_of as scene_said
 from genpoint3d.model.simple_shapes import FORMS, SIDE, flat_rays, scene_drawn, ways_of
 
 DATA, FITS = Path.home() / "data", Path.home() / "data/gso_as_shapes.pt"
 SHOWN, MOST, STARTS, STEPS, CUT, CLOSE, ENOUGH, FLOOR, GRID, PHOTO, HUGE = (0, 23), 4, 40, 1000, .15, .05, .85, (60., 60., 1.), 64, 256, 3
-HELD_OUT, NEAR, COVERED, OWN_NEAR, AT_ONCE, TRIES, PIECE, LOCK = 900_000, .1, .85, .9, 60, 3, 100, Path("/tmp/omen_card.lock")
+HELD_OUT, PIECE, WAY_IN, ROOMY = 900_000, 100, .1, .05
 BOX, ROD, BALL, CONE, DISC = range(len(FORMS))
 
 
@@ -37,6 +37,32 @@ def away_from(corners, walls, spots):
     scene = open3d.t.geometry.RaycastingScene()
     scene.add_triangles(open3d.core.Tensor(corners.astype(np.float32)), open3d.core.Tensor(walls.astype(np.uint32)))
     return scene.compute_signed_distance(open3d.core.Tensor(spots.astype(np.float32)), nsamples=11).numpy()
+
+
+def grid_of():
+    return np.stack(np.meshgrid(*[np.linspace(-ROOM, ROOM, GRID)] * 3, indexing="ij"), -1).reshape(-1, 3)
+
+
+def cells_of(spots):
+    return tuple(((spots + ROOM) / (2 * ROOM) * (GRID - 1)).round().astype(int).clip(0, GRID - 1).T)
+
+
+# box: A thing's solid: its scan, with the rooms no photo can look into filled, those with no way in or only ways narrower than a tenth of the thing
+@cache
+def solid_of(asset):
+    corners, walls, middle = scan_of(asset)
+    away = away_from(corners, walls, grid_of()).reshape(GRID, GRID, GRID)
+    rooms = watershed(-away, label(away > WAY_IN / 2)[0], mask=away > 0)
+    shut = (away > 0) & (rooms != rooms[0, 0, 0])
+    if shut.sum() < ROOMY * (away < 0).sum():
+        return corners, walls, walls, away, np.zeros_like(shut), middle
+    sides = corners[walls]
+    across = np.cross(sides[:, 1] - sides[:, 0], sides[:, 2] - sides[:, 0])
+    across *= 2 * ROOM / (GRID - 1) / np.linalg.norm(across, axis=1, keepdims=True).clip(1e-12)
+    in_open = [~shut[cells_of(spots)] & (away_from(corners, walls, spots) > 0) for spots in (sides.mean(1) + across, sides.mean(1) - across)]
+    outer = walls[in_open[0] | in_open[1]]
+    filled = np.where((away < 0) | shut, -1, 1) * np.abs(away_from(corners, outer, grid_of())).reshape(GRID, GRID, GRID)
+    return corners, walls, outer, filled, shut, middle
 
 
 def skin_of(corners, walls, many):
@@ -106,14 +132,6 @@ def close(shapes, skin):
     return min((cKDTree(one).query(other)[0] < CLOSE).mean() for one, other in ((built, skin), (skin, built)))
 
 
-# box: How well a fit covers its scan, 1 is just enough: the share of the scan's skin near the shapes, and of theirs near the scan's
-def covers(asset, fit):
-    (corners, walls, _), built = scan_of(asset), skin_of_all(fit[:3])[0]
-    skin = skin_of(corners, walls, 4096)
-    shares = [(cKDTree(one).query(other)[0] < NEAR).mean() for one, other in ((built, skin), (skin, built))]
-    return min(shares[0] / COVERED, shares[1] / OWN_NEAR), *shares
-
-
 def skin_of_all(shapes, thick=4000):
     knobs, turns, at = shapes
     kept, area = [], [trimesh.Trimesh(*(mesh_of(own.double().numpy())[j] for j in (0, 3)), process=False).area for own in knobs]
@@ -149,37 +167,14 @@ def newly_fitted(assets):
     return {asset: (*shapes, middle) for asset, shapes, (_, _, middle) in zip(assets, written_as_shapes(scans), scans)}
 
 
-# box: Every scan we may teach written as shapes, a card's turn for so many at a time; those whose fit covers too little fitted again from other starts, the better fit kept
-def taught():
-    names, began = sorted(name for kind in LIST["taught"].values() for alike in kind for name in alike), time.time()
-    fits = torch.load(FITS, weights_only=False)
-    covered = {name: covers(name, fits[name])[0] for name in names if name in fits}
-    for seed in range(TRIES):
-        torch.manual_seed(seed)
-        for some in batched([name for name in names if covered.get(name, 0) < 1], AT_ONCE):
-            with LOCK.open("w") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
-                new = {name: fit for name, fit in newly_fitted(some).items() if covers(name, fit)[0] > covered.get(name, 0)}
-                torch.cuda.empty_cache()
-            covered |= {name: covers(name, fit)[0] for name, fit in new.items()}
-            torch.save(torch.load(FITS, weights_only=False) | new, FITS)
-            print(f"try {seed + 1}: {len(some)} fitted, {len(new)} kept, {len(covered)} of {len(names)} have a fit, {sum(share < 1 for share in covered.values())} of them cover too little {time.time() - began:.0f}s", flush=True)
-    fits = torch.load(FITS, weights_only=False)
-    for name in names:
-        share, skin, own = covers(name, fits[name])
-        print(f"COVERS {name}: {len(fits[name][0])} shapes, true skin near ours {skin:.3f}, ours near the true {own:.3f}{'' if share >= 1 else ' BAD'}")
-
-
-# box: The floor photos in pieces, the taught things as their fitted shapes and those kept unseen as their boxes
+# box: The floor photos in pieces, its things as boxes
 def floor(folder, out):
-    folder, out, fits = Path(folder), Path(out), torch.load(FITS, weights_only=False)
+    folder, out = Path(folder), Path(out)
     names = sorted(f.name.removesuffix(".scene.npz") for f in folder.glob("*.scene.npz"))
     for name in names:
         scene, unseen = dict(np.load(folder / f"{name}.scene.npz")), int(name[1:]) >= HELD_OUT
         scene |= {k: scene[k][:, 0] for k in ("turns", "shifts")}
         scene |= dict(part=np.full(len(scene["assets"]), "unseen" if unseen else "taught"), look=scene["group"], pairs=np.zeros((0, 2), int), stuck=np.zeros(0, bool))
-        if not unseen:
-            scene |= as_shapes([(scene["knobs"][0], scene["turns"][0], scene["shifts"][0], 0)], scene, scene["intrinsics"][0, 0, 0] / scene["hw"][1], fits)
         piece = out / ("unseen" if unseen else "taught") / f"{int(name[1:]) % HELD_OUT // PIECE:02d}"
         piece.mkdir(parents=True, exist_ok=True)
         (piece / f"{name}.png").symlink_to(folder / f"{name}.png")
@@ -243,21 +238,18 @@ def solids(folder, lessons):
     scenes = [np.load(folder / f"{name}.scene.npz") for name in kept["names"]]
     scales = [float(kept["half"][kept["picture"] == i][0] / one["half"][0]) for i, (one, _) in enumerate(unscaled)]
     assets = sorted({str(asset) for scene in scenes for asset in scene["assets"]})
-    grid = np.stack(np.meshgrid(*[np.linspace(-ROOM, ROOM, GRID)] * 3, indexing="ij"), -1).reshape(-1, 3)
-    skins, fields, middles = [], [], {}
-    for asset in assets:
-        corners, walls, middles[asset] = scan_of(asset)
-        skins.append(skin_of(corners, walls, 4096))
-        fields.append(away_from(corners, walls, grid).reshape(GRID, GRID, GRID))
-    rows = [(i, assets.index(asset), turn, (turn @ middles[asset] * size + shift) * scales[i], size * scales[i])
+    scans = {asset: solid_of(asset) for asset in assets}
+    skins = [skin_of(corners, outer, 4096) for corners, _, outer, *_ in scans.values()]
+    fields = [filled for _, _, _, filled, *_ in scans.values()]
+    rows = [(i, assets.index(asset), turn, (turn @ scans[asset][-1] * size + shift) * scales[i], size * scales[i])
             for i, scene in enumerate(scenes) for asset, turn, shift, size in zip(scene["assets"], scene["thing_turns"], scene["thing_shifts"], scene["thing_sizes"])]
     things = dict(zip(("picture", "asset", "turns", "stands", "sizes"), (torch.from_numpy(np.stack(x)).float() for x in zip(*rows))))
     things |= dict(picture=things["picture"].long(), asset=things["asset"].long(), assets=assets, skins=torch.from_numpy(np.stack(skins)).float(), fields=torch.from_numpy(np.stack(fields)).float())
-    scans, shown = {asset: scan_of(asset)[:2] for asset in assets}, []
+    shown = []
     for i, scene in enumerate(scenes):
         photo, own = open3d.t.geometry.RaycastingScene(), (things["picture"] == i).nonzero()[:, 0]
         for j in own.tolist():
-            corners, walls = scans[assets[things["asset"][j]]]
+            corners, walls, *_ = scans[assets[things["asset"][j]]]
             photo.add_triangles(open3d.core.Tensor((corners @ things["turns"][j].numpy().T * things["sizes"][j].item() + things["stands"][j].numpy()).astype(np.float32)), open3d.core.Tensor(walls.astype(np.uint32)))
         met = photo.cast_rays(open3d.core.Tensor(torch.cat([torch.zeros(PHOTO ** 2, 3), rays_of(kept["true_lens"].view(-1)[i])], -1).numpy()))
         far, thing = met["t_hit"].numpy(), met["geometry_ids"].numpy().astype(np.int64)
@@ -339,4 +331,4 @@ def longest(knobs):
 
 
 if __name__ == "__main__":
-    dict(photos=photos, taught=taught, floor=floor, solids=solids, score=score)[sys.argv[1]](*sys.argv[2:])
+    dict(photos=photos, floor=floor, solids=solids, score=score)[sys.argv[1]](*sys.argv[2:])
