@@ -1,11 +1,11 @@
-# python -m genpoint3d.model.mending <taught pieces, commas> <unseen pieces, commas> <photo network.pt> <loop.pt> <out folder> <steps>: the loop goes on from the photo network's own first look at made-up photos, knocked by any size (a third not at all), and is taught the exact move to the truth; read on photos never taught, shown its drawing and with it blanked, and by the size of the knock
+# python -m genpoint3d.model.mending <taught pieces, commas> <unseen pieces, commas> <photo network.pt> <loop.pt> <out folder> <steps> [steps already taught]: the loop goes on from the photo network's own first look at made-up photos, knocked by any size (a third not at all), and is taught the exact move to the truth; read on photos never taught, shown its drawing and with it blanked, and by the size of the knock
 import sys, time, torch
 from pathlib import Path
 from genpoint3d.model import player as p
 from genpoint3d.model import whole_picture as w
 from genpoint3d.model.scene import Build, moved, nearest_way, written
 from genpoint3d.model.shape_slots import superfrustum, turn_from_6d
-taught, unseen, begun, loop, out, steps = sys.argv[1].split(","), sys.argv[2].split(","), *sys.argv[3:5], Path(sys.argv[5]), int(sys.argv[6])
+taught, unseen, begun, loop, out, steps, already = sys.argv[1].split(","), sys.argv[2].split(","), *sys.argv[3:5], Path(sys.argv[5]), int(sys.argv[6]), int((*sys.argv, 0)[7])
 out.mkdir(parents=True, exist_ok=True)
 print("card free GB", torch.cuda.mem_get_info()[0] / 2**30, flush=True)
 data, eyes = p.Lessons(taught + unseen, None), p.Eyes()
@@ -119,6 +119,7 @@ def game(player, one, build, turns, shown):
 
 @torch.no_grad()
 def read(step):
+    torch.save(dict(player=player.state_dict(), pull=pull.state_dict()), out / "last.pt")
     torch.cuda.empty_cache()
     ends = []
     for title, one, build, shown in (("taught photos", sets[0], sets[0].first, True), ("unseen photos", sets[1], sets[1].first, True), ("unseen photos, blanked", sets[1], sets[1].first, False)):
@@ -131,7 +132,6 @@ def read(step):
         gain = ends[1] - other
         print(f"step {step}, unseen 5% by photo at the last turn {ends[1].mean():.3f}, {name} {other.mean():.3f}: gain {gain.mean():.3f}, spread {gain.std() / len(gain) ** .5:.3f}", flush=True)
     torch.save(dict(names=[[data.names[i] for i in x.some.tolist()] for x in sets], own=[x.own.cpu() for x in sets], kept=kept), out / "read.pt")
-    torch.save(player.state_dict(), out / "last.pt")
     return ends[1].mean()
 
 for title, one in zip(("taught", "unseen"), sets):
@@ -140,14 +140,16 @@ for title, one in zip(("taught", "unseen"), sets):
 for size in sizes:
     told(f"unseen photos, the first look knocked {size}", sets[1], sets[1].knocked(10 ** 6, torch.full((len(new),), size, device="cuda")))
 
-player, luck, order, sums, spent = fresh_player(), torch.Generator().manual_seed(0), [], [], 0
+player, luck, order, sums, spent = fresh_player(), torch.Generator().manual_seed(already), [], [], 0
 player.load_state_dict(torch.load(loop))
 old = {id(x) for x in player.known}
 groups = [dict(params=player.known, lr=p.RATE / p.KNOWN_SLOWER), dict(params=[x for x in player.parameters() if id(x) not in old], lr=p.RATE)]
 pull = torch.optim.AdamW(groups, weight_decay=.05)
 rate = torch.optim.lr_scheduler.OneCycleLR(pull, [x["lr"] for x in groups], steps, pct_start=.05)
-reads = {0: read(0)}
-for step in range(1, steps + 1):
+for _ in range(already):
+    rate.step()
+reads = {already: read(already)}
+for step in range(already + 1, steps + 1):
     since = time.time()
     if len(order) < 20:
         order = torch.randperm(len(many), generator=luck).tolist()
@@ -161,7 +163,7 @@ for step in range(1, steps + 1):
     pull.step(), rate.step()
     spent += time.time() - since
     if step % 25 == 0:
-        print(f"step {step}, {spent / step:.2f}s: lesson turn 1 {sum(sums[::2]) / 25:.3f}, turn 2 {sum(sums[1::2]) / 25:.3f}", flush=True)
+        print(f"step {step}, {spent / (step - already):.2f}s: lesson turn 1 {sum(sums[::2]) / 25:.3f}, turn 2 {sum(sums[1::2]) / 25:.3f}", flush=True)
         sums = []
     if step % 100 == 0 or step == steps:
         reads[step] = read(step)
