@@ -1,4 +1,4 @@
-# Photos of real scanned things (Kubric val), each thing written as one to four of the five kinds, fitted to its scan, for picture_lessons to read as it reads the made scenes: python -m genpoint3d.inputs.real_things photos <clips, with commas> <folder>, on the card, then picture_lessons, then python -m genpoint3d.inputs.real_things solids <folder> <lessons.pt>, which puts every thing's own solid beside its photo's lesson; floor <folder> <out> writes the floor photos' scenes in pieces; and python -m genpoint3d.inputs.real_things score <lessons.pt> <saves>, which reads a save on them
+# Photos of real scanned things (Kubric val), each thing written as one to four of the five kinds, fitted to its scan, for picture_lessons to read as it reads the made scenes: python -m genpoint3d.inputs.real_things photos <clips, with commas> <folder>, on the card, then picture_lessons shapes, then python -m genpoint3d.inputs.real_things solids <folder> <lessons.pt> [<folder> <lessons.pt> ...], on the processor, every thing's own solid as its photo shows it, then picture_lessons notes, then beside <lessons.pt>, which puts the solids beside the lesson; pieces <folder> <out> <how many unseen photos> <larger than, pixels> writes the scenes of placed scans in pieces (the floor photos: 100 0, one of each MOVi clip: 100 3600); and python -m genpoint3d.inputs.real_things score <lessons.pt> <saves>, which reads a save on them
 import json
 import sys
 import time
@@ -17,6 +17,8 @@ from skimage.segmentation import watershed
 from genpoint3d.data import clips
 from genpoint3d.data.kubric_models import FINE, FLIP, first_camera, poses, shape
 from genpoint3d.inputs.blocks import mesh_of
+from genpoint3d.inputs.movi_things import PART
+from genpoint3d.inputs.picture_lessons import pieces_of
 from genpoint3d.model.shape_slots import superfrustum, turn_from_6d
 from genpoint3d.model.whole_picture import ROOM, scene_of as scene_said
 from genpoint3d.model.simple_shapes import FORMS, SIDE, flat_rays, scene_drawn, ways_of
@@ -63,7 +65,7 @@ def solid_of(asset):
     across *= 2 * ROOM / (GRID - 1) / np.linalg.norm(across, axis=1, keepdims=True).clip(1e-12)
     in_open = [~shut[cells_of(spots)] & (away_from(corners, walls, spots) > 0) for spots in (sides.mean(1) + across, sides.mean(1) - across)]
     outer = walls[in_open[0] | in_open[1]]
-    filled = np.where((away < 0) | shut, -1, 1) * np.abs(away_from(corners, outer, grid_of())).reshape(GRID, GRID, GRID)
+    filled = np.where((away < 0) | shut, -1, 1).astype(np.float32) * np.abs(away_from(corners, outer, grid_of())).reshape(GRID, GRID, GRID)
     return corners, walls, outer, filled, shut, middle
 
 
@@ -169,18 +171,26 @@ def newly_fitted(assets):
     return {asset: (*shapes, middle) for asset, shapes, (_, _, middle) in zip(assets, written_as_shapes(scans), scans)}
 
 
-# box: The floor photos in pieces, its things as boxes
-def floor(folder, out):
-    folder, out = Path(folder), Path(out)
-    names = sorted(f.name.removesuffix(".scene.npz") for f in folder.glob("*.scene.npz"))
-    for name in names:
-        scene, unseen = dict(np.load(folder / f"{name}.scene.npz")), int(name[1:]) >= HELD_OUT
-        scene |= {k: scene[k][:, 0] for k in ("turns", "shifts")}
-        scene |= dict(part=np.full(len(scene["assets"]), "unseen" if unseen else "taught"), look=scene["group"], pairs=np.zeros((0, 2), int), stuck=np.zeros(0, bool))
-        piece = out / ("unseen" if unseen else "taught") / f"{int(name[1:]) % HELD_OUT // PIECE:02d}"
-        piece.mkdir(parents=True, exist_ok=True)
-        (piece / f"{name}.png").symlink_to(folder / f"{name}.png")
-        np.savez(piece / f"{name}.scene.npz", **scene)
+# box: Photos of placed scans in pieces, their things as boxes: those that show the most unseen things apart, a photo that shows no taught thing larger than asked left out
+def pieces(folder, out, unseen, larger_than):
+    folder, out, ranked = Path(folder), Path(out), []
+    for file in sorted(folder.glob("*.scene.npz")):
+        name, scene = file.name.removesuffix(".scene.npz"), dict(np.load(file))
+        scene.setdefault("part", np.full(len(scene["assets"]), "unseen" if int(name[1:]) >= HELD_OUT else "taught"))
+        scene |= {k: scene[k].reshape(len(scene["knobs"]), -1, *size)[:, 0] for k, size in (("turns", (3, 3)), ("shifts", (3,)))}
+        scene |= dict(look=scene["group"], pairs=np.zeros((0, 2), int), stuck=np.zeros(0, bool))
+        pixels = scene["seen"][0, 1:]
+        ranked.append((*(((pixels > least) & (scene["part"] == part)).sum() for part, least in (("unseen", int(larger_than)), ("unseen", 0), ("taught", int(larger_than)))), name, scene))
+    apart = {name for *_, name, _ in sorted(ranked, key=lambda one: (-one[0], -one[1], one[2], one[3]))[:int(unseen)]}
+    kept = [("unseen", name, scene) for *_, name, scene in ranked if name in apart], [("taught", name, scene) for *_, taught, name, scene in ranked if taught and name not in apart]
+    for some in kept:
+        for at, (part, name, scene) in enumerate(some):
+            piece = out / part / f"{at // PIECE:02d}"
+            piece.mkdir(parents=True, exist_ok=True)
+            (piece / f"{name}.png").symlink_to(folder / f"{name}.png")
+            np.savez(piece / f"{name}.scene.npz", **scene)
+        shown = [(scene["part"][scene["seen"][0, 1:] > least] == some[0][0]).sum() for least in (int(larger_than), 0) for _, _, scene in some]
+        print(f"{some[0][0]}: {len(some)} photos, {sum(shown[:len(some)])} such things over {larger_than} pixels, {sum(shown[len(some):])} seen at all", flush=True)
 
 
 # box: The clip's things at one frame, in that frame's camera, and which way is up and how high the camera is
@@ -234,16 +244,28 @@ def photos(names, folder):
     print(f"photos written {time.time() - began:.0f}s", flush=True)
 
 
-# box: Every thing's own solid beside the lesson: how far each spot of its box is from its skin, its skin, and where it stands in the photo, at the size Pi4 reads it at
-def solids(folder, lessons):
-    folder, kept, unscaled = Path(folder), torch.load(lessons, weights_only=False), torch.load(Path(lessons).with_suffix(".shapes"), weights_only=False)
-    scenes = [np.load(folder / f"{name}.scene.npz") for name in kept["names"]]
-    scales = [float(kept["half"][kept["picture"] == i][0] / one["half"][0]) for i, (one, _) in enumerate(unscaled)]
+# box: Every thing's own solid: how far each spot of its box is from its skin, its skin, and where it stands in the photo
+def solids(*places):
+    for folder, names, out in pieces_of(places):
+        torch.save(solids_of(folder, names, torch.tensor([told["true_lens"] for _, told in torch.load(out.with_suffix(".shapes"), weights_only=False)])), out.with_suffix(".solids"))
+
+
+# box: The solids beside the lesson, at the size Pi4 reads the photo at
+def solids_beside(lessons):
+    kept, unscaled, things = (torch.load(Path(lessons).with_suffix(kind), weights_only=False) for kind in (".pt", ".shapes", ".solids"))
+    scales = torch.tensor([float(kept["half"][kept["picture"] == i][0] / one["half"][0]) for i, (one, _) in enumerate(unscaled)])
+    own = scales[things["picture"]]
+    torch.save(kept | dict(things=things | dict(stands=things["stands"] * own[:, None], sizes=things["sizes"] * own, far=things["far"] * scales[:, None], fields=things["fields"].half(), shown=things["shown"].short())), lessons)
+    Path(lessons).with_suffix(".solids").unlink()
+
+
+def solids_of(folder, names, lens):
+    scenes = [np.load(folder / f"{name}.scene.npz") for name in names]
     assets = sorted({str(asset) for scene in scenes for asset in scene["assets"]})
     scans = {asset: solid_of(asset) for asset in assets}
     skins = [skin_of(corners, outer, 4096) for corners, _, outer, *_ in scans.values()]
     fields = [filled for _, _, _, filled, *_ in scans.values()]
-    rows = [(i, assets.index(asset), turn, (turn @ scans[asset][-1] * size + shift) * scales[i], size * scales[i])
+    rows = [(i, assets.index(asset), turn, turn @ scans[asset][-1] * size + shift, size)
             for i, scene in enumerate(scenes) for asset, turn, shift, size in zip(scene["assets"], scene["thing_turns"], scene["thing_shifts"], scene["thing_sizes"])]
     things = dict(zip(("picture", "asset", "turns", "stands", "sizes"), (torch.from_numpy(np.stack(x)).float() for x in zip(*rows))))
     things |= dict(picture=things["picture"].long(), asset=things["asset"].long(), assets=assets, skins=torch.from_numpy(np.stack(skins)).float(), fields=torch.from_numpy(np.stack(fields)).float())
@@ -253,17 +275,17 @@ def solids(folder, lessons):
         for j in own.tolist():
             corners, walls, *_ = scans[assets[things["asset"][j]]]
             photo.add_triangles(open3d.core.Tensor((corners @ things["turns"][j].numpy().T * things["sizes"][j].item() + things["stands"][j].numpy()).astype(np.float32)), open3d.core.Tensor(walls.astype(np.uint32)))
-        met = photo.cast_rays(open3d.core.Tensor(torch.cat([torch.zeros(PHOTO ** 2, 3), rays_of(kept["true_lens"].view(-1)[i])], -1).numpy()))
+        met = photo.cast_rays(open3d.core.Tensor(torch.cat([torch.zeros(PHOTO ** 2, 3), rays_of(lens[i])], -1).numpy()))
         far, thing = met["t_hit"].numpy(), met["geometry_ids"].numpy().astype(np.int64)
         up, high = scene["turns"][0][:, 2], FLOOR[2] / 2 - scene["shifts"][0] @ scene["turns"][0][:, 2] - FLOOR[2]
-        ways = rays_of(kept["true_lens"].view(-1)[i]).numpy()
-        floor = np.where(ways @ up < -1e-6, -high * scales[i] / np.minimum(ways @ up, -1e-6), np.inf)
+        ways = rays_of(lens[i]).numpy()
+        floor = np.where(ways @ up < -1e-6, -high / np.minimum(ways @ up, -1e-6), np.inf)
         shown.append((torch.from_numpy(np.where(np.isfinite(far) & (far < floor), own[0].item() + np.minimum(thing, len(own) - 1), -1)), torch.from_numpy(np.minimum(far, floor)).float()))
     things["shown"], things["far"] = (torch.stack(x) for x in zip(*shown))
     things["pixels"] = torch.bincount(things["shown"].flatten() + 1, minlength=len(rows) + 1)[1:]
     things["taught"] = (things["pixels"] >= 20) & torch.from_numpy(np.concatenate([scene["part"] for scene in scenes]) == "taught")
-    torch.save(kept | dict(things=things), lessons)
-    print(f"{len(rows)} things in {len(scenes)} photos, {len(assets)} different, {(things['pixels'] > 60).sum()} over 60 pixels of a photo {PHOTO} wide, {(things['pixels'] < 20).sum()} under 20")
+    print(f"{len(rows)} things in {len(scenes)} photos, {len(assets)} different, {(things['pixels'] > 60).sum()} over 60 pixels of a photo {PHOTO} wide, {(things['pixels'] < 20).sum()} under 20", flush=True)
+    return things
 
 
 def rays_of(lens):
@@ -289,7 +311,8 @@ def score(lessons, *saves):
     groups |= {f"over 60 pixels, {name}": over & some for name, some in (("over a tenth of the photo", large), ("under a tenth", ~large), ("over a tenth of its skin outside the photo", cut_off), ("inside the photo", ~cut_off), ("hollow, under half of its hull solid", hollow), ("solid", ~hollow))}
     sorts = json.loads((DATA / "kubric_assets/GSO.json").read_text())["assets"]
     sort = [sorts[things["assets"][asset]]["metadata"]["category"] for asset in things["asset"].tolist()]
-    groups |= {f"over 60 pixels, {name}": over & torch.tensor([one == name for one in sort]) for name in sorted(set(sort))}
+    part = [PART.get(things["assets"][asset], "kubric_val") for asset in things["asset"].tolist()]
+    groups |= {f"over 60 pixels, {name}": over & torch.tensor([one == name for one in told]) for told in (part, sort) for name in sorted(set(told))}
     for title, (photos, picture, *shapes) in builds.items():
         read = [measured(things, i, [x[picture == i] for x in shapes], kept["true_lens"].view(-1)[i]) for i in photos.sort().values.tolist()]
         among = torch.isin(things["picture"], photos)
@@ -353,4 +376,4 @@ def longest(knobs):
 
 
 if __name__ == "__main__":
-    dict(photos=photos, floor=floor, solids=solids, score=score)[sys.argv[1]](*sys.argv[2:])
+    dict(photos=photos, pieces=pieces, solids=solids, beside=solids_beside, score=score)[sys.argv[1]](*sys.argv[2:])
