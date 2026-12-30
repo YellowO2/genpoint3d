@@ -31,19 +31,20 @@ class MorePhotos(nn.Module):
         self.note = nn.Linear(head.note.in_features, WIDTH)
         self.note.load_state_dict(head.note.state_dict())
         self.register_buffer("notes_middle", head.notes_middle.clone()), self.register_buffer("notes_spread", head.notes_spread.clone())
+        self.even_notes, self.even_shape = nn.LayerNorm(WIDTH), nn.LayerNorm(WIDTH)
         self.near, self.which_spot, self.nothing = nn.Conv2d(WIDTH, WIDTH, 3, padding=1), nn.Parameter(torch.randn(LOOKED_AT, WIDTH) * .02), nn.Parameter(torch.randn(WIDTH) * .02)
         self.calm_spots, self.own_spots = nn.LayerNorm(WIDTH), nn.Linear(WIDTH, 3 * len(CORNERS))
         self.compare, self.even = nn.Linear(WIDTH, WIDTH), nn.LayerNorm(WIDTH // ALIKE)
-        self.told = two(2 * WIDTH + ALIKE + 2 * (1 + 2 * BANDS) + 11)
+        self.told, self.told_numbers = two(2 * WIDTH), two(ALIKE + 2 * (1 + 2 * BANDS) + 11)
         self.calm, self.calm_told, self.ask, self.keys, self.join, self.among = nn.LayerNorm(WIDTH), nn.LayerNorm(WIDTH), nn.Linear(WIDTH, WIDTH), nn.Linear(WIDTH, 2 * WIDTH), nn.Linear(WIDTH, WIDTH), Block()
         self.calm_end, self.say = nn.LayerNorm(WIDTH), two(WIDTH, len(FORMS) * 18 + 5)
         for quiet in (self.own_spots, self.say[-1]):
             nn.init.zeros_(quiet.weight), nn.init.zeros_(quiet.bias)
 
-    # box: Every photo's notes, each patch mixed with its neighbours
+    # box: Every photo's notes, each patch mixed with its neighbours, then made one size
     def seen(self, notes):
         told = self.note((notes.float() - self.notes_middle) / self.notes_spread).flatten(0, 1).transpose(1, 2).unflatten(2, (SIDE, SIDE))
-        return told + self.near(told)
+        return self.even_notes((told + self.near(told)).movedim(1, -1)).movedim(-1, 1)
 
     # box: The spots a shape is looked at: its middle, its 6 sides, 6 it picks itself, and its middle a little nearer and farther along photo 1's line of sight
     @torch.autocast("cuda", enabled=False)
@@ -83,9 +84,9 @@ class MorePhotos(nn.Module):
         told = torch.cat([note, first, alike, waves(beyond / 2), where.clamp(-4, 4), camera, within.clamp(-1, 1), is_first, inside[:, :1, ..., None].expand_as(deep)], -1)
         return told.transpose(1, 2), (inside & shown[:, :, None, None]).transpose(1, 2).flatten(2, 3)
 
-    # box: Each shape weighs its spots in every photo by itself, spots outside a photo left out, then the shapes hear each other
+    # box: At every spot the notes and the numbers go in through their own layers and are added, so neither drowns the other; each shape weighs its spots in every photo by itself, spots outside a photo left out, then the shapes hear each other
     def weighed(self, x, told, in_it):
-        told = torch.cat([(self.told(told) + self.which_spot).flatten(2, 3), self.nothing.expand(*x.shape[:2], 1, -1)], 2)
+        told = torch.cat([(self.told(told[..., :2 * WIDTH]) + self.told_numbers(told[..., 2 * WIDTH:]) + self.which_spot).flatten(2, 3), self.nothing.expand(*x.shape[:2], 1, -1)], 2)
         in_it = nn.functional.pad(in_it, (0, 1), value=True)
         asks = self.ask(self.calm(x)).unflatten(-1, (HEADS, 1, -1))
         keys, values = self.keys(self.calm_told(told)).unflatten(-1, (2, HEADS, -1)).permute(3, 0, 1, 4, 2, 5)
@@ -107,7 +108,7 @@ class MorePhotos(nn.Module):
         x, *said, marks, wide = first
         rounds = []
         with torch.autocast("cuda", torch.bfloat16):
-            seen = self.seen(notes)
+            seen, x = self.seen(notes), self.even_shape(x)
             for _ in range(ROUNDS):
                 raws, sures, place, _ = said = [one.detach() for one in said]
                 x = checkpoint(self.looked, x, raws, sures, place, seen, depths, alone, cameras, wide[:, 0], shown, use_reentrant=False)
@@ -231,6 +232,10 @@ def main(folder, alone, save, out, steps, at_once, taught, unseen, first_scores,
         fast.step(), rate.step()
         if step in (1, 10, 100) or step % 250 == 0:
             print(f"PARTS step {step}: " + " ".join(f"{k} {v.item():.3f}" for k, v in parts.items()) + f" | {(time.time() - begun) / step:.3f}s a step, card {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
+        if step in (10, 100):
+            moved = (rounds[-1][2] - first[3])[..., 3].flatten()[which].abs().median().item()
+            print(f"MOVED step {step}: the second look moves the distance by {moved:.2%}, half the shapes less", flush=True)
+            assert step < 100 or moved > .001, "the second look moves nothing, as before"
         if step in reads or step == steps:
             with torch.no_grad():
                 now = read_all(step, lambda some: looks(some)[-1])
