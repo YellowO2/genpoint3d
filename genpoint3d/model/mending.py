@@ -1,4 +1,4 @@
-# python -m genpoint3d.model.mending <taught pieces, commas> <unseen pieces, commas> <photo network.pt> <loop.pt> <out folder> <steps> <steps already taught> [block_outs.pt, "" for none] [answers.pt of best_answers: real things, begun from these first looks and taught these answers; "" for none] [shapes: the build is damaged in shape too, every side and knob by itself, with a small knock of place; big: two thirds of the builds by half to all of the full damage, on real things one third]: the loop goes on from the photo network's own first look at made-up photos, knocked by any size (a third not at all), and is taught the exact move to the truth; read on photos never taught, shown its drawing and with it blanked, and by the size of the knock
+# python -m genpoint3d.model.mending <taught pieces, commas> <unseen pieces, commas> <photo network.pt> <loop.pt> <out folder> <steps, under 20 is a try of the whole path on 20 photos> <steps already taught> [block_outs.pt, "" for none] [answers.pt of best_answers: real things, begun from these first looks and taught these answers; "" for none] [shapes: the build is damaged in shape too, every side and knob by itself, with a small knock of place; big: two thirds of the builds by half to all of the full damage, on real things one third]: the loop goes on from the photo network's own first look at made-up photos, knocked by any size (a third not at all), and is taught the exact move to the truth; read on photos never taught, shown its drawing and with it blanked, and by the size of the knock
 import sys, time, torch
 from pathlib import Path
 from genpoint3d.model import player as p
@@ -10,7 +10,6 @@ looks, pushed, shapes = (*sys.argv[8:], *3 * [""])[:3]
 assert shapes in ("", "shapes", "big")
 SMALL, KNOBS = .1, ("roundness", "dilate", "taper", "bend", "hollow")
 DAMAGE = torch.tensor([*3 * [torch.tensor(2.).log()], 1, 1, .5, 1, 0], device="cuda")
-GOOD = .7
 out.mkdir(parents=True, exist_ok=True)
 print("card free GB", torch.cuda.mem_get_info()[0] / 2**30, flush=True)
 data, eyes = p.Lessons(taught + unseen, None), p.Eyes()
@@ -135,6 +134,8 @@ class Set:
         return dict(skins=torch.stack(skins), fields=fields, turns=turns, stands=middles, sizes=size, taught=torch.ones(many, dtype=torch.bool, device="cuda"), pixels=torch.full((many,), 1000, device="cuda"), picture=self.some[self.of[self.loose]], asset=torch.arange(many, device="cuda"))
 
 many, new = answers_found() if pushed else slots_found()
+if steps < 20:
+    many, new = many[::len(many) // 20][:20], new[::len(new) // 20][:20]
 sets = Set(many[::len(many) // len(new)][:len(new)]), Set(new)
 if not pushed:
     made = [x.things() for x in sets]
@@ -206,8 +207,8 @@ def read(step):
     return {name: gain.mean(0) for name, gain in gains.items()}
 
 for title, one in zip(("taught", "unseen"), sets):
-    assert told(f"{title} photos, the answer", one, one.answer)[:, 0].mean() > (GOOD if pushed else .97) and sum(v.mean() for v in one.left(one.answer).values()) < .02
-    told(f"{title} photos, the first look", one, one.first)
+    answer, look = told(f"{title} photos, the answer", one, one.answer).mean(0), told(f"{title} photos, the first look", one, one.first).mean(0)
+    assert ((answer > look).all() if pushed else answer[0] > .97) and sum(v.mean() for v in one.left(one.answer).values()) < .02
 for size in sizes:
     told(f"unseen photos, the first look knocked {size}", sets[1], knocked(size))
 
