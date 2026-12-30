@@ -24,7 +24,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import ConvexHull
 from scipy.spatial.transform import Rotation
 
-from genpoint3d.inputs.mujoco_clips import FRICTION, ROLLING, SPINNING, looking, min_jerk, new_world, real_shake, still_body
+from genpoint3d.inputs.mujoco_clips import FRICTION, ROLLING, SPINNING, looking, min_jerk, new_world, real_shake, slide_speed, still_body
 from genpoint3d.inputs.mujoco_clips import draw as drawn_from
 from genpoint3d.inputs.pi4_tokens import Pi4Reader, saved_tokens, written
 from genpoint3d.inputs.Simulator import Simulator
@@ -34,7 +34,7 @@ from genpoint3d.model.shape_slots import FPS, FRAMES, HAIRLINE, LABELS, PATCHES,
 KINDS = ("box", "rod", "ball", "cone")
 EASY, EXACTLY, VARIED = "EASY" in os.environ, int(os.environ.get("EXACTLY", 0)), "VARIED" in os.environ
 COMPOUND, FAR = "COMPOUND" in os.environ, "FAR" in os.environ
-WALK = int(os.environ.get("WALK", 0))
+WALK, MOVES = int(os.environ.get("WALK", 0)), "MOVES" in os.environ
 CACHE = Path.home() / "scratch/cache"
 OUT, LOOKS = CACHE / os.environ.get("BLOCKS", "blocks_easy" if EASY else "blocks384"), CACHE / "blocks384/looks.npz"
 TRAIN, HELD_OUT = range(1000), range(900_000, 900_050)
@@ -80,6 +80,9 @@ AROUND, OF_THE_WALKS_AROUND, WALKED, PASSED_BY, NEARER, STRIDE, LONGEST = (60, 1
 WALKS, GOOD_WALKS, MOST_NEAR, IN_COMMON, GLANCES = 200, 10, 0.35, 0.5, 15
 if WALK:
     DRAWN = WALK
+THING, TOSSED, TOSSED_FROM, TOSSED_ABOUT, ARRIVES, STILL_CLEAR = (1.3, 2.6), 0.6, ((-5, -5, 1), (5, 5, 5)), 4, 1, 0.5
+if MOVES:
+    DRAWN, CHECKED = FRAMES, (0, FRAMES // 2, FRAMES - 1)
 STREET, ROAD, FACADES, BUILDING, BETWEEN = (40, 120), (150, 250), (6, 20), ((3, 28), (6, 14), (4.5, 25)), 8
 LOW_WALL, WALL_SHARE, POLES, POLES_APART, POLE_BEFORE = ((8, 40), (0.2, 0.4), (1, 3)), 0.15, ((0.1, 0.3), (3.2, 9)), (12, 40), (0.6, 2.5)
 FAR_LOOKS, FAR_SHARES, BIG = ("facade", "windows", "stone", "painted", "plain"), (0.2, 0.4, 0.15, 0.15, 0.1), 3.1
@@ -632,6 +635,26 @@ def thrown(rng, body, others, there, slower):
     return replace(body, pose=pose, centre_speed=speed / slower, spin=rng.normal(0, 2, 3) / slower)
 
 
+def tossed(rng, body, others, size):
+    corners, pose = np.concatenate(body.pieces), np.eye(4)
+    while gap(placed(corners, pose[:3, :3], pose[:3, 3]), *others) <= 0 or (corners @ pose[2, :3]).min() + pose[2, 3] <= 0:
+        pose[:3, :3], pose[:3, 3] = Rotation.random(random_state=rng).as_matrix(), rng.uniform(*TOSSED_FROM) / size
+    return replace(body, pose=pose, centre_speed=np.array([*rng.uniform(-TOSSED_ABOUT, TOSSED_ABOUT, 2) / size - pose[:2, 3], 0]))
+
+
+def pushed(rng, body, onto, floor_friction, size):
+    turn, centre = body.pose[:3, :3], body.pose[:3, :3] @ body.centre_of_mass + body.pose[:3, 3]
+    speed, _ = slide_speed(body, floor_friction, centre * size, onto * size, ARRIVES, rng)
+    speed = speed * [1, 1, 0] / size
+    heights = np.concatenate(body.pieces) @ turn[2] + body.pose[2, 3]
+    at = np.array([0, 0, rng.uniform(heights.min(), heights.max()) - centre[2]])
+    return replace(body, centre_speed=speed, spin=np.linalg.solve(turn @ body.inertia_about_centre @ turn.T, body.mass * np.cross(at, speed)))
+
+
+def longest_side(body):
+    return np.ptp(np.concatenate(body.pieces), 0).max()
+
+
 def inside_another(sim, bodies, i):
     model, data = sim.model, sim.data
     for joint, b in enumerate(bodies):
@@ -654,11 +677,13 @@ def touching_groups(shapes, group):
 def played(rng, shapes, group, size):
     walls, count = (group == 0).sum(), group.max()
     bodies = [body_of(rng, [s for s, g in zip(shapes, group) if g == i]) for i in range(1, count + 1)]
+    size = log_uniform(rng, *THING) / np.median([longest_side(b) for b in bodies]) if MOVES else size
     knobs, turns, shifts = (np.array([s[i] for s in shapes]) for i in (1, 2, 3))
     start = np.array([b.pose for b in bodies])
     world = replace(new_world(rng, bodies), fps=FPS, hull_points=HULL, still_pieces=tuple(placed(s[4][0], s[2], s[3]) for s in shapes[1:walls]))
     sizes = np.array([np.linalg.norm(np.concatenate(b.pieces), axis=1).max() for b in bodies])
-    flying = rng.choice(count, min(rng.integers(*THROWN), count), replace=False, p=sizes / sizes.sum())
+    moving = rng.choice(count, min(rng.integers(*THROWN), (count + 1) // 2 if MOVES else count), replace=False, p=sizes / sizes.sum())
+    flying = moving[rng.random(len(moving)) < TOSSED] if MOVES else moving
     aside = np.zeros((count, 4, 4))
     aside[flying, 0, 3] = 50 + 10 * flying
     sim = Simulator(world)
@@ -673,8 +698,12 @@ def played(rng, shapes, group, size):
         others = group != i + 1
         resting = bodies[i]
         while bodies[i] is resting or inside_another(sim, bodies, i):
-            bodies[i] = thrown(rng, resting, (knobs[others], *(x[others] for x in now)), now[1][walls:][others[walls:]], size ** 0.5)
-    return carried(sim.play(replace(world, bodies=tuple(bodies), gravity=world.gravity / size), FRAMES), start, turns, shifts, group)
+            there = (knobs[others], *(x[others] for x in now))
+            bodies[i] = tossed(rng, resting, there, size) if MOVES else thrown(rng, resting, there, now[1][walls:][others[walls:]], size ** 0.5)
+    for i in np.setdiff1d(moving, flying):
+        onto = rng.choice(np.delete(np.arange(count), i)) if count > 1 else i
+        bodies[i] = pushed(rng, bodies[i], bodies[onto].pose[:3, 3] if count > 1 else np.zeros(3), world.floor_friction, size)
+    return *carried(sim.play(replace(world, bodies=tuple(bodies), gravity=world.gravity / size), FRAMES), start, turns, shifts, group), size
 
 
 def path_of(rng, target, share, nearer):
@@ -730,7 +759,7 @@ def views(rng, knobs, turns, shifts, targets, points, fov, share_seen):
     for _ in range(PATHS):
         eye, aim = path_of(rng, shifts[FRAMES // 2, rng.choice(targets)] * [1, 1, 0.7], share, nearer)
         if VARIED:
-            eye, aim = brought(rng, eye, aim, points[0], fov, share_seen)
+            eye, aim = brought(rng, eye, aim, points[:FRAMES // 2 + 1:FRAMES // 2].reshape(-1, 3) if MOVES else points[0], fov, share_seen)
         if not all(full(points[i], eye[i], looking(eye[i], aim[i]), fov) for i in CHECKED):
             continue
         looks = np.stack([looking(e, a) for e, a in zip(eye, aim)])
@@ -1012,6 +1041,16 @@ def worth_seeing(renderer, model, data, turns, shifts, walls, targets, clear):
     return True
 
 
+def action_seen(renderer, model, data, turns, shifts, walls, targets, clear):
+    pixels = []
+    for i in CHECKED:
+        seen_at(renderer, model, data, turns, shifts, i)
+        pixels.append(np.bincount(labelled(renderer).ravel(), minlength=len(shifts[i]) + 1)[walls + 1:])
+    pixels = np.stack(pixels)
+    shown = pixels > clear
+    return shown.any(0).all() and (shown.mean(1) >= STILL_CLEAR).all() and pixels.max() <= MOST_OF_VIEW * LABELS ** 2 and (pixels.sum(1) >= LEAST_COVERED * LABELS ** 2).all() and pixels[:, targets - walls].sum(1).mean() >= LEAST_MOVING * LABELS ** 2
+
+
 def with_a_band(model):
     pictured_by = model.mat_texid[model.geom_matid, mj.mjtTextureRole.mjTEXROLE_RGB]
     return model.tex_height[pictured_by] > model.tex_width[pictured_by]
@@ -1047,7 +1086,9 @@ def filmed(rng, shapes, group, turns, shifts, points, looks, share_seen):
             renderer = label_renderer(model)
         aimed(model, data, *path, fov)
         clear = np.maximum(CLEAR_PIXELS, SHOWN * outlines(points[0], path[0][0], path[1][0], fov)) if COMPOUND else CLEAR_PIXELS
-        if worth_seeing(renderer, model, data, turns, shifts, walls, targets, clear):
+        if MOVES:
+            clear = [np.maximum(CLEAR_PIXELS, SHOWN * outlines(points[i], path[0][i], path[1][i], fov)) for i in CHECKED]
+        if (action_seen if MOVES else worth_seeing)(renderer, model, data, turns, shifts, walls, targets, clear):
             if WALK:
                 path = walked(copy.deepcopy(rng), renderer, model, data, turns, shifts, walls, np.array([s[1] for s in shapes]), points[0], path[0][0], path[1][0], fov)
             renderer.close()
@@ -1091,9 +1132,9 @@ def planned(seed, looks):
         own, middles, walls = np.array(own), np.array(middles), (group == 0).sum()
         near = slice(walls, walls + len(points) // TOUCH)
         of_shape = np.einsum("nji,npj->npi", own[near], points.reshape(-1, TOUCH, 3) - middles[near, None])
-        group = touching_groups(shapes, group) if moves else group
+        group = touching_groups(shapes, group) if moves and not COMPOUND else group
         try:
-            own, middles = played(rng, shapes, group, size) if moves else (np.repeat(x[None], FRAMES, 0) for x in (own, middles))
+            own, middles, size = played(rng, shapes, group, size) if moves else (*(np.repeat(x[None], FRAMES, 0) for x in (own, middles)), 1)
         except Unstable as broken:
             print(name_of(seed), broken, "piled again", flush=True)
             continue
@@ -1120,7 +1161,7 @@ def pictured(plan, looks):
     camera[:, :3, :3] = turns @ turns[0].T
     camera[:, :3, 3] = np.einsum("nij,nj->ni", turns, eye[0] - eye) * size
     seen = np.stack([np.bincount(l.ravel(), minlength=len(shapes) + 1)[1:] for l in labels])
-    truth = dict(kinds=np.array(kinds), knobs=np.array(knobs) * [size, size, size, 1, size, 1, 1, 1], turns=(turns[0] @ own).swapaxes(0, 1), shifts=((middles - eye[0]) @ turns[0].T * size).swapaxes(0, 1), group=group, seen=seen, **(dict(touching(shapes, group), look=model.geom_matid.copy(), banded=with_a_band(model)) if COMPOUND else {}))
+    truth = dict(kinds=np.array(kinds), knobs=np.array(knobs) * [size, size, size, 1, size, 1, 1, 1], turns=(turns[0] @ own).swapaxes(0, 1), shifts=((middles - eye[0]) @ turns[0].T * size).swapaxes(0, 1), group=group, seen=seen, **(dict(touching([(kind, knobs, *at, points) for (kind, knobs, _, _, points), *at in zip(shapes, own[0], middles[0])], group), look=model.geom_matid.copy(), banded=with_a_band(model)) if COMPOUND else {}))
     lenses = np.tile(np.array([[lens, 0, LABELS / 2], [0, lens, LABELS / 2], [0, 0, 1]]), (len(eye), 1, 1))
     return dict(pictures=pictures, depths=depths * np.float32(size), labels=labels, truth=truth, camera=dict(intrinsics=lenses, extrinsics=camera, hw=np.array([LABELS, LABELS])))
 
@@ -1136,6 +1177,7 @@ def save(name, made):
     at_patches = {k: made[k][:, step // 2::step, step // 2::step] for k in ("depths", "labels")}
     if WALK:
         assert_same_scene(name, made["truth"], at_patches["labels"])
+    if WALK or MOVES:
         written(OUT / f"{name}.pixels.npz", lambda f: np.savez_compressed(f, labels=made["labels"], depths=made["depths"].astype(np.float16)))
     strip = made["pictures"].reshape(-1, LABELS, 3)[..., ::-1]
     (OUT / f"{name}.png").write_bytes(cv2.imencode(".png", strip)[1].tobytes())
