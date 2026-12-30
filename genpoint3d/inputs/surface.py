@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import trimesh
 
-from genpoint3d.data.kubric_models import FINE, fetch, shape
+from genpoint3d.data.kubric_models import FINE, shape
 
 SURFACE_POINTS = 2048
 
