@@ -158,11 +158,11 @@ def by_scene(names, ours, other):
 # box: When to stop, from the unseen photos after the last turn: the drawing helped at two reads in a row, or something broke, or both arms gain alike
 def over(step, reads):
     now, begun = reads[-1], reads[0]
-    if len(reads) > 1 and all(x["gap"] >= .05 and x["gap_room"] > 2 * x["spread_room"] and x["shown"] >= x["first_turn"] for x in reads[-2:]):
+    if len(reads) > 1 and all(x["gap"] >= .05 and x["gap_room"] > 2 * x["spread_room"] and x["shown"] >= x["first_turn"] and x["shown"] >= begun["shown"] + .05 and x["room"] >= begun["room"] for x in reads[-2:]):
         return "YES: the drawing helps"
     if step >= 100 and now["shown"] < begun["shown"] - .05:
         return "BROKEN: the shown arm is under its start"
-    if now["thin"] < .8 * begun["thin"] and now["room"] < reads[-2]["room"]:
+    if now["thin"] < .8 * begun["thin"] and now["room"] < begun["room"]:
         return "THIN: the shapes go flat and share less room"
     if len(reads) > 2 and reads[-3]["shown"] > reads[-2]["shown"] > now["shown"] + .005:
         return "FALLING on unseen photos"
