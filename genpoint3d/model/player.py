@@ -11,10 +11,10 @@ from transformers import DINOv3ViTModel
 from genpoint3d.inputs.dinov3_notes import WEIGHTS, dinov3_notes
 from genpoint3d.model.scene import DRAWN_SIDE, MOVES, PICTURE_SIDE, Build, drawn, moved, painted, picture_rays, written
 from genpoint3d.model.shape_slots import BANDS, NOTE, squashed, superfrustum, turn_from_6d, waves
-from genpoint3d.model.simple_shapes import INSIDE, SIDE, WIDTH, kind_starts, shape_of, two, ways_of
-from genpoint3d.model.whole_picture import FAR, QUESTIONS, RATE, SURFACE, TWICE, Lessons, Whole, drawn as shuffled, off_at_its_spots, off_the_surface, read_ahead
+from genpoint3d.model.simple_shapes import FORMS, INSIDE, SIDE, WIDTH, kind_starts, shape_of, two, ways_of
+from genpoint3d.model.whole_picture import FAR, QUESTIONS, RATE, ROOM, SURFACE, TWICE, Lessons, Whole, drawn as shuffled, off_at_its_spots, off_the_surface, off_the_things, read_ahead, turned_off
 
-READ_AT, WAVES, FARTHEST_MOVE, OWN, TURNS_TAUGHT, TURNS_READ, KNOWN_SLOWER, SMALLEST, LARGEST = (0, 2), 1 + 2 * BANDS, 2., 10., 2, 3, 5, 60, 3
+READ_AT, WAVES, FARTHEST_MOVE, OWN, TURNS_TAUGHT, TURNS_READ, KNOWN_SLOWER, SMALLEST, LARGEST, SCENE, SLOWEST = (0, 2), 1 + 2 * BANDS, 2., 10., 2, 3, 5, 60, 3, 7, 3
 DINOV3, LOOKED_AT = "dinov3at18_", 18
 READ_RAYS = torch.arange(DRAWN_SIDE ** 2).view(SIDE, DRAWN_SIDE // SIDE, SIDE, -1)[:, READ_AT][..., READ_AT].permute(0, 2, 1, 3).flatten()
 READ_POINTS = [row * INSIDE + column for row in READ_AT for column in READ_AT]
@@ -110,21 +110,66 @@ def lesson(data, build, pictures):
     return SURFACE * torch.stack(missed).mean() + TWICE * torch.stack(twice).mean() + FAR * share * off.gather(1, floor[:, None]).mean()
 
 
-# box: The score: how much of every thing's skin the joined shapes come within a tenth and a twentieth of its size of, and how large and how thin the shapes are
+# box: The score of every thing: how much of its skin the joined shapes come within a tenth and a twentieth of its size of, and how much of its room and theirs is shared
 @torch.no_grad()
 def close(data, build, pictures):
-    told, sides, things = [], [], data.things
+    told, things = [], data.things
     for knobs, turns, middles, there, picture in zip(*build.shapes(), build.there, pictures.tolist()):
         own = (things["picture"] == picture).nonzero()[:, 0]
-        ours = there & (knobs[:, :3].amax(-1) < LARGEST * things["sizes"][own].max())
-        sides.append((knobs[ours, :3] + 2 * knobs[ours, 4:5]) / things["sizes"][own].mean())
         for j in own[things["pixels"][own] > SMALLEST]:
-            skin = things["skins"][things["asset"][j]] @ things["turns"][j].T * things["sizes"][j] + things["stands"][j]
-            away = superfrustum(torch.einsum("nsi,nij->nsj", skin - middles[ours, None], turns[ours]), knobs[ours, None]).abs() / things["sizes"][j]
-            away = nn.functional.pad(away, (0, 0, 0, 1), value=9.).amin(0)
-            told.append(torch.stack([(away < .1).float().mean(), (away < .05).float().mean()]))
-    sides = torch.cat(sides)
-    return torch.cat([torch.stack(told).mean(0), sides.amax(-1).median()[None], sides.amin(-1).median()[None]])
+            ours = there & (longest(knobs) < LARGEST * things["sizes"][own].max())
+            around = (torch.rand(8000, 3, device="cuda", generator=torch.Generator("cuda").manual_seed(0)) - .5) * 2 * ROOM
+            spots = torch.cat([things["skins"][things["asset"][j]], around]) @ things["turns"][j].T * things["sizes"][j] + things["stands"][j]
+            away = superfrustum(torch.einsum("nsi,nij->nsj", spots - middles[ours, None], turns[ours]), knobs[ours, None]) / things["sizes"][j]
+            away = nn.functional.pad(away, (0, 0, 0, 1), value=9.)
+            skin, inside, true = away[:, :-8000].abs().amin(0), away[:, -8000:].amin(0) < 0, off_the_things(things, own, spots[None, -8000:]).amin(0) < 0
+            told.append((picture, (skin < .1).float().mean().item(), (skin < .05).float().mean().item(), ((inside & true).sum() / (inside | true).sum()).item()))
+    return torch.tensor(told)
+
+
+def longest(knobs):
+    return knobs[..., :3].amax(-1) + 2 * knobs[..., 4]
+
+
+# box: How far apart every true shape and the one that stood nearest to it at the start are now: sideways, in distance, in size and turned, and how long and how thin that one is
+@torch.no_grad()
+def apart(data, start, build, pictures):
+    rows, batch = data.rows_of(pictures)
+    kept = data.loose[rows] & (data.kind[rows] < 3)
+    rows, batch = rows[kept], batch[kept]
+    true, size = data.middle[rows], longest(data.knobs[rows]) * data.half[rows]
+    stood, _, at = start.shapes()
+    far = (at[batch] - true[:, None]).norm(dim=-1) / size[:, None] + (longest(stood[batch]) / size[:, None]).log().abs()
+    which = torch.where(start.there[batch], far, torch.inf).argmin(1)
+    knobs, _, at = (x[batch, which] for x in build.shapes())
+    ahead = nn.functional.normalize(true, dim=-1)
+    along = ((at - true) * ahead).sum(-1, keepdim=True)
+    turned = torch.where(data.form[rows] == FORMS.index("ball"), torch.nan, turned_off(data, build.raw[batch, which], rows))
+    thin = (knobs[:, :3].amin(-1) + 2 * knobs[:, 4]) / longest(knobs)
+    return torch.stack([pictures[batch].float(), (at - true - along * ahead).norm(dim=-1) / size, along[:, 0].abs() / size, (longest(knobs) / size).log().abs(), turned, longest(knobs) / size, thin], -1).cpu()
+
+
+def by_scene(names, ours, other):
+    scenes = [names[int(i)][:SCENE] for i in ours[:, 0]]
+    gaps = torch.stack([(ours - other)[torch.tensor([x == one for x in scenes]), 1:].mean(0) for one in dict.fromkeys(scenes)])
+    return gaps.mean(0).tolist(), (gaps.std(0) / len(gaps) ** .5).tolist()
+
+
+# box: When to stop, from the unseen photos after the last turn: the drawing helped at two reads in a row, or something broke, or both arms gain alike
+def over(step, reads):
+    now, begun = reads[-1], reads[0]
+    if len(reads) > 1 and all(x["gap"] >= .05 and x["gap_room"] > 2 * x["spread_room"] and x["shown"] >= x["first_turn"] for x in reads[-2:]):
+        return "YES: the drawing helps"
+    if step >= 100 and min(now["shown"], now["blanked"]) < begun["shown"] - .05:
+        return "BROKEN: under its start"
+    if now["thin"] < .8 * begun["thin"]:
+        return "THIN: the shapes go flat"
+    if len(reads) > 2 and reads[-3]["shown"] > reads[-2]["shown"] > now["shown"] + .005:
+        return "FALLING on unseen photos"
+    if step >= 600 and now["gap"] < .02:
+        return "NO: both gain alike"
+    if step >= 300 and now["gap"] < .05 and now["gap"] - reads[-3]["gap"] < .01 and now["shown"] - reads[-3]["shown"] < .02:
+        return "NO: flat"
 
 
 def saved(x):
@@ -187,17 +232,31 @@ def main(lessons, begun_from, out, steps, at_once, taught, read_every):
 
     @torch.no_grad()
     def read_all(step):
+        begun, kept = time.time(), {}
         for path, many, first, end in zip(paths, taught, data.set_photo, data.set_photo[1:]):
             for title, some in (("TAUGHT", first + torch.linspace(0, many - 1, min(many, 100)).long()), ("UNSEEN", first + many + torch.linspace(0, end - first - many - 1, min(end - first - many, 200)).long())):
-                if not len(some):
+                if not len(some) or title == "TAUGHT" and step % (3 * read_every) and step != steps:
                     continue
                 some = some.cuda()
-                rows = {"start": close(data, in_the_world(start[some], own[some], data.true_lens[data.first_frame[some]]), some)}
+                builds = {"start": in_the_world(start[some], own[some], data.true_lens[data.first_frame[some]])}
                 for arm in arms:
                     turns = zip(*(game(arm, few, TURNS_READ) for few in some.split(20)))
-                    rows |= {f"{arm} turn {j + 1}": close(data, Build(*(torch.cat(x) for x in zip(*(vars(one).values() for one in builds)))), some) for j, builds in enumerate(turns)}
-                print(f"READ step {step} {title} {Path(path).name}, within 10%, 5%, longest and thinnest side: " + " | ".join(f"{k} {' '.join(f'{x:.3f}' for x in v.tolist())}" for k, v in rows.items()), flush=True)
+                    builds |= {f"{arm} {j + 1}": Build(*(torch.cat(x) for x in zip(*(vars(one).values() for one in turn)))) for j, turn in enumerate(turns)}
+                scores, misses = {name: close(data, build, some) for name, build in builds.items()}, {name: apart(data, builds["start"], build, some) for name, build in builds.items()}
+                middle = {name: x[:, 1:].nanmedian(0).values for name, x in misses.items()}
+                gaps = [by_scene(data.names, scores[f"shown {j + 1}"], scores[f"blanked {j + 1}"]) for j in range(TURNS_READ)]
+                print(f"READ step {step} {title} {Path(path).name}: within 10%, 5%, room shared | sideways, distance, size, degrees apart | longest side to the true one, thinnest to longest")
+                for name in builds:
+                    print(f"  {name:10}" + " | ".join(" ".join(f"{x:.3f}" for x in part) for part in (scores[name][:, 1:].mean(0).tolist(), *middle[name].split((4, 2)))))
+                print("  shown over blanked by scene: " + " | ".join(f"turn {j + 1} " + ", ".join(f"{gap:+.3f} give or take {spread:.3f}" for gap, spread in zip(*x)) for j, x in enumerate(gaps)), flush=True)
+                kept[title, path] = dict(names=[data.names[i] for i in some.tolist()], pictures=some.cpu(), scores=scores, misses=misses, builds={name: {k: v.cpu() for k, v in vars(build).items()} for name, build in builds.items()})
+                if title == "UNSEEN":
+                    last = {arm: f"{arm} {TURNS_READ}" for arm in arms}
+                    reads.append(dict(gap=gaps[-1][0][1], gap_room=gaps[-1][0][2], spread_room=gaps[-1][1][2], first_turn=scores["shown 1"][:, 2].mean().item(), thin=min(middle[x][-1].item() for x in last.values())) | {arm: scores[x][:, 2].mean().item() for arm, x in last.items()})
+        torch.save(kept, out / f"read_{step}.pt")
+        print(f"  the read took {time.time() - begun:.0f}s", flush=True)
 
+    reads = []
     read_all(0)
     told, begun = defaultdict(float), time.time()
     for step, (pictures, notes) in zip(range(1, steps + 1), read_ahead(data, shuffled(data.set_photo, taught, by_set))):
@@ -212,11 +271,18 @@ def main(lessons, begun_from, out, steps, at_once, taught, read_every):
             nn.utils.clip_grad_norm_(arms[arm].parameters(), 1., error_if_nonfinite=True)
             pulls[arm].step(), rates[arm].step()
         if step % min(20, read_every) == 0:
-            print(f"step {step}, {(time.time() - begun) / step:.2f}s a step with reads, card {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB, lesson of photos {'not yet' if step * sum(by_set) <= sum(taught) else 'already'} seen: " + ", ".join(f"{k} {v / min(20, read_every):.3f}" for k, v in told.items()), flush=True)
+            print(f"step {step}, {(time.time() - begun) / step:.2f}s a step, card {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB, lesson of photos {'not yet' if step * sum(by_set) <= sum(taught) else 'already'} seen: " + ", ".join(f"{k} {v / min(20, read_every):.3f}" for k, v in told.items()), flush=True)
             told.clear()
+            if (time.time() - begun) / step > SLOWEST:
+                raise SystemExit("too slow")
         if step % read_every == 0 or step == steps:
+            paused = time.time()
             read_all(step)
-            torch.save({arm: one.state_dict() for arm, one in arms.items()} | dict(step=step), out / f"{step}.pt")
+            torch.save({arm: one.state_dict() for arm, one in arms.items()} | dict(step=step), out / "last.pt")
+            begun += time.time() - paused
+            if why := over(step, reads):
+                print(f"STOPPED at step {step}. {why}", flush=True)
+                return
 
 
 if __name__ == "__main__":

@@ -365,11 +365,14 @@ def pulls_together(data, said, pictures):
         called=PLACED * bearing(places_off(place[called], wants)).sum() / (things["taught"] & torch.isin(things["picture"], pictures)).sum()), rows, floor
 
 
+def turned_off(data, raw, rows):
+    lean = turn_from_6d(raw[..., 8:14]).transpose(-1, -2) @ turn_from_6d(nearest_way(data.ways[rows], data.form[rows], raw)[..., 8:14])
+    return ((lean.diagonal(dim1=-2, dim2=-1).sum(-1) - 1) / 2).clamp(-1, 1).acos().rad2deg()
+
+
 def told_turns(data, raws, rows, which):
     kind = data.form[rows]
-    raw = raws[which, kind]
-    lean = turn_from_6d(raw[..., 8:14]).transpose(-1, -2) @ turn_from_6d(nearest_way(data.ways[rows], kind, raw)[..., 8:14])
-    off = ((lean.diagonal(dim1=-2, dim2=-1).sum(-1) - 1) / 2).clamp(-1, 1).acos().rad2deg()
+    off = turned_off(data, raws[which, kind], rows)
     turned = data.loose[rows] & (kind != FORMS.index("ball"))
     sorts = {"all": turned, "seen on 4 patches or more": turned & (data.kind[rows] < 3)} | {name: turned & (kind == j) for j, name in enumerate(FORMS)}
     return ", ".join(f"{name} {off[m].median():.1f} middle {off[m].mean():.1f} mean, {100 * (off[m] > 20).float().mean():.0f}% past 20 of {m.sum()}" for name, m in sorts.items() if m.any())
