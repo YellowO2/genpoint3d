@@ -188,7 +188,7 @@ def main(lessons, begun_from, out, steps, at_once, taught, read_every):
     @torch.no_grad()
     def read_all(step):
         for path, many, first, end in zip(paths, taught, data.set_photo, data.set_photo[1:]):
-            for title, some in (("TAUGHT", first + torch.linspace(0, many - 1, min(many, 100)).long()), ("UNSEEN", torch.arange(first + many, end))):
+            for title, some in (("TAUGHT", first + torch.linspace(0, many - 1, min(many, 100)).long()), ("UNSEEN", first + many + torch.linspace(0, end - first - many - 1, min(end - first - many, 200)).long())):
                 if not len(some):
                     continue
                 some = some.cuda()
