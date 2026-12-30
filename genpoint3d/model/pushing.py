@@ -7,7 +7,7 @@ from genpoint3d.model import whole_picture as w
 from genpoint3d.model.scene import Build
 from genpoint3d.model.simple_shapes import shape_of
 taught, unseen, looks, out, pushes = sys.argv[1].split(","), sys.argv[2].split(","), sys.argv[3], Path(sys.argv[4]), int(sys.argv[5])
-UNSEEN, FITS, SHARED, LONGEST, FLAT, SQUARE = 100, .75, .606, 1200, .4, .87
+UNSEEN, FITS, SHARED, LONGEST, FLAT, SQUARE = 100, .75, .59, 1200, .4, .87
 print("card free GB", torch.cuda.mem_get_info()[0] / 2**30, flush=True)
 data, looks = p.Lessons(taught + unseen, None), torch.load(looks, weights_only=False)
 assert looks["names"] == data.names
@@ -50,8 +50,9 @@ def squared(first, stood, floor, some):
     far = (middles[batch] - things["stands"][thing, None]).norm(dim=-1) / things["sizes"][thing, None]
     far, slot = torch.where((first.there & ~floor)[batch], far, torch.inf).min(1)
     batch, thing, slot = (x[far < .5] for x in (batch, thing, slot))
-    raw[batch, slot, 3] = torch.where(fills[things["asset"][thing]] > SQUARE, -.9, .9)
-    return raw
+    square = fills[things["asset"][thing]] > SQUARE
+    raw[batch, slot, 3] = torch.where(square, -.9, .9)
+    return raw, (batch[square], slot[square])
 
 since = time.time()
 for lot, some in enumerate(rest.cuda().split(20)):
@@ -63,7 +64,8 @@ for lot, some in enumerate(rest.cuda().split(20)):
     begun = seen(first)
     off = w.off_at_its_spots([x[batch] for x in shape_of(torch.nn.functional.pad(begun.raw, (0, 3)))], begun.place[batch], data, rows)
     floor = torch.zeros_like(first.there).index_put_((batch, torch.where(first.there[batch], off, torch.inf).argmin(1)), torch.tensor(True, device="cuda"))
-    raw, place = (x.clone().requires_grad_() for x in (squared(first, begun, floor, some), first.place))
+    set_right, boards = squared(first, begun, floor, some)
+    raw, place = (x.clone().requires_grad_() for x in (set_right, first.place))
     pull = torch.optim.Adam([raw, place], .02)
     rate = torch.optim.lr_scheduler.CosineAnnealingLR(pull, pushes)
     for _ in range(pushes):
@@ -74,11 +76,12 @@ for lot, some in enumerate(rest.cuda().split(20)):
     ended = seen(Build(raw.detach(), place.detach(), first.there, first.kind))
     before, after = (torch.stack([x[x[:, 0] == i, 1:].mean(0) for i in some.tolist()]) for x in (p.close(data, build, some) for build in (begun, ended)))
     kept.append(dict(pictures=some, raw=raw.detach(), place=place.detach(), floor=floor, before=before, after=after, thin_before=thin(begun, floor), thin_after=thin(ended, floor)))
+    square = (raw[..., 3][boards] < 0).float().mean().item()
     each = (time.time() - since) / ((lot + 1) * 20)
-    print(f"{(lot + 1) * 20} photos, {each:.2f}s a photo: 10%, 5%, room {[[round(v, 3) for v in x.nanmean(0).tolist()] for x in (before, after)]}, thinnest to longest side {[round(kept[-1][k].nanmedian().item(), 3) for k in ('thin_before', 'thin_after')]}", flush=True)
-    if len(kept) == 1 and (after[:, 1].nanmean() < FITS or after[:, 2].nanmean() <= SHARED or each * len(rest) > LONGEST):
+    print(f"{(lot + 1) * 20} photos, {each:.2f}s a photo: 10%, 5%, room {[[round(v, 3) for v in x.nanmean(0).tolist()] for x in (before, after)]}, thinnest to longest side {[round(kept[-1][k].nanmedian().item(), 3) for k in ('thin_before', 'thin_after')]}, boards square {square:.2f} of {len(boards[0])}, begun square {(first.raw[..., 3][boards] < 0).float().mean():.2f}", flush=True)
+    if len(kept) == 1 and (square < .7 or after[:, 1].nanmean() < FITS or after[:, 2].nanmean() <= SHARED or each * len(rest) > LONGEST):
         saved()
-        sys.exit("STOPPED: does not fit well enough, shares no more volume than when begun as the first look had it, or would take too long")
+        sys.exit("STOPPED: boards not square, does not fit well enough, shares no more volume than when begun as the first look had it, or would take too long")
     if lot % 10 == 9:
         saved()
 joined = saved()
