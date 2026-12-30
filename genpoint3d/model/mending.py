@@ -1,11 +1,11 @@
-# python -m genpoint3d.model.mending <taught pieces, commas> <unseen pieces, commas> <save.pt> <out folder> <steps>: made-up photos, every true shape in the slot that found it, 20 photos a step knocked clearly out afresh and taught the exact move back; read on fixed knocks, shown its drawing and with it blanked, on photos never taught
+# python -m genpoint3d.model.mending <taught pieces, commas> <unseen pieces, commas> <photo network.pt> <loop.pt> <out folder> <steps>: the loop goes on from the photo network's own first look at made-up photos, knocked by any size (a third not at all), and is taught the exact move to the truth; read on photos never taught, shown its drawing and with it blanked, and by the size of the knock
 import sys, time, torch
 from pathlib import Path
 from genpoint3d.model import player as p
 from genpoint3d.model import whole_picture as w
 from genpoint3d.model.scene import Build, moved, nearest_way, written
 from genpoint3d.model.shape_slots import superfrustum, turn_from_6d
-taught, unseen, begun, out, steps = sys.argv[1].split(","), sys.argv[2].split(","), sys.argv[3], Path(sys.argv[4]), int(sys.argv[5])
+taught, unseen, begun, loop, out, steps = sys.argv[1].split(","), sys.argv[2].split(","), *sys.argv[3:5], Path(sys.argv[5]), int(sys.argv[6])
 out.mkdir(parents=True, exist_ok=True)
 print("card free GB", torch.cuda.mem_get_info()[0] / 2**30, flush=True)
 data, eyes = p.Lessons(taught + unseen, None), p.Eyes()
@@ -49,7 +49,7 @@ class Set:
     def seen(self, build):
         return p.in_the_world(build, self.own, self.lens)
 
-    def knocked(self, seed):
+    def knocked(self, seed, size):
         luck = torch.Generator("cuda").manual_seed(seed)
         drawn = lambda wide: torch.randn(len(self.some), p.QUESTIONS, wide, device="cuda", generator=luck)
         far = .5 + .5 * torch.rand(len(self.some), p.QUESTIONS, 1, device="cuda", generator=luck)
@@ -58,7 +58,7 @@ class Set:
         knock = torch.cat([far * aside, .3 * either(), torch.tensor(40.).deg2rad() * axis, (torch.tensor(4 / 3).log() * either()).expand(-1, -1, 3), torch.zeros(len(self.some), p.QUESTIONS, 5, device="cuda")], -1)
         loose = torch.zeros(len(self.some), p.QUESTIONS, 1, device="cuda").index_put_((self.of, self.slot), self.loose[:, None].float())
         with torch.no_grad():
-            return Build(*moved(self.answer, knock * loose), self.answer.there, self.answer.kind)
+            return Build(*moved(self.first, knock * loose * size[:, None, None]), self.answer.there, self.answer.kind)
 
     # how far every shape stands from its answer now: sideways and in distance by its size, in size and sides by the log, in radians, in knobs
     def left(self, build):
@@ -91,30 +91,23 @@ class Set:
         return dict(skins=torch.stack(skins), fields=fields, turns=turns, stands=middles, sizes=size, taught=torch.ones(many, dtype=torch.bool, device="cuda"), pixels=torch.full((many,), 1000, device="cuda"), picture=self.some[self.of[self.loose]], asset=torch.arange(many, device="cuda"))
 
 many, new = slots_found()
-sets = Set(many[:20]), Set(new[:40])
+sets = Set(many[:20]), Set(new)
 made = [x.things() for x in sets]
 made[1]["asset"] += len(made[0]["asset"])
 data.things = {k: torch.cat([x[k] for x in made]) for k in made[0]}
 print("shapes to put back:", [x.loose.sum().item() for x in sets], flush=True)
 kept = {}
 
+first, sizes = [], (.1, .3, 1.)
+
 @torch.no_grad()
 def told(name, one, build):
-    score, left = p.close(data, one.seen(build), one.some), {k: v[one.loose] for k, v in one.left(build).items()}
-    kept[name] = score, {k: v.cpu() for k, v in left.items()}, {k: v.cpu() for k, v in vars(build).items()}
+    score, left = p.close(data, one.seen(build), one.some), one.left(build)
+    left["slide in patches"] = (build.place[one.of, one.slot] - one.place)[:, :2].norm(dim=-1) / one.own[one.of, 0, 0] * p.SIDE
+    left = {k: v[one.loose].cpu() for k, v in left.items()}
+    kept[name] = score, left, {k: v.cpu() for k, v in vars(build).items()}
     print(f"  {name}: 10%, 5%, room {[round(x, 3) for x in score[:, 1:].mean(0).tolist()]} left, median: " + ", ".join(f"{k} {v.median():.3f}" for k, v in left.items()), flush=True)
-    return score[:, 2].mean().item(), torch.tensor([left[k].median() for k in ("slide", "distance", "turn")])
-
-torch.set_grad_enabled(False)
-fresh, knocks = [x.knocked(10 ** 6) for x in sets], []
-for title, one, build in zip(("taught", "unseen"), sets, fresh):
-    top, _ = told(f"{title} photos, the answer", one, one.answer)
-    told(f"{title} photos, the photo network's first look", one, one.first)
-    knocks.append(told(f"{title} photos, knocked", one, build)[1])
-    print("  surface lesson at the answer and knocked", *(round(p.lesson(data, one.seen(x), one.some).item(), 3) for x in (one.answer, build)), "taught move", *(round(sum(v.mean() for v in one.left(x).values()).item(), 3) for x in (one.answer, build)), flush=True)
-    assert top > .97 and sum(v.mean() for v in one.left(one.answer).values()) < .02
-
-torch.set_grad_enabled(True)
+    return torch.stack([score[score[:, 0] == i, 2].mean() for i in one.some.tolist()])
 
 def game(player, one, build, turns, shown):
     for _ in range(turns):
@@ -124,18 +117,43 @@ def game(player, one, build, turns, shown):
         yield build
         build = Build(build.raw.detach(), build.place.detach(), build.there, build.kind)
 
+@torch.no_grad()
+def read(step):
+    ends = []
+    for title, one, build, shown in (("taught photos", sets[0], sets[0].first, True), ("unseen photos", sets[1], sets[1].first, True), ("unseen photos, blanked", sets[1], sets[1].first, False)):
+        for turn, now in enumerate(game(player, one, build, p.TURNS_READ, shown)):
+            end = told(f"step {step} {title} turn {turn + 1}", one, now)
+        ends.append(end)
+    for name, build in [(f"knocked {size}", sets[1].knocked(10 ** 6, torch.full((len(new),), size, device="cuda"))) for size in sizes] + [("begun from the truth", sets[1].answer)]:
+        told(f"step {step} unseen photos, {name}, after the last turn", sets[1], list(game(player, sets[1], build, p.TURNS_READ, True))[-1])
+    for name, other in (("the first look", first[1]), ("blanked", ends[2])):
+        gain = ends[1] - other
+        print(f"step {step}, unseen 5% by photo at the last turn {ends[1].mean():.3f}, {name} {other.mean():.3f}: gain {gain.mean():.3f}, spread {gain.std() / len(gain) ** .5:.3f}", flush=True)
+    torch.save(dict(names=[[data.names[i] for i in x.some.tolist()] for x in sets], own=[x.own.cpu() for x in sets], kept=kept), out / "read.pt")
+    torch.save(player.state_dict(), out / "last.pt")
+    return ends[1].mean()
+
+for title, one in zip(("taught", "unseen"), sets):
+    assert told(f"{title} photos, the answer", one, one.answer).mean() > .97 and sum(v.mean() for v in one.left(one.answer).values()) < .02
+    first.append(told(f"{title} photos, the first look", one, one.first))
+for size in sizes:
+    told(f"unseen photos, the first look knocked {size}", sets[1], sets[1].knocked(10 ** 6, torch.full((len(new),), size, device="cuda")))
+
 player, luck, order, sums, spent = fresh_player(), torch.Generator().manual_seed(0), [], [], 0
+player.load_state_dict(torch.load(loop))
 old = {id(x) for x in player.known}
 groups = [dict(params=player.known, lr=p.RATE / p.KNOWN_SLOWER), dict(params=[x for x in player.parameters() if id(x) not in old], lr=p.RATE)]
 pull = torch.optim.AdamW(groups, weight_decay=.05)
 rate = torch.optim.lr_scheduler.OneCycleLR(pull, [x["lr"] for x in groups], steps, pct_start=.05)
+reads = {0: read(0)}
 for step in range(1, steps + 1):
     since = time.time()
     if len(order) < 20:
         order = torch.randperm(len(many), generator=luck).tolist()
     ours, order = Set([many[i] for i in order[:20]]), order[20:]
+    size = torch.where(torch.rand(20, generator=luck) < 1 / 3, 0, .03 ** torch.rand(20, generator=luck)).cuda()
     pull.zero_grad()
-    for build in game(player, ours, ours.knocked(step), p.TURNS_TAUGHT, True):
+    for build in game(player, ours, ours.knocked(step, size), p.TURNS_TAUGHT, True):
         off = sum(x.mean() for x in ours.left(build).values())
         off.backward(), sums.append(off.item())
     torch.nn.utils.clip_grad_norm_(player.parameters(), 1., error_if_nonfinite=True)
@@ -145,14 +163,7 @@ for step in range(1, steps + 1):
         print(f"step {step}, {spent / step:.2f}s: lesson turn 1 {sum(sums[::2]) / 25:.3f}, turn 2 {sum(sums[1::2]) / 25:.3f}", flush=True)
         sums = []
     if step % 100 == 0 or step == steps:
-        shares = {}
-        with torch.no_grad():
-            for title, one, build, shown in (("taught photos", sets[0], fresh[0], True), ("unseen photos", sets[1], fresh[1], True), ("unseen photos, blanked", sets[1], fresh[1], False)):
-                for turn, now in enumerate(game(player, one, build, p.TURNS_READ, shown)):
-                    shares[title] = told(f"step {step} {title} turn {turn + 1}", one, now)[1] / knocks[one is sets[1]]
-        print(f"step {step}, share of slide, distance and turn left after the last turn:", {k: [round(x, 2) for x in v.tolist()] for k, v in shares.items()}, flush=True)
-        torch.save(dict(names=[[data.names[i] for i in x.some.tolist()] for x in sets], own=[x.own.cpu() for x in sets], kept=kept), out / "read.pt")
-        torch.save(player.state_dict(), out / "last_move.pt")
-        if step == 300 and shares["unseen photos"][:2].mean() >= shares["unseen photos, blanked"][:2].mean():
-            print("STOPPED: on unseen photos the drawing helps neither slide nor distance", flush=True)
+        reads[step] = read(step)
+        if step == 200 and reads[200] < first[1].mean() and reads[200] <= reads[100]:
+            print("STOPPED: still under the first look and not rising", flush=True)
             break
