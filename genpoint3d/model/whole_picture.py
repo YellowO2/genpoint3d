@@ -123,7 +123,6 @@ class Lessons:
         self.true_lens, self.looks, self.lens = frames("true_lens"), frames("looks", SIDE ** 2), frames("lens")
         self.points = torch.cat([kept["points"].view(-1, SIDE ** 2, INSIDE ** 2, 3) for kept in files])
         self.cameras = torch.cat([kept["cameras"].view(-1, 4, 4) if "cameras" in kept else torch.eye(4).expand(kept["lens"].numel(), 4, 4) for kept in files]).float().cuda()
-        self.things = [{k: v.cuda() if torch.is_tensor(v) else v for k, v in kept["things"].items() if k not in ("shown", "far")} for kept in files if "things" in kept]
         self.many_frames = torch.cat([torch.full((len(kept["names"]),), kept["lens"][0].numel()) for kept in files]).cuda()
         self.first_frame = self.many_frames.cumsum(0) - self.many_frames
         self.first_photo, self.first_row = (np.cumsum([0] + many).tolist() for many in ([len(kept["names"]) for kept in files], [one.sum().item() for one in few]))
@@ -145,8 +144,9 @@ class Lessons:
         self.kind = torch.where(self.huge, 0, 1 + (seen < 12).long() + (seen < 4).long() + (many & (seen < 1)).long())
         self.loose = (self.kind > 0) & (self.kind < 4)
         self.of_picture = [(self.picture == i).nonzero()[:, 0] for i in range(len(self.names))]
+        self.things = things_together([kept["things"] for kept in files], self.first_photo) if all("things" in kept for kept in files) else {}
         if self.things:
-            self.thing_shown, self.skin_shown = skin_in_the_photo(next(kept["things"] for kept in files if "things" in kept), self.true_lens[self.first_frame[:self.first_photo[1]]])
+            self.thing_shown, self.skin_shown = skin_in_the_photo([kept["things"] for kept in files], self.true_lens[self.first_frame])
 
     def notes_of(self, ours):
         where, notes = [], []
@@ -260,23 +260,33 @@ def off_the_things(things, own, spots):
     return (read + (within - held).norm(dim=-1)) * things["sizes"][own, None]
 
 
+# box: The things of every file in one row, each scan kept once
+def things_together(files, first_photo):
+    scans = {name: (j, k) for j, things in enumerate(files) for k, name in enumerate(things["assets"])}
+    row, solids = {name: at for at, name in enumerate(scans)}, ("skins", "fields")
+    joined = {k: torch.cat([things[k] for things in files]) for k in ("turns", "stands", "sizes", "taught")} | {k: torch.stack([files[j][k][at] for j, at in scans.values()]) for k in solids}
+    joined |= dict(picture=torch.cat([things["picture"] + first for things, first in zip(files, first_photo)]), asset=torch.cat([torch.tensor([row[name] for name in things["assets"]])[things["asset"]] for things in files]))
+    return {k: v.cuda() for k, v in joined.items()}
+
+
 # box: The true skin that every patch's middle shows, and whose it is
-def skin_in_the_photo(things, lens):
-    wide = math.isqrt(things["shown"].shape[1])
+def skin_in_the_photo(files, lens):
+    wide, first = math.isqrt(files[0]["shown"].shape[1]), np.cumsum([0] + [len(things["picture"]) for things in files]).tolist()
     middle = ((torch.arange(SIDE) + .5) * wide / SIDE).long()
     patches, across = (middle[:, None] * wide + middle).flatten(), ((middle + .5) / wide - .5).cuda()
     ways = ways_of(torch.stack(torch.meshgrid(across, across, indexing="xy"), -1).flatten(0, 1) / lens[:, None, None])
-    return things["shown"][:, patches].cuda(), things["far"][:, patches, None].cuda() * ways
+    whose = [things["shown"][:, patches] for things in files]
+    return torch.cat([torch.where(one < 0, one, one + many) for one, many in zip(whose, first)]).cuda(), torch.cat([things["far"][:, patches, None] for things in files]).cuda() * ways
 
 
 # box: The patches that show the true skin nearest to each shape, and in the last row the patches that show bare skin
 @torch.no_grad()
 def patches_of_its_skin(data, picture, shapes):
-    things, = data.things
+    things = data.things
     whose = data.thing_shown[picture]
     away = superfrustum(torch.einsum("nsi,nij->nsj", data.skin_shown[picture] - shapes[2][:, None], shapes[1]), shapes[0][:, None]) / things["sizes"][whose]
     nearest = torch.cat([away, torch.full((1, len(whose)), CUT, device="cuda")]).argmin(0)
-    return nn.functional.one_hot(nearest, len(away) + 1).T * ((whose >= 0) & things["taught"][whose])
+    return nn.functional.one_hot(nearest, len(away) + 1).T * (whose >= 0)
 
 
 # box: Spots on, around and away from the skin of every thing the photo shows, and in and around every shape said to be there
@@ -313,7 +323,7 @@ def off_the_surface(things, picture, shapes):
 
 # box: The floor keeps the lesson of a true shape; the other shapes are graded only by the one surface they make together, a shape that is part of no thing is told no, one standing on a thing we do not teach is told nothing, a bare piece of skin calls the nearest spare question, and each marks the patches that show its skin
 def pulls_together(data, said, pictures):
-    things, = data.things
+    things = data.things
     rows, batch = data.rows_of(pictures)
     share = data.huge[rows].float().mean()
     rows, batch = rows[data.huge[rows]], batch[data.huge[rows]]
@@ -327,7 +337,7 @@ def pulls_together(data, said, pictures):
         ours = i * QUESTIONS + there[i * QUESTIONS:(i + 1) * QUESTIONS].nonzero()[:, 0]
         shapes = [x[ours] for x in (scene.knobs, scene.turns, scene.middles)]
         off, deep, part, untaught, want, left = off_the_surface(things, picture, shapes)
-        patches = patches_of_its_skin(data, picture, shapes).float()
+        patches = patches_of_its_skin(data, picture, shapes) * things["taught"][data.thing_shown[picture]].float()
         its_skin[ours] = patches[:-1]
         bare_skin.append(patches[-1] * (data.thing_shown[picture] == left[:, None]))
         missed.append(off), twice.append(deep), wants.append(want)
@@ -343,7 +353,7 @@ def pulls_together(data, said, pictures):
     return {k: share * alone[k] for k in ("answer", "sure", "place")} | dict(
         marks=share * alone["marks"] + (1 - share) * MARKED * mismarked(marks[of_things], its_skin[of_things, None]).sum() / of_things.sum().clamp_min(1) / marks.shape[1],
         exists=EXISTS * nn.functional.binary_cross_entropy_with_logits(exists, yes.float(), weight=asked.float()), surface=SURFACE * torch.stack(missed).mean(), twice=TWICE * torch.stack(twice).mean(),
-        called=PLACED * bearing(places_off(place[called], wants)).sum() / len(things["picture"])), rows, floor
+        called=PLACED * bearing(places_off(place[called], wants)).sum() / (things["taught"] & torch.isin(things["picture"], pictures)).sum()), rows, floor
 
 
 def told_turns(data, raws, rows, which):
@@ -469,6 +479,8 @@ def main(lessons, out, begun_from, steps, at_once, taught, *reads):
     deep = data.place[learnt, 3]
     written = shape_of(torch.cat([data.ways[:, 0], data.at], -1))
     ceiling = torch.cat([overlap(filled_by([x[one] for x in written]), filled_by([data.knobs[one], data.turns[one], data.at[one]])) for one in span(0, len(data.kind)).split(256)])
+    for path, many, first, end in zip(paths, taught, data.set_photo, data.set_photo[1:]):
+        print(f"{path}: photos {data.names[first]} to {data.names[end - 1]}, the first {many} of {end - first} taught", flush=True)
     print(f"{len(shown)} photos taught with {learnt.sum()} shapes, {len(data.names) - len(shown)} not | no network, the true shapes as written: " + ", ".join(f"{name} {ceiling[data.kind == j].mean():.3f}" for j, name in enumerate(KINDS)), flush=True)
     torch.manual_seed(0)
     head = Whole(deep.mean(), deep.std(), (data.lens[data.first_frame] / data.true_lens)[shown].median(), kind_starts, sum(x.shape[-1] for x in data.notes[0]) - NOTE).cuda()
@@ -480,7 +492,7 @@ def main(lessons, out, begun_from, steps, at_once, taught, *reads):
     rate = torch.optim.lr_scheduler.OneCycleLR(fast, highest, steps, pct_start=.05 if begun_from == "new" else .01)
     groups = {}
     for j, (path, many) in enumerate(zip(paths, taught)):
-        first, which_set = data.set_photo[j], f" {Path(path).parent.name}" if len(paths) > 1 else ""
+        first, which_set = data.set_photo[j], f" {Path(path).name if Path(path).is_dir() else Path(path).parent.name}" if len(paths) > 1 else ""
         groups["TAUGHT" + which_set] = (j, first + torch.linspace(0, many - 1, min(READ_ON, many)).round().long().cuda())
         groups["UNSEEN" + which_set] = (j, span(first + many, data.set_photo[j + 1]))
     groups = {title: (j, some) for title, (j, some) in groups.items() if len(some)}
@@ -488,8 +500,14 @@ def main(lessons, out, begun_from, steps, at_once, taught, *reads):
     def read_all(step):
         return {title: read(lambda some: head(*data.photo(some)), data, some, title, step) for title, (_, some) in groups.items()}
 
+    def save(step, read_now):
+        by_own_set = {title: read_now[title] | dict(names=data.names[data.set_photo[j]:data.set_photo[j + 1]], pictures=some - data.set_photo[j], rows=read_now[title]["rows"] - data.set_row[j]) for title, (j, some) in groups.items()}
+        torch.save(dict(head=head.state_dict(), step=step, names=data.names, **by_own_set), out / f"{step}.pt")
+
     begun, lessons_read = time.time(), read_ahead(data, drawn(data.set_photo, taught, by_set))
     last = {} if begun_from == "new" else read_all(0)
+    if last:
+        save(0, last)
     for step, (pictures, notes) in zip(range(1, steps + 1), lessons_read):
         fast.zero_grad()
         rows, batch = data.rows_of(pictures)
@@ -515,8 +533,7 @@ def main(lessons, out, begun_from, steps, at_once, taught, *reads):
                 loose = data.loose[last[title]["rows"]]
                 print(f"CHANGED step {step} {title}: off the floor, shapes whose question is another than at the last read {(last[title]['which'] != read_now[title]['which'])[loose].float().mean():.2f}", flush=True)
             last = read_now
-            by_own_set = {title: read_now[title] | dict(pictures=some - data.set_photo[j], rows=read_now[title]["rows"] - data.set_row[j]) for title, (j, some) in groups.items()}
-            torch.save(dict(head=head.state_dict(), step=step, names=data.names, **by_own_set), out / f"{step}.pt")
+            save(step, read_now)
     print(f"ENDED {time.time() - began:.0f}s", flush=True)
 
 

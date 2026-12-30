@@ -1,4 +1,5 @@
 # Photos of real scanned things (Kubric val), each thing written as one to four of the five kinds, fitted to its scan, for picture_lessons to read as it reads the made scenes: python -m genpoint3d.inputs.real_things photos <clips, with commas> <folder>, on the card, then picture_lessons, then python -m genpoint3d.inputs.real_things solids <folder> <lessons.pt>, which puts every thing's own solid beside its photo's lesson; floor <folder> <out> writes the floor photos' scenes in pieces; and python -m genpoint3d.inputs.real_things score <lessons.pt> <saves>, which reads a save on them
+import json
 import sys
 import time
 from functools import cache
@@ -10,7 +11,7 @@ import torch
 import trimesh
 from PIL import Image
 from scipy.ndimage import label
-from scipy.spatial import cKDTree
+from scipy.spatial import ConvexHull, cKDTree
 from skimage.segmentation import watershed
 
 from genpoint3d.data import clips
@@ -274,20 +275,40 @@ def score(lessons, *saves):
     kept = torch.load(lessons, weights_only=False, mmap=True)
     things, half = kept["things"], kept["half"][:, None]
     knobs = torch.where(torch.isin(torch.arange(8), torch.tensor([0, 1, 2, 4])), kept["knobs"] * half, kept["knobs"])
-    builds = {"the fitted shapes": (kept["picture"], knobs, kept["turns"], kept["middle"] + half * kept["at"])}
+    builds = {"the fitted shapes": (torch.arange(len(kept["names"])), kept["picture"], knobs, kept["turns"], kept["middle"] + half * kept["at"])}
     for save in saves:
         saved = torch.load(save, weights_only=False, mmap=True)
-        said = next(saved[group] for group in ("TAUGHT", "UNSEEN") if group in saved and set(kept["names"]) <= {saved["names"][i] for i in saved[group]["pictures"].tolist()})
+        said = next(one for group, one in saved.items() if group.startswith(("TAUGHT", "UNSEEN")) and {one["names"][i] for i in one["pictures"].tolist()} & set(kept["names"]))
         scene = scene_said(*(said[k].cpu().float() for k in ("raws", "sures", "place", "exists")))
-        row = torch.tensor([kept["names"].index(name) if name in kept["names"] else -1 for name in (saved["names"][i] for i in said["pictures"].tolist())])
-        builds[Path(save).parent.name + " " + Path(save).stem] = tuple(x[scene.there] for x in (row.repeat_interleave(len(scene.there) // len(row)), scene.knobs, scene.turns, scene.middles))
-    for title, (picture, *shapes) in builds.items():
-        read = [measured(things, i, [x[picture == i] for x in shapes], kept["true_lens"].view(-1)[i]) for i in range(len(kept["names"]))]
+        row = torch.tensor([kept["names"].index(name) if name in kept["names"] else -1 for name in (said["names"][i] for i in said["pictures"].tolist())])
+        builds[Path(save).parent.name + " " + Path(save).stem] = (row[row >= 0],) + tuple(x[scene.there] for x in (row.repeat_interleave(len(scene.there) // len(row)), scene.knobs, scene.turns, scene.middles))
+    over = things["pixels"] > 60
+    large, cut_off, hollow = things["pixels"] > PHOTO ** 2 / 10, outside_the_photo(things, kept["true_lens"].view(-1)) > .1, solid_share(things)[things["asset"]] < .5
+    groups = {"over 60 pixels": over, "20 to 60": (things["pixels"] >= 20) & (things["pixels"] <= 60), "all from 20": things["pixels"] >= 20}
+    groups |= {f"over 60 pixels, {name}": over & some for name, some in (("over a tenth of the photo", large), ("under a tenth", ~large), ("over a tenth of its skin outside the photo", cut_off), ("inside the photo", ~cut_off), ("hollow, under half of its hull solid", hollow), ("solid", ~hollow))}
+    sorts = json.loads((DATA / "kubric_assets/GSO.json").read_text())["assets"]
+    sort = [sorts[things["assets"][asset]]["metadata"]["category"] for asset in things["asset"].tolist()]
+    groups |= {f"over 60 pixels, {name}": over & torch.tensor([one == name for one in sort]) for name in sorted(set(sort))}
+    for title, (photos, picture, *shapes) in builds.items():
+        read = [measured(things, i, [x[picture == i] for x in shapes], kept["true_lens"].view(-1)[i]) for i in photos.sort().values.tolist()]
+        among = torch.isin(things["picture"], photos)
         table, huge, overlaps = np.concatenate([x[0] for x in read]), [x[1] for x in read], np.nanmean([x[2] for x in read])
-        for name, some in (("over 60 pixels", things["pixels"] > 60), ("20 to 60", (things["pixels"] >= 20) & (things["pixels"] <= 60)), ("all from 20", things["pixels"] >= 20)):
+        for name, some in groups.items():
+            some = some[among]
+            if not some.any():
+                continue
             told = np.nanmean(table[some.numpy()], 0)
             print(f"{title} | {name} ({some.sum()}) | " + " | ".join(f"{how}: true skin near ours {x[0]:.2f} within 10%, {x[1]:.2f} within 5%, ours near the true {x[2]:.2f}, {x[3]:.2f}" for how, x in (("as built", told[:4]), ("at true distance", told[4:8]))) + f" | shapes a thing {told[8]:.1f}, none near {(table[some.numpy(), 8] == 0).sum()}")
         print(f"{title} | said as floor or larger than any thing, a photo {np.mean(huge):.1f} | of the room our shapes fill, filled twice or more {overlaps:.2f}", flush=True)
+
+
+def outside_the_photo(things, lens):
+    skins = [things["skins"][asset] @ turn.T * size + stand for asset, turn, size, stand in zip(things["asset"], things["turns"], things["sizes"], things["stands"])]
+    return torch.stack([((skin[:, 2:] <= 0) | ((skin[:, :2] / skin[:, 2:] * lens[i]).abs() > .5)).any(-1).float().mean() for skin, i in zip(skins, things["picture"])])
+
+
+def solid_share(things):
+    return torch.tensor([(field < 0).float().mean().item() * (2 * ROOM) ** 3 / ConvexHull(skin.numpy()).volume for field, skin in zip(things["fields"], things["skins"])])
 
 
 def measured(things, i, shapes, lens):
