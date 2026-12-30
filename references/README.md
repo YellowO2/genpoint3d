@@ -300,8 +300,6 @@ Ranked by size and speed first, among those still near the top. Code size is tok
 
 ### The same job in 2D: amodal completion and one-image novel view (21 Dec 2026)
 
-Drawn with the 3D ones in docs/image_to_3d.html.
-
 | name | date | what it is | trust | verdict | link |
 | --- | --- | --- | --- | --- | --- |
 | GEODE | 2026-12 | pix2gestalt plus a head that denoises the whole outline as a distance field and steers the colour at every step; zero-shot COCO-A 83.9 vs pix2gestalt 81.8, KINS hidden part 37.4 vs 22.6 | arXiv, own tables; no code | best numbers; shape first, colour after | 2612.01731, geode/summary.md |
