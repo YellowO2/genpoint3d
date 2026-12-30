@@ -71,10 +71,11 @@ class Set:
         self.place = torch.cat([true[:, :2] * off.exp(), true[:, 2:3] + off, true[:, 3:]], -1)
         raw, place, there = ways[self.rows, 0].new_zeros(len(self.some), p.QUESTIONS, 14), self.place.new_zeros(len(self.some), p.QUESTIONS, 4), torch.zeros(len(self.some), p.QUESTIONS, dtype=torch.bool, device="cuda")
         raw[..., 8], raw[..., 12] = 1, 1
-        raw[self.of, self.slot], place[self.of, self.slot], there[self.of, self.slot] = ways[self.rows, 0], self.place, True
-        self.first = Build(torch.stack([x[4] for x in chosen]), torch.stack([x[5] for x in chosen]), there, there.long() * 0)
+        looked = torch.stack([x[4] for x in chosen])
+        way = nearest_way(ways[self.rows], data.form[self.rows], looked[self.of, self.slot])[:, None]
+        raw[self.of, self.slot], place[self.of, self.slot], there[self.of, self.slot] = way[:, 0], self.place, True
+        self.first = Build(looked, torch.stack([x[5] for x in chosen]), there, there.long() * 0)
         self.answer, self.loose = Build(raw, place, there, there.long() * 0), ~data.huge[self.rows]
-        way = nearest_way(ways[self.rows], data.form[self.rows], self.first.raw[self.of, self.slot])[:, None]
         self.nearest = lambda now: nearest_way(way, data.form[self.rows], now)
 
     def seen(self, build):
