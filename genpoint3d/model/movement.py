@@ -260,9 +260,10 @@ def read(data, clips, say, title, finds=None):
             line.append(f"{name} ({some.sum()}): movement {alone_hits[some].mean():.3f}, by its marks alone {marks_hits[some].mean():.3f}, with its place {whole_hits[some].mean():.3f}, median miss {alone.mean(-1)[some].median() * 100:.1f}%" + (f", UNDER {STILL_ENOUGH}: STILL THINGS SHAKE" if name == "still_seen" and alone_hits[some].mean() < STILL_ENOUGH else ""))
     for name, some in (("moving", moving), ("still", ~moving)):
         line.append(f"{name} marks right, photo by photo: " + " ".join(f"{marked_right[:, t][(some & seen)[:, t]].mean():.2f}" for t in range(data.many)))
-    much, clip = (marks.sigmoid() * (marks > 0)).sum(-1), data.picture[rows].unique(return_inverse=True)[1]
-    taken, known = (torch.zeros(clip.max() + 1, *true.shape[1:], device=true.device).index_reduce_(0, clip, one.float(), "amax") > 0 for one in (marks > 0, true))
-    line.append(f"marked though hidden in that photo: {(much >= SMALLEST)[~seen & later].float().mean():.3f} of {(~seen & later).sum()}, though seen {(much >= SMALLEST)[seen & later].float().mean():.3f} | patches of what photo 1 did not show, marked by some shape: {taken[:, 1:][~known[:, 1:]].float().mean():.3f} of {(~known[:, 1:]).sum()}, patches of what it did {taken[:, 1:][known[:, 1:]].float().mean():.3f}")
+    much, (pictures, clip) = (marks.sigmoid() * (marks > 0)).sum(-1), data.picture[rows].unique(return_inverse=True)
+    taken, known = (torch.zeros(len(pictures), *true.shape[1:], device=true.device).index_reduce_(0, clip, one.float(), "amax") > 0 for one in (marks > 0, true))
+    new = (data.looks.unflatten(0, (-1, data.many))[pictures] >= 0) & ~known
+    line.append(f"marked though hidden in that photo: {(much >= SMALLEST)[~seen & later].float().mean():.3f} of {(~seen & later).sum()}, though seen {(much >= SMALLEST)[seen & later].float().mean():.3f} | patches of a shape photo 1 did not show, marked by some shape: {taken[:, 1:][new[:, 1:]].float().mean():.3f} of {new[:, 1:].sum()}, patches of what it did {taken[:, 1:][known[:, 1:]].float().mean():.3f}")
     shares, far = {}, middles.norm(dim=-1)[:, None, None]
     for name, some in groups.items():
         if name.startswith("mov"):
