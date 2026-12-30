@@ -256,7 +256,7 @@ def pulls(data, said, rows, which, pictures, graded=1.):
 def off_the_things(things, own, spots):
     within = torch.einsum("tsi,tij->tsj", spots - things["stands"][own, None], things["turns"][own]) / things["sizes"][own, None, None]
     held = within.clamp(-ROOM, ROOM)
-    read = nn.functional.grid_sample(things["fields"][things["asset"][own], None], (held / ROOM).flip(-1)[:, None, None], align_corners=True)[:, 0, 0, 0]
+    read = nn.functional.grid_sample(things["fields"][things["asset"][own], None].float(), (held / ROOM).flip(-1)[:, None, None], align_corners=True)[:, 0, 0, 0]
     return (read + (within - held).norm(dim=-1)) * things["sizes"][own, None]
 
 
@@ -264,7 +264,7 @@ def off_the_things(things, own, spots):
 def things_together(files, first_photo):
     scans = {name: (j, k) for j, things in enumerate(files) for k, name in enumerate(things["assets"])}
     row, solids = {name: at for at, name in enumerate(scans)}, ("skins", "fields")
-    joined = {k: torch.cat([things[k] for things in files]) for k in ("turns", "stands", "sizes", "taught")} | {k: torch.stack([files[j][k][at] for j, at in scans.values()]) for k in solids}
+    joined = {k: torch.cat([things[k] for things in files]) for k in ("turns", "stands", "sizes", "taught")} | {k: torch.stack([files[j][k][at].half() if k == "fields" else files[j][k][at] for j, at in scans.values()]) for k in solids}
     joined |= dict(picture=torch.cat([things["picture"] + first for things, first in zip(files, first_photo)]), asset=torch.cat([torch.tensor([row[name] for name in things["assets"]])[things["asset"]] for things in files]))
     return {k: v.cuda() for k, v in joined.items()}
 
@@ -275,7 +275,7 @@ def skin_in_the_photo(files, lens):
     middle = ((torch.arange(SIDE) + .5) * wide / SIDE).long()
     patches, across = (middle[:, None] * wide + middle).flatten(), ((middle + .5) / wide - .5).cuda()
     ways = ways_of(torch.stack(torch.meshgrid(across, across, indexing="xy"), -1).flatten(0, 1) / lens[:, None, None])
-    whose = [things["shown"][:, patches] for things in files]
+    whose = [things["shown"][:, patches].long() for things in files]
     return torch.cat([torch.where(one < 0, one, one + many) for one, many in zip(whose, first)]).cuda(), torch.cat([things["far"][:, patches, None] for things in files]).cuda() * ways
 
 
