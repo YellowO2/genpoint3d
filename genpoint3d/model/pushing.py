@@ -10,8 +10,9 @@ UNSEEN, FITS, LONGEST = 100, .75, 1200
 print("card free GB", torch.cuda.mem_get_info()[0] / 2**30, flush=True)
 data, looks = p.Lessons(taught + unseen, None), torch.load(looks, weights_only=False)
 assert looks["names"] == data.names
-last = data.set_photo[len(taught)]
-every = torch.cat([torch.randperm(last, generator=torch.Generator().manual_seed(0)), torch.linspace(last, len(data.names) - 1, UNSEEN).long()])
+last, some_thing = data.set_photo[len(taught)], torch.isin(torch.arange(len(data.names)), data.things["picture"][data.things["taught"]].cpu())
+every, unseen_ones = torch.randperm(last, generator=torch.Generator().manual_seed(0)), last + some_thing[last:].nonzero()[:, 0]
+every = torch.cat([every[some_thing[every]], unseen_ones[torch.linspace(0, len(unseen_ones) - 1, UNSEEN).long()]])
 kept = [torch.load(out, weights_only=False)] if out.exists() else []
 rest = every[~torch.isin(every, kept[0]["pictures"])] if kept else every
 print("photos to push", len(rest), "of", len(every), flush=True)
@@ -49,7 +50,7 @@ for lot, some in enumerate(rest.cuda().split(20)):
     kept.append(dict(pictures=some, raw=raw.detach(), place=place.detach(), floor=floor, before=before, after=after, thin_before=thin(begun, floor), thin_after=thin(ended, floor)))
     each = (time.time() - since) / ((lot + 1) * 20)
     print(f"{(lot + 1) * 20} photos, {each:.2f}s a photo: 10%, 5%, room {[[round(v, 3) for v in x.nanmean(0).tolist()] for x in (before, after)]}, thinnest to longest side {[round(kept[-1][k].nanmedian().item(), 3) for k in ('thin_before', 'thin_after')]}", flush=True)
-    if lot == 0 and (after[:, 1].nanmean() < FITS or after[:, 2].nanmean() <= before[:, 2].nanmean() or each * len(rest) > LONGEST):
+    if len(kept) == 1 and (after[:, 1].nanmean() < FITS or after[:, 2].nanmean() <= before[:, 2].nanmean() or each * len(rest) > LONGEST):
         saved()
         sys.exit("STOPPED: does not fit well enough, shares no more volume, or would take too long")
     if lot % 10 == 9:
