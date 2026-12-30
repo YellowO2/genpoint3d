@@ -7,13 +7,16 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 import torch
+import trimesh
+from scipy.spatial import cKDTree
 
 from genpoint3d.inputs.blocks import mesh_of
+from genpoint3d.inputs.real_things import scan_of, skin_of_all
 from genpoint3d.model.scene import Scene
 from genpoint3d.model.whole_picture import QUESTIONS, scene_of, seen_most
 from save import save_meshes
 
-EXTRA = [150, 150, 150]
+EXTRA, ON_IT = [150, 150, 150], .15
 COLOURS = np.array([[228, 26, 28], [55, 126, 184], [77, 175, 74], [152, 78, 163], [255, 127, 0], [166, 86, 40], [247, 129, 191], [0, 170, 170], [200, 180, 0], [90, 90, 220], [140, 200, 60], [220, 90, 120], [120, 180, 255], [255, 190, 90], [150, 40, 40], [40, 120, 40]])
 FLOOR_COLOUR = [214, 178, 120]
 
@@ -30,11 +33,40 @@ def saved_scene(path, scene, colours, blocks_side, *picture):
     save_meshes(path, meshes, [np.tile(colours[i], (len(mesh.vertices), 1)) for i, mesh in zip(shown, meshes)], posed(scene.turns[shown, None].numpy(), scene.middles[shown, None].numpy()), *picture, blocks_side=blocks_side[shown].numpy())
 
 
+def shaded(colour, i):
+    return [np.array(colour), .6 * np.array(colour), .55 * np.array(colour) + .45 * 255, .8 * np.array(colour)][i % 4]
+
+
+# box: Every built shape has a shade of the colour of the real thing it stands on, grey on none
+def coloured_as_the_things(scene, things, own):
+    colours, shown = np.full((len(scene.there), 3), EXTRA), scene.there.nonzero()[:, 0]
+    skins = [((things["skins"][things["asset"][j]] @ things["turns"][j].T) * things["sizes"][j] + things["stands"][j]).numpy() for j in own]
+    points, of = skin_of_all([x[shown] for x in (scene.knobs, scene.turns, scene.middles)])
+    away = np.stack([cKDTree(skin).query(points)[0] / things["sizes"][j].item() for skin, j in zip(skins, own)])
+    many = np.zeros(len(own), int)
+    for row, question in enumerate(shown.tolist()):
+        off = np.median(away[:, of == row], 1)
+        if (of == row).any() and off.min() < ON_IT:
+            colours[question] = shaded(COLOURS[off.argmin() % len(COLOURS)], many[off.argmin()])
+            many[off.argmin()] += 1
+    return colours
+
+
+def saved_things(path, floor, things, own, *picture):
+    meshes, colours, poses = [SimpleNamespace(**dict(zip(("vertices", "vertex_normals", "uvs", "faces"), mesh_of(floor[0][0].double().numpy()))))], [FLOOR_COLOUR], [posed(floor[1][None].numpy(), floor[2][None].numpy())[0]]
+    for i, j in enumerate(own):
+        corners, walls, _ = scan_of(things["assets"][things["asset"][j]])
+        scan = trimesh.Trimesh(corners * things["sizes"][j].item(), walls, process=False)
+        meshes.append(SimpleNamespace(vertices=scan.triangles.reshape(-1, 3), vertex_normals=np.repeat(scan.face_normals, 3, 0), faces=np.arange(3 * len(walls)).reshape(-1, 3)))
+        colours.append(COLOURS[i % len(COLOURS)]), poses.append(posed(things["turns"][j][None, None].numpy(), things["stands"][j][None, None].numpy())[0])
+    save_meshes(path, meshes, [np.tile(colour, (len(mesh.vertices), 1)) for colour, mesh in zip(colours, meshes)], np.stack(poses), *picture, blocks_side=np.zeros(len(meshes), bool))
+
+
 def told(lessons):
     pieces = sorted(Path(lessons).glob("*.pt")) if Path(lessons).is_dir() else [lessons]
     files = [torch.load(piece, weights_only=False, mmap=True) for piece in pieces]
     first = np.cumsum([0] + [len(kept["names"]) for kept in files]).tolist()
-    return {k: torch.cat([kept[k] for kept in files]) for k in ("knobs", "turns", "at", "middle", "half", "huge", "seen")} | dict(picture=torch.cat([kept["picture"] + i for kept, i in zip(files, first)]), names=[name for kept in files for name in kept["names"]])
+    return {k: torch.cat([kept[k] for kept in files]) for k in ("knobs", "turns", "at", "middle", "half", "huge", "seen")} | dict(picture=torch.cat([kept["picture"] + i for kept, i in zip(files, first)]), names=[name for kept in files for name in kept["names"]], things=[kept["things"] for kept in files if "things" in kept], first=first[:-1])
 
 
 def main(lessons, step, part, photos, cache):
@@ -63,6 +95,13 @@ def main(lessons, step, part, photos, cache):
         photo = cv2.imread(str(folder / f"{name}.png"))[:height, :, ::-1]
         out, seen_by = Path.home() / "outputs/show" / name, (np.eye(4)[None], scene["intrinsics"][0], photo[None])
         built = scene_of(*(said[k_].view(-1, QUESTIONS, *said[k_].shape[1:])[k] for k_ in ("raws", "sures", "place", "exists")))
+        if kept["things"]:
+            at = np.searchsorted(kept["first"], picture, "right") - 1
+            things = kept["things"][at]
+            own = (things["picture"] == picture - kept["first"][at]).nonzero()[:, 0].tolist()
+            of_question = coloured_as_the_things(built, things, own)
+            of_question[asked[rows == floor]] = FLOOR_COLOUR
+            saved_things(out / "real.npz", (knobs[floor], true["turns"][floor], (true["middle"] + half * true["at"])[floor]), things, own, *seen_by)
         saved_scene(out / f"built_{Path(step).parent.name}_{Path(step).stem}.npz", built, of_question, blocks, *seen_by)
         saved_scene(out / "picked_with_the_truths_help.npz", replace(built, there=torch.isin(torch.arange(QUESTIONS), asked)), of_question, blocks, *seen_by)
         always = torch.ones(len(rows))

@@ -1,4 +1,4 @@
-# one still picture of saved scenes, drawn by MuJoCo with a sun, as the photos are: a header saying what each column is, then a row a photo, with the photo, each result from its camera, then each from the side: on omen, MUJOCO_GL=egl python viewer/sheet.py out.jpg "built_16000=what it built,true=true answer" ~/outputs/show/<clip> ...000,true local/show/b000190 local/show/b000191
+# one still picture for the user, one model a picture, drawn by MuJoCo with a sun, as the photos are: a row a photo, with the photo, what our model built in a red frame, and the real shapes: on omen, MUJOCO_GL=egl python viewer/sheet.py out.jpg <saved build> <saved real shapes> <folder> ..., where real.npz are scanned things and true.npz made shapes
 import sys
 from pathlib import Path
 
@@ -6,7 +6,7 @@ import cv2
 import mujoco as mj
 import numpy as np
 
-TURN, TILT, AWAY, WIDE, FINER, GAP, HEADER = np.radians(55), np.radians(25), 1.6, 480, 2, 8, 56
+WIDE, FINER, GAP, HEADER, FRAME, RED = 640, 2, 12, 64, 6, [40, 40, 220]
 SUNS, SPREAD, SUN, SHADE, SKY = 12, .02, .6, .5, [.93, .94, .96]
 
 
@@ -21,14 +21,7 @@ def floor_of(saved):
     return -up * np.sign(up[1])
 
 
-def side_eye(saved):
-    middle = np.median(saved["poses"][~saved["blocks_side"], 0, :3, 3], axis=0)
-    back = np.array([-np.sin(TURN) * np.cos(TILT), np.sin(TILT), np.cos(TURN) * np.cos(TILT)])
-    right = np.cross([0, 1, 0], back) / np.cos(TILT)
-    return middle - AWAY * middle[2] * back, np.stack([right, np.cross(back, right), back])
-
-
-def picture_of(saved, eye, look, hidden):
+def picture_of(saved):
     spec, up, reach = mj.MjSpec(), floor_of(saved), 2 * np.median(saved["poses"][:, 0, 2, 3])
     spec.visual.global_.offwidth = spec.visual.global_.offheight = FINER * WIDE
     spec.visual.quality.shadowsize, spec.visual.quality.offsamples = 8192, 8
@@ -41,46 +34,37 @@ def picture_of(saved, eye, look, hidden):
         near = up + [-.55, 0, -.25] + rng.normal(0, SPREAD, 3)
         spec.worldbody.add_light(type=mj.mjtLightType.mjLIGHT_DIRECTIONAL, pos=np.array([0, 0, reach / 2]) + 2 * reach * near, dir=-near, diffuse=[SUN / SUNS] * 3, specular=[0] * 3, castshadow=True)
     for i, (points, normals, walls, colour, pose) in enumerate(bodies(saved)):
-        if hidden[i]:
-            continue
         spec.add_mesh(name=f"shape{i}", uservert=points.ravel(), userface=walls.ravel(), usernormal=normals.ravel(), userfacenormal=walls.ravel(), inertia=mj.mjtMeshInertia.mjMESH_INERTIA_SHELL)
         turn = np.empty(4)
         mj.mju_mat2Quat(turn, pose[:3, :3].astype(float).ravel())
         spec.worldbody.add_geom(type=mj.mjtGeom.mjGEOM_MESH, meshname=f"shape{i}", rgba=[*colour, 1], contype=0, conaffinity=0, pos=pose[:3, 3], quat=turn)
-    held = np.empty(4)
-    mj.mju_mat2Quat(held, (look * np.array([1, -1, -1])[:, None]).T.astype(float).ravel())
     height = saved["pictures"].shape[1]
-    spec.worldbody.add_camera(name="eye", pos=eye, quat=held, fovy=np.degrees(2 * np.arctan(height / 2 / saved["K"][1, 1])))
+    spec.worldbody.add_camera(name="eye", quat=[0, 1, 0, 0], fovy=np.degrees(2 * np.arctan(height / 2 / saved["K"][1, 1])))
     model = spec.compile()
     data = mj.MjData(model)
     mj.mj_forward(model, data)
     with mj.Renderer(model, FINER * WIDE, FINER * WIDE) as renderer:
         renderer.update_scene(data, camera="eye")
-        return cv2.resize(renderer.render(), (WIDE, WIDE), interpolation=cv2.INTER_AREA)[..., ::-1]
+        return cv2.cvtColor(cv2.resize(renderer.render(), (WIDE, WIDE), interpolation=cv2.INTER_AREA), cv2.COLOR_RGB2BGR)
 
 
-def row_of(folder, names):
-    saved = [dict(np.load(folder / f"{name}.npz")) for name in names]
+def row_of(folder, built, real):
+    saved = [dict(np.load(folder / f"{name}.npz")) for name in (built, real)]
+    ours, true = (picture_of(one) for one in saved)
+    cv2.rectangle(ours, (0, 0), (WIDE - 1, WIDE - 1), RED, 2 * FRAME)
     photo = cv2.resize(saved[0]["pictures"][0][..., ::-1], (WIDE, WIDE), interpolation=cv2.INTER_CUBIC)
-    from_photo = [picture_of(one, np.zeros(3), np.eye(3), np.zeros(len(one["poses"]), bool)) for one in saved]
-    from_side = [picture_of(one, *side_eye(saved[-1]), one["blocks_side"]) for one in saved]
-    tiles = [cv2.copyMakeBorder(tile, 0, GAP, 0, GAP, cv2.BORDER_CONSTANT, value=[255] * 3) for tile in (photo.copy(), *from_photo, *from_side)]
-    cv2.putText(tiles[0], folder.name, (12, 30), cv2.FONT_HERSHEY_SIMPLEX, .8, [255] * 3, 2, cv2.LINE_AA)
-    return np.hstack(tiles)
+    return np.hstack([cv2.copyMakeBorder(tile, 0, GAP, 0, GAP, cv2.BORDER_CONSTANT, value=[255] * 3) for tile in (photo, ours, true)])
 
 
-def header_of(titles):
-    tiles = []
-    for title in ["photo", *titles, *[f"{title}, from the side" for title in titles]]:
-        tile = np.full((HEADER, WIDE + GAP, 3), 255, np.uint8)
-        cv2.putText(tile, title, (12, HEADER - 18), cv2.FONT_HERSHEY_SIMPLEX, .9, [30] * 3, 2, cv2.LINE_AA)
-        tiles.append(tile)
-    return np.hstack(tiles)
+def header():
+    tiles = np.full((HEADER, 3 * (WIDE + GAP), 3), 255, np.uint8)
+    for i, (title, colour) in enumerate((("1. Photo (input)", [30] * 3), ("2. Our model built", RED), ("3. Real shapes", [30] * 3))):
+        cv2.putText(tiles, title, (i * (WIDE + GAP) + 12, HEADER - 18), cv2.FONT_HERSHEY_SIMPLEX, 1.1, colour, 2, cv2.LINE_AA)
+    return tiles
 
 
-def main(out, columns, *folders):
-    names, titles = zip(*(column.split("=") for column in columns.split(",")))
-    cv2.imwrite(out, np.vstack([header_of(titles), *[row_of(Path(folder), names) for folder in folders]]), [cv2.IMWRITE_JPEG_QUALITY, 90])
+def main(out, built, real, *folders):
+    cv2.imwrite(out, np.vstack([header(), *[row_of(Path(folder), built, real) for folder in folders]]), [cv2.IMWRITE_JPEG_QUALITY, 90])
 
 
 if __name__ == "__main__":
