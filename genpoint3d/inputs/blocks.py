@@ -94,6 +94,7 @@ if FAR:
     LIFTS = (3, 25)
 if SCANS:
     IN_PICTURE, CUT, SHOWN, CLEAR_PIXELS, MOST_OF_VIEW = (0.15, 0.5), 0, 0.85, 2500, 0.5
+    AROUND, NEARER, LEAST_TURNED, ENDS_AT, CLEAR_IN, MOST_NEAR, IN_COMMON = (75, 240), (0.55, 1.8), 60, (8, 50), 3, 0.6, 0.25
 
 
 def log_uniform(rng, low, high, size=None):
@@ -981,6 +982,21 @@ class NoWalk(Exception):
 
 
 # a person's walk from where the first photo stood, around the pile or past it, looking at it all the while
+def walk_around(rng, start, middle):
+    away, share = start - middle, np.linspace(0, 1, WALK)
+    reach, lift = np.linalg.norm(away), np.arcsin(away[2] / np.linalg.norm(away))
+    reaches = reach * rng.uniform(*NEARER) ** min_jerk(share)
+    lifts = lift + (np.radians(rng.uniform(*ENDS_AT)) - lift) * min_jerk(share)
+    angles = np.arctan2(away[1], away[0]) + rng.choice([-1, 1]) * np.radians(rng.uniform(*AROUND)) * share
+    ways = np.stack([np.cos(lifts) * np.cos(angles), np.cos(lifts) * np.sin(angles), np.sin(lifts)], 1)
+    return middle + reaches[:, None] * ways
+
+
+def turned_around(eye, thing):
+    ways = (eye - thing) / np.linalg.norm(eye - thing, axis=1)[:, None]
+    return np.degrees(np.arccos((ways @ ways[0]).clip(-1, 1))).max()
+
+
 def walk(rng, start, turn, middle):
     share, away = np.linspace(0, 1, WALK), start - middle
     if rng.random() < OF_THE_WALKS_AROUND:
@@ -992,7 +1008,12 @@ def walk(rng, start, turn, middle):
         beside = middle[:2] + rng.choice([-1, 1]) * rng.uniform(*PASSED_BY) * np.linalg.norm(away[:2]) * np.array([-ahead[1], ahead[0]])
         flat = start[:2] + rng.uniform(*WALKED) * share[:, None] * (beside - start[:2])
     eye = np.column_stack([flat, np.full(WALK, start[2])])
-    seconds = min(np.linalg.norm(np.diff(flat, axis=0), axis=1).sum() / rng.uniform(*STRIDE), LONGEST)
+    return along(rng, eye, turn, middle)
+
+
+def along(rng, eye, turn, middle):
+    share, start = np.linspace(0, 1, WALK), eye[0]
+    seconds = min(np.linalg.norm(np.diff(eye[:, :2], axis=0), axis=1).sum() / rng.uniform(*STRIDE), LONGEST)
     shake, move, _ = real_shake(rng, seconds * share)
     framed = Rotation.from_matrix(turn @ looking(start, middle).T).as_rotvec()
     glance = np.radians(rng.normal(0, GLANCES)) * np.sin(share * rng.uniform(1, 3) * np.pi)
@@ -1003,8 +1024,19 @@ def walk(rng, start, turn, middle):
 
 def walked(rng, renderer, model, data, own, middles, walls, knobs, points, first, turn, fov):
     middle, good = (points.min(0) + points.max(0)) / 2, []
+    if SCANS:
+        aimed(model, data, first[None], turn[None], fov)
+        seen_at(renderer, model, data, own, middles, 0)
+        main = middles[0, walls + np.bincount(labelled(renderer).ravel(), minlength=model.ngeom + 1)[walls + 1:].argmax()]
     for _ in range(WALKS):
-        eye, turns = walk(rng, first, turn, middle)
+        if SCANS:
+            looked_at = [main, middle][rng.integers(2)]
+            eye = walk_around(rng, first, looked_at)
+            if turned_around(eye, main) < LEAST_TURNED:
+                continue
+            eye, turns = along(rng, eye, turn, looked_at)
+        else:
+            eye, turns = walk(rng, first, turn, middle)
         if gaps(eye[:, None], knobs, own[:WALK], middles[:WALK]) < CLEAR:
             continue
         aimed(model, data, eye, turns, fov)
@@ -1017,6 +1049,8 @@ def walked(rng, renderer, model, data, own, middles, walls, knobs, points, first
             cut.append(count(np.concatenate([labels[[0, -1]], labels[:, [0, -1]].T])))
         seen, cut = np.stack(seen), np.stack(cut)
         clear, covered = seen > CLEAR_PIXELS, seen.sum(1) / LABELS ** 2
+        if SCANS and clear.sum(0).min() < CLEAR_IN:
+            continue
         if (covered >= IN_COMMON * covered[0]).all() and seen.max() < MOST_NEAR * LABELS ** 2 and ((clear[1:] & clear[:-1]).sum(1) >= IN_COMMON * clear[:-1].sum(1)).all() and clear.any(1).all():
             good.append(((clear & (cut == 0)).any(0).sum(), eye, turns))
             if good[-1][0] == clear.shape[1] or len(good) == GOOD_WALKS:
@@ -1198,7 +1232,7 @@ def pictured(plan, looks):
 
 
 def assert_same_scene(name, truth, labels):
-    photo = np.load(CACHE / "blocks_compound" / f"{name}.scene.npz")
+    photo = np.load(CACHE / ("scanned_floor_1000" if SCANS else "blocks_compound") / f"{name}.scene.npz")
     same = {k: np.array_equal(truth[k], photo[k]) for k in ("kinds", "knobs", "group")} | {k: np.allclose(truth[k][:, 0], photo[k][:, 0], atol=1e-5) for k in ("turns", "shifts")} | {"labels": np.array_equal(labels[0], photo["labels"][0])}
     assert all(same.values()), (name, same)
 
