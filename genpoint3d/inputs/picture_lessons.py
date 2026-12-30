@@ -19,7 +19,16 @@ from genpoint3d.model.pi4_layers import Pi4Reader, published
 from genpoint3d.model.shape_slots import PI4_METRES
 from genpoint3d.model.simple_shapes import FORMS, SIDE, SPOTS, farther, flat_rays, form_of, knobs_away, scene_drawn, ways_of
 
-LEAST_HALF, AGREES, TOGETHER, SHOWN = 1 / 24, .95, 8, slice(0, 16, 2)
+LEAST_HALF, AGREES, TOGETHER = 1 / 24, .95, 8
+
+
+def shown(frames):
+    return slice(0, frames, frames // TOGETHER)
+
+
+def shown_of(folder, name):
+    pictures = pictures_of(folder, name)
+    return pictures[shown(len(pictures))]
 
 
 def some_of(spots, many):
@@ -75,7 +84,8 @@ def lessons_of(folder, name, seed, frame=0, known=()):
     labels = torch.from_numpy(scene["labels"])[frame].flatten().long()
     bodies = labels[labels > 0].unique()
     knobs, turns, shifts = (torch.from_numpy(scene[k]).float()[bodies - 1] for k in ("knobs", "turns", "shifts"))
-    turns, shifts = turns.view(len(bodies), -1, 3, 3)[:, 0], shifts.view(len(bodies), -1, 3)[:, 0]
+    turns, shifts = turns.view(len(bodies), -1, 3, 3), shifts.view(len(bodies), -1, 3)
+    turns, shifts = turns[:, frame % turns.shape[1]], shifts[:, frame % shifts.shape[1]]
     camera = torch.from_numpy(scene["extrinsics"]).float()[frame]
     turns, shifts = camera[:3, :3] @ turns, shifts @ camera[:3, :3].T + camera[:3, 3]
     huge = torch.from_numpy(scene["group"])[bodies - 1] == 0
@@ -118,17 +128,27 @@ def lessons_of(folder, name, seed, frame=0, known=()):
     return {k: torch.stack([one[k] for one in made]).numpy() for k in made[0]}, dict(true_lens=true_lens, agrees=agrees, looks=looked_at.numpy(), depths=depths.numpy(), pairs=pairs_of(scene, bodies).numpy())
 
 
-# box: The true shapes of a walk, told from frame 1, those it does not see from the shown frame that sees them best
+# box: How each shape stands in every shown frame, in frame 1's camera, and how much of it is seen there
+def stands_of(scene, made, seen, told_in):
+    bodies, shapes = made["body"] - 1, np.arange(len(told_in))
+    turns, shifts = (np.broadcast_to(scene[k][bodies].reshape(len(bodies), -1, *size), (len(bodies), len(scene["labels"]), *size))[:, shown(len(scene["labels"]))].astype(np.float32) for k, size in (("turns", (3, 3)), ("shifts", (3,))))
+    moved = turns @ turns[shapes, told_in][:, None].swapaxes(-1, -2)
+    own = made["middle"] + made["at"] * made["half"][:, None] - shifts[shapes, told_in]
+    return dict(turned=moved @ made["turns"][:, None], stands=shifts + (moved @ own[:, None, :, None])[..., 0], seen_in=seen[:, bodies + 1].T, told_in=told_in)
+
+
+# box: The true shapes of a walk, told from frame 1, those it does not see from the shown frame that sees them best, as they stand then
 @torch.no_grad()
 def walk_of(folder, name, seed):
     scene = np.load(folder / f"{name}.scene.npz")
-    labels = scene["labels"][SHOWN].reshape(TOGETHER, -1)
+    frames = range(len(scene["labels"]))[shown(len(scene["labels"]))]
+    labels = scene["labels"][frames].reshape(TOGETHER, -1)
     seen = np.stack([np.bincount(one, minlength=len(scene["knobs"]) + 1) for one in labels])
     bodies = np.flatnonzero(seen[:, 1:].any(0)) + 1
     first, told = lessons_of(folder, name, seed)
     best, made = np.where(seen[0] > 0, 0, seen.argmax(0))[bodies], [first]
     for k in np.unique(best[best > 0]):
-        frame = range(16)[SHOWN][k]
+        frame = frames[k]
         later, _ = lessons_of(folder, name, seed, frame, np.setdiff1d(labels[k], bodies[best == k]))
         turn, shift = scene["extrinsics"][frame, :3, :3].astype(np.float32), scene["extrinsics"][frame, :3, 3].astype(np.float32)
         later["spots"][..., :3] = later["spots"][..., :3] @ turn
@@ -137,7 +157,8 @@ def walk_of(folder, name, seed):
     order = made["body"].argsort()
     assert (made["body"][order] == bodies).all()
     looks = np.where(labels > 0, np.searchsorted(bodies, labels), -1)
-    return {k: v[order] for k, v in made.items()} | dict(seen=seen.sum(0)[bodies]), told | dict(looks=looks, depths=scene["depths"][SHOWN].reshape(TOGETHER, -1).astype(np.float32), pairs=pairs_of(scene, torch.from_numpy(bodies)).numpy())
+    made = {k: v[order] for k, v in made.items()}
+    return made | dict(seen=seen.sum(0)[bodies]) | stands_of(scene, made, seen, best), told | dict(looks=looks, depths=scene["depths"][frames].reshape(TOGETHER, -1).astype(np.float32), pairs=pairs_of(scene, torch.from_numpy(bodies)).numpy())
 
 
 # box: The true shapes brought to the size Pi4 reads the photo at
@@ -147,6 +168,8 @@ def written_down(names, read, beside, shapes, pictures, out):
     scales = torch.stack([(one["depths"] / depth)[look >= 0].median() for one, depth, look in zip(read, depths, looks)])
     kept["picture"] = torch.arange(len(names)).repeat_interleave(torch.tensor([len(one["seen"]) for one in shapes]))
     kept["middle"], kept["half"], kept["spots"] = kept["middle"] * scales[kept["picture"], None], kept["half"] * scales[kept["picture"]], kept["spots"].half()
+    if "stands" in kept:
+        kept["stands"] = kept["stands"] * scales[kept["picture"], None, None]
     agrees = torch.tensor([one["agrees"] for one in pictures])
     kept |= {"lens": torch.stack([one["lens"] for one in read]), "true_lens": torch.tensor([one["true_lens"] for one in pictures])}
     firsts = torch.searchsorted(kept["picture"], torch.arange(len(names)))
@@ -181,8 +204,8 @@ def together(many, folder, names, out):
         said = list(workers.map(walk_of, [folder] * len(names), names, [int(name[1:]) for name in names], chunksize=4))
     print(f"shapes boxed {time.time() - began:.0f}s", flush=True)
     photos = [(folder, name) for name in names]
-    read = read_by_pi4(pictures_of(*photo)[SHOWN] for photo in photos)
-    beside = seen_by_dinov3(picture for photo in photos for picture in pictures_of(*photo)[SHOWN]).unflatten(0, (len(names), TOGETHER))
+    read = read_by_pi4(shown_of(*photo) for photo in photos)
+    beside = seen_by_dinov3(picture for photo in photos for picture in shown_of(*photo)).unflatten(0, (len(names), TOGETHER))
     written_down(names, read, beside, *zip(*said, strict=True), Path(out))
     print(f"written {time.time() - began:.0f}s", flush=True)
 
@@ -191,7 +214,7 @@ def together(many, folder, names, out):
 @torch.no_grad()
 def alone(folder, names, out):
     began, folder, names = time.time(), Path(folder), Path(names).read_text().split()
-    read = read_by_pi4(picture[None] for name in names for picture in pictures_of(folder, name)[SHOWN])
+    read = read_by_pi4(picture[None] for name in names for picture in shown_of(folder, name))
     torch.save(dict(names=names) | {k: torch.cat([one[k] for one in read]).unflatten(0, (len(names), TOGETHER)) for k in ("notes", "points", "depths", "lens")}, out)
     print(f"{out}: {len(read)} frames, each read by itself {time.time() - began:.0f}s", flush=True)
 
@@ -206,7 +229,7 @@ def notes_alone(walks, frames, out):
         sizes = (own["points"][:, 0, ..., 2] / kept["points"][:, 0, ..., 2]).flatten(1).median(1).values
         cameras, by_shape = kept["cameras"].clone(), sizes[kept["picture"]]
         cameras[..., :3, 3] *= sizes[:, None, None]
-        torch.save(kept | dict(notes=own["notes"], cameras=cameras, points=kept["points"] * sizes[:, None, None, None, None], middle=kept["middle"] * by_shape[:, None], half=kept["half"] * by_shape), Path(out) / piece.name)
+        torch.save(kept | dict(notes=own["notes"], cameras=cameras, points=kept["points"] * sizes[:, None, None, None, None], middle=kept["middle"] * by_shape[:, None], half=kept["half"] * by_shape, stands=kept["stands"] * by_shape[:, None, None]), Path(out) / piece.name)
         print(f"{piece.name}: frame 1 read by itself over read in the walk {sizes.min():.2f} {sizes.median():.2f} {sizes.max():.2f} times", flush=True)
 
 
