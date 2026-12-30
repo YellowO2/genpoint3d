@@ -6,10 +6,9 @@ import torch
 import torch.nn.functional as F
 
 from genpoint3d.model.shape_slots import SIZE, SIZE_RANGE, knobs_from, squashed, superfrustum, turn_from_6d
-from genpoint3d.model.simple_shapes import FARTHEST, FORMS, TOUCHES, form_of, kind_starts, ways_of
+from genpoint3d.model.simple_shapes import FARTHEST, FORMS, TOUCHES, form_of
 
 MOVES = {"slide": 2, "push": 1, "turn": 3, "stretch": 3, "press": 5}
-SPOTS_TO_STAND = {"the photo": (0, 0)}
 MARCH, SIEVE, NUDGE, DRAWN_SIDE, PICTURE_SIDE, DRAWN_TOGETHER, FORM_COUNTS = 64, 8, 1e-3, 96, 384, 512, (1., .25, 2.)
 BACKGROUND, LIT, LIGHT = .45, (.35, .65), (.4, -.8, -.45)
 NEXT_HUE, STRONG = .618034, (.45, 1., .7)
@@ -87,26 +86,6 @@ def moved(build, amounts):
     place = build.place + torch.cat([slide * large, torch.zeros_like(push), push * large], -1)
     turned = turn_from_6d(build.raw[..., 8:14]) @ turned_by(turn)
     return whole_in_place(torch.cat([build.raw[..., :8] + torch.cat([stretch, press], -1), turned[..., 0], turned[..., 1]], -1), place)
-
-
-def form_stood(raw):
-    return form_of(knobs_from(raw[..., :8]).flatten(0, -2)).view(raw.shape[:-1])
-
-
-# box: Swap: a shape becomes another kind from the menu, where it stands, as large and turned as it was; a rod and a disc differ only in their sides, which stretching does
-def swapped(raw, was, kind):
-    pressed = kind_starts.to(raw.device)[:, 3:8]
-    same = (pressed[was] == pressed[kind]).all(-1, keepdim=True)
-    return torch.where(same, raw, torch.cat([raw[..., :3], pressed[kind], raw[..., 8:]], -1))
-
-
-# box: Where the player can stand: at the photo, or around the middle of what Pi4 saw, to the sides and above
-def standing_spots(deep, rays):
-    side, up = torch.tensor(list(SPOTS_TO_STAND.values()), device=deep.device).deg2rad().unbind(-1)
-    none = torch.zeros_like(side)
-    looks = turned_by(torch.stack([none, side, none], -1)) @ turned_by(torch.stack([-up, none, none], -1))
-    ahead = F.pad(deep[:, None], (2, 0))
-    return looks, ahead[:, None] - torch.einsum("sij,bj->bsi", looks, ahead), torch.einsum("sij,brj->bsri", looks, ways_of(rays))
 
 
 # box: Engine draws the build from where the player stands: along every line of sight, which shape is met first, how far off, and which way it faces

@@ -38,13 +38,14 @@ class Whole(nn.Module):
         self.register_buffer("by_sight", torch.ones(1))
 
     # box: The lens the look begins with, Pi4's own; every patch's line of sight and Pi4's points in it
-    def patches(self, notes, points, lens):
+    def patches(self, notes, points, lens, turns=None):
         wide = (self.lens_off / lens)[:, None, None]
         with torch.autocast("cuda", enabled=False):
-            sight = self.flat.mean(1) * wide
+            aside = self.flat.mean(1) * wide
+            sight = aside if turns is None else placed(nn.functional.pad(aside, (0, 1), value=1.) @ turns.transpose(1, 2))[0]
             reference = self.written(points.float())
         told = self.note((notes.float() - self.notes_middle) / self.notes_spread)
-        where = self.where(torch.cat([waves(sight), wide.log().expand(-1, sight.shape[1], 1), sight / wide], -1))
+        where = self.where(torch.cat([waves(sight), wide.log().expand(-1, sight.shape[1], 1), aside / wide], -1))
         return wide, told + where + self.reference(waves(reference).flatten(-2))
 
     def written(self, points):
@@ -187,10 +188,7 @@ def paired(cost, batch):
 def matched(data, said, rows, batch):
     raws, sures, place, exists, marks, *_ = said
     knobs, turns, at = [x.unflatten(0, exists.shape)[batch] for x in best_of(raws.flatten(0, 1), sures.flatten(0, 1))]
-    spots = data.spots[rows][:, torch.randint(SPOTS, (ASKED_AT,), device="cuda")].float()
-    share = farther(spots[..., :3], data.eye(rows))
-    off = (stands_off([knobs, turns, at], place[batch], data, rows, spots[:, None, :, :3]) / share[:, None]).clamp(-1, 1) - (spots[..., 3] / share).clamp(-1, 1)[:, None]
-    cost = FAR * off.abs().mean(-1) + bearing(misses(data, place[batch], rows[:, None])) - SAYS_SO * exists.sigmoid()[batch]
+    cost = FAR * off_at_its_spots([knobs, turns, at], place[batch], data, rows) + bearing(misses(data, place[batch], rows[:, None])) - SAYS_SO * exists.sigmoid()[batch]
     return paired(cost + MARKED * mismarked_by_each(marks[:, :, -1], data, rows, batch), batch)
 
 
@@ -219,6 +217,12 @@ def stands_off(shape, place, data, rows, spots):
     wide = (len(rows),) + (1,) * (place.dim() - 1)
     grow, shift = data.half[rows].view(wide) / size, (data.middle[rows].view(*wide[:-1], 3) - middle) / size
     return knobs_away(shape, spots * grow[..., None, :] + shift[..., None, :]) / grow
+
+
+def off_at_its_spots(shape, place, data, rows):
+    spots = data.spots[rows][:, torch.randint(SPOTS, (ASKED_AT,), device="cuda")].float()
+    share = farther(spots[..., :3], data.eye(rows))
+    return ((stands_off(shape, place, data, rows, spots[:, None, :, :3]) / share[:, None]).clamp(-1, 1) - (spots[..., 3] / share).clamp(-1, 1)[:, None]).abs().mean(-1)
 
 
 def misses(data, place, rows):
@@ -264,7 +268,7 @@ def off_the_things(things, own, spots):
 def things_together(files, first_photo):
     scans = {name: (j, k) for j, things in enumerate(files) for k, name in enumerate(things["assets"])}
     row, solids = {name: at for at, name in enumerate(scans)}, ("skins", "fields")
-    joined = {k: torch.cat([things[k] for things in files]) for k in ("turns", "stands", "sizes", "taught")} | {k: torch.stack([files[j][k][at].half() if k == "fields" else files[j][k][at] for j, at in scans.values()]) for k in solids}
+    joined = {k: torch.cat([things[k] for things in files]) for k in ("turns", "stands", "sizes", "taught", "pixels")} | {k: torch.stack([files[j][k][at].half() if k == "fields" else files[j][k][at] for j, at in scans.values()]) for k in solids}
     joined |= dict(picture=torch.cat([things["picture"] + first for things, first in zip(files, first_photo)]), asset=torch.cat([torch.tensor([row[name] for name in things["assets"]])[things["asset"]] for things in files]))
     return {k: v.cuda() for k, v in joined.items()}
 
@@ -298,6 +302,11 @@ def asked_around(things, shown, shapes):
     return (spots * things["sizes"][shown, None, None]) @ things["turns"][shown].transpose(1, 2) + things["stands"][shown, None], around @ turns.transpose(1, 2) + middles[:, None]
 
 
+# box: Near the skin a distance counts in full, farther off by its log, so a shape far from its thing is still pulled
+def eased(off):
+    return off.clamp(-CUT, CUT) + off.sign() * CUT / 2 * (off.abs() / CUT).clamp_min(1).log()
+
+
 # box: The shapes of a photo, joined, against its things, joined: how wrong the distance to the skin is, how deep a spot is in two shapes at once, which shapes are part of a thing, which stand on a thing we do not teach, where a thing's skin is left bare, and which things' it is
 def off_the_surface(things, picture, shapes):
     own = (things["picture"] == picture).nonzero()[:, 0]
@@ -309,7 +318,7 @@ def off_the_surface(things, picture, shapes):
     said = superfrustum(torch.einsum("nsi,nij->nsj", spots - shapes[2][:, None], shapes[1]), shapes[0][:, None]) / size
     said = torch.cat([said, torch.full((2, len(spots)), 9., device="cuda")])
     (ours, second), nearest = (x[:2] for x in said.topk(2, 0, largest=False))
-    missed, many = (ours.clamp(-CUT, CUT) - (true.amin(0) / size).clamp(-CUT, CUT)).abs() / CUT, 3 * ON_SKIN * len(shown)
+    missed, many = (eased(ours) - eased(true.amin(0) / size)).abs() / CUT, 3 * ON_SKIN * len(shown)
     twice = -second.clamp(-CUT, 0) / CUT
     on_skin = lambda x: x[:many].view(len(shown), -1)[:, :ON_SKIN]
     bare = on_skin(ours.detach()) > CUT
