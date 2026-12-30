@@ -31,7 +31,7 @@ class Eyes:
 
     def __call__(self, pictures, grow=PICTURE_SIDE // DRAWN_SIDE):
         with torch.autocast("cuda", torch.bfloat16):
-            return dinov3_notes(self.model, pictures.repeat_interleave(grow, 1).repeat_interleave(grow, 2), {DINOV3: self.depth})[DINOV3].flatten(1, 2).float().clone()
+            return torch.cat([dinov3_notes(self.model, some.repeat_interleave(grow, 1).repeat_interleave(grow, 2), {DINOV3: self.depth})[DINOV3].flatten(1, 2).float() for some in pictures.split(32)])
 
 
 def lens_of_each(own, lens):

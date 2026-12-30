@@ -88,6 +88,12 @@ def moved(build, amounts):
     return whole_in_place(torch.cat([build.raw[..., :8] + torch.cat([stretch, press], -1), turned[..., 0], turned[..., 1]], -1), place)
 
 
+def reach_of(knobs):
+    wide, high, inner = knobs[..., :2], knobs[..., 2:3], knobs[..., :2].amin(-1, keepdim=True) / 2
+    half = torch.cat([wide / 2 + inner * (knobs[..., 5:6] - 1).clamp_min(0), high / 2], -1) + knobs[..., 4:5]
+    return torch.where(knobs[..., 6:7] == 0, half, half.norm(dim=-1, keepdim=True))
+
+
 # box: Engine draws the build from where the player stands: along every line of sight, which shape is met first, how far off, and which way it faces
 @torch.no_grad()
 def drawn(build, eyes, ways):
@@ -98,9 +104,7 @@ def drawn(build, eyes, ways):
     knobs, turns, middles = (x[of, slot] for x in build.shapes())
     eye = torch.einsum("nsi,nij->nsj", eyes[of] - middles[:, None], turns)
     way = torch.einsum("nsri,nij->nsrj", ways[of], turns)
-    wide, high, inner = knobs[..., :2], knobs[..., 2:3], knobs[..., :2].amin(-1, keepdim=True) / 2
-    half = torch.cat([wide / 2 + inner * (knobs[..., 5:6] - 1).clamp_min(0), high / 2], -1) + knobs[..., 4:5]
-    half = torch.where(knobs[..., 6:7] == 0, half, half.norm(dim=-1, keepdim=True))[:, None, None]
+    half = reach_of(knobs)[:, None, None]
     one, other = ((side * half - eye[:, :, None]) / way for side in (-1, 1))
     enters, leaves = torch.minimum(one, other).amax(-1).clamp_min(0), torch.maximum(one, other).amin(-1).clamp_max(FARTHEST)
     outside = superfrustum(eye, knobs[:, None]) > 0
