@@ -267,10 +267,10 @@ def asked_around(things, shown, shapes):
     return (spots * things["sizes"][shown, None, None]) @ things["turns"][shown].transpose(1, 2) + things["stands"][shown, None], around @ turns.transpose(1, 2) + middles[:, None]
 
 
-# box: The shapes of a photo, joined, against its things, joined: how wrong the distance to the skin is, how deep a spot is in two shapes at once, which shapes are part of a thing, and where a thing's skin is left bare
+# box: The shapes of a photo, joined, against its things, joined: how wrong the distance to the skin is, how deep a spot is in two shapes at once, which shapes are part of a thing, which stand on a thing we do not teach, and where a thing's skin is left bare
 def off_the_surface(things, picture, shapes):
     own = (things["picture"] == picture).nonzero()[:, 0]
-    shown = own[things["pixels"][own] >= 20]
+    shown = own[things["taught"][own]]
     of_things, of_ours = asked_around(things, shown, shapes)
     spots, sizes = torch.cat([of_things.flatten(0, 1), of_ours.flatten(0, 1)]), things["sizes"][own]
     true = off_the_things(things, own, spots[None])
@@ -285,11 +285,12 @@ def off_the_surface(things, picture, shapes):
     share = nn.functional.one_hot(torch.where(bare, len(said), on_skin(nearest[0])), len(said) + 1).float().mean(1)[:, :len(shapes[0])]
     left = [spot[one] for spot, one in zip(of_things[:, :ON_SKIN], bare) if one.float().mean() > BARE]
     want = torch.stack([torch.cat([(x.amax(0) + x.amin(0)) / 2, .75 * (x.amax(0) - x.amin(0)).amax()[None]]) for x in left]) if left else spots.new_zeros(0, 4)
-    part = (share > ITS_PART).any(0)
-    return missed[:many].mean() + missed[many:].view(-1, ON_OURS)[part].sum() / ON_OURS / part.sum().clamp_min(1), twice.mean(), part, want
+    part, (near, nearest_thing) = (share > ITS_PART).any(0), off_the_things(things, own, shapes[2].detach()[None]).min(0)
+    untaught = ~part & ~things["taught"][own][nearest_thing] & (near < sizes[nearest_thing])
+    return missed[:many].mean() + missed[many:].view(-1, ON_OURS)[part].sum() / ON_OURS / part.sum().clamp_min(1), twice.mean(), part, untaught, want
 
 
-# box: The floor keeps the lesson of a true shape; the other shapes are graded only by the one surface they make together, a shape that is part of no thing is told no, and a bare piece of skin calls the nearest spare question
+# box: The floor keeps the lesson of a true shape; the other shapes are graded only by the one surface they make together, a shape that is part of no thing is told no, one standing on a thing we do not teach is told nothing, and a bare piece of skin calls the nearest spare question
 def pulls_together(data, said, pictures):
     things, = data.things
     rows, batch = data.rows_of(pictures)
@@ -299,18 +300,18 @@ def pulls_together(data, said, pictures):
     raws, sures, place, exists, marks, *_ = (x.flatten(0, 1) for x in said)
     scene = scene_of(raws, sures, place, exists)
     there = scene.there.index_fill(0, floor, False)
-    missed, twice, busy, wants = [], [], torch.zeros_like(there).index_fill_(0, floor, True), []
+    missed, twice, yes, let_be, wants = [], [], torch.zeros_like(there).index_fill_(0, floor, True), torch.zeros_like(there), []
     for i, picture in enumerate(pictures.tolist()):
         ours = i * QUESTIONS + there[i * QUESTIONS:(i + 1) * QUESTIONS].nonzero()[:, 0]
-        off, deep, part, want = off_the_surface(things, picture, [x[ours] for x in (scene.knobs, scene.turns, scene.middles)])
+        off, deep, part, untaught, want = off_the_surface(things, picture, [x[ours] for x in (scene.knobs, scene.turns, scene.middles)])
         missed.append(off), twice.append(deep), wants.append(want)
-        busy[ours[part]] = True
+        yes[ours[part]], let_be[ours[untaught]] = True, True
     of, wants = torch.arange(len(wants), device="cuda").repeat_interleave(torch.tensor([len(x) for x in wants], device="cuda")), torch.cat(wants)
     aside, deep = placed(wants[:, :3])
     wants = torch.cat([aside, (wants[:, 3:] / deep).log(), deep.log()], -1)
-    called = paired(bearing(places_off(said[2][of].detach(), wants[:, None])) + 1e4 * busy.view(-1, QUESTIONS)[of], of) if len(of) else of
-    yes = busy.index_fill(0, called, True)
-    asked = ~on_the_backdrop(data, marks, pictures, yes.nonzero()[:, 0])
+    called = paired(bearing(places_off(said[2][of].detach(), wants[:, None])) + 1e4 * (yes | let_be).view(-1, QUESTIONS)[of], of) if len(of) else of
+    yes[called] = True
+    asked = ~let_be & ~on_the_backdrop(data, marks, pictures, yes.nonzero()[:, 0])
     alone = pulls(data, said, rows, floor, pictures)
     return {k: share * alone[k] for k in ("answer", "sure", "place", "marks")} | dict(
         exists=EXISTS * nn.functional.binary_cross_entropy_with_logits(exists, yes.float(), weight=asked.float()), surface=SURFACE * torch.stack(missed).mean(), twice=TWICE * torch.stack(twice).mean(),

@@ -155,7 +155,7 @@ def scene_of(told, t, lens, fits):
     pairs = np.argwhere(np.triu(thing[:, None] == thing, 1))
     seen_by = np.array([[384 * lens, 0, 192], [0, 384 * lens, 192], [0, 0, 1]])
     return dict(knobs=knobs, turns=turned, shifts=stands, group=thing, look=thing, pairs=pairs, stuck=np.ones(len(pairs), bool), intrinsics=seen_by[None], extrinsics=np.eye(4)[None], hw=np.array([384, 384]),
-                depths=deep.view(1, SIDE, SIDE).numpy(), labels=(first + 1).view(1, SIDE, SIDE).numpy().astype(np.uint8), assets=told["asset"], thing_turns=turns, thing_shifts=shifts, thing_sizes=told["scale"])
+                depths=deep.view(1, SIDE, SIDE).numpy(), labels=(first + 1).view(1, SIDE, SIDE).numpy().astype(np.uint8), assets=told["asset"], thing_turns=turns, thing_shifts=shifts, thing_sizes=told["scale"], part=np.full(len(shifts), "taught"))
 
 
 def photos(names, folder):
@@ -208,6 +208,7 @@ def solids(folder, lessons):
         shown.append((torch.from_numpy(np.where(np.isfinite(far) & (far < floor), own[0].item() + np.minimum(thing, len(own) - 1), -1)), torch.from_numpy(np.minimum(far, floor)).float()))
     things["shown"], things["far"] = (torch.stack(x) for x in zip(*shown))
     things["pixels"] = torch.bincount(things["shown"].flatten() + 1, minlength=len(rows) + 1)[1:]
+    things["taught"] = (things["pixels"] >= 20) & torch.from_numpy(np.concatenate([scene["part"] for scene in scenes]) == "taught")
     torch.save(kept | dict(things=things), lessons)
     print(f"{len(rows)} things in {len(scenes)} photos, {len(assets)} different, {(things['pixels'] > 60).sum()} over 60 pixels of a photo {PHOTO} wide, {(things['pixels'] < 20).sum()} under 20")
 
