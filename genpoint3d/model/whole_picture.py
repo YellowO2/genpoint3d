@@ -123,7 +123,7 @@ class Lessons:
         self.true_lens, self.looks, self.lens = frames("true_lens"), frames("looks", SIDE ** 2), frames("lens")
         self.points = torch.cat([kept["points"].view(-1, SIDE ** 2, INSIDE ** 2, 3) for kept in files])
         self.cameras = torch.cat([kept["cameras"].view(-1, 4, 4) if "cameras" in kept else torch.eye(4).expand(kept["lens"].numel(), 4, 4) for kept in files]).float().cuda()
-        self.things = [{k: v.cuda() if torch.is_tensor(v) else v for k, v in kept["things"].items()} for kept in files if "things" in kept]
+        self.things = [{k: v.cuda() if torch.is_tensor(v) else v for k, v in kept["things"].items() if k not in ("shown", "far")} for kept in files if "things" in kept]
         self.many_frames = torch.cat([torch.full((len(kept["names"]),), kept["lens"][0].numel()) for kept in files]).cuda()
         self.first_frame = self.many_frames.cumsum(0) - self.many_frames
         self.first_photo, self.first_row = (np.cumsum([0] + many).tolist() for many in ([len(kept["names"]) for kept in files], [one.sum().item() for one in few]))
@@ -145,6 +145,8 @@ class Lessons:
         self.kind = torch.where(self.huge, 0, 1 + (seen < 12).long() + (seen < 4).long() + (many & (seen < 1)).long())
         self.loose = (self.kind > 0) & (self.kind < 4)
         self.of_picture = [(self.picture == i).nonzero()[:, 0] for i in range(len(self.names))]
+        if self.things:
+            self.thing_shown, self.skin_shown = skin_in_the_photo(next(kept["things"] for kept in files if "things" in kept), self.true_lens[self.first_frame[:self.first_photo[1]]])
 
     def notes_of(self, ours):
         where, notes = [], []
@@ -258,6 +260,25 @@ def off_the_things(things, own, spots):
     return (read + (within - held).norm(dim=-1)) * things["sizes"][own, None]
 
 
+# box: The true skin that every patch's middle shows, and whose it is
+def skin_in_the_photo(things, lens):
+    wide = math.isqrt(things["shown"].shape[1])
+    middle = ((torch.arange(SIDE) + .5) * wide / SIDE).long()
+    patches, across = (middle[:, None] * wide + middle).flatten(), ((middle + .5) / wide - .5).cuda()
+    ways = ways_of(torch.stack(torch.meshgrid(across, across, indexing="xy"), -1).flatten(0, 1) / lens[:, None, None])
+    return things["shown"][:, patches].cuda(), things["far"][:, patches, None].cuda() * ways
+
+
+# box: The patches that show the true skin nearest to each shape, and in the last row the patches that show bare skin
+@torch.no_grad()
+def patches_of_its_skin(data, picture, shapes):
+    things, = data.things
+    whose = data.thing_shown[picture]
+    away = superfrustum(torch.einsum("nsi,nij->nsj", data.skin_shown[picture] - shapes[2][:, None], shapes[1]), shapes[0][:, None]) / things["sizes"][whose]
+    nearest = torch.cat([away, torch.full((1, len(whose)), CUT, device="cuda")]).argmin(0)
+    return nn.functional.one_hot(nearest, len(away) + 1).T * ((whose >= 0) & things["taught"][whose])
+
+
 # box: Spots on, around and away from the skin of every thing the photo shows, and in and around every shape said to be there
 def asked_around(things, shown, shapes):
     knobs, turns, middles = (x.detach() for x in shapes)
@@ -267,7 +288,7 @@ def asked_around(things, shown, shapes):
     return (spots * things["sizes"][shown, None, None]) @ things["turns"][shown].transpose(1, 2) + things["stands"][shown, None], around @ turns.transpose(1, 2) + middles[:, None]
 
 
-# box: The shapes of a photo, joined, against its things, joined: how wrong the distance to the skin is, how deep a spot is in two shapes at once, which shapes are part of a thing, which stand on a thing we do not teach, and where a thing's skin is left bare
+# box: The shapes of a photo, joined, against its things, joined: how wrong the distance to the skin is, how deep a spot is in two shapes at once, which shapes are part of a thing, which stand on a thing we do not teach, where a thing's skin is left bare, and which things' it is
 def off_the_surface(things, picture, shapes):
     own = (things["picture"] == picture).nonzero()[:, 0]
     shown = own[things["taught"][own]]
@@ -283,14 +304,14 @@ def off_the_surface(things, picture, shapes):
     on_skin = lambda x: x[:many].view(len(shown), -1)[:, :ON_SKIN]
     bare = on_skin(ours.detach()) > CUT
     share = nn.functional.one_hot(torch.where(bare, len(said), on_skin(nearest[0])), len(said) + 1).float().mean(1)[:, :len(shapes[0])]
-    left = [spot[one] for spot, one in zip(of_things[:, :ON_SKIN], bare) if one.float().mean() > BARE]
-    want = torch.stack([torch.cat([(x.amax(0) + x.amin(0)) / 2, .75 * (x.amax(0) - x.amin(0)).amax()[None]]) for x in left]) if left else spots.new_zeros(0, 4)
+    left = (bare.float().mean(1) > BARE).nonzero()[:, 0]
+    want = torch.stack([torch.cat([(x.amax(0) + x.amin(0)) / 2, .75 * (x.amax(0) - x.amin(0)).amax()[None]]) for x in (of_things[j, :ON_SKIN][bare[j]] for j in left)]) if len(left) else spots.new_zeros(0, 4)
     part, (near, nearest_thing) = (share > ITS_PART).any(0), off_the_things(things, own, shapes[2].detach()[None]).min(0)
     untaught = ~part & ~things["taught"][own][nearest_thing] & (near < sizes[nearest_thing])
-    return missed[:many].mean() + missed[many:].view(-1, ON_OURS)[part].sum() / ON_OURS / part.sum().clamp_min(1), twice.mean(), part, untaught, want
+    return missed[:many].mean() + missed[many:].view(-1, ON_OURS)[part].sum() / ON_OURS / part.sum().clamp_min(1), twice.mean(), part, untaught, want, shown[left]
 
 
-# box: The floor keeps the lesson of a true shape; the other shapes are graded only by the one surface they make together, a shape that is part of no thing is told no, one standing on a thing we do not teach is told nothing, and a bare piece of skin calls the nearest spare question
+# box: The floor keeps the lesson of a true shape; the other shapes are graded only by the one surface they make together, a shape that is part of no thing is told no, one standing on a thing we do not teach is told nothing, a bare piece of skin calls the nearest spare question, and each marks the patches that show its skin
 def pulls_together(data, said, pictures):
     things, = data.things
     rows, batch = data.rows_of(pictures)
@@ -301,19 +322,26 @@ def pulls_together(data, said, pictures):
     scene = scene_of(raws, sures, place, exists)
     there = scene.there.index_fill(0, floor, False)
     missed, twice, yes, let_be, wants = [], [], torch.zeros_like(there).index_fill_(0, floor, True), torch.zeros_like(there), []
+    its_skin, bare_skin = torch.zeros_like(marks[:, 0]), []
     for i, picture in enumerate(pictures.tolist()):
         ours = i * QUESTIONS + there[i * QUESTIONS:(i + 1) * QUESTIONS].nonzero()[:, 0]
-        off, deep, part, untaught, want = off_the_surface(things, picture, [x[ours] for x in (scene.knobs, scene.turns, scene.middles)])
+        shapes = [x[ours] for x in (scene.knobs, scene.turns, scene.middles)]
+        off, deep, part, untaught, want, left = off_the_surface(things, picture, shapes)
+        patches = patches_of_its_skin(data, picture, shapes).float()
+        its_skin[ours] = patches[:-1]
+        bare_skin.append(patches[-1] * (data.thing_shown[picture] == left[:, None]))
         missed.append(off), twice.append(deep), wants.append(want)
         yes[ours[part]], let_be[ours[untaught]] = True, True
     of, wants = torch.arange(len(wants), device="cuda").repeat_interleave(torch.tensor([len(x) for x in wants], device="cuda")), torch.cat(wants)
     aside, deep = placed(wants[:, :3])
     wants = torch.cat([aside, (wants[:, 3:] / deep).log(), deep.log()], -1)
     called = paired(bearing(places_off(said[2][of].detach(), wants[:, None])) + 1e4 * (yes | let_be).view(-1, QUESTIONS)[of], of) if len(of) else of
-    yes[called] = True
+    yes[called], its_skin[called] = True, torch.cat(bare_skin)
+    of_things = yes.index_fill(0, floor, False)
     asked = ~let_be & ~on_the_backdrop(data, marks, pictures, yes.nonzero()[:, 0])
     alone = pulls(data, said, rows, floor, pictures)
-    return {k: share * alone[k] for k in ("answer", "sure", "place", "marks")} | dict(
+    return {k: share * alone[k] for k in ("answer", "sure", "place")} | dict(
+        marks=share * alone["marks"] + (1 - share) * MARKED * mismarked(marks[of_things], its_skin[of_things, None]).sum() / of_things.sum().clamp_min(1) / marks.shape[1],
         exists=EXISTS * nn.functional.binary_cross_entropy_with_logits(exists, yes.float(), weight=asked.float()), surface=SURFACE * torch.stack(missed).mean(), twice=TWICE * torch.stack(twice).mean(),
         called=PLACED * bearing(places_off(place[called], wants)).sum() / len(things["picture"])), rows, floor
 
@@ -382,6 +410,11 @@ def read(say, data, pictures, title, step):
     by_middle = torch.where(weight.any(-1, keepdim=True), torch.cat([middle, place[which, 2:]], -1), place[which])
     print(f"YARDSTICK step {step} {title}: off the floor, overlap where it stands, yes or not, {stood[loose].mean():.3f}; with sideways from the middle of its own marks through the lens it says {overlap(standing(best, by_middle, data, rows), true)[loose].mean():.3f}", flush=True)
     print(f"MARKS step {step} {title}: off the floor, the patches marked and true over those marked or true {((mine & own).sum(-1) / (mine | own).sum(-1).clamp_min(1))[loose & own.any(-1)].mean():.2f}", flush=True)
+    if data.things:
+        up = scene.there.index_fill(0, which[data.huge[rows]], False).unflatten(0, (-1, QUESTIONS))
+        its_skin = torch.cat([patches_of_its_skin(data, picture, [x.unflatten(0, up.shape)[i, one] for x in (scene.knobs, scene.turns, scene.middles)])[:-1] for i, (picture, one) in enumerate(zip(pictures.tolist(), up))]) > 0
+        marked, seen = marks[up.flatten(), -1] > 0, its_skin.any(-1)
+        print(f"MARKS ON ITS OWN SKIN step {step} {title}: off the floor, the patches marked and showing the true skin nearest to the shape over those marked or showing it {((marked & its_skin).sum(-1) / (marked | its_skin).sum(-1).clamp_min(1))[seen].mean():.2f} of the {seen.sum()} shapes said to be there and nearest to skin on a patch's middle", flush=True)
     return dict(raws=raws, sures=sures, place=place, exists=exists, which=which, rows=rows, pictures=pictures, marks=marks[:, -1:].half(), wide=said[5], form=form, stands=stood, off=off, found=found, shown=shown)
 
 
