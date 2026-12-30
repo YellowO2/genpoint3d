@@ -43,6 +43,7 @@ STILL, NOTES = ("b0", "b900"), ("pi4motion", "pi4point", "pi4camera")
 DATA = Path.home() / "data"
 SKIES, MATERIALS = DATA / "open_skies" if FAR else DATA / "skies", DATA / "materials"
 CROP, CROPS_EACH, FLATTEST, SKY, NOISES = 256, 1, 14.0, 1024, 32
+FLOOR_PIXELS, FLOOR_PATCHES = 4096, (3, 1.2, 0.5)
 WILD, SHARED, ALIKE, FEW_LOOKS = 0.1, 0.5, 0.3, (1, 4)
 BLOCKS, BLOCK_SHARES, WALLS = ("wood", "stone", "cloth", "painted", "plain"), (0.3, 0.17, 0.13, 0.2, 0.2), ("stone", "painted", "plain", "wood")
 MOST_SHAPES, GROUPS, IN_GROUP = 250, (12, 36), (1, 8)
@@ -814,6 +815,16 @@ def calm_paint(rng, looks, kind):
     return tinted(image, min(rng.uniform(80, 170) / image.mean(), 2) * (1 + rng.uniform(-0.06, 0.06) * np.array([1, 0, -1])))
 
 
+# a floor's picture as large as the floor, two pictures in patches, so that no spot looks like another
+def never_repeating(rng, pictures, span, tile):
+    one, other = (cv2.resize(np.tile(picture, (n, n, 1)), (FLOOR_PIXELS, FLOOR_PIXELS), interpolation=cv2.INTER_AREA)
+                  for picture, n in zip(pictures, np.ceil(span / tile / np.array([1, rng.uniform(0.6, 0.9)])).astype(int)))
+    patches = sum(cv2.resize(rng.random((n, n), dtype=np.float32), (FLOOR_PIXELS, FLOOR_PIXELS), interpolation=cv2.INTER_CUBIC) / n ** 0.5
+                  for n in np.ceil(span / np.array(FLOOR_PATCHES)).astype(int))
+    share = ((patches - np.median(patches)) / patches.std() * 3 + 0.5).clip(0, 1)[..., None]
+    return (one * (1 - share) + other * share).astype(np.uint8)
+
+
 def banded(rng):
     base, other = natural(rng), natural(rng)
     while np.abs(base - other).max() < TOLD_APART:
@@ -935,6 +946,12 @@ def built(rng, shapes, group, looks):
             tile = log_uniform(rng, *(FACADE_TILES if kind == "facade" else WINDOW_TILES if kind == "windows" else FAR_TILES if building else (0.4, 1.2)))
             tile = 2 * knobs[2] / np.ceil(2 * knobs[2] / tile) if kind == "windows" else tile
         tile = tiles.setdefault(paint, tile) if COMPOUND else tile
+        if MOVES and i == 0:
+            span, aside = max(knobs[:2] + 2 * knobs[4]), copy.deepcopy(rng)
+            pictures = [wild_paint(aside, looks) if wild else calm_paint(aside, looks, kind) for _ in range(2)]
+            texture(spec, "whole_floor", never_repeating(aside, pictures, span, tile), mj.mjtTexture.mjTEXTURE_2D)
+            material.textures[mj.mjtTextureRole.mjTEXROLE_RGB] = "whole_floor"
+            uvs, tile = uvs / span + 0.5, 1
         if with_band[i]:
             along = points[:, rng.integers(3)]
             uvs, tile = np.repeat((0.01 + 0.98 * (along - along.min()) / np.ptp(along))[:, None], 2, 1), 1
