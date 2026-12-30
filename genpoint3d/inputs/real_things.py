@@ -275,7 +275,7 @@ def score(lessons, *saves):
     kept = torch.load(lessons, weights_only=False, mmap=True)
     things, half = kept["things"], kept["half"][:, None]
     knobs = torch.where(torch.isin(torch.arange(8), torch.tensor([0, 1, 2, 4])), kept["knobs"] * half, kept["knobs"])
-    builds = {"the fitted shapes": (torch.arange(len(kept["names"])), kept["picture"], knobs, kept["turns"], kept["middle"] + half * kept["at"])}
+    builds = {"the lesson's own shapes, placed perfectly": (torch.arange(len(kept["names"])), kept["picture"], knobs, kept["turns"], kept["middle"] + half * kept["at"])}
     for save in saves:
         saved = torch.load(save, weights_only=False, mmap=True)
         said = next(one for group, one in saved.items() if group.startswith(("TAUGHT", "UNSEEN")) and {one["names"][i] for i in one["pictures"].tolist()} & set(kept["names"]))
