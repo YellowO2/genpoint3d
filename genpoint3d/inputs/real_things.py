@@ -14,11 +14,11 @@ from genpoint3d.data import clips
 from genpoint3d.data.kubric_models import FINE, FLIP, first_camera, poses, shape
 from genpoint3d.inputs.blocks import mesh_of
 from genpoint3d.model.shape_slots import superfrustum, turn_from_6d
-from genpoint3d.model.whole_picture import scene_of as scene_said
+from genpoint3d.model.whole_picture import ROOM, scene_of as scene_said
 from genpoint3d.model.simple_shapes import FORMS, SIDE, flat_rays, scene_drawn, ways_of
 
 DATA, FITS = Path.home() / "data", Path.home() / "data/gso_as_shapes.pt"
-SHOWN, MOST, STARTS, STEPS, CUT, CLOSE, ENOUGH, FLOOR, ROOM, GRID, PHOTO, HUGE = (0, 23), 4, 40, 1000, .15, .05, .85, (60., 60., 1.), .65, 64, 256, 3
+SHOWN, MOST, STARTS, STEPS, CUT, CLOSE, ENOUGH, FLOOR, GRID, PHOTO, HUGE = (0, 23), 4, 40, 1000, .15, .05, .85, (60., 60., 1.), 64, 256, 3
 BOX, ROD, BALL, CONE, DISC = range(len(FORMS))
 
 
