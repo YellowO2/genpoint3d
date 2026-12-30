@@ -526,7 +526,7 @@ def main(lessons, out, begun_from, steps, at_once, taught, *reads):
         nn.utils.clip_grad_norm_(head.parameters(), 1., error_if_nonfinite=True)
         fast.step(), rate.step()
         if step in (1, 10, 100) or step % 250 == 0:
-            print(f"step {step}, {"/".join(f"{step * a / b:.1f}" for a, b in zip(by_set, taught))} asks a shape, {(time.time() - begun) / step:.3f}s a step, card {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
+            print(f"step {step}, {"/".join(f"{step * a / b:.1f}" for a, b in zip(by_set, taught) if b)} asks a shape, {(time.time() - begun) / step:.3f}s a step, card {torch.cuda.max_memory_allocated() / 2**30:.1f} GB", flush=True)
         if step in reads or step % READ_EVERY == 0 or step == steps:
             read_now = read_all(step)
             for title in last:
