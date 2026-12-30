@@ -200,7 +200,7 @@ def pieces(folder, out, unseen, larger_than):
         ranked.append((*(((pixels > least) & (scene["part"] == part)).sum() for part, least in (("unseen", int(larger_than)), ("unseen", 0), ("taught", int(larger_than)))), name, scene))
     apart = {name for *_, name, _ in sorted((one for one in ranked if one[1]), key=lambda one: (-one[0], -one[1], one[2], one[3]))[:int(unseen)]}
     kept = [("unseen", name, scene) for *_, name, scene in ranked if name in apart], [("taught", name, scene) for *_, taught, name, scene in ranked if taught and name not in apart]
-    for some in kept:
+    for some in filter(None, kept):
         for at, (part, name, scene) in enumerate(some):
             piece = out / part / f"{at // PIECE:02d}"
             piece.mkdir(parents=True, exist_ok=True)
