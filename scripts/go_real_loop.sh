@@ -3,6 +3,6 @@ C=~/scratch/cache; W=~/outputs/whole_picture; A=$C/scanned_floor_walk_frames_ans
 T=$(ls $C/scanned_floor_walk_frames_pieces/*.pt | paste -sd,); U=$(ls $C/scanned_floor_walk_frames_unseen/*.pt | paste -sd,)
 case $1 in
 push) exec $PY.pushing $T $U $W/loop_first/block_outs.pt $A.pt 60 ;;
-choose) CUDA_VISIBLE_DEVICES= exec ~/bin/job ~/venvs/fyp/bin/python -u -m genpoint3d.model.best_answers $T $U $W/loop_first/block_outs.pt ${A}_round.pt,$A.pt ${A}_best.pt ;;
+choose) CUDA_VISIBLE_DEVICES= exec ~/bin/job ~/venvs/fyp/bin/python -u -m genpoint3d.model.best_answers $T $U $W/loop_first/block_outs.pt $A.pt ${A}_best.pt ;;
 teach) mkdir -p $W/$3; exec $PY.mending $T $U $W/real_on_the_floor_surest/4000.pt $2 $W/$3 $4 0 $C/scanned_floor_walk_frames "" $W/loop_first/block_outs.pt ${A}_best.pt $5 ;;
 esac

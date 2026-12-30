@@ -1,13 +1,13 @@
-# python -m genpoint3d.model.best_answers <taught lessons, commas> <unseen lessons, commas> <block_outs.pt> <answers.pt of pushing, commas> <out.pt>: for every thing the best answer is kept, of the first look itself and every pushed one, by the volume its own shapes share with it; a thing whose best shares less than POOR is told nothing. On the processor, no network
+# python -m genpoint3d.model.best_answers <taught lessons, commas> <unseen lessons, commas> <block_outs.pt> <answers.pt of pushing> <out.pt>: for every thing the best answer is kept, the first look itself or the pushed one, by the volume its own shapes share with it; a thing whose best shares less than POOR is told nothing. On the processor, no network
 import sys, torch
 from genpoint3d.model.scene import Build
 from genpoint3d.model.shape_slots import superfrustum
 from genpoint3d.model.whole_picture import off_the_things
-taught, unseen, looks, pushed, out = sys.argv[1].split(","), sys.argv[2].split(","), sys.argv[3], sys.argv[4].split(","), sys.argv[5]
+taught, unseen, looks, pushed, out = sys.argv[1].split(","), sys.argv[2].split(","), *sys.argv[3:6]
 POOR, FEWEST = .4, 20
 load = lambda path: torch.load(path, weights_only=False, map_location="cpu", mmap=True)
-looks, pushed = load(looks), [load(x) for x in pushed]
-rows = [{picture: i for i, picture in enumerate(x["pictures"].tolist())} for x in pushed]
+looks, pushed = load(looks), load(pushed)
+rows = {picture: i for i, picture in enumerate(pushed["pictures"].tolist())}
 kept, table, base = [], [], 0
 for path in taught + unseen:
     file = load(path)
@@ -15,11 +15,10 @@ for path in taught + unseen:
     for photo in range(len(file["names"])):
         picture = base + photo
         own = (things["picture"] == photo).nonzero()[:, 0]
-        if not all(picture in x for x in rows) or not len(own):
+        if picture not in rows or not len(own):
             continue
-        at, there = [x[picture] for x in rows], looks["there"][picture]
-        floor = pushed[-1]["floor"][at[-1]]
-        raws, places = (torch.stack([looks[k][picture]] + [x[k][i] for x, i in zip(pushed, at)]) for k in ("raw", "place"))
+        there, floor = looks["there"][picture], pushed["floor"][rows[picture]]
+        raws, places = (torch.stack([looks[k][picture], pushed[k][rows[picture]]]) for k in ("raw", "place"))
         off = (looks["own"][picture].flatten()[0] * file["true_lens"][photo]).log()
         knobs, turns, middles = Build(raws, torch.cat([places[..., :2] / off.exp(), places[..., 2:3] - off, places[..., 3:]], -1), there.expand(len(raws), -1), looks["kind"][picture].expand(len(raws), -1)).shapes()
         apart = off_the_things(things, own, middles.flatten(0, 1).expand(len(own), -1, -1)) / things["sizes"][own, None]
@@ -49,4 +48,4 @@ for title, ours in (("taught", table[:, 1] == 0), ("unseen", table[:, 1] == 1), 
     built = table[ours & (table[:, 2] > 0)]
     if len(built):
         best = built[:, 4:].amax(1)
-        print(f"{title}: {ours.sum()} things, {len(built)} with a shape on them; shared volume of the first look and each answer {[round(x, 3) for x in built[:, 4:].mean(0).tolist()]}, the best {best.mean():.3f}, best is which {built[:, 4:].argmax(1).bincount(minlength=built.shape[1] - 4).tolist()}, left out as poor {(best < POOR).sum()}, the best of those kept {best[best >= POOR].mean():.3f}", flush=True)
+        print(f"{title}: {ours.sum()} things, {len(built)} with a shape on them; shared volume of the first look and the pushed one {[round(x, 3) for x in built[:, 4:].mean(0).tolist()]}, the best {best.mean():.3f}, best is which {built[:, 4:].argmax(1).bincount(minlength=built.shape[1] - 4).tolist()}, left out as poor {(best < POOR).sum()}, the best of those kept {best[best >= POOR].mean():.3f}", flush=True)
