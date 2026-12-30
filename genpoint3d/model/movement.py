@@ -324,8 +324,11 @@ def main(clips, folder, alone, save, out, steps, at_once, taught, arms, *reads):
         begun = time.time()
         for step, some in zip(range(1, steps + 1), drawn([0], [taught], [at_once])):
             fast.zero_grad()
-            pull = lesson(data, some.cuda(), net, seconds)
-            pull.backward()
+            pull = 0
+            for half in some.cuda().chunk(2):
+                part = lesson(data, half, net, seconds) / 2
+                part.backward()
+                pull += part.detach()
             nn.utils.clip_grad_norm_(net.parameters(), 1., error_if_nonfinite=True)
             fast.step(), rate.step()
             if step in (1, 10) or step % STEPS_APART == 0:
