@@ -1,5 +1,6 @@
 # How every shape said from photo 1 stands in the other photos of a clip where things move: python -m genpoint3d.model.movement <folder of the clips> <folder of their lessons> <folder of the same photos each read by Pi4 alone> <the one-photo save> <out folder> <steps> <clips a step> <clips taught> <the arms, separated by |, each: finds, and with commas likeness, copies, others; empty for the bars alone> <steps read at>
 import copy
+import math
 import sys
 import time
 from pathlib import Path
@@ -16,7 +17,7 @@ from genpoint3d.model.simple_shapes import FORMS, WIDTH, Block, kind_starts, two
 from genpoint3d.model.whole_picture import MARKED, RATE, Whole, drawn, in_the_picture, matched, mismarked, seen_most
 
 LOOKED, GRADED, MOVES, FORGIVEN, HIDDEN_PULLS, SMALLEST, STEPS_APART = 128, 32, .01, .03, .5, .5, 50
-ALIKE, SHARP = 10, 20
+ALIKE, SHARP, SLOWLY = 10, 20, .1
 TOO_SLOW, STILL_ENOUGH, MOVED, FOUND = .5, .95, .05, .95
 CUTS = .01, .02, .03, .05, .08, .12, .2, .3
 SCORED_AT = 256
@@ -125,21 +126,21 @@ class Finds(nn.Module):
         return self.ask(first[0])[:, None] @ self.key(told).transpose(-1, -2) / WIDTH ** .5 + self.was_like(was)[:, None] @ self.is_like(looks).transpose(-1, -2)
 
 
-# box: Finding the shape again by likeness: the copied mark layer marks every photo, and each patch also takes the marks the network itself gives the patches of photo 1 that look most like it
+# box: Finding the shape again by likeness: photo 1 keeps the first look's marks, and in the later photos each patch takes the marks of the patches of photo 1 that look most like it; how much the copied mark layer also says there is learned, starting at nothing
 class FindsByLikeness(nn.Module):
     def __init__(self, head, looks_like):
         super().__init__()
         self.ask, self.key = copy.deepcopy(head.marks).requires_grad_(True)
         self.look = nn.Linear(looks_like, looks_like, bias=False)
         nn.init.eye_(self.look.weight)
-        self.sharp, self.strength = nn.Parameter(torch.tensor(float(SHARP)).log()), nn.Parameter(torch.ones(()))
+        self.sharp, self.strength, self.own_say = (nn.Parameter(torch.tensor(float(at))) for at in (math.log(SHARP), 1, 0))
 
     def forward(self, first, told, looks):
-        marks = self.ask(first[0])[:, None] @ self.key(told).transpose(-1, -2) / WIDTH ** .5
+        marks, own = first[5][:, None, :, 0], self.ask(first[0])[:, None] @ self.key(told[:, 1:]).transpose(-1, -2) / WIDTH ** .5
         looks = nn.functional.normalize(self.look(looks), dim=-1)
-        alike = (looks @ looks[:, :1].transpose(-1, -2) * self.sharp.exp()).softmax(-1)
-        passed = marks[:, :1].sigmoid() @ alike.transpose(-1, -2)
-        return marks + self.strength * (1e-4 + (1 - 2e-4) * passed).logit()
+        alike = (looks[:, 1:] @ looks[:, :1].transpose(-1, -2) * self.sharp.exp()).softmax(-1)
+        passed = marks.sigmoid() @ alike.transpose(-1, -2)
+        return torch.cat([marks, self.strength * (1e-4 + (1 - 2e-4) * passed).logit() + self.own_say * own], 1)
 
 
 def adds_nothing(block):
@@ -338,12 +339,17 @@ def main(clips, folder, alone, save, out, steps, at_once, taught, arms, *reads):
     kept = bars(data, unseen, "UNSEEN", cut)
     torch.save(dict(cut=cut, names=data.names, **kept), out / "bars.pt")
     print(f"the cut is {cut} | ready after {time.time() - began:.0f}s", flush=True)
+    same_step = {}
     for arm in arms.split("|") if arms else ():
         torch.manual_seed(0)
         net = Movement(arm.split(","), data.head, data.looks_like).cuda()
         torch.manual_seed(1)
-        fast = torch.optim.AdamW(net.parameters(), lr=RATE, weight_decay=.05)
-        rate = torch.optim.lr_scheduler.OneCycleLR(fast, RATE, steps, pct_start=.05)
+        rates = {RATE: [], RATE * SLOWLY: []}
+        for name, weight in net.named_parameters():
+            rates[RATE * SLOWLY if name == "finds.look.weight" else RATE].append(weight)
+        rates = {at: weights for at, weights in rates.items() if weights}
+        fast = torch.optim.AdamW([dict(params=weights) for weights in rates.values()], lr=RATE, weight_decay=.05)
+        rate = torch.optim.lr_scheduler.OneCycleLR(fast, list(rates), steps, pct_start=.05)
         print(f"{arm}: {len(learned)} clips taught, {len(unseen)} not, {len(jumped)} read apart as Pi4's camera jumps, {sum(x.numel() for x in net.parameters()) / 1e6:.1f} million numbers", flush=True)
         spent = 0
         for step, some in zip(range(steps + 1), drawn([0], [len(learned)], [at_once])):
@@ -367,9 +373,9 @@ def main(clips, folder, alone, save, out, steps, at_once, taught, arms, *reads):
                 if len(jumped):
                     now["CAMERA JUMPS"] = read(data, jumped, net, f"{arm} step {step} UNSEEN, PI4'S CAMERA JUMPS", net.finds)
                 torch.save(dict(net=net.state_dict(), arm=arm, first=str(save), step=step, names=data.names, **now), out / f"{arm.replace(',', '_')}_{step}.pt")
-                for name, other in (kept | {"ITS MARKS ALONE": dict(movement=now["UNSEEN"]["marks_alone"])}).items():
+                for name, other in (kept | same_step.setdefault(step, {}) | {"ITS MARKS ALONE": dict(movement=now["UNSEEN"]["marks_alone"])}).items():
                     against(now["UNSEEN"], other, f"UNSEEN over {name}")
-        kept[arm] = now["UNSEEN"]
+                same_step[step][arm] = now["UNSEEN"]
     print(f"ENDED {time.time() - began:.0f}s", flush=True)
 
 
