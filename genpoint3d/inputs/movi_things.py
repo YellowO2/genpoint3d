@@ -1,4 +1,4 @@
-# One photo of each MOVi clip, the one that shows the most things, as the same lesson as the scans on a plain floor: python -m genpoint3d.inputs.movi_things <folder> <first clip> <how many> <workers>
+# One photo of each MOVi clip, the one that shows the most things large, as the same lesson as the scans on a plain floor: python -m genpoint3d.inputs.movi_things <folder> <first clip> <how many> <workers>
 import sys
 import time
 from multiprocessing import Pool
@@ -10,7 +10,7 @@ import numpy as np
 from genpoint3d.inputs.scanned_things import LIST, placed_as, scan, skins
 
 MOVI, MOTION = Path.home() / "scratch/cache/movi_f384", Path.home() / "scratch/cache/movi_motion"
-SIDE, PATCHES, CLEAR_PIXELS, FLOOR, ON_FLOOR = 384, 24, 600, (60, 60, 1), 0.02
+SIDE, PATCHES, CLEAR_PIXELS, FLOOR, ON_FLOOR = 384, 24, 3600, (60, 60, 1), 0.02
 PART = {name: part for part, kinds in LIST.items() for groups in kinds.values() for alike in groups for name in alike}
 
 
