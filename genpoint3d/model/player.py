@@ -20,7 +20,7 @@ from genpoint3d.model.whole_picture import LAYERS, LENS, QUESTIONS, RATE, SAYS_S
 STANDS, READ_AT, FINE, WAVES, FARTHEST_MOVE = len(SPOTS_TO_STAND), (0, 2), 2 * SIDE, 1 + 2 * BANDS, 2.
 RATE_FOR = 16
 IN_PLAY, BLIND, NOTES_BLIND, OFF, FACING, NO_GAIN, HELD, MARKED = 4, 1 / 8, 1 / 4, .1, .8, .02, 2., 2.
-ONCE_MORE, MISSING, LEFT_ALONE, STEADY, NUDGES = .11, .17, 1 / 3, .1, (.048, .048, .1) + (.11,) * 3 + (.08,) * 3 + (.015,) * 3 + (0., 0.)
+ONCE_MORE, MISSING, LEFT_ALONE, STEADY, NUDGES = .11, .17, 1 / 3, .1, (.048, .048, .1) + (.11,) * 3 + (.08,) * 3 + (.015,) * 3 + (0.,) * 3
 DINOV3, LOOKED_AT, READ_ON, READS, READ_TOGETHER, GLANCE, BY_HEART = "dinov3at18_", 18, 200, 8, 16, 100, .9
 READ_RAYS = torch.arange(DRAWN_SIDE ** 2).view(SIDE, DRAWN_SIDE // SIDE, SIDE, -1)[:, READ_AT][..., READ_AT].permute(0, 2, 1, 3).flatten()
 PULLS = dict(add=.25, mend=.25, kind=4., keep=2.5, new=5., done=1., wrong=1., marks=1., go=1., lens=LENS)
@@ -126,7 +126,7 @@ class Player(Whole):
         super().__init__(*torch.tensor([0., 1., 1.]), kind_starts, beside)
         self.load_state_dict(head)
         assert STANDS == 1
-        self.now, self.hear, self.look, self.pair, self.whose, self.me = nn.Sequential(two(17 + 4 * WAVES), nn.LayerNorm(WIDTH)), quiet(nn.Linear(WIDTH, WIDTH)), Look(beside), quiet_two(2 * WIDTH), nn.Linear(WIDTH, WIDTH), nn.Parameter(torch.randn(1, WIDTH) * .02)
+        self.now, self.hear, self.look, self.pair, self.whose, self.me = nn.Sequential(two(18 + 4 * WAVES), nn.LayerNorm(WIDTH)), quiet(nn.Linear(WIDTH, WIDTH)), Look(beside), quiet_two(2 * WIDTH), nn.Linear(WIDTH, WIDTH), nn.Parameter(torch.randn(1, WIDTH) * .02)
         self.meet, self.fix, self.go, self.looks_wrong = nn.ModuleList(quiet_block() for _ in range(LAYERS)), Fix(), quiet_ending(STANDS + 1), quiet_ending(1)
         heard = torch.ones(QUESTIONS + 1, QUESTIONS + 1, dtype=torch.bool)
         heard[:-1, -1] = False
@@ -137,7 +137,7 @@ class Player(Whole):
             wide, told = self.patches(notes, points, lens)
             middles = self.flat.mean(1).expand(len(lens), -1, -1)
             put = torch.cat([build.place[..., :2] / own, build.place[..., 2:3] - own.log(), (build.place[..., 3:] - self.deep_middle) / self.deep_spread], -1).clamp(-4, 4)
-            now = self.now(torch.cat([build.raw[..., :8], turn_from_6d(build.raw[..., 8:14]).flatten(-2), waves(put)], -1))
+            now = self.now(torch.cat([build.raw[..., :9], turn_from_6d(build.raw[..., 9:15]).flatten(-2), waves(put)], -1))
             cards = self.questions + self.hear(now) * build.there[..., None]
             seen = nn.functional.pad(cards, (0, 0, 0, 1))[torch.arange(len(lens), device=lens.device)[:, None], view.first]
             before = self.look(self, view, middles) + self.whose(seen.unflatten(1, (SIDE ** 2, -1)).mean(2))
@@ -201,15 +201,15 @@ class Around:
 
 
 def nothing_yet(many):
-    raw = torch.zeros(many, QUESTIONS, 14, device="cuda")
-    raw[..., 8], raw[..., 12] = 1, 1
+    raw = torch.zeros(many, QUESTIONS, 15, device="cuda")
+    raw[..., 9], raw[..., 13] = 1, 1
     return Build(raw, torch.zeros(many, QUESTIONS, 4, device="cuda"), torch.zeros(many, QUESTIONS, dtype=torch.bool, device="cuda"), torch.zeros(many, QUESTIONS, dtype=torch.long, device="cuda"))
 
 
 # box: Add: a shape of one kind from the menu, put where it is said to stand
 def added(said, kind):
     raws, _, place, _ = said
-    return written(raws.gather(2, kind[..., None, None].expand(-1, -1, 1, 17))[:, :, 0], place)
+    return written(raws.gather(2, kind[..., None, None].expand(-1, -1, 1, 18))[:, :, 0], place)
 
 
 # box: What the tools make of the build when every shape is of these kinds: those that stand are swapped to it and moved, the rest are added
@@ -436,7 +436,7 @@ def scored(teacher, build, pictures, ended, title, step):
     true = Build(teacher.truth.raw[rows, 0], teacher.truth.world[rows], pictured.there, pictured.kind)
     there, off = mine.there, (mine.place - true.place).abs()
     (stands, form), (own, _), loose = *([torch.where(there, x, 0.) for x in shared(mine, one)] for one in (true, pictured)), data.kind[rows] > 0
-    lean = turn_from_6d(mine.raw[:, 8:14]).transpose(-1, -2) @ turn_from_6d(teacher.truth.nearest(mine.raw, rows)[:, 8:14])
+    lean = turn_from_6d(mine.raw[:, 9:15]).transpose(-1, -2) @ turn_from_6d(teacher.truth.nearest(mine.raw, rows)[:, 9:15])
     turned = ((lean.diagonal(dim1=-2, dim2=-1).sum(-1) - 1) / 2).clamp(-1, 1).acos().rad2deg()
     names, told = form_stood(mine.raw), lambda x: f"{100 * x[there].median():.0f}%"
     print(f"SCORE step {step} {title}: off the floor, overlap where it stands through its own lens {own[loose].mean():.3f}, in the world {stands[loose].mean():.3f}, there with middles put together {form[loose].mean():.3f}; the floor {own[~loose].mean():.3f}, {stands[~loose].mean():.3f} | built {100 * there.float().mean():.0f}%, extra a photo {(build.there.sum() - there.sum()) / len(pictures):.2f}, done {100 * ended.float().mean():.0f}%"

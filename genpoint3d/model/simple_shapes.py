@@ -4,11 +4,11 @@ import torch.nn as nn
 from genpoint3d.model.shape_slots import knobs_from, superfrustum, turn_from_6d
 
 WIDTH, SPOTS = 512, 2048
-SIDE, INSIDE, CELLS, MARCH, FARTHEST, TOUCHES, LEAST_LOOK = 24, 4, 24, 160, 400., 5e-4, -6.
+SIDE, INSIDE, CELLS, MARCH, FARTHEST, TOUCHES, LEAST_LOOK, OPENING = 24, 4, 24, 160, 400., 5e-4, -6., .3
 
 
 def flat(wide, deep, high, roundness, taper, bend=0, dilate=-.95):
-    return [wide, deep, high, roundness, dilate, taper, bend, -.89]
+    return [wide, deep, high, roundness, dilate, taper, bend, OPENING, 0.]
 
 
 rod, disc, pointed, block = flat(-.5, -.5, 1.1, .9, 0), flat(.9, .9, -1.2, .9, 0), flat(.9, .9, .7, .9, -.9), flat(.7, .7, .7, -.9, 0)
@@ -36,7 +36,7 @@ def form_of(knobs):
 
 
 def shape_of(raw):
-    return knobs_from(raw[..., :8]), turn_from_6d(raw[..., 8:14]), raw[..., 14:17]
+    return knobs_from(raw[..., :9]), turn_from_6d(raw[..., 9:15]), raw[..., 15:18]
 
 
 def knobs_away(shape, spots):

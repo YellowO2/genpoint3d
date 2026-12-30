@@ -30,7 +30,7 @@ from genpoint3d.inputs.pi4_tokens import Pi4Reader, saved_tokens, written
 from genpoint3d.inputs.scanned_things import SHINE as SCAN_SHINE, picture, placed_as, skins, solid, some_things, true_outlines
 from genpoint3d.inputs.Simulator import Simulator
 from genpoint3d.inputs.Unstable import Unstable
-from genpoint3d.model.shape_slots import FPS, FRAMES, HAIRLINE, LABELS, PATCHES, Shapes, bent, half_width
+from genpoint3d.model.shape_slots import FPS, FRAMES, LABELS, PATCHES, Shapes, bent, half_width, profile
 
 KINDS = ("box", "rod", "ball", "cone")
 EASY, EXACTLY, VARIED = "EASY" in os.environ, int(os.environ.get("EXACTLY", 0)), "VARIED" in os.environ
@@ -112,11 +112,11 @@ def one_shape(rng, scale):
     if KINDS[kind] != "box" and rng.random() < 0.7:
         size[1] = size[0]
     size = size.clip(THINNEST)
-    roundness, dilate, taper, bend, hollow = float(KINDS[kind] != "box"), 0.0, 1.0, 0.0, 0.0
+    roundness, dilate, taper, bend, hollow, pressed = float(KINDS[kind] != "box"), 0.0, 1.0, 0.0, 0.0, 0.0
     if KINDS[kind] == "ball":
         dilate = size.min() / 2
         size = np.full(3, CORE) if look < 0.6 else (size - 2 * dilate).clip(CORE)
-        return kind, np.array([*size, roundness, dilate, taper, bend, hollow])
+        return kind, np.array([*size, roundness, dilate, taper, bend, hollow, pressed])
     if KINDS[kind] == "cone":
         taper = rng.choice([0.0, rng.uniform(0, 0.7)])
     elif rng.random() < 0.2:
@@ -125,39 +125,55 @@ def one_shape(rng, scale):
         dilate = rng.uniform(0.02, 0.2) * size.min()
         size = size - 2 * dilate
     if rng.random() < 0.15:
-        hollow = rng.uniform(0.5, 0.93)
+        hollow, pressed = rng.uniform(0.5, 0.93), 1.0
     if rng.random() < 0.2:
         width = half_width(*(torch.tensor(x) for x in (size, dilate, taper))).item()
         bend = rng.choice([-1, 1]) * rng.uniform(0.2, 0.9) * np.arctan2(size[2] / 2, width) / (np.pi / 2)
-    return kind, np.array([*size, roundness, dilate, taper, bend, hollow])
+    return kind, np.array([*size, roundness, dilate, taper, bend, hollow, pressed])
 
 
 def outline(knobs, corner, along):
-    wide, deep, high, roundness, dilate, taper, bend, hollow = knobs
-    inner, half = min(wide, deep) / 2, high / 2
-    top = (taper - 1) * inner
-    open_ = hollow >= HAIRLINE and hollow * max(taper, 1) * inner > dilate
-    hole = (-inner + (top + inner) * hollow, -inner * (1 - hollow)) if open_ else (-inner, -inner)
-    corners = np.array([(hole[1], -half), (0, -half), (top, half), (hole[0], half)])
-    sides = np.roll(corners, -1, 0) - corners
-    if np.linalg.norm(sides[2]) < 1e-9:
-        sides[2] = (-1, 0)
-    if not open_:
-        sides[3] = (0, -1)
-    facing = np.unwrap(np.arctan2(-sides[:, 0], sides[:, 1]))
-    parts = []
-    for i in range(4 if open_ else 3):
-        a, b = corners[i], corners[(i + 1) % 4]
-        out = dilate * np.array([np.cos(facing[i]), np.sin(facing[i])])
-        steps = np.linspace(0, 1, along if bend and i % 2 else 2)
+    wide, deep, _, roundness, dilate, _, bend, _, pressed = knobs
+    inner, steps = min(wide, deep) / 2, along if bend else 2
+    corners, from_top = profile(torch.tensor(knobs))
+    lip, bottom, top, rim, floor, ledge = (np.maximum([x.item() for x in at], (-inner, -np.inf)) for at in corners)
+
+    def side(a, b, steps=2):
+        way = b - a if np.linalg.norm(b - a) > 1e-9 else np.array([-1, 0])
+        turn = np.arctan2(-way[0], way[1]) % (2 * np.pi)
+        out, steps = dilate * np.array([np.cos(turn), np.sin(turn)]), np.linspace(0, 1, steps)
         for crease in {-roundness * inner - out[0], -inner - out[0]}:
             if (a[0] - crease) * (b[0] - crease) < 0:
                 steps = np.sort(np.append(steps, (crease - a[0]) / (b[0] - a[0])))
-        parts.append((a + steps[:, None] * (b - a) + out, np.full(len(steps), facing[i]), i % 2 == 0))
-        if dilate and (open_ or i < 2):
-            turn = facing[i] + np.linspace(0, 1, corner) * ((facing[(i + 1) % 4] - facing[i]) % (2 * np.pi))
-            parts.append((b + dilate * np.stack([np.cos(turn), np.sin(turn)], 1), turn, False))
-    return parts, inner
+        return a + steps[:, None] * (b - a) + out, np.full(len(steps), turn)
+
+    def corner_of(at, before, after):
+        turn = before[1][0] + np.linspace(0, 1, corner) * ((after[1][0] - before[1][0]) % (2 * np.pi))
+        return at + dilate * np.stack([np.cos(turn), np.sin(turn)], 1), turn
+
+    def joined(*lines):
+        return tuple(np.concatenate(x) for x in zip(*lines))
+
+    def until(line, left):
+        past = np.flatnonzero(left < -1e-9)
+        if not len(past) or not past[0]:
+            return tuple(x[:0] for x in line) if len(past) else line
+        i = past[0]
+        share = left[i - 1] / (left[i - 1] - left[i])
+        return tuple(np.concatenate([x[:i], x[i - 1:i] + share * (x[i:i + 1] - x[i - 1:i])]) for x in line)
+
+    under, outside = side(lip, bottom), side(bottom, top, steps)
+    if not pressed:
+        lid = side(top, np.array([-inner, top[1]]))
+        return [(*under, True), (*corner_of(bottom, under, outside), False), (*outside, False), (*corner_of(top, outside, lid), False), (*lid, True)], inner
+    ring, wall, base, punched = side(top, rim), side(rim, floor, steps), side(floor, ledge), side(ledge, lip)
+    inside = joined(corner_of(rim, ring, wall), wall)
+    inside = until(inside, np.linalg.norm(np.stack([ledge[0] - inside[0][:, 0], inside[0][:, 1] - ledge[1]], 1).clip(0), axis=1) - dilate)
+    reached = inside[0][-1, 0]
+    base, edge = (tuple(x[::-1] for x in until(tuple(x[::-1] for x in line), reached - line[0][::-1, 0])) for line in (base, corner_of(ledge, base, punched)))
+    parts = [(*under, True), (*corner_of(bottom, under, outside), False), (*outside, False), (*corner_of(top, outside, ring), False), (*ring, True), (*inside, False), (*base, True), (*joined(edge, punched, corner_of(lip, punched, under)), False)]
+    parts = [part for part in parts if len(part[0]) > 1]
+    return parts if from_top else [(line[::-1] * (1, -1), -facing[::-1], flat) for line, facing, flat in parts], inner
 
 
 def bent_with_normals(points, normals, knobs):
@@ -219,7 +235,7 @@ def placed(points, turn, shift):
 
 
 def gaps(points, knobs, turns, shifts):
-    knobs = np.broadcast_to(np.array(knobs), (len(points), len(knobs), 8))
+    knobs = np.broadcast_to(np.array(knobs), (len(points), len(knobs), 9))
     shapes = Shapes(*(torch.tensor(np.array(x), dtype=torch.float32) for x in (knobs, turns, shifts, np.ones(knobs.shape[:2]))))
     return shapes.distance(torch.tensor(points, dtype=torch.float32)).min().item()
 
@@ -259,7 +275,7 @@ def on_its_side(rng, knobs):
 
 def easy_shape(rng, form, lying):
     heading, up = Rotation.from_euler("z", rng.uniform(0, 360), degrees=True), Rotation.identity()
-    round_, dilate, taper, bend, hollow = float(form != "box"), 0.0, 1.0, 0.0, 0.0
+    round_, dilate, taper, bend, hollow, pressed = float(form != "box"), 0.0, 1.0, 0.0, 0.0, 0.0
     wide = rng.uniform(0.4, 1.0)
     size = np.array([wide, wide, rng.uniform(0.4, 1.2)])
     if form == "ball":
@@ -280,9 +296,9 @@ def easy_shape(rng, form, lying):
         size[:2], size[2] = rng.uniform(0.15, 0.3), rng.uniform(1.2, 1.9)
         bend, up = rng.uniform(0.5, 0.9) * np.arctan2(size[2], size[0]) / (np.pi / 2), Rotation.from_euler("y", 90, degrees=True)
     elif form == "tube":
-        round_, hollow = float(rng.random() < 0.7), rng.uniform(0.6, 0.85)
+        round_, hollow, pressed = float(rng.random() < 0.7), rng.uniform(0.6, 0.85), 1.0
     kind = {"box": "box", "ball": "ball", "cone": "cone"}.get(form, "rod" if round_ else "box")
-    knobs = np.array([*size, round_, dilate, taper, bend, hollow])
+    knobs = np.array([*size, round_, dilate, taper, bend, hollow, pressed])
     if lying and form != "ball":
         up = on_its_side(rng, knobs)
     return KINDS.index(kind), knobs, (heading * up).as_matrix()

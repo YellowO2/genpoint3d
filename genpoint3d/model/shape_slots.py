@@ -1,4 +1,4 @@
-# box: One stretchy shape with 8 knobs: how far any spot is from its skin, and its knobs and turn from the numbers a network says
+# box: One stretchy shape with 9 knobs: how far any spot is from its skin, and its knobs and turn from the numbers a network says
 import math
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,7 +9,7 @@ import torch.nn.functional as F
 FRAMES, PATCHES, NOTE = 24, 24, 2048
 SIZE, PI4_METRES = 0.5, 6.0
 LABELS, FPS = 384, 12.0
-HAIRLINE, STRAIGHT = 0.05, 2e-4
+STRAIGHT, THROUGH, THIN_FLOOR = 2e-4, 0.8, 0.05
 BANDS, SIZE_RANGE, LEAST = 6, 8.0, 0.002
 NOTES_SPREAD = Path(__file__).with_name("pi4_notes.npz")
 
@@ -33,13 +33,13 @@ def arc(high, bend):
     return torch.where(bend >= 0, 1.0, -1.0), angle, high / 2, high / 2 / angle.sin()
 
 
+def grown(knobs, by):
+    knobs = F.pad(knobs, (0, 9 - knobs.shape[-1]))
+    return torch.cat([knobs[..., :3] * by, knobs[..., 3:4], knobs[..., 4:5] * by, knobs[..., 5:]], -1)
+
+
 def half_width(size, dilate, taper):
     return size[..., 0] / 2 + (taper - 1).clamp_min(0) * size[..., :2].amin(-1) / 2 + dilate
-
-
-def no_hole(knobs):
-    wide, deep, _, _, dilate, taper, _, hollow = knobs.unbind(-1)
-    return (hollow < HAIRLINE) | (hollow * taper.clamp_min(1) * torch.minimum(wide, deep) / 2 < dilate)
 
 
 def bent(points, knobs):
@@ -65,14 +65,27 @@ def unbent(x, z, high, bend):
 
 
 def polygon_distance(x, z, polygon):
-    nearest, inside = torch.full_like(x, torch.inf), True
+    nearest, inside = torch.full_like(x, torch.inf), torch.zeros_like(x, dtype=torch.bool)
     for (ax, az), (bx, bz) in zip(polygon, polygon[1:] + polygon[:1]):
         ex, ez, px, pz = bx - ax, bz - az, x - ax, z - az
         t = ((px * ex + pz * ez) / (ex * ex + ez * ez).clamp_min(1e-12)).clamp(0, 1)
         gap = (px - t * ex) ** 2 + (pz - t * ez) ** 2
         nearest = torch.minimum(nearest, gap)
-        inside = (ex * pz - ez * px >= 0) & inside
+        inside = inside ^ (((az <= z) != (bz <= z)) & ((ex * pz - ez * px > 0) == (bz > az)))
     return (nearest + 1e-12).sqrt() * torch.where(inside, -1.0, 1.0)
+
+
+# box: The hole, made as a modeller does: the top face, or the bottom one, pressed in from an opening of some width; the last stretch presses the floor out from its middle, and it is a pipe
+def profile(knobs):
+    wide, deep, high, _, _, taper, _, opening, pressed = knobs.unbind(-1)
+    inner, half, from_top = torch.minimum(wide, deep) / 2, high / 2, pressed >= 0
+    top, bottom, pressed = (taper - 1) * inner, torch.zeros_like(half), torch.where(from_top, pressed, -pressed)
+    near, far = torch.where(from_top, top, bottom), torch.where(from_top, bottom, top)
+    rim, end = (opening * (edge + inner) - inner for edge in (near, far))
+    down, punched = (pressed / THROUGH).clamp_max(1) * (1 - THIN_FLOOR), (pressed - THROUGH) / (1 - THROUGH)
+    foot, floor = rim + (end - rim) * down, half - high * down
+    lip, ledge = (torch.where(punched > 0, punched * (edge + inner) - inner, -3 * inner) for edge in (end, foot))
+    return [(lip, -half), (far, -half), (near, half), (rim, half), (foot, floor), (ledge, floor)], from_top
 
 
 def superfrustum(points, knobs):
@@ -82,15 +95,12 @@ def superfrustum(points, knobs):
 
 
 def straight(x, y, z, knobs):
-    wide, deep, high, roundness, dilate, taper, _, hollow = knobs.unbind(-1)
-    inner, half = torch.minimum(wide, deep) / 2, high / 2
-    r = roundness * inner
+    wide, deep, _, roundness, dilate = knobs[..., :5].unbind(-1)
+    r = roundness * torch.minimum(wide, deep) / 2
     qx, qy = x.abs() - wide / 2 + r, y.abs() - deep / 2 + r
     flat = length(qx.clamp_min(0), qy.clamp_min(0)) + torch.maximum(qx, qy).clamp_max(0) - r
-    top, closed = (taper - 1) * inner, no_hole(knobs)
-    hole_top = torch.where(closed, -3 * inner, -inner + (top + inner) * hollow)
-    hole_bottom = torch.where(closed, -3 * inner, -inner * (1 - hollow))
-    return polygon_distance(flat, z, [(hole_top, half), (hole_bottom, -half), (torch.zeros_like(half), -half), (top, half)]) - dilate
+    corners, from_top = profile(knobs)
+    return polygon_distance(flat, torch.where(from_top, z, -z), corners) - dilate
 
 
 @dataclass
@@ -120,12 +130,12 @@ class HeldBetween(torch.autograd.Function):
 
 def knobs_from(raw):
     outer = SIZE * (SIZE_RANGE * squashed(raw[..., :3] / SIZE_RANGE)).exp()
-    roundness, dilate, taper, bend, hollow = raw[..., 3:].unbind(-1)
-    roundness, dilate, taper, hollow = HeldBetween.apply((1 + torch.stack([roundness, dilate, taper, hollow])) / 2, LEAST, 1 - LEAST)
+    roundness, dilate, taper, bend, opening, pressed = raw[..., 3:].unbind(-1)
+    roundness, dilate, taper, opening = HeldBetween.apply((1 + torch.stack([roundness, dilate, taper, opening])) / 2, LEAST, 1 - LEAST)
     dilate, taper = dilate * outer.amin(-1) / 2, 2 * taper
     core = outer - 2 * dilate[..., None]
     most = torch.atan2(core[..., 2] / 2, half_width(core, dilate, taper)) / (torch.pi / 2)
-    return torch.cat([core, torch.stack([roundness, dilate, taper, HeldBetween.apply(bend, LEAST - 1, 1 - LEAST) * most, hollow], -1)], -1)
+    return torch.cat([core, torch.stack([roundness, dilate, taper, HeldBetween.apply(bend, LEAST - 1, 1 - LEAST) * most, opening, HeldBetween.apply(pressed, -1, 1)], -1)], -1)
 
 
 def waves(x):

@@ -20,7 +20,7 @@ from genpoint3d.data.kubric_models import FINE, FLIP, first_camera, poses, shape
 from genpoint3d.inputs.blocks import mesh_of
 from genpoint3d.inputs.movi_things import PART
 from genpoint3d.inputs.picture_lessons import pieces_of
-from genpoint3d.model.shape_slots import superfrustum, turn_from_6d
+from genpoint3d.model.shape_slots import grown, superfrustum, turn_from_6d
 from genpoint3d.model.whole_picture import ROOM, scene_of as scene_said
 from genpoint3d.model.simple_shapes import FORMS, SIDE, flat_rays, scene_drawn, ways_of
 
@@ -97,9 +97,9 @@ def shapes_of(free, kind):
     whole = sides.mean(-1)
     dilate = soft * sides.amin(-1) / 2
     high = torch.where(kind == ROD, sides[..., 2].maximum(1.02 * across), torch.where(kind == DISC, sides[..., 2].minimum(across), sides[..., 2]))
-    boxed = torch.cat([sides - 2 * dilate[..., None], torch.stack([zero, dilate, one, zero, zero], -1)], -1)
-    ball = torch.stack([.006 * whole, .006 * whole, .006 * whole, one, .497 * whole, one, zero, zero], -1)
-    turned = torch.stack([across, across, high, one, zero, torch.where(kind == CONE, narrow, one), zero, zero], -1)
+    boxed = torch.cat([sides - 2 * dilate[..., None], torch.stack([zero, dilate, one, zero, zero, zero], -1)], -1)
+    ball = torch.stack([.006 * whole, .006 * whole, .006 * whole, one, .497 * whole, one, zero, zero, zero], -1)
+    turned = torch.stack([across, across, high, one, zero, torch.where(kind == CONE, narrow, one), zero, zero, zero], -1)
     knobs = torch.where((kind == BOX)[..., None], boxed, torch.where((kind == BALL)[..., None], ball, turned))
     return knobs, turn_from_6d(free[..., 5:11]), free[..., 11:]
 
@@ -232,7 +232,7 @@ def as_shapes(rows, things, lens, fits):
     for thing, (asset, turn_of, shift, size) in enumerate(zip(things["assets"], things["thing_turns"], things["thing_shifts"], things["thing_sizes"])):
         *shapes, middle = fits[asset]
         for knobs, turn, at in zip(*(x.double().numpy() for x in shapes)):
-            rows.append((np.where(np.isin(np.arange(8), (0, 1, 2, 4)), knobs * size, knobs), turn_of @ turn, turn_of @ (at + middle) * size + shift, thing + 1))
+            rows.append((grown(torch.from_numpy(knobs), size).numpy(), turn_of @ turn, turn_of @ (at + middle) * size + shift, thing + 1))
     knobs, turned, stands, thing = (np.stack(x) for x in zip(*rows))
     ways = ways_of(flat_rays("cpu").mean(1) / lens)
     _, far, _, first = scene_drawn([torch.from_numpy(x).float() for x in (knobs, turned, stands)], ways)
@@ -317,7 +317,7 @@ def rays_of(lens):
 def score(lessons, *saves):
     kept = torch.load(lessons, weights_only=False, mmap=True)
     things, half = kept["things"], kept["half"][:, None]
-    knobs = torch.where(torch.isin(torch.arange(8), torch.tensor([0, 1, 2, 4])), kept["knobs"] * half, kept["knobs"])
+    knobs = grown(kept["knobs"], half)
     builds = {"the lesson's own shapes, placed perfectly": (torch.arange(len(kept["names"])), kept["picture"], knobs, kept["turns"], kept["middle"] + half * kept["at"])}
     for save in saves:
         saved = torch.load(save, weights_only=False, mmap=True, map_location="cpu")
@@ -372,7 +372,7 @@ def measured(things, i, shapes, lens):
         on = on & (seen == seen[on].mode().values) if on.any() else on
         if on.sum() >= 3:
             grow[j] = (true[on] / far[j].cpu()[on]).median()
-    moved = [torch.where(torch.isin(torch.arange(8), torch.tensor([0, 1, 2, 4])), shapes[0] * grow[:, None], shapes[0]), shapes[1], shapes[2] * grow[:, None]]
+    moved = [grown(shapes[0], grow[:, None]), shapes[1], shapes[2] * grow[:, None]]
     for at, build in ((0, shapes), (4, moved)):
         built, of = skin_of_all(build)
         off = np.stack([tree.query(built)[0] / size for tree, size in zip(trees, sizes)])

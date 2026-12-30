@@ -5,10 +5,10 @@ from dataclasses import dataclass
 import torch
 import torch.nn.functional as F
 
-from genpoint3d.model.shape_slots import SIZE, SIZE_RANGE, knobs_from, squashed, superfrustum, turn_from_6d
-from genpoint3d.model.simple_shapes import FARTHEST, FORMS, TOUCHES, form_of, kind_starts, ways_of
+from genpoint3d.model.shape_slots import SIZE, SIZE_RANGE, grown, knobs_from, squashed, superfrustum, turn_from_6d
+from genpoint3d.model.simple_shapes import FARTHEST, FORMS, OPENING, TOUCHES, form_of, kind_starts, ways_of
 
-MOVES = {"slide": 2, "push": 1, "turn": 3, "stretch": 3, "press": 5}
+MOVES = {"slide": 2, "push": 1, "turn": 3, "stretch": 3, "press": 6}
 SPOTS_TO_STAND = {"the photo": (0, 0)}
 MARCH, SIEVE, NUDGE, DRAWN_SIDE, PICTURE_SIDE, DRAWN_TOGETHER, FORM_COUNTS = 64, 8, 1e-3, 96, 384, 512, (1., .25, 2.)
 BACKGROUND, LIT, LIGHT = .45, (.35, .65), (.4, -.8, -.45)
@@ -52,8 +52,8 @@ class Build:
     kind: torch.Tensor
 
     def shapes(self):
-        (middles, size), knobs = stands_at(self.place), knobs_from(self.raw[..., :8])
-        return torch.cat([knobs[..., :3] * size, knobs[..., 3:4], knobs[..., 4:5] * size, knobs[..., 5:]], -1), turn_from_6d(self.raw[..., 8:14]), middles
+        (middles, size), knobs = stands_at(self.place), knobs_from(self.raw[..., :9])
+        return grown(knobs, size), turn_from_6d(self.raw[..., 9:15]), middles
 
     def __getitem__(self, some):
         return Build(self.raw[some], self.place[some], self.there[some], self.kind[some])
@@ -69,9 +69,9 @@ def whole_in_place(raw, place):
 
 def written(raw, place):
     middle, size = stands_at(place)
-    middle, size = middle + size * raw[..., 14:17], size[..., 0]
+    middle, size = middle + size * raw[..., 15:18], size[..., 0]
     aside, deep = placed(middle)
-    return whole_in_place(raw[..., :14], torch.cat([aside, (size[..., None] / deep).log(), deep.log()], -1))
+    return whole_in_place(raw[..., :15], torch.cat([aside, (size[..., None] / deep).log(), deep.log()], -1))
 
 
 def turned_by(vector):
@@ -85,19 +85,19 @@ def moved(build, amounts):
     slide, push, turn, stretch, press = amounts.split(list(MOVES.values()), -1)
     large = build.place[..., 2:3].exp()
     place = build.place + torch.cat([slide * large, torch.zeros_like(push), push * large], -1)
-    turned = turn_from_6d(build.raw[..., 8:14]) @ turned_by(turn)
-    return whole_in_place(torch.cat([build.raw[..., :8] + torch.cat([stretch, press], -1), turned[..., 0], turned[..., 1]], -1), place)
+    turned = turn_from_6d(build.raw[..., 9:15]) @ turned_by(turn)
+    return whole_in_place(torch.cat([build.raw[..., :9] + torch.cat([stretch, press], -1), turned[..., 0], turned[..., 1]], -1), place)
 
 
 def form_stood(raw):
-    return form_of(knobs_from(raw[..., :8]).flatten(0, -2)).view(raw.shape[:-1])
+    return form_of(knobs_from(raw[..., :9]).flatten(0, -2)).view(raw.shape[:-1])
 
 
 # box: Swap: a shape becomes another kind from the menu, where it stands, as large and turned as it was; a rod and a disc differ only in their sides, which stretching does
 def swapped(raw, was, kind):
-    pressed = kind_starts.to(raw.device)[:, 3:8]
+    pressed = kind_starts.to(raw.device)[:, 3:9]
     same = (pressed[was] == pressed[kind]).all(-1, keepdim=True)
-    return torch.where(same, raw, torch.cat([raw[..., :3], pressed[kind], raw[..., 8:]], -1))
+    return torch.where(same, raw, torch.cat([raw[..., :3], pressed[kind], raw[..., 9:]], -1))
 
 
 # box: Where the player can stand: at the photo, or around the middle of what Pi4 saw, to the sides and above
@@ -180,26 +180,26 @@ def ways_to_write(knobs, turns):
     inner = (torch.einsum("rgij,ri->rgj", own.abs(), outer) / SIZE).log() / SIZE_RANGE
     assert (inner.abs() < 1).all()
     none = torch.zeros_like(outer[:, 0])
-    press = torch.stack([2 * knobs[:, 3] - 1, 4 * knobs[:, 4] / outer.amin(-1) - 1, knobs[:, 5] - 1, none, none - 1], -1)
+    press = torch.stack([2 * knobs[:, 3] - 1, 4 * knobs[:, 4] / outer.amin(-1) - 1, knobs[:, 5] - 1, none, none + OPENING, none], -1)
     turned = turns[:, None] @ own
     return torch.cat([SIZE_RANGE * inner / (1 - inner ** 2).sqrt(), press[:, None].expand(-1, len(any_side), -1), turned[..., 0], turned[..., 1]], -1)
 
 
 def form_off(raw, want):
     sides, press, turn = FORM_COUNTS
-    return sides * (raw[..., :3] - want[..., :3]).abs().sum(-1) + press * (raw[..., 3:8] - want[..., 3:8]).abs().sum(-1) + turn * (turn_from_6d(raw[..., 8:14]) - turn_from_6d(want[..., 8:14])).abs().mean((-1, -2))
+    return sides * (raw[..., :3] - want[..., :3]).abs().sum(-1) + press * (raw[..., 3:9] - want[..., 3:9]).abs().sum(-1) + turn * (turn_from_6d(raw[..., 9:15]) - turn_from_6d(want[..., 9:15])).abs().mean((-1, -2))
 
 
 # box: The way of writing a true shape that is nearest to a shape that stands; a round one is spun, and a ball turned, to it
 @torch.no_grad()
 def nearest_way(ways, form, raw):
-    stands, form = turn_from_6d(raw[..., None, 8:14]), form[..., None, None, None]
-    turns = turn_from_6d(ways[..., 8:14])
+    stands, form = turn_from_6d(raw[..., None, 9:15]), form[..., None, None, None]
+    turns = turn_from_6d(ways[..., 9:15])
     lean = turns.transpose(-1, -2) @ stands
     spin = torch.atan2(lean[..., 1, 0] - lean[..., 0, 1], lean[..., 0, 0] + lean[..., 1, 1])[..., None]
     x, y = turns[..., 0], turns[..., 1]
     spun = torch.stack([spin.cos() * x + spin.sin() * y, spin.cos() * y - spin.sin() * x, turns[..., 2]], -1)
     turns = torch.where(form == FORMS.index("ball"), stands.expand_as(turns), torch.where(form == FORMS.index("box"), turns, spun))
-    ways = torch.cat([ways[..., :8], turns[..., 0], turns[..., 1]], -1)
+    ways = torch.cat([ways[..., :9], turns[..., 0], turns[..., 1]], -1)
     best = form_off(raw[..., None, :], ways).argmin(-1)
-    return ways.gather(-2, best[..., None, None].expand(*best.shape, 1, 14))[..., 0, :]
+    return ways.gather(-2, best[..., None, None].expand(*best.shape, 1, 15))[..., 0, :]

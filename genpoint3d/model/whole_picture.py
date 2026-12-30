@@ -33,7 +33,7 @@ class Whole(nn.Module):
         along = (torch.arange(8) + .5) / 8 - .5
         spread_out = torch.cat([torch.cartesian_prod(along, along), torch.tensor([math.log(1 / 8), 0.]).expand(QUESTIONS, 2)], -1)
         self.questions, self.begin = nn.Parameter(torch.randn(QUESTIONS, WIDTH) * .02), nn.Parameter(spread_out)
-        self.blocks, self.say = nn.ModuleList(Asker() for _ in range(LAYERS)), ending(len(starts) * 18 + 5)
+        self.blocks, self.say = nn.ModuleList(Asker() for _ in range(LAYERS)), ending(len(starts) * 19 + 5)
         self.marks, self.lens = nn.ModuleList(nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, WIDTH)) for _ in range(2)), ending(1)
         self.register_buffer("by_sight", torch.ones(1))
 
@@ -53,9 +53,9 @@ class Whole(nn.Module):
 
     def answers(self, x, wide):
         said = self.say(x[:, :QUESTIONS]).float()
-        guesses, put = said[..., :-5].unflatten(-1, (len(self.starts), 18)), self.begin + said[..., -5:-1]
+        guesses, put = said[..., :-5].unflatten(-1, (len(self.starts), 19)), self.begin + said[..., -5:-1]
         place = torch.cat([put[..., :2] * wide, put[..., 2:3] + wide.log(), self.deep_middle + self.deep_spread * put[..., 3:]], -1)
-        return seen_from_the_camera(self.starts + guesses[..., :17], place), guesses[..., 17], place, said[..., -1]
+        return seen_from_the_camera(self.starts + guesses[..., :18], place), guesses[..., 18], place, said[..., -1]
 
     def thought(self, notes, points, lens):
         with torch.autocast("cuda", torch.bfloat16):
@@ -86,8 +86,8 @@ def looking_at(place):
 
 # box: The turn is said as if the shape stood straight ahead, and turned with the line of sight to where the network says the shape stands
 def seen_from_the_camera(raws, place):
-    turns = (looking_at(place)[..., None, None, :, :] * raws[..., 8:14].unflatten(-1, (2, 1, 3))).sum(-1).flatten(-2)
-    return torch.cat([raws[..., :8], turns, raws[..., 14:]], -1)
+    turns = (looking_at(place)[..., None, None, :, :] * raws[..., 9:15].unflatten(-1, (2, 1, 3))).sum(-1).flatten(-2)
+    return torch.cat([raws[..., :9], turns, raws[..., 15:]], -1)
 
 
 # box: The scene so far: the said shapes that are there, a list of simple shapes in the first camera's frame and Pi4's unit of that photo
@@ -132,6 +132,7 @@ class Lessons:
         self.pairs = torch.cat([torch.empty(0, 3, dtype=torch.long)] + [pairs_among(kept["pairs"], one, first) for kept, one, first in zip(files, few, self.first_row) if "pairs" in kept]).cuda()
         self.pairs = self.pairs[~self.huge[self.pairs[:, :2]].any(1)]
         self.how = torch.zeros_like(self.picture).index_fill_(0, self.pairs[:, :2].flatten(), 1).index_fill_(0, self.pairs[self.pairs[:, 2] > 0, :2].flatten(), 2).index_fill_(0, self.pairs[self.pairs[:, 2] > 1, :2].flatten(), 3)
+        self.knobs = nn.functional.pad(self.knobs, (0, 9 - self.knobs.shape[1]))
         self.form = form_of(self.knobs)
         self.ways = ways_to_write(self.knobs, self.turns)
         print(f"{sum((~one).sum().item() for one in few)} of {sum(map(len, few))} shapes left out: past the {QUESTIONS} most seen of their photo", flush=True)
@@ -246,7 +247,7 @@ def pulls(data, said, rows, which, pictures, graded=1.):
     raw = raws[which, kind]
     want = torch.cat([nearest_way(data.ways[rows], kind, raw), data.at[rows]], -1)
     shape = shape_of(raw)
-    wrong = (raw[..., :8] - want[..., :8]).abs().mean(-1) + (shape[1] - turn_from_6d(want[..., 8:14])).abs().mean((-1, -2)) + (shape[2] - want[..., 14:]).abs().mean(-1)
+    wrong = (raw[..., :9] - want[..., :9]).abs().mean(-1) + (shape[1] - turn_from_6d(want[..., 9:15])).abs().mean((-1, -2)) + (shape[2] - want[..., 15:]).abs().mean(-1)
     there, asked = torch.zeros_like(exists).index_fill_(0, which, 1.), ~on_the_backdrop(data, marks, pictures, which)
     return dict(answer=wrong.mean(), sure=SURE * nn.functional.cross_entropy(sures[which], kind), place=PLACED * bearing(misses(data, place[which], rows)).mean(),
                 exists=EXISTS * nn.functional.binary_cross_entropy_with_logits(exists, there, weight=asked.float() * graded), marks=MARKED * mismarked(marks[which], data.patches_of(rows)[:, None]).mean())
@@ -256,7 +257,7 @@ def pulls(data, said, rows, which, pictures, graded=1.):
 def off_the_things(things, own, spots):
     within = torch.einsum("tsi,tij->tsj", spots - things["stands"][own, None], things["turns"][own]) / things["sizes"][own, None, None]
     held = within.clamp(-ROOM, ROOM)
-    read = nn.functional.grid_sample(things["fields"][things["asset"][own], None], (held / ROOM).flip(-1)[:, None, None], align_corners=True)[:, 0, 0, 0]
+    read = nn.functional.grid_sample(things["fields"][things["asset"][own], None].float(), (held / ROOM).flip(-1)[:, None, None], align_corners=True)[:, 0, 0, 0]
     return (read + (within - held).norm(dim=-1)) * things["sizes"][own, None]
 
 
@@ -264,7 +265,7 @@ def off_the_things(things, own, spots):
 def things_together(files, first_photo):
     scans = {name: (j, k) for j, things in enumerate(files) for k, name in enumerate(things["assets"])}
     row, solids = {name: at for at, name in enumerate(scans)}, ("skins", "fields")
-    joined = {k: torch.cat([things[k] for things in files]) for k in ("turns", "stands", "sizes", "taught")} | {k: torch.stack([files[j][k][at] for j, at in scans.values()]) for k in solids}
+    joined = {k: torch.cat([things[k] for things in files]) for k in ("turns", "stands", "sizes", "taught")} | {k: torch.stack([files[j][k][at].half() if k == "fields" else files[j][k][at] for j, at in scans.values()]) for k in solids}
     joined |= dict(picture=torch.cat([things["picture"] + first for things, first in zip(files, first_photo)]), asset=torch.cat([torch.tensor([row[name] for name in things["assets"]])[things["asset"]] for things in files]))
     return {k: v.cuda() for k, v in joined.items()}
 
@@ -275,7 +276,7 @@ def skin_in_the_photo(files, lens):
     middle = ((torch.arange(SIDE) + .5) * wide / SIDE).long()
     patches, across = (middle[:, None] * wide + middle).flatten(), ((middle + .5) / wide - .5).cuda()
     ways = ways_of(torch.stack(torch.meshgrid(across, across, indexing="xy"), -1).flatten(0, 1) / lens[:, None, None])
-    whose = [things["shown"][:, patches] for things in files]
+    whose = [things["shown"][:, patches].long() for things in files]
     return torch.cat([torch.where(one < 0, one, one + many) for one, many in zip(whose, first)]).cuda(), torch.cat([things["far"][:, patches, None] for things in files]).cuda() * ways
 
 
@@ -359,7 +360,7 @@ def pulls_together(data, said, pictures):
 def told_turns(data, raws, rows, which):
     kind = data.form[rows]
     raw = raws[which, kind]
-    lean = turn_from_6d(raw[..., 8:14]).transpose(-1, -2) @ turn_from_6d(nearest_way(data.ways[rows], kind, raw)[..., 8:14])
+    lean = turn_from_6d(raw[..., 9:15]).transpose(-1, -2) @ turn_from_6d(nearest_way(data.ways[rows], kind, raw)[..., 9:15])
     off = ((lean.diagonal(dim1=-2, dim2=-1).sum(-1) - 1) / 2).clamp(-1, 1).acos().rad2deg()
     turned = data.loose[rows] & (kind != FORMS.index("ball"))
     sorts = {"all": turned, "seen on 4 patches or more": turned & (data.kind[rows] < 3)} | {name: turned & (kind == j) for j, name in enumerate(FORMS)}

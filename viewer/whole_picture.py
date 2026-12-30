@@ -13,6 +13,7 @@ from scipy.spatial import cKDTree
 from genpoint3d.inputs.blocks import mesh_of
 from genpoint3d.inputs.real_things import scan_of, skin_of_all
 from genpoint3d.model.scene import Scene
+from genpoint3d.model.shape_slots import grown
 from genpoint3d.model.whole_picture import QUESTIONS, scene_of, seen_most
 from save import save_meshes
 
@@ -74,8 +75,7 @@ def main(lessons, step, part, photos, cache):
     few = seen_most(kept)
     true = {k: kept[k][few].float() for k in ("knobs", "turns", "at", "middle", "half")}
     huge, half = kept["huge"][few], true["half"][:, None]
-    grown = torch.tensor([1, 1, 1, 0, 1, 0, 0, 0], dtype=bool)
-    knobs = torch.where(grown, true["knobs"] * half, true["knobs"])
+    knobs = grown(true["knobs"], half)
     pictures = said["pictures"].tolist()
     spread = torch.linspace(0, len(pictures) - 1, int(photos)).round().long().tolist() if photos.isdigit() else [pictures.index(kept["names"].index(name)) for name in photos.split(",")]
     for k in spread:
