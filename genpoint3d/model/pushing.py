@@ -1,12 +1,13 @@
-# python -m genpoint3d.model.pushing <taught lessons, commas> <unseen lessons, commas> <block_outs.pt> <out.pt> <pushes>: the answers for things that were never built from simple shapes: with no network, every first look is pushed until the surface it makes fits the true one, once, and kept for mending to teach; a hundred unseen photos are enough for a ceiling, and the first 20 photos say whether to go on
-import sys, time, torch
+# python -m genpoint3d.model.pushing <taught lessons, commas> <unseen lessons, commas> <block_outs.pt> <out.pt> <pushes>: the answers for things that were never built from simple shapes: with no network, every first look, its flat shapes made square or round as the true thing is, is pushed until the surface it makes fits the true one, once, and kept for mending to teach; a hundred unseen photos are enough for a ceiling, and the first 20 photos say whether to go on
+import math, sys, time, torch
 from pathlib import Path
+from scipy.spatial import ConvexHull
 from genpoint3d.model import player as p
 from genpoint3d.model import whole_picture as w
 from genpoint3d.model.scene import Build
 from genpoint3d.model.simple_shapes import shape_of
 taught, unseen, looks, out, pushes = sys.argv[1].split(","), sys.argv[2].split(","), sys.argv[3], Path(sys.argv[4]), int(sys.argv[5])
-UNSEEN, FITS, LONGEST = 100, .75, 1200
+UNSEEN, FITS, SHARED, LONGEST, FLAT, SQUARE = 100, .75, .606, 1200, .4, .87
 print("card free GB", torch.cuda.mem_get_info()[0] / 2**30, flush=True)
 data, looks = p.Lessons(taught + unseen, None), torch.load(looks, weights_only=False)
 assert looks["names"] == data.names
@@ -29,6 +30,29 @@ def thin(build, floor):
     sides = (knobs[..., :3] + 2 * knobs[..., 4:5]).sort(-1).values
     return torch.where(build.there & ~floor, sides[..., 0] / sides[..., 2], torch.nan)
 
+# box: How much of the smallest frame around a flat thing it fills: a board all of it, a plate three quarters; not a number for a thing that is not flat
+def fills_its_frame(skin):
+    sides = skin.amax(0) - skin.amin(0)
+    if sides.min() > FLAT * sides.median():
+        return math.nan
+    flat = skin[:, torch.arange(3) != sides.argmin()]
+    hull = ConvexHull(flat)
+    turns = torch.linspace(0, math.pi / 2, 46)
+    along = torch.tensor(flat.numpy()[hull.vertices]) @ torch.stack([turns.cos(), turns.sin()])
+    across = torch.tensor(flat.numpy()[hull.vertices]) @ torch.stack([-turns.sin(), turns.cos()])
+    return hull.volume / ((along.amax(0) - along.amin(0)) * (across.amax(0) - across.amin(0))).min().item()
+
+fills = torch.tensor([fills_its_frame(skin) for skin in data.things["skins"].float().cpu()], device="cuda")
+
+def squared(first, stood, floor, some):
+    raw, things, (knobs, _, middles) = first.raw.clone(), data.things, stood.shapes()
+    batch, thing = ((things["picture"] == some[:, None]) & things["taught"] & fills[things["asset"]].isfinite()).nonzero(as_tuple=True)
+    far = (middles[batch] - things["stands"][thing, None]).norm(dim=-1) / things["sizes"][thing, None]
+    far, slot = torch.where((first.there & ~floor)[batch], far, torch.inf).min(1)
+    batch, thing, slot = (x[far < .5] for x in (batch, thing, slot))
+    raw[batch, slot, 3] = torch.where(fills[things["asset"][thing]] > SQUARE, -.9, .9)
+    return raw
+
 since = time.time()
 for lot, some in enumerate(rest.cuda().split(20)):
     first = Build(*(looks[k][some.cpu()].cuda() for k in ("raw", "place", "there", "kind")))
@@ -39,7 +63,7 @@ for lot, some in enumerate(rest.cuda().split(20)):
     begun = seen(first)
     off = w.off_at_its_spots([x[batch] for x in shape_of(torch.nn.functional.pad(begun.raw, (0, 3)))], begun.place[batch], data, rows)
     floor = torch.zeros_like(first.there).index_put_((batch, torch.where(first.there[batch], off, torch.inf).argmin(1)), torch.tensor(True, device="cuda"))
-    raw, place = (x.clone().requires_grad_() for x in (first.raw, first.place))
+    raw, place = (x.clone().requires_grad_() for x in (squared(first, begun, floor, some), first.place))
     pull = torch.optim.Adam([raw, place], .02)
     rate = torch.optim.lr_scheduler.CosineAnnealingLR(pull, pushes)
     for _ in range(pushes):
@@ -52,9 +76,9 @@ for lot, some in enumerate(rest.cuda().split(20)):
     kept.append(dict(pictures=some, raw=raw.detach(), place=place.detach(), floor=floor, before=before, after=after, thin_before=thin(begun, floor), thin_after=thin(ended, floor)))
     each = (time.time() - since) / ((lot + 1) * 20)
     print(f"{(lot + 1) * 20} photos, {each:.2f}s a photo: 10%, 5%, room {[[round(v, 3) for v in x.nanmean(0).tolist()] for x in (before, after)]}, thinnest to longest side {[round(kept[-1][k].nanmedian().item(), 3) for k in ('thin_before', 'thin_after')]}", flush=True)
-    if len(kept) == 1 and (after[:, 1].nanmean() < FITS or after[:, 2].nanmean() <= before[:, 2].nanmean() or each * len(rest) > LONGEST):
+    if len(kept) == 1 and (after[:, 1].nanmean() < FITS or after[:, 2].nanmean() <= SHARED or each * len(rest) > LONGEST):
         saved()
-        sys.exit("STOPPED: does not fit well enough, shares no more volume, or would take too long")
+        sys.exit("STOPPED: does not fit well enough, shares no more volume than when begun as the first look had it, or would take too long")
     if lot % 10 == 9:
         saved()
 joined = saved()

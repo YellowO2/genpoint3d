@@ -1,4 +1,4 @@
-# python -m genpoint3d.model.mending <taught pieces, commas> <unseen pieces, commas> <photo network.pt> <loop.pt> <out folder> <steps> <steps already taught> [folder of the photos: zoom, every shape also looked at close up] [read.pt of the loop with no zoom, commas: set against it photo by photo; "" for none] [block_outs.pt, "" for none] [answers.pt of pushing: real things, begun from these first looks and taught these pushed answers; "" for none] [shapes: the build is damaged in shape too, every side and knob by itself, with a small knock of place; big: always by half to all of the full damage]: the loop goes on from the photo network's own first look at made-up photos, knocked by any size (a third not at all), and is taught the exact move to the truth; read on photos never taught, shown its drawing and with it blanked, and by the size of the knock
+# python -m genpoint3d.model.mending <taught pieces, commas> <unseen pieces, commas> <photo network.pt> <loop.pt> <out folder> <steps> <steps already taught> [folder of the photos: zoom, every shape also looked at close up] [read.pt of the loop with no zoom, commas: set against it photo by photo; "" for none] [block_outs.pt, "" for none] [answers.pt of pushing: real things, begun from these first looks and taught these pushed answers; "" for none] [shapes: the build is damaged in shape too, every side and knob by itself, with a small knock of place; big: two thirds of the builds by half to all of the full damage, every knob pulling as hard as the size does]: the loop goes on from the photo network's own first look at made-up photos, knocked by any size (a third not at all), and is taught the exact move to the truth; read on photos never taught, shown its drawing and with it blanked, and by the size of the knock
 import sys, time, cv2, torch
 from pathlib import Path
 from genpoint3d.model import player as p
@@ -201,6 +201,8 @@ def read(step):
         of, last = sets[1].of[sets[1].loose].cpu(), "after the last turn"
         shape = lambda name: (lambda x: torch.stack([x[of == i].mean() for i in of.unique()]))(kept[name][1]["shape's shared volume"])
         ours = shape(f"step {step} unseen photos, knocked 1.0, {last}")
+        gains["shape, undamaged"] = gain = shape(f"step {step} unseen photos turn {p.TURNS_READ}") - shape("unseen photos, the first look")
+        print(f"step {step}, unseen, not damaged, shape's shared volume over the first look: gain {gain.mean():.3f}, spread {gain.std() / len(gain) ** .5:.3f}", flush=True)
         for name, other in {"blanked": f"step {step} unseen photos, knocked 1.0, blanked, {last}", "as damaged": "unseen photos, the first look knocked 1.0", "the first look": "unseen photos, the first look"}.items():
             gains["shape, " + name] = gain = ours - shape(other)
             print(f"step {step}, unseen, knocked 1.0, shape's shared volume by photo {ours.mean():.3f}, {name} {shape(other).mean():.3f}: gain {gain.mean():.3f}, spread {gain.std() / len(gain) ** .5:.3f}", flush=True)
@@ -228,7 +230,7 @@ def drawn_lots():
         order = torch.randperm(len(many), generator=luck).tolist()
     ours, order = order[:20], order[20:]
     if shapes == "big":
-        return ours, torch.ones(20, device="cuda")
+        return ours, (torch.rand(20, generator=luck) > 1 / 3).float().cuda()
     return ours, torch.where(torch.rand(20, generator=luck) < 1 / 3, 0, .03 ** torch.rand(20, generator=luck)).cuda()
 
 for _ in range(already):
@@ -244,7 +246,7 @@ for step in range(already + 1, steps + 1):
     ours = Set([many[i] for i in some])
     pull.zero_grad()
     for build in game(player, ours, ours.knocked(step, size), p.TURNS_TAUGHT, True):
-        off = sum(x.mean() for x in ours.left(build).values())
+        off = sum((x.sum(-1) if shapes == "big" and x.dim() > 1 else x).mean() for x in ours.left(build).values())
         off.backward(), sums.append(off.item())
     torch.nn.utils.clip_grad_norm_(player.parameters(), 1., error_if_nonfinite=True)
     pull.step(), rate.step()
