@@ -27,17 +27,18 @@ from scipy.spatial.transform import Rotation
 from genpoint3d.inputs.mujoco_clips import FRICTION, ROLLING, SPINNING, looking, min_jerk, new_world, real_shake, slide_speed, still_body
 from genpoint3d.inputs.mujoco_clips import draw as drawn_from
 from genpoint3d.inputs.pi4_tokens import Pi4Reader, saved_tokens, written
+from genpoint3d.inputs.scanned_things import SHINE as SCAN_SHINE, picture, placed_as, skins, solid, some_things, true_outlines
 from genpoint3d.inputs.Simulator import Simulator
 from genpoint3d.inputs.Unstable import Unstable
 from genpoint3d.model.shape_slots import FPS, FRAMES, HAIRLINE, LABELS, PATCHES, Shapes, bent, half_width
 
 KINDS = ("box", "rod", "ball", "cone")
 EASY, EXACTLY, VARIED = "EASY" in os.environ, int(os.environ.get("EXACTLY", 0)), "VARIED" in os.environ
-COMPOUND, FAR = "COMPOUND" in os.environ, "FAR" in os.environ
+COMPOUND, FAR, SCANS = "COMPOUND" in os.environ, "FAR" in os.environ, "SCANS" in os.environ
 WALK, MOVES = int(os.environ.get("WALK", 0)), "MOVES" in os.environ
 CACHE = Path.home() / "scratch/cache"
 OUT, LOOKS = CACHE / os.environ.get("BLOCKS", "blocks_easy" if EASY else "blocks384"), CACHE / "blocks384/looks.npz"
-TRAIN, HELD_OUT = range(1000), range(900_000, 900_050)
+TRAIN, HELD_OUT = range(1000), range(900_000, 900_100 if SCANS else 900_050)
 MOVING, MOVING_HELD_OUT = range(100_000, 900_000), range(950_000, 950_100)
 STILL, NOTES = ("b0", "b900"), ("pi4motion", "pi4point", "pi4camera")
 DATA = Path.home() / "data"
@@ -91,6 +92,8 @@ FAR_TILES, FACADE_TILES, WINDOW_TILES, PANE = (3, 6), (16, 28), (5, 8), ((0.35, 
 SIGHT, SUN_AWAY, FEWEST_BIG, BIG_COVERED = 40, 150, 2, 0.05
 if FAR:
     LIFTS = (3, 25)
+if SCANS:
+    IN_PICTURE, CUT, SHOWN, CLEAR_PIXELS, MOST_OF_VIEW = (0.15, 0.5), 0, 0.85, 2500, 0.5
 
 
 def log_uniform(rng, low, high, size=None):
@@ -481,6 +484,10 @@ def compound_pile(rng):
         knobs[[0, 1, 2, 4]] *= log_uniform(rng, *SCALED)
         things.append([on_the_floor(kind, knobs, turn)])
         stuck = np.append(stuck, True)
+    return set_apart(rng, things, stuck)
+
+
+def set_apart(rng, things, stuck):
     shapes, group, placed_at = ground_and_walls(rng), [0], []
     for i in rng.permutation(len(things)):
         flat = np.concatenate([skin(shape)[:, :2] for shape in things[i]])
@@ -493,6 +500,11 @@ def compound_pile(rng):
         shapes += [moved(shape, [*(at - middle), 0]) for shape in things[i]]
         group += [max(group) + 1] * len(things[i]) if stuck[i] else range(max(group) + 1, max(group) + 1 + len(things[i]))
     return shapes, np.array(group), touched(rng, shapes[1:])
+
+
+def scans_pile(rng, seed):
+    things = [[one] for one in some_things(rng, seed, "unseen" if seed in HELD_OUT else "taught")]
+    return set_apart(rng, things, np.ones(len(things), bool))
 
 
 # a street along the pile: buildings and low walls in a row on both sides, poles before them, each its own shape
@@ -931,21 +943,21 @@ def built(rng, shapes, group, looks):
     alike = rng.random() < ALIKE
     shared = (rng.random(group.max() + 1) < (1 if alike else SHARED)) & (np.arange(group.max() + 1) > 0)
     looks_like = 1 + (group - 1) % (rng.integers(*FEW_LOOKS) if alike else group.max())
-    looks_of, with_band = worn(rng, shapes, group) if COMPOUND else (np.where(shared[group], [np.argmax(group == g) for g in looks_like], np.arange(len(shapes))), np.zeros(len(shapes), bool))
+    looks_of, with_band = worn(rng, shapes, group) if COMPOUND and not SCANS else (np.where(shared[group], [np.argmax(group == g) for g in looks_like], np.arange(len(shapes))), np.zeros(len(shapes), bool))
     tiles = {}
-    for i, (_, knobs, turn, shift, (points, normals, uvs, faces)) in enumerate(shapes):
+    for i, (scan, knobs, turn, shift, (points, normals, uvs, faces)) in enumerate(shapes):
         name, paint = f"shape{i}", f"shape{looks_of[i]}"
         if paint == name:
             building = is_far(knobs) and knobs[2] > LOW_WALL[2][1] and knobs[3] == 0
             kind = "floor" if i == 0 else rng.choice(WALLS) if i < walls else rng.choice(FAR_LOOKS, p=FAR_SHARES) if building else rng.choice(BLOCKS, p=BLOCK_SHARES)
-            texture(spec, name, banded(rng) if with_band[i] else windows(rng, looks) if kind == "windows" else wild_paint(rng, looks) if wild else calm_paint(rng, looks, kind), mj.mjtTexture.mjTEXTURE_2D)
-            material = spec.add_material(name=name, specular=rng.uniform(0, SHINE) ** 2, shininess=rng.uniform(0, 1))
+            texture(spec, name, picture(scan) if isinstance(scan, str) else banded(rng) if with_band[i] else windows(rng, looks) if kind == "windows" else wild_paint(rng, looks) if wild else calm_paint(rng, looks, kind), mj.mjtTexture.mjTEXTURE_2D)
+            material = spec.add_material(name=name, specular=rng.uniform(0, SCAN_SHINE if isinstance(scan, str) else SHINE) ** 2, shininess=rng.uniform(0, 1))
             material.textures[mj.mjtTextureRole.mjTEXROLE_RGB] = name
         tile = np.clip(np.sort(knobs[:3])[1] + 2 * knobs[4], 0.05, 3) * log_uniform(rng, 0.5, 3) if wild else log_uniform(rng, 1.5, 3) if i < walls else log_uniform(rng, 0.4, 1.2)
         if is_far(knobs) and paint == name and i > 0:
             tile = log_uniform(rng, *(FACADE_TILES if kind == "facade" else WINDOW_TILES if kind == "windows" else FAR_TILES if building else (0.4, 1.2)))
             tile = 2 * knobs[2] / np.ceil(2 * knobs[2] / tile) if kind == "windows" else tile
-        tile = tiles.setdefault(paint, tile) if COMPOUND else tile
+        tile = 1 if isinstance(scan, str) else tiles.setdefault(paint, tile) if COMPOUND else tile
         if MOVES and i == 0:
             span, aside = max(knobs[:2] + 2 * knobs[4]), copy.deepcopy(rng)
             pictures = [wild_paint(aside, looks) if wild else calm_paint(aside, looks, kind) for _ in range(2)]
@@ -1095,6 +1107,7 @@ def filmed(rng, shapes, group, turns, shifts, points, looks, share_seen):
     moving = np.linalg.norm(shifts[-1] - shifts[0], axis=1) > MOVED
     targets = np.flatnonzero(moving if moving.any() else group > 0)
     targets = targets[targets < walls + points.shape[1] // TOUCH]
+    alone = [solid(points @ turn.T + shift, faces) for _, _, turn, shift, (points, _, _, faces) in shapes[walls:]] if SCANS else []
     for path in itertools.islice(views(rng, np.array([s[1] for s in shapes]), turns, shifts, targets, points, fov, share_seen), VIEWS):
         if renderer is None:
             paint = copy.deepcopy(rng)
@@ -1102,7 +1115,7 @@ def filmed(rng, shapes, group, turns, shifts, points, looks, share_seen):
             data = mj.MjData(model)
             renderer = label_renderer(model)
         aimed(model, data, *path, fov)
-        clear = np.maximum(CLEAR_PIXELS, SHOWN * outlines(points[0], path[0][0], path[1][0], fov)) if COMPOUND else CLEAR_PIXELS
+        clear = np.maximum(CLEAR_PIXELS, SHOWN * (true_outlines(alone, path[0][0], path[1][0], LABELS / 2 / np.tan(np.radians(fov) / 2), LABELS) if SCANS else outlines(points[0], path[0][0], path[1][0], fov))) if COMPOUND else CLEAR_PIXELS
         if MOVES:
             clear = [np.maximum(CLEAR_PIXELS, SHOWN * outlines(points[i], path[0][i], path[1][i], fov)) for i in CHECKED]
         if (action_seen if MOVES else worth_seeing)(renderer, model, data, turns, shifts, walls, targets, clear):
@@ -1144,7 +1157,7 @@ def planned(seed, looks):
     share_seen = rng.uniform(*IN_PICTURE) if VARIED else None
     while found is None:
         share_seen = rng.uniform(*IN_PICTURE) if VARIED and not EXACTLY else share_seen
-        shapes, group, points = with_a_street(rng, *compound_pile(rng)) if FAR else compound_pile(rng) if COMPOUND else easy_pile(rng, seed) if EASY else pile(rng, 0 if moves else SINK)
+        shapes, group, points = scans_pile(rng, seed) if SCANS else with_a_street(rng, *compound_pile(rng)) if FAR else compound_pile(rng) if COMPOUND else easy_pile(rng, seed) if EASY else pile(rng, 0 if moves else SINK)
         _, _, own, middles, _ = zip(*shapes)
         own, middles, walls = np.array(own), np.array(middles), (group == 0).sum()
         near = slice(walls, walls + len(points) // TOUCH)
@@ -1174,13 +1187,14 @@ def pictured(plan, looks):
     renderer.close()
     smooth.close()
     lens = LABELS / 2 / np.tan(np.radians(fov) / 2)
+    surface = skins([((points @ turn.T + shift - eye[0]) @ turns[0].T, faces) for _, _, turn, shift, (points, _, _, faces) in shapes[1:]], lens, LABELS) if SCANS else {}
     camera = np.tile(np.eye(4), (len(eye), 1, 1))
     camera[:, :3, :3] = turns @ turns[0].T
     camera[:, :3, 3] = np.einsum("nij,nj->ni", turns, eye[0] - eye) * size
     seen = np.stack([np.bincount(l.ravel(), minlength=len(shapes) + 1)[1:] for l in labels])
-    truth = dict(kinds=np.array(kinds), knobs=np.array(knobs) * [size, size, size, 1, size, 1, 1, 1], turns=(turns[0] @ own).swapaxes(0, 1), shifts=((middles - eye[0]) @ turns[0].T * size).swapaxes(0, 1), group=group, seen=seen, **(dict(touching([(kind, knobs, *at, points) for (kind, knobs, _, _, points), *at in zip(shapes, own[0], middles[0])], group), look=model.geom_matid.copy(), banded=with_a_band(model)) if COMPOUND else {}))
+    truth = dict(kinds=np.array([-1 if isinstance(kind, str) else kind for kind in kinds]), knobs=np.array(knobs) * [size, size, size, 1, size, 1, 1, 1], turns=(turns[0] @ own).swapaxes(0, 1), shifts=((middles - eye[0]) @ turns[0].T * size).swapaxes(0, 1), group=group, seen=seen, **(dict(touching([(kind, knobs, *at, points) for (kind, knobs, _, _, points), *at in zip(shapes, own[0], middles[0])], group), look=model.geom_matid.copy(), banded=with_a_band(model)) if COMPOUND and not SCANS else {}), **(placed_as(kinds[1:], turns[0] @ own[0, 1:], (middles[0, 1:] - eye[0]) @ turns[0].T, np.array(knobs)[1:, :3].max(1)) if SCANS else {}))
     lenses = np.tile(np.array([[lens, 0, LABELS / 2], [0, lens, LABELS / 2], [0, 0, 1]]), (len(eye), 1, 1))
-    return dict(pictures=pictures, depths=depths * np.float32(size), labels=labels, truth=truth, camera=dict(intrinsics=lenses, extrinsics=camera, hw=np.array([LABELS, LABELS])))
+    return dict(pictures=pictures, depths=depths * np.float32(size), labels=labels, truth=truth, surface=surface, camera=dict(intrinsics=lenses, extrinsics=camera, hw=np.array([LABELS, LABELS])))
 
 
 def assert_same_scene(name, truth, labels):
@@ -1194,8 +1208,10 @@ def save(name, made):
     at_patches = {k: made[k][:, step // 2::step, step // 2::step] for k in ("depths", "labels")}
     if WALK:
         assert_same_scene(name, made["truth"], at_patches["labels"])
-    if WALK or MOVES:
-        written(OUT / f"{name}.pixels.npz", lambda f: np.savez_compressed(f, labels=made["labels"], depths=made["depths"].astype(np.float16)))
+    if WALK or MOVES or SCANS:
+        written(OUT / f"{name}.pixels.npz", lambda f: np.savez_compressed(f, labels=made["labels"], depths=made["depths"].astype(np.float32 if SCANS else np.float16)))
+    if SCANS:
+        written(OUT / f"{name}.surface.npz", lambda f: np.savez(f, **made["surface"]))
     strip = made["pictures"].reshape(-1, LABELS, 3)[..., ::-1]
     (OUT / f"{name}.png").write_bytes(cv2.imencode(".png", strip)[1].tobytes())
     written(OUT / f"{name}.scene.npz", lambda f: np.savez(f, **made["truth"], **made["camera"], **at_patches))
