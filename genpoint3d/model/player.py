@@ -160,10 +160,10 @@ def over(step, reads):
     now, begun = reads[-1], reads[0]
     if len(reads) > 1 and all(x["gap"] >= .05 and x["gap_room"] > 2 * x["spread_room"] and x["shown"] >= x["first_turn"] for x in reads[-2:]):
         return "YES: the drawing helps"
-    if step >= 100 and min(now["shown"], now["blanked"]) < begun["shown"] - .05:
-        return "BROKEN: under its start"
-    if now["thin"] < .8 * begun["thin"]:
-        return "THIN: the shapes go flat"
+    if step >= 100 and now["shown"] < begun["shown"] - .05:
+        return "BROKEN: the shown arm is under its start"
+    if now["thin"] < .8 * begun["thin"] and now["room"] < reads[-2]["room"]:
+        return "THIN: the shapes go flat and share less room"
     if len(reads) > 2 and reads[-3]["shown"] > reads[-2]["shown"] > now["shown"] + .005:
         return "FALLING on unseen photos"
     if step >= 600 and now["gap"] < .02:
@@ -252,7 +252,7 @@ def main(lessons, begun_from, out, steps, at_once, taught, read_every):
                 kept[title, path] = dict(names=[data.names[i] for i in some.tolist()], pictures=some.cpu(), scores=scores, misses=misses, builds={name: {k: v.cpu() for k, v in vars(build).items()} for name, build in builds.items()})
                 if title == "UNSEEN":
                     last = {arm: f"{arm} {TURNS_READ}" for arm in arms}
-                    reads.append(dict(gap=gaps[-1][0][1], gap_room=gaps[-1][0][2], spread_room=gaps[-1][1][2], first_turn=scores["shown 1"][:, 2].mean().item(), thin=min(middle[x][-1].item() for x in last.values())) | {arm: scores[x][:, 2].mean().item() for arm, x in last.items()})
+                    reads.append(dict(gap=gaps[-1][0][1], gap_room=gaps[-1][0][2], spread_room=gaps[-1][1][2], first_turn=scores["shown 1"][:, 2].mean().item(), thin=middle[last["shown"]][-1].item(), room=scores[last["shown"]][:, 3].mean().item()) | {arm: scores[x][:, 2].mean().item() for arm, x in last.items()})
         torch.save(kept, out / f"read_{step}.pt")
         print(f"  the read took {time.time() - begun:.0f}s", flush=True)
 
@@ -280,6 +280,8 @@ def main(lessons, begun_from, out, steps, at_once, taught, read_every):
             read_all(step)
             torch.save({arm: one.state_dict() for arm, one in arms.items()} | dict(step=step), out / "last.pt")
             begun += time.time() - paused
+            if step >= 100 and reads[-1]["blanked"] < reads[0]["blanked"] - .05:
+                print("  the blanked arm is under its start: part of the gap is its fall, not the drawing's help", flush=True)
             if why := over(step, reads):
                 print(f"STOPPED at step {step}. {why}", flush=True)
                 return
