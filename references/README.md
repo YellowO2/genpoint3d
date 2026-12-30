@@ -2064,3 +2064,26 @@ Image to video: 4DAnything 2612.02443 lets existing layers look across frames, n
 One shape and a pose per frame: 4DAnything, one thing at a time with its mask given, 8 frames trained, 32 tested, also scale and deformation per frame; Chamfer .184, SAM 3D frame by frame .213; saying the one shape as well gains almost nothing (.185 without). SAM 3D-Video 2612.12129: 5.5% of DTC frames flip, mostly near-symmetric things.
 
 Not found: many things, each one shape and a pose per frame, in one pass; per slot over time against all at once; the loss to the nearest equal turn tested alone; keeping that chosen turn the same over frames.
+
+## How a network is taught to build a real thing from a few simple shapes (30 Dec 2026)
+
+Most grade the surface or solid the shapes make together, with no fixed split, from points of a whole object, straight on ShapeNet. No paper found teaches made-up blocks first and then real scans, scores the unseen side of primitives by itself, or names a collapse to near cubes.
+
+| Paper | Taught by | Weights and numbers |
+|---|---|---|
+| SuperDec 2504.00992 | surface only | point to shape 1, shape to point 1, normals 1, fewer .1, exist .01; at most 16 shapes. 6 classes seen, 7 not: L2 .047 and .061 |
+| SuperFlex 2607.01015 | solid and surface, started from SuperDec's weights | IoU of the union .2, surface distance cut at .05 3.2, overlap deeper than .05 5, fewer 1.26, exist .01; lr 3e-4. ShapeNet IoU .72 with 5.6 shapes, SuperDec .59 |
+| SuperStream 2612.34795 | a teacher's shapes on the whole object, matched, compared by surface points and not by size and turn numbers | share of realistic ASE data 0, 14, 50, 100%: IoU on real ADT .251, .339, .351, .348 |
+| SuperDyn 2611.39972 | SuperFlex's, more samples inside and on thin parts, 32 shapes | thin parts found .44 to .90; on Objaverse, not trained on, .43 to .91; builds come out fatter |
+| Fine-to-Coarse Cuboid 2502.01855 | surface 1, volume both ways 10, few .001; 128 boxes squeezed to 7 | one network per class; IoU .519 |
+| PrimitiveAnything 2505.04622 | copies people's own split, one shape after another | 120K things, 85% boxes; IoU .346 against .887 for fitting each mesh (SuperFit's table) |
+| DeFormer 2309.12594 | one photo (ShapeNet renders) to 3 or 4 shapes, surface | one network per class |
+| Robust Shape Fitting 2403.10452 | one real room photo, through a depth network, to boxes, taught by depth maps | its box solver is first trained on made-up data. Plain distance from point to box gives few, far too large boxes that hide the scene; it charges a point for a box standing in front of it |
+
+What the loss test of SuperFlex says: surface alone IoU .59, 4% overlap, and the paper says it can leave gaps; IoU alone .74 but 32% overlap and surface L2 .124; with the surface term .72, 14%, about .050; with overlap too .72, 8%.
+
+Sides not seen (SuperFlex, robust version): its own shapes on the whole object are the answer, kept when IoU is at least .8, and it learns to say them from partial points, plus IoU against the whole object. IoU on partial ASE objects: taught on whole objects .20, with hidden points .48, then ASE .54. Without the teacher's shapes, only the whole object: .47 and .53. From one photo it is SAM 3 masks, MoGe points, then the network: pictures only, no numbers.
+
+Unseen kinds: SuperFlex holds .676 IoU on Toys4K, where 10% of things are of its training classes (measured by 2607.05568); its Chamfer on HumanPrim goes .078 to .089 outside those classes. SuperDec's authors blame one code for the whole object for the older networks' failure (.279 to .354), and credit features at each point.
+
+Starting point: Superquadrics Revisited 1904.09970, on a 2D toy fit, finds the cut-off surface distance of the older boxes work falls into local minima and the uncut Chamfer does not. SuperFlex uses a cut one, but only after SuperDec's uncut stage.

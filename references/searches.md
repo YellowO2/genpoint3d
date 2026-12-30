@@ -1632,3 +1632,7 @@ How: references first, 3 web searches, PDFs of Sparse4D and PETRv2, pages of PAR
 ## 30 Dec 2026: how one question is kept through a video
 
 How: references first (4rrow, videomt, 4danything, mesh4d, com4d, sam3d_video, moca4d, sparse4dv3), web pages for GenVIS, VITA, NOVIS, StreamPETR, a few searches on zero-start time layers and symmetry losses. Found and not found: README last section. Search extracts only: TVTSv2, I2V-Adapter, CosyPose, GDR-Net, PS6D 2405.11257, 4D Primitive-Mache 2512.16564. Abstract only: SARR 2604.18208.
+
+## 30 Dec 2026: how a network is taught to build a real thing from a few shapes
+
+How: references first (superdec, superflex, superstream, superdyn, fine_to_coarse_cuboid, prompt_primitives), 3 web searches, 5 arXiv queries, TeX of DeFormer and Robust Shape Fitting, PDF of Superquadrics Revisited. Found and not found: README last section. No 2025 or 2026 network from one photo of one real thing straight to primitives found. Not networks: SemEllipsoid 2610.42145, Compact CSG 2612.10607 (each fits one shape). Title only: DualPrim 2603.16133, SpaceControl 2512.05343. Snippet only: DPA-Net 2404.00875.
