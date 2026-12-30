@@ -1,4 +1,4 @@
-# python -m genpoint3d.model.mending <taught pieces, commas> <unseen pieces, commas> <photo network.pt> <loop.pt> <out folder> <steps> <steps already taught> [folder of the photos: zoom, every shape also looked at close up] [read.pt of the loop with no zoom, commas: set against it photo by photo; "" for none] [block_outs.pt, "" for none] [answers.pt of pushing: real things, begun from these first looks and taught these pushed answers; "" for none] [shapes: the build is damaged in shape too, every side and knob by itself, with a small knock of place; big: two thirds of the builds by half to all of the full damage, every knob pulling as hard as the size does]: the loop goes on from the photo network's own first look at made-up photos, knocked by any size (a third not at all), and is taught the exact move to the truth; read on photos never taught, shown its drawing and with it blanked, and by the size of the knock
+# python -m genpoint3d.model.mending <taught pieces, commas> <unseen pieces, commas> <photo network.pt> <loop.pt> <out folder> <steps> <steps already taught> [folder of the photos: zoom, every shape also looked at close up] [read.pt of the loop with no zoom, commas: set against it photo by photo; "" for none] [block_outs.pt, "" for none] [answers.pt of best_answers: real things, begun from these first looks and taught these answers; "" for none] [shapes: the build is damaged in shape too, every side and knob by itself, with a small knock of place; big: two thirds of the builds by half to all of the full damage]: the loop goes on from the photo network's own first look at made-up photos, knocked by any size (a third not at all), and is taught the exact move to the truth; read on photos never taught, shown its drawing and with it blanked, and by the size of the knock
 import sys, time, cv2, torch
 from pathlib import Path
 from genpoint3d.model import player as p
@@ -43,12 +43,12 @@ def slots_found():
 def answers_found():
     first, answer, chosen = torch.load(looks, weights_only=False), torch.load(pushed, weights_only=False), [[], []]
     assert first["names"] == answer["names"] == data.names
-    for row in ((answer["after"][:, 1] > GOOD) & (answer["after"][:, 2] >= answer["before"][:, 2])).nonzero()[:, 0].tolist():
+    for row in range(len(answer["pictures"])):
         picture = answer["pictures"][row].item()
-        there, floor = first["there"][picture], answer["floor"][row]
-        if 1 <= (there & ~floor).sum():
-            chosen[picture >= data.set_photo[len(taught)]].append((picture, there.cuda(), floor.cuda(), first["own"][picture].flatten()[0].cuda(), first["raw"][picture].cuda(), first["place"][picture].cuda(), torch.from_numpy(cv2.imread(f"{folder}/{data.names[picture]}.png")[..., ::-1].copy()), answer["raw"][row].cuda(), answer["place"][row].cuda()))
-    print("photos whose first look could be pushed into place:", [len(x) for x in chosen], flush=True)
+        there, floor, told = first["there"][picture], answer["floor"][row], answer["told"][row]
+        if (told & ~floor).any():
+            chosen[picture >= data.set_photo[len(taught)]].append((picture, there.cuda(), floor.cuda(), first["own"][picture].flatten()[0].cuda(), first["raw"][picture].cuda(), first["place"][picture].cuda(), torch.from_numpy(cv2.imread(f"{folder}/{data.names[picture]}.png")[..., ::-1].copy()), answer["raw"][row].cuda(), answer["place"][row].cuda(), told.cuda()))
+    print("photos with an answer to teach:", [len(x) for x in chosen], flush=True)
     assert min(map(len, chosen)) >= 40
     return chosen
 
@@ -60,8 +60,8 @@ class Set:
         (self.pushed if pushed else self.built)(chosen)
 
     def pushed(self, chosen):
-        there, floor, raw, place = (torch.stack([x[i] for x in chosen]) for i in (1, 2, 7, 8))
-        self.of, self.slot = there.nonzero(as_tuple=True)
+        there, floor, raw, place, told = (torch.stack([x[i] for x in chosen]) for i in (1, 2, 7, 8, 9))
+        self.of, self.slot = told.nonzero(as_tuple=True)
         self.first = Build(torch.stack([x[4] for x in chosen]), torch.stack([x[5] for x in chosen]), there, there.long() * 0)
         self.answer, self.loose = Build(raw, place, there, there.long() * 0), ~floor[self.of, self.slot]
         self.place, self.nearest = place[self.of, self.slot], lambda now: raw[self.of, self.slot]
@@ -246,7 +246,7 @@ for step in range(already + 1, steps + 1):
     ours = Set([many[i] for i in some])
     pull.zero_grad()
     for build in game(player, ours, ours.knocked(step, size), p.TURNS_TAUGHT, True):
-        off = sum((x.sum(-1) if shapes == "big" and x.dim() > 1 else x).mean() for x in ours.left(build).values())
+        off = sum((x.sum(-1) if x.dim() > 1 else x).mean() for x in ours.left(build).values())
         off.backward(), sums.append(off.item())
     torch.nn.utils.clip_grad_norm_(player.parameters(), 1., error_if_nonfinite=True)
     pull.step(), rate.step()
