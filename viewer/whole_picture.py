@@ -127,7 +127,7 @@ def pushed(answers, lessons, many, cache):
         built = Scene(knobs, turns, middles, None, there.float(), there)
         colours = coloured_as_the_things(built, things, own)
         colours[said["floor"][row]] = FLOOR_COLOUR
-        ground = ((kept["picture"] == i) & kept["huge"]).nonzero()[0, 0]
+        ground = ((kept["picture"] == i) & kept["huge"]).nonzero()[0]
         half, grown = kept["half"][ground], torch.tensor([1, 1, 1, 0, 1, 0, 0, 0], dtype=bool)
         floor = torch.where(grown, kept["knobs"][ground] * half, kept["knobs"][ground]), kept["turns"][ground], kept["middle"][ground] + half * kept["at"][ground]
         height = scene["hw"][0]
