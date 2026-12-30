@@ -126,21 +126,20 @@ class Finds(nn.Module):
         return self.ask(first[0])[:, None] @ self.key(told).transpose(-1, -2) / WIDTH ** .5 + self.was_like(was)[:, None] @ self.is_like(looks).transpose(-1, -2)
 
 
-# box: Finding the shape again by likeness: photo 1 keeps the first look's marks, and in the later photos each patch takes the marks of the patches of photo 1 that look most like it; how much the copied mark layer also says there is learned, starting at nothing
+# box: Finding the shape again by likeness: photo 1 keeps the first look's marks, and in the later photos each patch takes the marks of the patches of photo 1 that look most like it
 class FindsByLikeness(nn.Module):
-    def __init__(self, head, looks_like):
+    def __init__(self, looks_like):
         super().__init__()
-        self.ask, self.key = copy.deepcopy(head.marks).requires_grad_(True)
         self.look = nn.Linear(looks_like, looks_like, bias=False)
         nn.init.eye_(self.look.weight)
-        self.sharp, self.strength, self.own_say = (nn.Parameter(torch.tensor(float(at))) for at in (math.log(SHARP), 1, 0))
+        self.sharp, self.strength = (nn.Parameter(torch.tensor(float(at))) for at in (math.log(SHARP), 1))
 
     def forward(self, first, told, looks):
-        marks, own = first[5][:, None, :, 0], self.ask(first[0])[:, None] @ self.key(told[:, 1:]).transpose(-1, -2) / WIDTH ** .5
+        marks = first[5][:, None, :, 0]
         looks = nn.functional.normalize(self.look(looks), dim=-1)
         alike = (looks[:, 1:] @ looks[:, :1].transpose(-1, -2) * self.sharp.exp()).softmax(-1)
         passed = marks.sigmoid() @ alike.transpose(-1, -2)
-        return torch.cat([marks, self.strength * (1e-4 + (1 - 2e-4) * passed).logit() + self.own_say * own], 1)
+        return torch.cat([marks, self.strength * (1e-4 + (1 - 2e-4) * passed).logit()], 1)
 
 
 def adds_nothing(block):
@@ -163,7 +162,7 @@ class Movement(nn.Module):
             nn.init.zeros_(self.when[-1].weight), nn.init.zeros_(self.when[-1].bias)
         if "others" in adds:
             self.others = adds_nothing(Block())
-        self.finds = (FindsByLikeness if "likeness" in adds else Finds)(head, looks_like)
+        self.finds = FindsByLikeness(looks_like) if "likeness" in adds else Finds(head, looks_like)
 
     def forward(self, first, marks, met, seconds):
         x, _, _, place, _, _, _ = first
@@ -248,7 +247,8 @@ def read(data, clips, say, title, finds=None):
     hits = lambda off: (off[..., None] < ruler).float().mean((-1, -2))
     alone_hits, whole_hits, seen = hits(alone), hits(whole) * exists[:, None], data.seen_in[rows] > 0
     marks_hits = hits(missed(data, rows, which, first, torch.eye(3, device=alone.device).expand_as(turns), by_marks, data.starts[rows], middles))
-    marked_right = (weighed(marks.flatten(0, 1)[which]) * data.truly_marked(rows)).sum(-1)
+    marks, true = marks.flatten(0, 1)[which], data.truly_marked(rows)
+    marked_right = (weighed(marks) * true).sum(-1)
     later = torch.arange(data.many, device=seen.device) > 0
     moving, line = data.moving[rows][:, None], [title]
     groups = dict(moved_seen=moving & seen & later & (data.gone[rows] > MOVED), moving_seen=moving & seen & later, moving_hidden=moving & ~seen & later, still_seen=~moving & seen & later, still_hidden=~moving & ~seen & later)
@@ -260,6 +260,9 @@ def read(data, clips, say, title, finds=None):
             line.append(f"{name} ({some.sum()}): movement {alone_hits[some].mean():.3f}, by its marks alone {marks_hits[some].mean():.3f}, with its place {whole_hits[some].mean():.3f}, median miss {alone.mean(-1)[some].median() * 100:.1f}%" + (f", UNDER {STILL_ENOUGH}: STILL THINGS SHAKE" if name == "still_seen" and alone_hits[some].mean() < STILL_ENOUGH else ""))
     for name, some in (("moving", moving), ("still", ~moving)):
         line.append(f"{name} marks right, photo by photo: " + " ".join(f"{marked_right[:, t][(some & seen)[:, t]].mean():.2f}" for t in range(data.many)))
+    much, clip = (marks.sigmoid() * (marks > 0)).sum(-1), data.picture[rows].unique(return_inverse=True)[1]
+    taken, known = (torch.zeros(clip.max() + 1, *true.shape[1:], device=true.device).index_reduce_(0, clip, one.float(), "amax") > 0 for one in (marks > 0, true))
+    line.append(f"marked though hidden in that photo: {(much >= SMALLEST)[~seen & later].float().mean():.3f} of {(~seen & later).sum()}, though seen {(much >= SMALLEST)[seen & later].float().mean():.3f} | patches of what photo 1 did not show, marked by some shape: {taken[:, 1:][~known[:, 1:]].float().mean():.3f} of {(~known[:, 1:]).sum()}, patches of what it did {taken[:, 1:][known[:, 1:]].float().mean():.3f}")
     shares, far = {}, middles.norm(dim=-1)[:, None, None]
     for name, some in groups.items():
         if name.startswith("mov"):
