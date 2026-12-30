@@ -17,7 +17,7 @@ from genpoint3d.model.simple_shapes import FORMS, INSIDE, SIDE, SPOTS, WIDTH, As
 
 QUESTIONS, LAYERS, ASKED_AT, RATE, READ_ON, READ_EVERY, READERS = 64, 6, 64, 5e-4, 200, 1000, 4
 FAR, SAYS_SO, SURE, PLACED, EXISTS, MARKED, LENS, BEARING = 10., 5., 1., .5, 5., 5., 1., (2., 2., 6.)
-SURFACE, TWICE, CUT, ROOM, ON_SKIN, ON_OURS, ITS_PART, BARE = 5., 0., .15, .65, 128, 64, .05, .25
+SURFACE, TWICE, CUT, ROOM, ON_SKIN, ON_OURS, ITS_PART, BARE = 5., 10., .15, .65, 128, 64, .05, .25
 KINDS = ("floor and huge walls", "big", "middle", "small", "hidden from the first photo")
 
 
@@ -500,7 +500,7 @@ def main(lessons, out, begun_from, steps, at_once, taught, *reads):
             which = matched(data, said, rows, batch)
             parts = pulls(data, said, rows, which, pictures)
         parts["lens"] = lens_missed
-        if step in (1, 100, 1000, steps // 2, steps):
+        if step in (1, 100, 250, 1000, steps // 2, steps):
             print(f"PULL step {step}: {shares(head, data, parts, said, rows, which)}", flush=True)
         if step in (1, 10, 100) or step % 250 == 0:
             print(f"PARTS step {step}: " + " ".join(f"{k} {v.item():.3f}" for k, v in parts.items()), flush=True)
