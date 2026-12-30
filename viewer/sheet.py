@@ -1,4 +1,4 @@
-# one still picture for the user, one model a picture, drawn by MuJoCo with a sun, as the photos are: a row a photo, with the photo, what our model built in a red frame, and the real shapes: on omen, MUJOCO_GL=egl python viewer/sheet.py out.jpg <saved build> <saved real shapes> <folder> ..., where real.npz are scanned things and true.npz made shapes
+# one still picture for the user, one model a picture, drawn by MuJoCo with a sun, as the photos are: a row a photo, with the photo, what our model built in a red frame, and the real shapes: on omen, MUJOCO_GL=egl python viewer/sheet.py out.jpg <saved builds, commas> <saved real shapes> <folder> ..., where real.npz are scanned things and true.npz made shapes
 import sys
 from pathlib import Path
 
@@ -49,22 +49,24 @@ def picture_of(saved):
 
 
 def row_of(folder, built, real):
-    saved = [dict(np.load(folder / f"{name}.npz")) for name in (built, real)]
-    ours, true = (picture_of(one) for one in saved)
-    cv2.rectangle(ours, (0, 0), (WIDE - 1, WIDE - 1), RED, 2 * FRAME)
+    saved = [dict(np.load(folder / f"{name}.npz")) for name in (*built.split(","), real)]
+    *ours, true = [picture_of(one) for one in saved]
+    for one in ours:
+        cv2.rectangle(one, (0, 0), (WIDE - 1, WIDE - 1), RED, 2 * FRAME)
     photo = cv2.resize(saved[0]["pictures"][0][..., ::-1], (WIDE, WIDE), interpolation=cv2.INTER_CUBIC)
-    return np.hstack([cv2.copyMakeBorder(tile, 0, GAP, 0, GAP, cv2.BORDER_CONSTANT, value=[255] * 3) for tile in (photo, ours, true)])
+    return np.hstack([cv2.copyMakeBorder(tile, 0, GAP, 0, GAP, cv2.BORDER_CONSTANT, value=[255] * 3) for tile in (photo, *ours, true)])
 
 
-def header():
-    tiles = np.full((HEADER, 3 * (WIDE + GAP), 3), 255, np.uint8)
-    for i, (title, colour) in enumerate((("1. Photo (input)", [30] * 3), ("2. Our model built", RED), ("3. Real shapes", [30] * 3))):
+def header(built):
+    titles = [("Photo (input)", [30] * 3), *[("We built" + f": {name}" * ("," in built), RED) for name in built.split(",")], ("Real shapes", [30] * 3)]
+    tiles = np.full((HEADER, len(titles) * (WIDE + GAP), 3), 255, np.uint8)
+    for i, (title, colour) in enumerate(titles):
         cv2.putText(tiles, title, (i * (WIDE + GAP) + 12, HEADER - 18), cv2.FONT_HERSHEY_SIMPLEX, 1.1, colour, 2, cv2.LINE_AA)
     return tiles
 
 
 def main(out, built, real, *folders):
-    cv2.imwrite(out, np.vstack([header(), *[row_of(Path(folder), built, real) for folder in folders]]), [cv2.IMWRITE_JPEG_QUALITY, 90])
+    cv2.imwrite(out, np.vstack([header(built), *[row_of(Path(folder), built, real) for folder in folders]]), [cv2.IMWRITE_JPEG_QUALITY, 90])
 
 
 if __name__ == "__main__":

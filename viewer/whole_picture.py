@@ -1,4 +1,4 @@
-# what the block-out built from photos and the true shapes, one folder a photo for view.py and sheet.py, and the question paired to each true shape whether it says it is there or not, picked with the truth's help; a built shape has the colour of the true shape it was matched to, an extra one is grey, a wall that would hide the side view is marked: python viewer/whole_picture.py <lessons.pt, or the folder of its pieces> <step.pt> <TAUGHT or UNSEEN, with the lessons' name if there are more> <how many photos, or their names> <their folder in the cache>; or the answers found by pushing.py: python viewer/whole_picture.py pushed <answers.pt> <the lessons' folder> <how many photos> <their folder in the cache>
+# what the block-out built from photos and the true shapes, one folder a photo for view.py and sheet.py, and the question paired to each true shape whether it says it is there or not, picked with the truth's help; a built shape has the colour of the true shape it was matched to, an extra one is grey, a wall that would hide the side view is marked: python viewer/whole_picture.py <lessons.pt, or the folder of its pieces> <step.pt> <TAUGHT or UNSEEN, with the lessons' name if there are more> <how many photos, or their names> <their folder in the cache>; or the first look, the answers of best_answers.py, only what is taught, and how the loop ended: python viewer/whole_picture.py pushed <answers.pt> <the lessons' folder> <how many photos> <their folder in the cache> [read.pt of the loop]
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -110,10 +110,14 @@ def main(lessons, step, part, photos, cache):
         print("saved", out, flush=True)
 
 
-def pushed(answers, lessons, many, cache):
+def pushed(answers, lessons, many, cache, read=""):
     said, kept, folder = torch.load(answers, weights_only=False), told(lessons), Path.home() / "scratch/cache" / cache
     here = {name: i for i, name in enumerate(kept["names"])}
-    good = [row for row, picture in enumerate(said["pictures"].tolist()) if said["names"][picture] in here and said["after"][row, 1] > .7 and said["after"][row, 2] >= said["before"][row, 2]]
+    good = [row for row, picture in enumerate(said["pictures"].tolist()) if said["names"][picture] in here and (said["told"] & ~said["floor"])[row].any()]
+    if read:
+        loop = torch.load(read, weights_only=False, map_location="cpu")
+        turns_of = [k for k in loop["kept"] if "unseen photos turn" in k]
+        ended, begun = loop["kept"][turns_of[-1]][2], loop["names"][1]
     looks = torch.load(Path.home() / "outputs/whole_picture/loop_first/block_outs.pt", weights_only=False)
     for row in good[::len(good) // int(many)][:int(many)]:
         picture = said["pictures"][row].item()
@@ -122,19 +126,24 @@ def pushed(answers, lessons, many, cache):
         things, scene = kept["things"][at], np.load(folder / f"{name}.scene.npz")
         own = (things["picture"] == i - kept["first"][at]).nonzero()[:, 0].tolist()
         lens = torch.load(sorted(Path(lessons).glob("*.pt"))[at], weights_only=False, mmap=True)["true_lens"][i - kept["first"][at]].view(1)
-        knobs, turns, middles = (x[0] for x in in_the_world(Build(said["raw"][row:row + 1], said["place"][row:row + 1], looks["there"][one], looks["kind"][one]), looks["own"][one], lens).shapes())
-        there = looks["there"][picture]
-        built = Scene(knobs, turns, middles, None, there.float(), there)
-        colours = coloured_as_the_things(built, things, own)
-        colours[said["floor"][row]] = FLOOR_COLOUR
         ground = ((kept["picture"] == i) & kept["huge"]).nonzero()[0]
         half, grown = kept["half"][ground], torch.tensor([1, 1, 1, 0, 1, 0, 0, 0], dtype=bool)
         floor = torch.where(grown, kept["knobs"][ground] * half, kept["knobs"][ground]), kept["turns"][ground], kept["middle"][ground] + half * kept["at"][ground]
         height = scene["hw"][0]
         out, seen_by = Path.home() / "outputs/show" / name, (np.eye(4)[None], scene["intrinsics"][0], cv2.imread(str(folder / f"{name}.png"))[None, :height, :, ::-1])
         saved_things(out / "real.npz", floor, things, own, *seen_by)
-        saved_scene(out / "pushed.npz", built, colours, torch.zeros(QUESTIONS, dtype=bool), *seen_by)
-        print(out, *said["before"][row].tolist(), *said["after"][row].tolist(), flush=True)
+        builds = {"first": (looks["raw"][one], looks["place"][one]), "answer": (said["raw"][row:row + 1], said["place"][row:row + 1])}
+        if read:
+            at = begun.index(name)
+            builds["loop"] = ended["raw"][at:at + 1], ended["place"][at:at + 1]
+        for title, (raw, place) in builds.items():
+            there = said["told"][row] if title == "answer" else looks["there"][picture]
+            knobs, turns, middles = (x[0] for x in in_the_world(Build(raw, place, there[None], looks["kind"][one]), looks["own"][one], lens).shapes())
+            built = Scene(knobs, turns, middles, None, there.float(), there)
+            colours = coloured_as_the_things(built, things, own)
+            colours[said["floor"][row]] = FLOOR_COLOUR
+            saved_scene(out / f"{title}.npz", built, colours, torch.zeros(QUESTIONS, dtype=bool), *seen_by)
+        print(out, flush=True)
 
 
 if __name__ == "__main__":
