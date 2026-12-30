@@ -1,4 +1,4 @@
-# How every shape said from photo 1 stands in the other photos of a clip where things move: python -m genpoint3d.model.movement <folder of the clips> <folder of their lessons> <folder of the same photos each read by Pi4 alone> <the one-photo save> <out folder> <steps> <clips a step> <clips taught> <the arms, separated by |, each: bare with the marks passed on by likeness, a stand-in only, or with commas finds, copies, others; empty for the bars alone> <steps read at>
+# How every shape said from photo 1 stands in the other photos of a clip where things move: python -m genpoint3d.model.movement <folder of the clips> <folder of their lessons> <folder of the same photos each read by Pi4 alone> <the one-photo save> <out folder> <steps> <clips a step> <clips taught> <the arms, separated by |, each: finds, and with commas copies, others; empty for the bars alone> <steps read at>
 import copy
 import sys
 import time
@@ -20,6 +20,7 @@ ALIKE, SHARP = 10, 20
 TOLD_BY, ENOUGH, STILL_ENOUGH = 100, .5, .95
 CUTS = .01, .02, .03, .05, .08, .12, .2, .3
 SCORED_AT = 256
+CAMERA_JUMPS = {f"b{n}" for n in (300136, 300158, 300168, 300199, 300243, 300302, 300322, 300332, 300337, 300361, 950060, 950086)}
 
 
 # box: The clips: the first look on photo 1, its marks for every shape in every photo, and the points Pi4 sees in photo 1's frame
@@ -95,7 +96,7 @@ def weighed(marks):
     return nn.functional.logsigmoid(marks).softmax(-1)
 
 
-# box: A stand-in for finding the shapes, not the design: the marks passed on by likeness: each patch of a photo finds the patches most like it in photo 1 and in the photo before, by DINOv3's notes, and takes their marks
+# box: The marks the bar to beat goes by, passed on by likeness, no part of the network: each patch of a photo finds the patches most like it in photo 1 and in the photo before, by DINOv3's notes, and takes their marks
 def passed_on(marks, notes):
     sure = [marks.sigmoid()]
     for t in range(1, len(notes)):
@@ -143,7 +144,7 @@ class Movement(nn.Module):
             nn.init.zeros_(self.when[-1].weight), nn.init.zeros_(self.when[-1].bias)
         if "others" in adds:
             self.others = adds_nothing(Block())
-        self.finds = Finds(head, looks_like) if "finds" in adds else None
+        self.finds = Finds(head, looks_like)
 
     def forward(self, first, marks, met, seconds):
         x, _, _, place, _, _, _ = first
@@ -286,7 +287,7 @@ def against(now, other, title):
     print(f"   {title}: " + ", ".join(line), flush=True)
 
 
-# box: The lesson: the miss of the true spots, soft under 3% of the distance so standing still is not a trap, moving and still shapes pulling as hard, hidden photos half; an arm that finds the shapes itself is also taught its marks in every photo
+# box: The lesson: the miss of the true spots, soft under 3% of the distance so standing still is not a trap, moving and still shapes pulling as hard, hidden photos half; and its marks in every photo
 def lesson(data, clips, net, seconds):
     told = data.told_of(clips, net.finds)
     say = net(*told, seconds)
@@ -297,8 +298,6 @@ def lesson(data, clips, net, seconds):
     pull = torch.where(data.seen_in[rows][:, 1:] > 0, 1., HIDDEN_PULLS)
     moving = data.moving[rows]
     pulls = torch.stack([(off[some] * pull[some]).sum() / pull[some].sum() for some in (moving, ~moving) if some.any()]).mean()
-    if net.finds is None:
-        return pulls
     marks, true = told[1].transpose(1, 2).flatten(0, 1)[which], data.truly_marked(rows)
     return pulls + MARKED * (mismarked(marks, true) + nn.functional.softplus(marks).mean(-1) * (true.sum(-1) == 0)).mean()
 
@@ -309,7 +308,9 @@ def main(clips, folder, alone, save, out, steps, at_once, taught, arms, *reads):
     steps, at_once, taught, reads = int(steps), int(at_once), int(taught), {int(x) for x in reads}
     data = Clips(clips, folder, alone, save, taught)
     everyone, seconds = torch.arange(len(data.names), device="cuda"), data.frames / FPS
-    unseen, some_taught = everyone[taught:], everyone[:min(taught, len(everyone) - taught)]
+    jumps = torch.tensor([name in CAMERA_JUMPS for name in data.names], device="cuda")
+    learned, unseen, jumped = everyone[:taught][~jumps[:taught]], everyone[taught:][~jumps[taught:]], everyone[taught:][jumps[taught:]]
+    some_taught = learned[:len(unseen)]
     cut = cut_of(data, some_taught)
     kept = bars(data, unseen, "UNSEEN", cut)
     torch.save(dict(cut=cut, names=data.names, **kept), out / "bars.pt")
@@ -320,27 +321,30 @@ def main(clips, folder, alone, save, out, steps, at_once, taught, arms, *reads):
         torch.manual_seed(1)
         fast = torch.optim.AdamW(net.parameters(), lr=RATE, weight_decay=.05)
         rate = torch.optim.lr_scheduler.OneCycleLR(fast, RATE, steps, pct_start=.05)
-        print(f"{arm}: {taught} clips taught, {len(unseen)} not, {sum(x.numel() for x in net.parameters()) / 1e6:.1f} million numbers", flush=True)
+        print(f"{arm}: {len(learned)} clips taught, {len(unseen)} not, {len(jumped)} read apart as Pi4's camera jumps, {sum(x.numel() for x in net.parameters()) / 1e6:.1f} million numbers", flush=True)
         begun = time.time()
-        for step, some in zip(range(1, steps + 1), drawn([0], [taught], [at_once])):
-            fast.zero_grad()
-            pull = 0
-            for half in some.cuda().chunk(2):
-                part = lesson(data, half, net, seconds) / 2
-                part.backward()
-                pull += part.detach()
-            nn.utils.clip_grad_norm_(net.parameters(), 1., error_if_nonfinite=True)
-            fast.step(), rate.step()
-            if step in (1, 10) or step % STEPS_APART == 0:
+        for step, some in zip(range(steps + 1), drawn([0], [len(learned)], [at_once])):
+            if step:
+                fast.zero_grad()
+                pull, halves = 0, learned[some.cuda()].chunk(2)
+                for half in halves:
+                    part = lesson(data, half, net, seconds) / len(halves)
+                    part.backward()
+                    pull += part.detach()
+                nn.utils.clip_grad_norm_(net.parameters(), 1., error_if_nonfinite=True)
+                fast.step(), rate.step()
+            if step in (1, 10) or step and step % STEPS_APART == 0:
                 print(f"{arm} step {step}: miss {pull.item():.3f} | {(time.time() - begun) / step:.3f}s a step | {torch.cuda.max_memory_allocated() / 1e9:.1f} GB at most", flush=True)
-            if step in reads or step == steps:
+            if step in reads | {0, steps}:
                 now = {title: read(data, mine, net, f"{arm} step {step} {title}", net.finds) for title, mine in (("TAUGHT", some_taught), ("UNSEEN", unseen))}
+                if len(jumped):
+                    now["CAMERA JUMPS"] = read(data, jumped, net, f"{arm} step {step} UNSEEN, PI4'S CAMERA JUMPS", net.finds)
                 torch.save(dict(net=net.state_dict(), arm=arm, first=str(save), step=step, names=data.names, **now), out / f"{arm.replace(',', '_')}_{step}.pt")
-                for name, other in kept.items():
+                for name, other in (kept | {"ITS MARKS ALONE": dict(movement=now["UNSEEN"]["marks_alone"])}).items():
                     against(now["UNSEEN"], other, f"UNSEEN over {name}")
                 enough = now["TAUGHT"]["shares"]["moving_seen", "shift"]
-                if arm == "bare" and step == TOLD_BY and enough < ENOUGH:
-                    return print(f"STOPPED: bare says {enough:.2f} of the needed shift on taught clips at step {step}, under {ENOUGH}")
+                if step == TOLD_BY and enough < ENOUGH:
+                    return print(f"STOPPED: {arm} says {enough:.2f} of the needed shift on taught clips at step {step}, under {ENOUGH}")
         kept[arm] = now["UNSEEN"]
     print(f"ENDED {time.time() - began:.0f}s", flush=True)
 
