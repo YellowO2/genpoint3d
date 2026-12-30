@@ -190,12 +190,20 @@ def read(step):
     others = {"the first look": first[1], "blanked": ends[2], "its own turn 1": began[1]}
     if unzoomed:
         others["the loop with no zoom"] = by_photo(old[f"step {step} unseen photos turn {p.TURNS_READ}"][0])
+    gains = {name: ends[1] - other for name, other in others.items()}
     for name, other in others.items():
-        gain = ends[1] - other
+        gain = gains[name]
         print(f"step {step}, unseen 5% by photo at the last turn {ends[1].mean():.3f}, {name} {other.mean():.3f}: gain {gain.mean():.3f}, spread {gain.std() / len(gain) ** .5:.3f}", flush=True)
+    if shapes:
+        of, last = sets[1].of[sets[1].loose].cpu(), "after the last turn"
+        shape = lambda name: (lambda x: torch.stack([x[of == i].mean() for i in of.unique()]))(kept[name][1]["shape's shared volume"])
+        ours = shape(f"step {step} unseen photos, knocked 1.0, {last}")
+        for name, other in {"blanked": f"step {step} unseen photos, knocked 1.0, blanked, {last}", "as damaged": "unseen photos, the first look knocked 1.0", "the first look": "unseen photos, the first look"}.items():
+            gains["shape, " + name] = gain = ours - shape(other)
+            print(f"step {step}, unseen, knocked 1.0, shape's shared volume by photo {ours.mean():.3f}, {name} {shape(other).mean():.3f}: gain {gain.mean():.3f}, spread {gain.std() / len(gain) ** .5:.3f}", flush=True)
     torch.save(dict(names=[[data.names[i] for i in x.some.tolist()] for x in sets], own=[x.own.cpu() for x in sets], kept=kept), out / "read.pt")
     print(f"step {step}, read took {time.time() - since:.0f}s", flush=True)
-    return {name: (ends[1] - other).mean().item() for name, other in others.items()}
+    return {name: gain.mean().item() for name, gain in gains.items()}
 
 for title, one in zip(("taught", "unseen"), sets):
     assert told(f"{title} photos, the answer", one, one.answer).mean() > (GOOD if pushed else .97) and sum(v.mean() for v in one.left(one.answer).values()) < .02
@@ -239,9 +247,12 @@ for step in range(already + 1, steps + 1):
     if step % 25 == 0:
         print(f"step {step}, {spent / (step - already):.2f}s: lesson turn 1 {sum(sums[::2]) / 25:.3f}, turn 2 {sum(sums[1::2]) / 25:.3f}", flush=True)
         sums = []
-    if step % 100 == 0 or step == steps:
+    if step % (200 if shapes else 100) == 0 or step == steps:
         reads[step] = read(step)
-        if step == 200 and reads[200]["the first look"] < 0 and reads[200]["the first look"] <= reads[100]["the first look"]:
+        if shapes and step == 200 and reads[200]["shape, blanked"] <= 0:
+            print("STOPPED: shown no better than blanked on shape", flush=True)
+            break
+        if not shapes and step == 200 and reads[200]["the first look"] < 0 and reads[200]["the first look"] <= reads[100]["the first look"]:
             print("STOPPED: still under the first look and not rising", flush=True)
             break
         if unzoomed and step == 400 and reads[400]["the loop with no zoom"] <= 0:
