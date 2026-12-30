@@ -8,10 +8,11 @@ POOR, FEWEST = .4, 20
 load = lambda path: torch.load(path, weights_only=False, map_location="cpu", mmap=True)
 looks, pushed = load(looks), load(pushed)
 rows = {picture: i for i, picture in enumerate(pushed["pictures"].tolist())}
-kept, table, base = [], [], 0
+kept, table, lesson, base = [], [], [], 0
 for path in taught + unseen:
     file = load(path)
     things = file["things"] | {k: file["things"][k].float() for k in ("fields", "skins")}
+    lesson.append(torch.zeros(len(things["picture"]), dtype=torch.bool))
     for photo in range(len(file["names"])):
         picture = base + photo
         own = (things["picture"] == photo).nonzero()[:, 0]
@@ -36,6 +37,7 @@ for path in taught + unseen:
             shared = torch.stack([(x & true).sum() / (x | true).sum() for x in inside])
             best = shared.argmax()
             raw[ours], place[ours] = raws[best, ours], places[best, ours]
+            lesson[-1][j] = ours.any() and shared[best] >= POOR
             told |= ours & (shared[best] >= POOR)
             sides = (high - low - .5).sort().values
             table.append((picture, path in unseen, ours.sum().item(), (sides[0] / sides[1]).item(), *shared.tolist()))
@@ -43,7 +45,7 @@ for path in taught + unseen:
     base += len(file["names"])
 assert base == len(looks["names"])
 table = torch.tensor(table)
-torch.save(dict(names=looks["names"], things=table) | {k: torch.stack([x[k] for x in kept]) for k in kept[0]}, out)
+torch.save(dict(names=looks["names"], things=table, lesson=torch.cat(lesson)) | {k: torch.stack([x[k] for x in kept]) for k in kept[0]}, out)
 for title, ours in (("taught", table[:, 1] == 0), ("unseen", table[:, 1] == 1), ("taught, flat", (table[:, 1] == 0) & (table[:, 3] < .4))):
     built = table[ours & (table[:, 2] > 0)]
     if len(built):
