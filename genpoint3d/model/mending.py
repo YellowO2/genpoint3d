@@ -43,10 +43,11 @@ def slots_found():
 def answers_found():
     first, answer, chosen = torch.load(looks, weights_only=False), torch.load(pushed, weights_only=False), [[], []]
     assert first["names"] == answer["names"] == data.names
-    for picture in (answer["after"][:, 1] > GOOD).nonzero()[:, 0].tolist():
-        there, floor = first["there"][picture], answer["floor"][picture]
+    for row in ((answer["after"][:, 1] > GOOD) & (answer["after"][:, 2] >= answer["before"][:, 2])).nonzero()[:, 0].tolist():
+        picture = answer["pictures"][row].item()
+        there, floor = first["there"][picture], answer["floor"][row]
         if 1 <= (there & ~floor).sum():
-            chosen[picture >= data.set_photo[len(taught)]].append((picture, there.cuda(), floor.cuda(), first["own"][picture].flatten()[0].cuda(), first["raw"][picture].cuda(), first["place"][picture].cuda(), torch.from_numpy(cv2.imread(f"{folder}/{data.names[picture]}.png")[..., ::-1].copy()), answer["raw"][picture].cuda(), answer["place"][picture].cuda()))
+            chosen[picture >= data.set_photo[len(taught)]].append((picture, there.cuda(), floor.cuda(), first["own"][picture].flatten()[0].cuda(), first["raw"][picture].cuda(), first["place"][picture].cuda(), torch.from_numpy(cv2.imread(f"{folder}/{data.names[picture]}.png")[..., ::-1].copy()), answer["raw"][row].cuda(), answer["place"][row].cuda()))
     print("photos whose first look could be pushed into place:", [len(x) for x in chosen], flush=True)
     assert min(map(len, chosen)) >= 40
     return chosen
