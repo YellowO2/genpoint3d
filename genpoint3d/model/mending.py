@@ -106,7 +106,7 @@ for path in unzoomed:
 
 first, sizes = [], (.1, .3, 1.)
 
-by_photo = lambda score, one: torch.stack([score[score[:, 0] == i, 2].mean() for i in one.some.tolist()])
+by_photo = lambda score: torch.stack([score[score[:, 0] == i, 2].mean() for i in score[:, 0].unique()])
 
 @torch.no_grad()
 def told(name, one, build):
@@ -115,7 +115,7 @@ def told(name, one, build):
     left = {k: v[one.loose].cpu() for k, v in left.items()}
     kept[name] = score, left, {k: v.cpu() for k, v in vars(build).items()}
     print(f"  {name}: 10%, 5%, room {[round(x, 3) for x in score[:, 1:].mean(0).tolist()]} left, median: " + ", ".join(f"{k} {v.median():.3f}" for k, v in left.items()), flush=True)
-    return by_photo(score, one)
+    return by_photo(score)
 
 def game(player, one, build, turns, shown):
     for _ in range(turns):
@@ -141,7 +141,7 @@ def read(step):
         told(f"step {step} unseen photos, {name}, after the last turn", sets[1], list(game(player, sets[1], build, p.TURNS_READ, True))[-1])
     others = {"the first look": first[1], "blanked": ends[2], "its own turn 1": began[1]}
     if unzoomed:
-        others["the loop with no zoom"] = by_photo(old[f"step {step} unseen photos turn {p.TURNS_READ}"][0], sets[1])
+        others["the loop with no zoom"] = by_photo(old[f"step {step} unseen photos turn {p.TURNS_READ}"][0])
     for name, other in others.items():
         gain = ends[1] - other
         print(f"step {step}, unseen 5% by photo at the last turn {ends[1].mean():.3f}, {name} {other.mean():.3f}: gain {gain.mean():.3f}, spread {gain.std() / len(gain) ** .5:.3f}", flush=True)
