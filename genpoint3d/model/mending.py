@@ -157,8 +157,8 @@ for size in sizes:
 
 player, luck, order, sums, spent = fresh_player(), torch.Generator().manual_seed(already), [], [], 0
 player.load_state_dict({k: v for k, v in player.state_dict().items() if k.startswith("close.")} | torch.load(loop))
-old = {id(x) for x in player.known}
-groups = [dict(params=player.known, lr=p.RATE / p.KNOWN_SLOWER), dict(params=[x for x in player.parameters() if id(x) not in old], lr=p.RATE)]
+known = {id(x) for x in player.known}
+groups = [dict(params=player.known, lr=p.RATE / p.KNOWN_SLOWER), dict(params=[x for x in player.parameters() if id(x) not in known], lr=p.RATE)]
 pull = torch.optim.AdamW(groups, weight_decay=.05)
 rate = torch.optim.lr_scheduler.OneCycleLR(pull, [x["lr"] for x in groups], steps, pct_start=.05)
 for _ in range(already):
