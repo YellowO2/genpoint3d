@@ -10,7 +10,9 @@ UNSEEN, FITS, LONGEST = 100, .75, 1200
 print("card free GB", torch.cuda.mem_get_info()[0] / 2**30, flush=True)
 data, looks = p.Lessons(taught + unseen, None), torch.load(looks, weights_only=False)
 assert looks["names"] == data.names
-last, some_thing = data.set_photo[len(taught)], torch.isin(torch.arange(len(data.names)), data.things["picture"][data.things["taught"]].cpu())
+last = data.set_photo[len(taught)]
+data.things["taught"] |= (data.things["picture"] >= last) & (data.things["pixels"] >= 20)
+some_thing = torch.isin(torch.arange(len(data.names)), data.things["picture"][data.things["taught"]].cpu())
 every, unseen_ones = torch.randperm(last, generator=torch.Generator().manual_seed(0)), last + some_thing[last:].nonzero()[:, 0]
 every = torch.cat([every[some_thing[every]], unseen_ones[torch.linspace(0, len(unseen_ones) - 1, UNSEEN).long()]])
 kept = [torch.load(out, weights_only=False)] if out.exists() else []

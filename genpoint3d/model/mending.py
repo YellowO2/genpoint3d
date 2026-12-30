@@ -1,4 +1,4 @@
-# python -m genpoint3d.model.mending <taught pieces, commas> <unseen pieces, commas> <photo network.pt> <loop.pt> <out folder> <steps> <steps already taught> [folder of the photos: zoom, every shape also looked at close up] [read.pt of the loop with no zoom, commas: set against it photo by photo; "" for none] [block_outs.pt, "" for none] [answers.pt of pushing: real things, begun from these first looks and taught these pushed answers; "" for none] [shapes: the build is damaged in shape too, every side and knob by itself, with a small knock of place]: the loop goes on from the photo network's own first look at made-up photos, knocked by any size (a third not at all), and is taught the exact move to the truth; read on photos never taught, shown its drawing and with it blanked, and by the size of the knock
+# python -m genpoint3d.model.mending <taught pieces, commas> <unseen pieces, commas> <photo network.pt> <loop.pt> <out folder> <steps> <steps already taught> [folder of the photos: zoom, every shape also looked at close up] [read.pt of the loop with no zoom, commas: set against it photo by photo; "" for none] [block_outs.pt, "" for none] [answers.pt of pushing: real things, begun from these first looks and taught these pushed answers; "" for none] [shapes: the build is damaged in shape too, every side and knob by itself, with a small knock of place; big: always by half to all of the full damage]: the loop goes on from the photo network's own first look at made-up photos, knocked by any size (a third not at all), and is taught the exact move to the truth; read on photos never taught, shown its drawing and with it blanked, and by the size of the knock
 import sys, time, cv2, torch
 from pathlib import Path
 from genpoint3d.model import player as p
@@ -8,7 +8,7 @@ from genpoint3d.model.shape_slots import knobs_from, superfrustum, turn_from_6d
 taught, unseen, begun, loop, out, steps, already = sys.argv[1].split(","), sys.argv[2].split(","), *sys.argv[3:5], Path(sys.argv[5]), int(sys.argv[6]), int(sys.argv[7])
 folder, unzoomed, looks, pushed, shapes = (*sys.argv[8:], *5 * [""])[:5]
 unzoomed = [x for x in unzoomed.split(",") if x]
-assert shapes in ("", "shapes")
+assert shapes in ("", "shapes", "big")
 SMALL, KNOBS = .1, ("roundness", "dilate", "taper", "bend", "hollow")
 DAMAGE = torch.tensor([*3 * [torch.tensor(2.).log()], 1, 1, .5, 1, 0], device="cuda")
 GOOD = .7
@@ -187,6 +187,7 @@ def read(step):
     begins = [(f"knocked {size}", knocked(size), True) for size in sizes] + [("begun from the truth", sets[1].answer, True)]
     if shapes:
         begins += [(f"knocked {size}, blanked", knocked(size), False) for size in sizes] + [("knocked 1.0 in place alone", knocked(1., False), True)]
+        told(f"step {step} taught photos, knocked 1.0, after the last turn", sets[0], list(game(player, sets[0], sets[0].knocked(10 ** 6, torch.ones(20, device="cuda")), p.TURNS_READ, True))[-1])
     for name, build, shown in begins:
         told(f"step {step} unseen photos, {name}, after the last turn", sets[1], list(game(player, sets[1], build, p.TURNS_READ, shown))[-1])
     others = {"the first look": first[1], "blanked": ends[2], "its own turn 1": began[1]}
@@ -226,6 +227,8 @@ def drawn_lots():
     if len(order) < 20:
         order = torch.randperm(len(many), generator=luck).tolist()
     ours, order = order[:20], order[20:]
+    if shapes == "big":
+        return ours, torch.ones(20, device="cuda")
     return ours, torch.where(torch.rand(20, generator=luck) < 1 / 3, 0, .03 ** torch.rand(20, generator=luck)).cuda()
 
 for _ in range(already):
