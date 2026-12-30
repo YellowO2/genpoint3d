@@ -129,8 +129,8 @@ def drawn(build, eyes, ways):
     return first.view(ways.shape[:3]), nearest.view(ways.shape[:3]), faces.view(ways.shape)
 
 
-def picture_rays():
-    along = (torch.arange(DRAWN_SIDE) + .5) / DRAWN_SIDE - .5
+def picture_rays(side=DRAWN_SIDE):
+    along = (torch.arange(side) + .5) / side - .5
     return torch.stack(torch.meshgrid(along, along, indexing="ij")[::-1], -1).view(-1, 2)
 
 
@@ -142,7 +142,7 @@ def painted(first, faces, there):
     pure = ((6 * NEXT_HUE * nth[..., None] + torch.tensor([0., 4., 2.], device=first.device)) % 6 - 3).abs().sub(1).clamp(0, 1)
     own = (1 - strong + strong * pure)[torch.arange(len(first), device=first.device).view(-1, *[1] * (first.dim() - 1)), first]
     colours = own * (dark + lit * (faces @ light).clamp_min(0))[..., None]
-    picture = torch.where(first[..., None] >= 0, colours, BACKGROUND).unflatten(-2, (DRAWN_SIDE, DRAWN_SIDE))
+    picture = torch.where(first[..., None] >= 0, colours, BACKGROUND).unflatten(-2, (math.isqrt(first.shape[-1]), -1))
     return (255 * picture).byte()
 
 

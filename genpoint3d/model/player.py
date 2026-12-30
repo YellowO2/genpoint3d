@@ -6,6 +6,7 @@ from pathlib import Path
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from transformers import DINOv3ViTModel
 
 from genpoint3d.inputs.dinov3_notes import WEIGHTS, dinov3_notes
@@ -16,20 +17,21 @@ from genpoint3d.model.whole_picture import FAR, QUESTIONS, RATE, ROOM, SURFACE, 
 
 READ_AT, WAVES, FARTHEST_MOVE, OWN, TURNS_TAUGHT, TURNS_READ, KNOWN_SLOWER, SMALLEST, LARGEST, SCENE, SLOWEST = (0, 2), 1 + 2 * BANDS, 2., 10., 2, 3, 5, 60, 3, 7, 3
 DINOV3, LOOKED_AT = "dinov3at18_", 18
+CLOSE_SIDE, WIDER, CLOSE_TOGETHER, NARROW, SQUEEZED = 14, 1.2, 128, 256, 16
+SMALL_EYES = "facebook/dinov3-vits16-pretrain-lvd1689m", 9, 384
 READ_RAYS = torch.arange(DRAWN_SIDE ** 2).view(SIDE, DRAWN_SIDE // SIDE, SIDE, -1)[:, READ_AT][..., READ_AT].permute(0, 2, 1, 3).flatten()
 READ_POINTS = [row * INSIDE + column for row in READ_AT for column in READ_AT]
 
 
 # box: The same eyes for the photo and for its own drawing: DINOv3, frozen, its notes at layer 18
 class Eyes:
-    def __init__(self):
-        self.model = DINOv3ViTModel.from_pretrained(WEIGHTS, local_files_only=True).cuda().eval()
-        self.model.model.layer = self.model.model.layer[:LOOKED_AT]
+    def __init__(self, weights=WEIGHTS, depth=LOOKED_AT):
+        self.model, self.depth = DINOv3ViTModel.from_pretrained(weights, local_files_only=True).cuda().eval(), depth
+        self.model.model.layer = self.model.model.layer[:depth]
 
-    def __call__(self, pictures):
-        grow = PICTURE_SIDE // DRAWN_SIDE
+    def __call__(self, pictures, grow=PICTURE_SIDE // DRAWN_SIDE):
         with torch.autocast("cuda", torch.bfloat16):
-            return dinov3_notes(self.model, pictures.repeat_interleave(grow, 1).repeat_interleave(grow, 2), {DINOV3: LOOKED_AT})[DINOV3].flatten(1, 2).float().clone()
+            return dinov3_notes(self.model, pictures.repeat_interleave(grow, 1).repeat_interleave(grow, 2), {DINOV3: self.depth})[DINOV3].flatten(1, 2).float().clone()
 
 
 def lens_of_each(own, lens):
@@ -53,9 +55,42 @@ def blank(drawing):
     return torch.full_like(first, -1), *map(torch.zeros_like, others)
 
 
+# box: The close look: around every shape a square a bit wider than the shape, the photo and the drawing of the build cut the same, both seen by the same small eyes, DINOv3 ViT-S, frozen; a shape too large for a square smaller than the photo has none
+@torch.no_grad()
+def close_look(build, own, photos, eyes, shown):
+    knobs, _, middles = build.shapes()
+    half = WIDER / 2 * (knobs[..., :3] + 2 * knobs[..., 4:5]).norm(dim=-1) / build.place[..., 3].exp()
+    batch, slot = where = (build.there & (2 * half < own[:, :, 0])).nonzero(as_tuple=True)
+    looks = []
+    for of, one in zip(batch.split(CLOSE_TOGETHER), slot.split(CLOSE_TOGETHER)):
+        spots = lambda side: build.place[of, one, None, :2] + 2 * half[of, one, None, None] * picture_rays(side).cuda()
+        dots, drawn_dots = CLOSE_SIDE * 16, CLOSE_SIDE * INSIDE
+        photo = F.grid_sample(photos[of].permute(0, 3, 1, 2).float(), (2 * spots(dots) / own[of]).unflatten(1, (dots, dots)), align_corners=False).permute(0, 2, 3, 1)
+        first, far, faces = drawn(build[of], torch.zeros(len(of), 1, 3, device="cuda"), ways_of(spots(drawn_dots))[:, None])
+        off = ((far[:, 0] - middles[of, one].norm(dim=-1, keepdim=True)) / (half * build.place[..., 3].exp())[of, one, None]).clamp(-2, 2)
+        met = torch.stack([first[:, 0] == one[:, None], first[:, 0] >= 0, torch.where(first[:, 0] >= 0, off, 0)], -1).float()
+        met = met.unflatten(1, (CLOSE_SIDE, INSIDE, CLOSE_SIDE, INSIDE)).transpose(2, 3).flatten(3).flatten(1, 2)
+        looks.append((eyes(photo, 1), shown * eyes(painted(first, faces, build.there[of])[:, 0]), shown * met))
+    return where, *map(torch.cat, zip(*looks))
+
+
+# box: Photo and drawing laid on each other patch by patch, looked over twice, and squeezed to one note for the shape
+class Close(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.photo, self.drawing, self.met = nn.Linear(SMALL_EYES[-1], NARROW), nn.Linear(SMALL_EYES[-1], NARROW), nn.Linear(3 * INSIDE ** 2, NARROW)
+        self.where = nn.Parameter(.02 * torch.randn(CLOSE_SIDE ** 2, NARROW))
+        self.looks = nn.Sequential(*(nn.TransformerEncoderLayer(NARROW, 8, 4 * NARROW, 0., "gelu", batch_first=True, norm_first=True) for _ in range(2)))
+        self.squeeze = nn.Sequential(nn.LayerNorm(NARROW), nn.Linear(NARROW, SQUEEZED), nn.Flatten(), nn.GELU(), nn.Linear(SQUEEZED * CLOSE_SIDE ** 2, WIDTH), nn.GELU(), nn.Linear(WIDTH, 2 * WIDTH))
+        nn.init.zeros_(self.squeeze[-1].weight), nn.init.zeros_(self.squeeze[-1].bias)
+
+    def forward(self, photo, drawing, met):
+        return self.squeeze(self.looks(self.photo(photo) + self.drawing(drawing) + self.met(met) + self.where))
+
+
 # box: The photo network with all it knows, in a loop: every question is told how its shape stands now; beside the photo's patches lie the drawing's, each the same patch of the photo with what the drawing shows there; the same rounds look at both; the last layer of the moves starts at zero, so an untaught turn changes nothing
 class Player(Whole):
-    def __init__(self, begun_from, beside):
+    def __init__(self, begun_from, beside, zooms=False):
         super().__init__(*torch.tensor([0., 1., 1.]), kind_starts, beside)
         self.load_state_dict(torch.load(begun_from, weights_only=False, mmap=True, map_location="cpu")["head"])
         self.known = list(self.parameters())
@@ -66,8 +101,10 @@ class Player(Whole):
         nn.init.zeros_(self.move[-1].weight), nn.init.zeros_(self.move[-1].bias)
         with torch.no_grad():
             self.eyes_say.weight.copy_(self.note.weight[:, NOTE:])
+        if zooms:
+            self.close = Close()
 
-    def forward(self, photo, own, build, drawing):
+    def forward(self, photo, own, build, drawing, close=None):
         notes, points, lens, cameras = photo
         first, spots, deep, faces, drawn_notes = drawing
         turns, stands = cameras[..., :3, :3], cameras[..., :3, 3]
@@ -83,6 +120,10 @@ class Player(Whole):
             told = self.patches(notes.flatten(0, 1), in_first.flatten(0, 1), lens.flatten(), turns.flatten(0, 1))[1].unflatten(0, lens.shape) + self.frame(from_first)[:, :, None]
             now = self.now(torch.cat([build.raw[..., :8], turn_from_6d(build.raw[..., 8:14]).flatten(-2), waves(put)], -1))
             x = self.questions + self.hear(now) * build.there[..., None]
+            if close is not None:
+                where, *looks = close
+                asked, told_close = torch.zeros(*build.there.shape, 2 * WIDTH, device=lens.device).index_put(where, self.close(*looks).float()).chunk(2, -1)
+                x, now = x + asked, now + told_close
             whose = torch.einsum("bfpq,bqw->bfpw", shows.float().mean(3), self.whose(x))
             seen = torch.cat([told, told + self.at(rays) + self.eyes_say(drawn_notes) + whose], 1).flatten(1, 2)
             of_patches, its_own = self.marks[1](told.flatten(1, 2)).transpose(1, 2) / WIDTH ** .5, torch.where(shows.any(3).flatten(1, 2).transpose(1, 2), OWN, -OWN)

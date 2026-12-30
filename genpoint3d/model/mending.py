@@ -1,15 +1,16 @@
-# python -m genpoint3d.model.mending <taught pieces, commas> <unseen pieces, commas> <photo network.pt> <loop.pt> <out folder> <steps> [steps already taught]: the loop goes on from the photo network's own first look at made-up photos, knocked by any size (a third not at all), and is taught the exact move to the truth; read on photos never taught, shown its drawing and with it blanked, and by the size of the knock
-import sys, time, torch
+# python -m genpoint3d.model.mending <taught pieces, commas> <unseen pieces, commas> <photo network.pt> <loop.pt> <out folder> <steps> <steps already taught> [folder of the photos: zoom, every shape also looked at close up]: the loop goes on from the photo network's own first look at made-up photos, knocked by any size (a third not at all), and is taught the exact move to the truth; read on photos never taught, shown its drawing and with it blanked, and by the size of the knock
+import sys, time, cv2, torch
 from pathlib import Path
 from genpoint3d.model import player as p
 from genpoint3d.model import whole_picture as w
 from genpoint3d.model.scene import Build, moved, nearest_way, written
 from genpoint3d.model.shape_slots import superfrustum, turn_from_6d
-taught, unseen, begun, loop, out, steps, already = sys.argv[1].split(","), sys.argv[2].split(","), *sys.argv[3:5], Path(sys.argv[5]), int(sys.argv[6]), int((*sys.argv, 0)[7])
+taught, unseen, begun, loop, out, steps, already, folder = sys.argv[1].split(","), sys.argv[2].split(","), *sys.argv[3:5], Path(sys.argv[5]), int(sys.argv[6]), int(sys.argv[7]), (*sys.argv, None)[8]
 out.mkdir(parents=True, exist_ok=True)
 print("card free GB", torch.cuda.mem_get_info()[0] / 2**30, flush=True)
 data, eyes = p.Lessons(taught + unseen, None), p.Eyes()
-fresh_player = lambda: (torch.manual_seed(0), p.Player(begun, sum(x.shape[-1] for x in data.notes[0]) - p.NOTE).cuda())[1]
+small_eyes = p.Eyes(*p.SMALL_EYES[:2]) if folder else None
+fresh_player = lambda: (torch.manual_seed(0), p.Player(begun, sum(x.shape[-1] for x in data.notes[0]) - p.NOTE, bool(folder)).cuda())[1]
 ways, places = written(torch.cat([data.ways, data.at[:, None].expand(-1, data.ways.shape[1], -1)], -1), data.place[:, None].expand(-1, data.ways.shape[1], -1))
 places = places[:, 0]
 
@@ -28,7 +29,7 @@ def slots_found():
         for i, picture in enumerate(pictures.tolist()):
             loose = (~data.huge[rows] & (batch == i)).sum()
             if good[batch == i].all() and 2 <= loose <= 10:
-                chosen[picture >= data.set_photo[len(taught)]].append((picture, rows[batch == i], which[batch == i] - i * p.QUESTIONS, wide[i, 0], raw[i], stood[i]))
+                chosen[picture >= data.set_photo[len(taught)]].append((picture, rows[batch == i], which[batch == i] - i * p.QUESTIONS, wide[i, 0], raw[i], stood[i], torch.from_numpy(cv2.imread(f"{folder}/{data.names[picture]}.png")[..., ::-1].copy()) if folder else torch.empty(0)))
     print("photos with every shape found:", [len(x) for x in chosen], flush=True)
     assert min(map(len, chosen)) >= 40
     return chosen
@@ -45,6 +46,7 @@ class Set:
         raw[self.of, self.slot], place[self.of, self.slot], there[self.of, self.slot] = ways[self.rows, 0], self.place, True
         self.first = Build(torch.stack([x[4] for x in chosen]), torch.stack([x[5] for x in chosen]), there, there.long() * 0)
         self.answer, self.loose, self.photo = Build(raw, place, there, there.long() * 0), ~data.huge[self.rows], p.frames_of(data, self.some)
+        self.pictures = torch.stack([x[6] for x in chosen]).cuda()
 
     def seen(self, build):
         return p.in_the_world(build, self.own, self.lens)
@@ -113,7 +115,8 @@ def game(player, one, build, turns, shown):
     for _ in range(turns):
         with torch.no_grad():
             drawing = p.drawing_of(build, one.own, *one.photo[2:], eyes)
-        build = player(one.photo, one.own, build, drawing if shown else p.blank(drawing))
+            close = p.close_look(build, one.own, one.pictures, small_eyes, shown) if folder else None
+        build = player(one.photo, one.own, build, drawing if shown else p.blank(drawing), close)
         yield build
         build = Build(build.raw.detach(), build.place.detach(), build.there, build.kind)
 
@@ -141,7 +144,7 @@ for size in sizes:
     told(f"unseen photos, the first look knocked {size}", sets[1], sets[1].knocked(10 ** 6, torch.full((len(new),), size, device="cuda")))
 
 player, luck, order, sums, spent = fresh_player(), torch.Generator().manual_seed(already), [], [], 0
-player.load_state_dict(torch.load(loop))
+player.load_state_dict({k: v for k, v in player.state_dict().items() if k.startswith("close.")} | torch.load(loop))
 old = {id(x) for x in player.known}
 groups = [dict(params=player.known, lr=p.RATE / p.KNOWN_SLOWER), dict(params=[x for x in player.parameters() if id(x) not in old], lr=p.RATE)]
 pull = torch.optim.AdamW(groups, weight_decay=.05)
