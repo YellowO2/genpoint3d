@@ -1628,3 +1628,7 @@ Search extracts only: DiffSpot 2605.29615, VLM-SubtleBench 2603.07888, SA4Depth 
 ## 30 Dec 2026: how a question reads several photos
 
 How: references first, 3 web searches, PDFs of Sparse4D and PETRv2, pages of PARQ, VGGT-Det, RayDN, NCGR through a page reader. Found: README last section. Not checked: Sparse4D v2 and v3 tables, CAPE, 3DPPE, FvOR and Divide et Impera (pose noise, snippets only).
+
+## 30 Dec 2026: how one question is kept through a video
+
+How: references first (4rrow, videomt, 4danything, mesh4d, com4d, sam3d_video, moca4d, sparse4dv3), web pages for GenVIS, VITA, NOVIS, StreamPETR, a few searches on zero-start time layers and symmetry losses. Found and not found: README last section. Search extracts only: TVTSv2, I2V-Adapter, CosyPose, GDR-Net, PS6D 2405.11257, 4D Primitive-Mache 2512.16564. Abstract only: SARR 2604.18208.

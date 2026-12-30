@@ -2038,3 +2038,29 @@ Quick look, no full reading. PARQ, VGGT-Det, RayDN and NCGR numbers come from a 
 | RayDN 2402.03634 | search everything | doubles along one ray are the main mistake: removing them with the truth +5.4 mAP |
 
 Not found: projecting against searching everything with cameras slightly wrong, in one test.
+
+## How one question is kept through a video (30 Dec 2026)
+
+Read from TeX or code unless marked (web) page read, (abstract) or (snippet).
+
+One for the clip, a copy per frame, or carried
+
+| Paper | Form | What it shows |
+|---|---|---|
+| 4RROW 2612.01686 | 64 learnt questions, a copy in every frame, averaged over frames into one per thing | clips of about 16 s, tested to 292 frames in one pass; TAPVid-3D AJ .225, D4RT .212; SAM 3 slightly better on OVIS |
+| VidEoMT 2602.17807 (CVPR 2026) | 200 carried from frame to frame, the learnt ones added back each frame | YouTube-VIS AP: not carried 61.3, carried +2.6, learnt ones added back 68.6; trained on 5 frames; fails on long hiding |
+| DVIS-DAQ 2404.00086 | carried, then a pass over the whole clip | OVIS 53.7 to 57.1 |
+| GenVIS 2211.08834 (web) | carried clip to clip | OVIS AP by frames per clip 1, 3, 5, 7: 33.0, 33.4, 31.3, 29.7; clips seen in training 1, 2, 5: 24.1, 27.4, 29.8; memory read by the same slot 33.4, by all 31.8 |
+| NOVIS 2308.15266 (web) | one set for the clip | OVIS falls for clips over 4 frames; the authors blame the pixel decoder under big motion |
+| VITA 2206.04403 (web) | one set for the video, reading each frame's tokens, not pixels | OVIS 19.6, short clips then linked 18.4 to 19.1 |
+| StreamPETR 2303.11926 | carried in a memory | mAP by frames remembered 0, 1, 2, 4: .317, .394, .401, .402; streamed training frames 1, 4, 8, 12: about .32, .366, .402, .402 |
+
+No paper read tests the three forms on one network.
+
+Matching: first appearance, then kept (VidEoMT, DVIS++, MOTR); GenVIS, only new things matched and taken questions barred, 29.8 to 32.5; one match over the clip (VITA, NOVIS, 4RROW).
+
+Image to video: 4DAnything 2612.02443 lets existing layers look across frames, no new layers, 4,000 steps at 1e-4 on 64 H100; VidEoMT trains the whole network with layer decay .6 and photos as fake videos 1:1; VITA with the photo part frozen 49.8 to 40.9; 4RROW halves the learning rate of old parts and pulls them weakly to their old values. Mesh4D starts the last layer of each added block at zero. TVTSv2 2305.14173 (snippet): zero start 34.5, random 31.2.
+
+One shape and a pose per frame: 4DAnything, one thing at a time with its mask given, 8 frames trained, 32 tested, also scale and deformation per frame; Chamfer .184, SAM 3D frame by frame .213; saying the one shape as well gains almost nothing (.185 without). SAM 3D-Video 2612.12129: 5.5% of DTC frames flip, mostly near-symmetric things.
+
+Not found: many things, each one shape and a pose per frame, in one pass; per slot over time against all at once; the loss to the nearest equal turn tested alone; keeping that chosen turn the same over frames.
