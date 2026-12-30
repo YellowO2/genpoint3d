@@ -70,7 +70,7 @@ class Walks(Lessons):
         assert [name for one in own for name in one["names"]] == self.names and (self.many_frames == self.many).all()
         own = {k: torch.cat([one[k][:, 0] for one in own]) for k in ("points", "lens")}
         self.depths, self.alone = (self.as_picture(points[..., 2]) for points in (self.points[::self.many], own["points"]))
-        kept = Path(folder).parent / f"first_look_{Path(save).parent.name}_{Path(save).stem}.pt"
+        kept = Path(folder).parent / f"first_look_{Path(folder).name}_{Path(save).parent.name}_{Path(save).stem}.pt"
         if not kept.exists():
             torch.save(dict(names=self.names, said=self.first_said(save, own)), kept)
         kept = torch.load(kept, weights_only=False)
