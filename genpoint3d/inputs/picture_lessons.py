@@ -1,8 +1,9 @@
-# What Pi4 and DINOv3 say of each photo when shown that photo alone, and the photo's true simple shapes, floor and huge walls included, each in its own box with the spots it is taught on: python -m genpoint3d.inputs.picture_lessons shapes <workers> <folder> <out> [<folder> <out> ...], on the processor alone, then the same with notes and no workers, on the card; for walks, together <workers> <folder> <file of names> <out> does both for the named ones, their frames read together, everything told from frame 1; alone <folder> <file of names> <out> writes only the notes, points, depths and lens of the same frames, each read by itself, and notes_alone <folder of together's pieces> <folder of alone's pieces> <out> joins the two
+# What Pi4 and DINOv3 say of each photo when shown that photo alone, and the photo's true simple shapes, floor and huge walls included, each in its own box with the spots it is taught on: python -m genpoint3d.inputs.picture_lessons shapes <workers> <folder> <out> [<folder> <out> ...], on the processor alone, then the same with notes and no workers, on the card; for walks, walk_shapes the same as shapes, then walks <pieces of their frames as single photos, with commas> <folder> <out> [...]: every frame's notes as its own piece has them, read alone, the points, cameras and lens from the frames read together, all told from frame 1 and at the size its photo is read at
 import importlib
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 from itertools import batched
 from multiprocessing import get_context
 from pathlib import Path
@@ -40,7 +41,7 @@ def read_by_pi4(sights):
     reader, head = Pi4Reader().cuda().eval(), importlib.import_module("pi4_parts.heads.point").PointHead()
     head.load_state_dict({k.removeprefix("point_head."): v for k, v in published().items() if k.startswith("point_head.")})
     head.cuda().eval()
-    across, read = torch.arange(384, device="cuda") - 191.5, []
+    across = torch.arange(384, device="cuda") - 191.5
     for sight in sights:
         said = pi4_tokens(reader, pi4_input(sight, 384), ("pi4motion", "pi4point"))
         rays, depth, _, _ = head(said["pi4point"], 384, 384)
@@ -50,8 +51,7 @@ def read_by_pi4(sights):
         lens = across.square().sum() / (across * rays[..., 0].mean(1)).sum(-1) / 384
         cameras = said["pi4camera"].cpu().clone()
         cameras[:, :3, 3] *= PI4_METRES
-        read.append(dict(notes=notes.cpu(), points=points.cpu(), lens=lens.cpu(), depths=depth[:, 8::16, 8::16, 0].flatten(1).cpu(), cameras=cameras))
-    return read
+        yield dict(notes=notes.cpu(), points=points.cpu(), lens=lens.cpu(), depths=depth[:, 8::16, 8::16, 0].flatten(1).cpu(), cameras=cameras)
 
 
 def read_alone(photos):
@@ -186,51 +186,28 @@ def pieces_of(places):
 
 
 # box: The true shapes of every photo, on the processor alone, kept beside where the notes will go
-def shapes(many, *places):
+def shapes(many, *places, told_by=lessons_of):
     began, pieces = time.time(), pieces_of(places)
     torch.set_num_threads(1)
     with ProcessPoolExecutor(int(many), get_context("fork")) as workers:
         for folder, names, out in pieces:
-            torch.save(list(workers.map(lessons_of, [folder] * len(names), names, [int(name[1:]) for name in names], chunksize=4)), out.with_suffix(".shapes"))
+            torch.save(list(workers.map(told_by, [folder] * len(names), names, [int(name[1:]) for name in names], chunksize=4)), out.with_suffix(".shapes"))
             print(f"{out}: shapes boxed {time.time() - began:.0f}s", flush=True)
 
 
-# box: The true shapes of each walk, and the notes of its frames, read together by Pi4 and each alone by DINOv3
+# box: The notes of each walk's frames, every frame read by itself, and its points, cameras and lens from all frames read together, at the size its first photo is read at
 @torch.no_grad()
-def together(many, folder, names, out):
-    began, folder, names = time.time(), Path(folder), Path(names).read_text().split()
-    torch.set_num_threads(1)
-    with ProcessPoolExecutor(int(many), get_context("fork")) as workers:
-        said = list(workers.map(walk_of, [folder] * len(names), names, [int(name[1:]) for name in names], chunksize=4))
-    print(f"shapes boxed {time.time() - began:.0f}s", flush=True)
-    photos = [(folder, name) for name in names]
-    read = read_by_pi4(shown_of(*photo) for photo in photos)
-    beside = seen_by_dinov3(picture for photo in photos for picture in shown_of(*photo)).unflatten(0, (len(names), TOGETHER))
-    written_down(names, read, beside, *zip(*said, strict=True), Path(out))
-    print(f"written {time.time() - began:.0f}s", flush=True)
-
-
-# box: Only Pi4's notes, points, depths and lens of the same frames, each read by itself
-@torch.no_grad()
-def alone(folder, names, out):
-    began, folder, names = time.time(), Path(folder), Path(names).read_text().split()
-    read = read_by_pi4(picture[None] for name in names for picture in shown_of(folder, name))
-    torch.save(dict(names=names) | {k: torch.cat([one[k] for one in read]).unflatten(0, (len(names), TOGETHER)) for k in ("notes", "points", "depths", "lens")}, out)
-    print(f"{out}: {len(read)} frames, each read by itself {time.time() - began:.0f}s", flush=True)
-
-
-# box: The walk's lessons with every frame's notes read by itself, and all brought to the size Pi4 reads frame 1 at by itself
-@torch.no_grad()
-def notes_alone(walks, frames, out):
-    walks, frames = Path(walks), Path(frames)
-    for piece in sorted(walks.glob("*.pt")):
-        kept, own = (torch.load(folder / piece.name, weights_only=False, mmap=True) for folder in (walks, frames))
-        assert kept["names"] == own["names"]
-        sizes = (own["points"][:, 0, ..., 2] / kept["points"][:, 0, ..., 2]).flatten(1).median(1).values
-        cameras, by_shape = kept["cameras"].clone(), sizes[kept["picture"]]
-        cameras[..., :3, 3] *= sizes[:, None, None]
-        torch.save(kept | dict(notes=own["notes"], cameras=cameras, points=kept["points"] * sizes[:, None, None, None, None], middle=kept["middle"] * by_shape[:, None], half=kept["half"] * by_shape, stands=kept["stands"] * by_shape[:, None, None]), Path(out) / piece.name)
-        print(f"{piece.name}: frame 1 read by itself over read in the walk {sizes.min():.2f} {sizes.median():.2f} {sizes.max():.2f} times", flush=True)
+def walks(photos, *places):
+    began, alone = time.time(), {name: (kept, row) for kept in (torch.load(piece, weights_only=False, mmap=True) for piece in photos.split(",")) for row, name in enumerate(kept["names"])}
+    own = lambda kind, name: torch.stack([alone[one][0][kind][alone[one][1]] for one in (name, *(f"{name}{k}" for k in range(2, TOGETHER + 1)))])
+    for folder, names, out in pieces_of(places):
+        said, read = torch.load(out.with_suffix(".shapes"), weights_only=False), []
+        for name, walk in zip(names, read_by_pi4(shown_of(folder, name) for name in names), strict=True):
+            size = (own("points", name)[0, ..., 2] / walk["points"][0, ..., 2]).median()
+            walk["cameras"][:, :3, 3] *= size
+            read.append(walk | dict(notes=own("notes", name), points=walk["points"] * size, depths=walk["depths"] * size))
+        written_down(names, read, torch.stack([own("dinov3", name) for name in names]), *zip(*said, strict=True), out)
+        print(f"written {time.time() - began:.0f}s", flush=True)
 
 
 @torch.no_grad()
@@ -250,4 +227,4 @@ def notes(*places):
 
 
 if __name__ == "__main__":
-    dict(shapes=shapes, notes=notes, together=together, alone=alone, notes_alone=notes_alone)[sys.argv[1]](*sys.argv[2:])
+    dict(shapes=shapes, notes=notes, walk_shapes=partial(shapes, told_by=walk_of), walks=walks)[sys.argv[1]](*sys.argv[2:])

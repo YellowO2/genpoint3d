@@ -1,4 +1,4 @@
-# Photos of real scanned things (Kubric val), each thing written as one to four of the five kinds, fitted to its scan, for picture_lessons to read as it reads the made scenes: python -m genpoint3d.inputs.real_things photos <clips, with commas> <folder>, on the card, then picture_lessons shapes, then python -m genpoint3d.inputs.real_things solids <workers> <folder> <lessons.pt> [<folder> <lessons.pt> ...], on the processor, every thing's own solid as its photo shows it, then picture_lessons notes, then beside <lessons.pt>, which puts the solids beside the lesson; pieces <folder> <out> <how many unseen photos> <larger than, pixels> writes the scenes of placed scans in pieces (the floor photos: 100 0, one of each MOVi clip: 100 3600); and python -m genpoint3d.inputs.real_things score <lessons.pt> <saves>, which reads a save on them
+# Photos of real scanned things (Kubric val), each thing written as one to four of the five kinds, fitted to its scan, for picture_lessons to read as it reads the made scenes: python -m genpoint3d.inputs.real_things photos <clips, with commas> <folder>, on the card, then picture_lessons shapes, then python -m genpoint3d.inputs.real_things solids <workers> <folder> <lessons.pt> [<folder> <lessons.pt> ...], on the processor, every thing's own solid as its photo shows it, then picture_lessons notes, then beside <lessons.pt>, which puts the solids beside the lesson; pieces <folder> <out> <how many unseen photos> <larger than, pixels> writes the scenes of placed scans in pieces (the floor photos: 100 0, one of each MOVi clip: 100 3600); frames <folder of walks> <out> writes frames 2 to 8 of each walk as photos of their own, b000012's third as b0000123; and python -m genpoint3d.inputs.real_things score <lessons.pt> <saves>, which reads a save on them
 import json
 import sys
 import time
@@ -19,9 +19,9 @@ from genpoint3d.data import clips
 from genpoint3d.data.kubric_models import FINE, FLIP, first_camera, poses, shape
 from genpoint3d.inputs.blocks import mesh_of
 from genpoint3d.inputs.movi_things import PART
-from genpoint3d.inputs.picture_lessons import pieces_of
+from genpoint3d.inputs.picture_lessons import TOGETHER, pieces_of, shown_of
 from genpoint3d.model.shape_slots import superfrustum, turn_from_6d
-from genpoint3d.model.whole_picture import ROOM, scene_of as scene_said
+from genpoint3d.model.whole_picture import ROOM, off_the_things, scene_of as scene_said
 from genpoint3d.model.simple_shapes import FORMS, SIDE, flat_rays, scene_drawn, ways_of
 
 DATA, FITS, SOLIDS = Path.home() / "data", Path.home() / "data/gso_as_shapes.pt", Path.home() / "data/gso_solids"
@@ -198,7 +198,7 @@ def pieces(folder, out, unseen, larger_than):
         scene |= dict(look=scene["group"], pairs=np.zeros((0, 2), int), stuck=np.zeros(0, bool))
         pixels = scene["seen"][0, 1:]
         ranked.append((*(((pixels > least) & (scene["part"] == part)).sum() for part, least in (("unseen", int(larger_than)), ("unseen", 0), ("taught", int(larger_than)))), name, scene))
-    apart = {name for *_, name, _ in sorted(ranked, key=lambda one: (-one[0], -one[1], one[2], one[3]))[:int(unseen)]}
+    apart = {name for *_, name, _ in sorted((one for one in ranked if one[1]), key=lambda one: (-one[0], -one[1], one[2], one[3]))[:int(unseen)]}
     kept = [("unseen", name, scene) for *_, name, scene in ranked if name in apart], [("taught", name, scene) for *_, taught, name, scene in ranked if taught and name not in apart]
     for some in kept:
         for at, (part, name, scene) in enumerate(some):
@@ -208,6 +208,20 @@ def pieces(folder, out, unseen, larger_than):
             np.savez(piece / f"{name}.scene.npz", **scene)
         shown = [(scene["part"][scene["seen"][0, 1:] > least] == some[0][0]).sum() for least in (int(larger_than), 0) for _, _, scene in some]
         print(f"{some[0][0]}: {len(some)} photos, {sum(shown[:len(some)])} such things over {larger_than} pixels, {sum(shown[len(some):])} seen at all", flush=True)
+
+
+# box: Every later frame of a walk as a photo of its own, told from its own camera
+def frames(walks, out):
+    walks, out = Path(walks), Path(out)
+    out.mkdir(parents=True)
+    for file in sorted(walks.glob("*.scene.npz")):
+        name, scene = file.name.removesuffix(".scene.npz"), dict(np.load(file))
+        assert len(scene["labels"]) == TOGETHER
+        for k, picture in list(enumerate(shown_of(walks, name)))[1:]:
+            turn, shift = scene["extrinsics"][k, :3, :3], scene["extrinsics"][k, :3, 3]
+            own = dict(turns=turn @ scene["turns"][:, k], shifts=scene["shifts"][:, k] @ turn.T + shift, thing_turns=turn @ scene["thing_turns"], thing_shifts=scene["thing_shifts"] @ turn.T + shift, extrinsics=np.eye(4)[None])
+            Image.fromarray(picture).save(out / f"{name}{k + 1}.png")
+            np.savez(out / f"{name}{k + 1}.scene.npz", **scene | own | {kind: scene[kind][k:k + 1] for kind in ("intrinsics", "depths", "labels", "seen")})
 
 
 # box: The clip's things at one frame, in that frame's camera, and which way is up and how high the camera is
@@ -313,7 +327,7 @@ def rays_of(lens):
     return torch.nn.functional.normalize(torch.stack([*torch.meshgrid(across, across, indexing="xy"), torch.ones(PHOTO, PHOTO)], -1).flatten(0, 1), dim=-1)
 
 
-# box: The ruler: how much of the true skin is near ours and of ours near the true, 1 is all, by the share of the thing's longest side it may be off, as built and with every shape moved along its line of sight to the true distance
+# box: The ruler: how much of the true skin is near ours and of ours near the true, 1 is all, by the share of the thing's longest side it may be off, and how much of the room inside either is inside both, as built and with every shape moved along its line of sight to the true distance
 def score(lessons, *saves):
     kept = torch.load(lessons, weights_only=False, mmap=True)
     things, half = kept["things"], kept["half"][:, None]
@@ -342,7 +356,7 @@ def score(lessons, *saves):
             if not some.any():
                 continue
             told = np.nanmean(table[some.numpy()], 0)
-            print(f"{title} | {name} ({some.sum()}) | " + " | ".join(f"{how}: true skin near ours {x[0]:.2f} within 10%, {x[1]:.2f} within 5%, ours near the true {x[2]:.2f}, {x[3]:.2f}" for how, x in (("as built", told[:4]), ("at true distance", told[4:8]))) + f" | shapes a thing {told[8]:.1f}, none near {(table[some.numpy(), 8] == 0).sum()}")
+            print(f"{title} | {name} ({some.sum()}) | " + " | ".join(f"{how}: true skin near ours {x[0]:.2f} within 10%, {x[1]:.2f} within 5%, ours near the true {x[2]:.2f}, {x[3]:.2f}" for how, x in (("as built", told[:4]), ("at true distance", told[4:8]))) + f" | shared volume {told[9]:.2f} | shapes a thing {told[8]:.1f}, none near {(table[some.numpy(), 8] == 0).sum()}")
         print(f"{title} | said as floor or larger than any thing, a photo {np.mean(huge):.1f} | of the room our shapes fill, filled twice or more {overlaps:.2f}", flush=True)
 
 
@@ -358,10 +372,10 @@ def solid_share(things):
 def measured(things, i, shapes, lens):
     own = (things["picture"] == i).nonzero()[:, 0]
     skins = [(things["skins"][things["asset"][j]] @ things["turns"][j].T * things["sizes"][j] + things["stands"][j]).numpy() for j in own]
-    trees, sizes, table = [cKDTree(skin) for skin in skins], things["sizes"][own].numpy(), np.full((len(own), 9), np.nan)
+    trees, sizes, table = [cKDTree(skin) for skin in skins], things["sizes"][own].numpy(), np.full((len(own), 10), np.nan)
     huge = longest(shapes[0]) > HUGE * sizes.max()
     shapes, ways = [x[~huge] for x in shapes], rays_of(lens)[torch.arange(PHOTO ** 2).view(PHOTO, PHOTO)[::2, ::2].flatten()]
-    table[:, [0, 1, 4, 5, 8]] = 0
+    table[:, [0, 1, 4, 5, 8, 9]] = 0
     if not len(shapes[0]):
         return table, huge.sum().item(), np.nan
     _, far, _, first = scene_drawn([x.to(CARD_OR_NOT) for x in shapes], ways.to(CARD_OR_NOT))
@@ -385,10 +399,22 @@ def measured(things, i, shapes, lens):
         if at == 0:
             belongs = [np.bincount(nearest[of == one]).argmax() for one in np.unique(of)]
             table[:, 8] = np.bincount(belongs, minlength=len(own))
+            for j in set(belongs):
+                its = [one for one, thing in zip(np.unique(of), belongs) if thing == j]
+                table[j, 9] = shared_volume(things, own[j], [x[its] for x in build], np.concatenate([skins[j], built[np.isin(of, its)]]))
     corners = [things["stands"][j] + (torch.rand(8000, 3) - .5) * 2 * ROOM * things["sizes"][j] for j in own]
     spots = torch.cat(corners).to(CARD_OR_NOT)
     many = sum((superfrustum((spots - at) @ turn, one[None]) < 0).long() for one, turn, at in zip(*(x.to(CARD_OR_NOT) for x in shapes)))
     return table, huge.sum().item(), ((many > 1).sum() / (many > 0).sum()).item()
+
+
+# box: The room that is inside both the true solid and our joined shapes, over the room inside either
+def shared_volume(things, thing, shapes, skins):
+    low, high = (torch.from_numpy(x).float() for x in (skins.min(0), skins.max(0)))
+    spots = low + torch.rand(20000, 3) * (high - low)
+    ours = superfrustum(torch.einsum("nsi,nij->nsj", spots - shapes[2][:, None], shapes[1]), shapes[0][:, None]).amin(0) < 0
+    true = off_the_things(things, thing[None], spots[None])[0] < 0
+    return ((ours & true).sum() / (ours | true).sum()).item()
 
 
 def longest(knobs):
@@ -396,4 +422,4 @@ def longest(knobs):
 
 
 if __name__ == "__main__":
-    dict(photos=photos, pieces=pieces, solids=solids, beside=solids_beside, score=score)[sys.argv[1]](*sys.argv[2:])
+    dict(photos=photos, pieces=pieces, frames=frames, solids=solids, beside=solids_beside, score=score)[sys.argv[1]](*sys.argv[2:])
