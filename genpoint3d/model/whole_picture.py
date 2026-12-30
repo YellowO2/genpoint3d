@@ -316,12 +316,17 @@ def off_the_surface(things, picture, shapes):
     share = nn.functional.one_hot(torch.where(bare, len(said), on_skin(nearest[0])), len(said) + 1).float().mean(1)[:, :len(shapes[0])]
     left = (bare.float().mean(1) > BARE).nonzero()[:, 0]
     want = torch.stack([torch.cat([(x.amax(0) + x.amin(0)) / 2, .75 * (x.amax(0) - x.amin(0)).amax()[None]]) for x in (of_things[j, :ON_SKIN][bare[j]] for j in left)]) if len(left) else spots.new_zeros(0, 4)
-    part, (near, nearest_thing) = (share > ITS_PART).any(0), off_the_things(things, own, shapes[2].detach()[None]).min(0)
-    untaught = ~part & ~things["taught"][own][nearest_thing] & (near < sizes[nearest_thing])
-    return missed[:many].mean() + missed[many:].view(-1, ON_OURS)[part].sum() / ON_OURS / part.sum().clamp_min(1), twice.mean(), part, untaught, want, shown[left]
+    part = (share > ITS_PART).any(0)
+    return missed[:many].mean() + missed[many:].view(-1, ON_OURS)[part].sum() / ON_OURS / part.sum().clamp_min(1), twice.mean(), part, want, shown[left]
 
 
-# box: The floor keeps the lesson of a true shape; the other shapes are graded only by the one surface they make together, a shape that is part of no thing is told no, one standing on a thing we do not teach is told nothing, a bare piece of skin calls the spare question that is nearest and surest it is there, and each marks the patches that show its skin
+def on_an_untaught_thing(things, picture, middles):
+    own = (things["picture"] == picture).nonzero()[:, 0]
+    near, nearest = off_the_things(things, own, middles.detach()[None]).min(0)
+    return ~things["taught"][own][nearest] & (near < things["sizes"][own][nearest])
+
+
+# box: The floor keeps the lesson of a true shape; the other shapes are graded only by the one surface they make together, a shape that is part of no thing is told no, one standing or thought of on a thing we do not teach is told nothing, a bare piece of skin calls the spare question that is nearest and surest it is there, and each marks the patches that show its skin
 def pulls_together(data, said, pictures):
     things = data.things
     rows, batch = data.rows_of(pictures)
@@ -331,24 +336,26 @@ def pulls_together(data, said, pictures):
     raws, sures, place, exists, marks, *_ = (x.flatten(0, 1) for x in said)
     scene = scene_of(raws, sures, place, exists)
     there = scene.there.index_fill(0, floor, False)
-    missed, twice, yes, let_be, wants = [], [], torch.zeros_like(there).index_fill_(0, floor, True), torch.zeros_like(there), []
+    missed, twice, yes, let_be, wants = [], [], torch.zeros_like(there).index_fill_(0, floor, True), [], []
     its_skin, bare_skin = torch.zeros_like(marks[:, 0]), []
     for i, picture in enumerate(pictures.tolist()):
         ours = i * QUESTIONS + there[i * QUESTIONS:(i + 1) * QUESTIONS].nonzero()[:, 0]
         shapes = [x[ours] for x in (scene.knobs, scene.turns, scene.middles)]
-        off, deep, part, untaught, want, left = off_the_surface(things, picture, shapes)
+        off, deep, part, want, left = off_the_surface(things, picture, shapes)
         patches = patches_of_its_skin(data, picture, shapes) * things["taught"][data.thing_shown[picture]].float()
         its_skin[ours] = patches[:-1]
         bare_skin.append(patches[-1] * (data.thing_shown[picture] == left[:, None]))
         missed.append(off), twice.append(deep), wants.append(want)
-        yes[ours[part]], let_be[ours[untaught]] = True, True
+        yes[ours[part]] = True
+        let_be.append(on_an_untaught_thing(things, picture, scene.middles[i * QUESTIONS:(i + 1) * QUESTIONS]))
+    let_be = torch.cat(let_be)
     of, wants = torch.arange(len(wants), device="cuda").repeat_interleave(torch.tensor([len(x) for x in wants], device="cuda")), torch.cat(wants)
     aside, deep = placed(wants[:, :3])
     wants = torch.cat([aside, (wants[:, 3:] / deep).log(), deep.log()], -1)
-    called = paired(bearing(places_off(said[2][of].detach(), wants[:, None])) - SAYS_SO * said[3][of].detach().sigmoid() + 1e4 * (yes | let_be).view(-1, QUESTIONS)[of], of) if len(of) else of
+    called = paired(bearing(places_off(said[2][of].detach(), wants[:, None])) - SAYS_SO * said[3][of].detach().sigmoid() + 1e4 * (yes | let_be & there).view(-1, QUESTIONS)[of], of) if len(of) else of
     yes[called], its_skin[called] = True, torch.cat(bare_skin)
     of_things = yes.index_fill(0, floor, False)
-    asked = ~let_be & ~on_the_backdrop(data, marks, pictures, yes.nonzero()[:, 0])
+    asked = (yes | ~let_be) & ~on_the_backdrop(data, marks, pictures, yes.nonzero()[:, 0])
     alone = pulls(data, said, rows, floor, pictures)
     return {k: share * alone[k] for k in ("answer", "sure", "place")} | dict(
         marks=share * alone["marks"] + (1 - share) * MARKED * mismarked(marks[of_things], its_skin[of_things, None]).sum() / of_things.sum().clamp_min(1) / marks.shape[1],
