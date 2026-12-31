@@ -8,6 +8,7 @@ import numpy as np
 
 WIDE, FINER, GAP, HEADER, FRAME, RED = 640, 2, 12, 64, 6, [40, 40, 220]
 SUNS, SPREAD, SUN, SHADE, SKY = 12, .02, .6, .5, [.93, .94, .96]
+TITLES = {"first": "First look", "answer": "Best answer"}
 
 
 def bodies(saved):
@@ -58,7 +59,7 @@ def row_of(folder, built, real):
 
 
 def header(built):
-    titles = [("Photo (input)", [30] * 3), *[("We built" + f": {name}" * ("," in built), RED) for name in built.split(",")], ("Real shapes", [30] * 3)]
+    titles = [("Photo (input)", [30] * 3), *[(TITLES.get(name, "Our model built"), RED) for name in built.split(",")], ("Real shapes", [30] * 3)]
     tiles = np.full((HEADER, len(titles) * (WIDE + GAP), 3), 255, np.uint8)
     for i, (title, colour) in enumerate(titles):
         cv2.putText(tiles, title, (i * (WIDE + GAP) + 12, HEADER - 18), cv2.FONT_HERSHEY_SIMPLEX, 1.1, colour, 2, cv2.LINE_AA)

@@ -119,7 +119,7 @@ def pushed(answers, lessons, many, cache, read=""):
         turns_of = [k for k in loop["kept"] if "unseen photos turn" in k]
         ended, begun = loop["kept"][turns_of[-1]][2], loop["names"][1]
     looks = torch.load(Path.home() / "outputs/whole_picture/loop_first/block_outs.pt", weights_only=False)
-    for row in good[::len(good) // int(many)][:int(many)]:
+    for row in np.random.default_rng(0).choice(good, int(many), replace=False).tolist():
         picture = said["pictures"][row].item()
         name, one = said["names"][picture], slice(picture, picture + 1)
         i, at = here[name], np.searchsorted(kept["first"], here[name], "right") - 1
