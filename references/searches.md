@@ -1636,3 +1636,8 @@ How: references first (4rrow, videomt, 4danything, mesh4d, com4d, sam3d_video, m
 ## 30 Dec 2026: how a network is taught to build a real thing from a few shapes
 
 How: references first (superdec, superflex, superstream, superdyn, fine_to_coarse_cuboid, prompt_primitives), 3 web searches, 5 arXiv queries, TeX of DeFormer and Robust Shape Fitting, PDF of Superquadrics Revisited. Found and not found: README last section. No 2025 or 2026 network from one photo of one real thing straight to primitives found. Not networks: SemEllipsoid 2610.42145, Compact CSG 2612.10607 (each fits one shape). Title only: DualPrim 2603.16133, SpaceControl 2512.05343. Snippet only: DPA-Net 2404.00875.
+
+31 Dec 2026. How to cut a real scan into natural pieces, to make the answers for add and split.
+How: references first (superdec, superflex, superfit, prompt_primitives), 3 web searches, abstracts and search extracts only, no TeX.
+Found: people cut where the surface folds inward (minima rule, Hoffman and Richards 1984; Hoffman and Singh 1997). Learned part cutters for any mesh: PartField 2504.11451 (cuts at any number of parts, taught partly from 2D masks), P3-SAM 2509.06784 (3.7 million models with parts), PartSAM 2509.21965 (says PartField misses the insides). Parts first, then one shape a part: 2607.05568, no training, 5 to 9 shapes a thing, best Chamfer of those it measured on HumanPrim and Toys4K.
+Not checked: whether their code and weights are out, licences, how they do on our scans.
